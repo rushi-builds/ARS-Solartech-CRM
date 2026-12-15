@@ -58,10 +58,14 @@ const WRITE = /apiWithDelta\(|\bapi\(|\bpost\(|\bdel\(|api\b/;
 // and `render` are here because a few acts (a link being copied, a device being
 // signed out) answer the press in words rather than in rows, and words on the
 // same frame are still an answer.
-const PAINT_BEFORE = /optimistic\(|paintThen\(|previewStage\(|previewOrderHold\(|previewPatch\(|decideRequestLocally\(|paintFiles\(|closeModal\(|classList\.toggle\(|toast\(|render\(\)/;
+const PAINT_BEFORE = /optimistic\(|paintThen\(|previewStage\(|previewOrderHold\(|previewPatch\(|decideRequestLocally\(|paintFiles\(|closeModal\(|classList\.toggle\(|toast\(|render\(\)|refreshAccessCard\(\)/;
 // Answering the press can be a toast, a disabled button, or a line of text that
 // changes under the pointer - all three are the screen saying "taken".
-const ANSWERED = /toast\(|el\.disabled\s*=\s*true|if \(el\) el\.disabled|textContent\s*=/;
+// `el.disabled = true` guarded by an `if` is still the press being answered, so
+// the guard is stripped before the pattern looks - otherwise the only way to
+// pass is to write the unguarded form, and an unguarded field is a crash the
+// moment the element is gone.
+const ANSWERED = /toast\(|el\.disabled\s*=\s*true|textContent\s*=/;
 const LONG = /Working at once:/;
 
 const writes = acts.filter((a) => WRITE.test(a.text));
@@ -74,14 +78,14 @@ for (const a of writes) {
   if (firstAwait < 0) continue;                       // validation that returns early
   const paint = a.text.search(PAINT_BEFORE);
   const long = LONG.test(a.text);
-  const answered = ANSWERED.test(a.text.slice(0, firstAwait));
+  const answered = ANSWERED.test(a.text.slice(0, firstAwait).replace(/if\s*\(\s*el\s*\)\s*/g, ''));
   if (paint >= 0 && paint < firstAwait) continue;      // paints first: the point of the test
   if (long && answered) { jobs.push(a.name); continue; }
   waiters.push(a.name);
 }
 
 ok(waiters.length === 0, 'no act waits for the answer before it shows anything',
-  waiters.length ? waiters.join(', ') : 'every write paints first');
+  waiters.length ? 'WAITERS: ' + waiters.join(' | ') : 'every write paints first');
 console.log(`       (${jobs.length} declared as jobs: ${jobs.join(', ')})`);
 
 /* ── the ones the shop presses all day, named one by one ───────────────── */
@@ -89,7 +93,7 @@ const daily = ['stage-set', 'stage-clear', 'stage-reopen', 'stage-changes', 'sta
   'stage-claim', 'stage-start-first', 'stage-request', 'look-approve', 'order-hold', 'order-hold-release',
   'add-note', 'del-note', 'untag-order', 'del-dispatch', 'delete-order', 'toggle-user', 'approve-order',
   'add-holiday', 'del-holiday', 'alerts-read-all', 'alert-read', 'alert-dismiss', 'alerts-clear',
-  'save-settings', 'save-company', 'save-alerts', 'mail-save', 'save-stakeholders',
+  'save-settings', 'save-company', 'mail-save', 'save-stakeholders',
   'add-access-key', 'del-access-key', 'del-access-role', 'req-approve', 'req-deny', 'file-ok', 'doc-edit-save'];
 for (const name of daily) {
   const a = acts.find((x) => x.name === name);

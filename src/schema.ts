@@ -590,6 +590,346 @@ export const ALTERS: string[] = [
     last_view_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_doc_links_doc ON doc_links(doc_kind, doc_id)`,
+  // ---------------------------------------------------------------- the bill of material
+  //
+  // A configuration is the sheet the design floor already keeps: one named
+  // structure (2PX4_15°, 2PX3_10° Without Walkway) with its parts, its finish,
+  // its section and its weight. It is a template, not an order - the same
+  // configuration is sold again and again with a different table count.
+  //
+  // Nothing here is required for an order to work. An order with no BOM keeps
+  // behaving exactly as it did: a weight in MT, one line on a challan.
+  `CREATE TABLE IF NOT EXISTS bom_configs (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT,
+    angle REAL,
+    walkway INTEGER NOT NULL DEFAULT 0,
+    module_wp REAL,
+    notes TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  // One part on one configuration. The column order is the sheet's own, left to
+  // right, because the person maintaining this is reading the sheet beside it.
+  `CREATE TABLE IF NOT EXISTS bom_config_lines (
+    config_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (config_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_bom_lines_config ON bom_config_lines(config_id, sort)`,
+  // The BOM as it was sold on this order. Copied, never referenced: a
+  // configuration edited next month must not rewrite an order that was priced
+  // and dispatched against last month's sheet.
+  `CREATE TABLE IF NOT EXISTS order_bom (
+    order_id TEXT NOT NULL,
+    item_no TEXT NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT NOT NULL DEFAULT 'HDG',
+    length_m REAL,
+    unit_wt REAL,
+    qty REAL NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    -- Copied at the moment the order took the sheet, so the order can always
+    -- answer "which sheet was I built from".
+    config_code TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    PRIMARY KEY (order_id, item_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_order_bom_order ON order_bom(order_id, sort)`,
+  // ---------------------------------------------------------------- what left on the lorry
+  //
+  // A dispatch was one row: a quantity in MT, a vehicle and an invoice. A real
+  // challan is a list - "Column 100x50x15x3mm, L-1600 25 Nos, L-2130 2 Nos" -
+  // because a customer signs for pieces, not for a tonnage. This is that list.
+  //
+  // Against `order_bom` when the order has a sheet, so the balance per item is
+  // arithmetic; against nothing when it does not, because a shop that has not
+  // started using BOMs still sends lorries.
+  `CREATE TABLE IF NOT EXISTS dispatch_lines (
+    dispatch_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    part_code TEXT,
+    component TEXT NOT NULL,
+    section TEXT,
+    finish TEXT,
+    length_m REAL,
+    qty REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'Nos',
+    remark TEXT,
+    PRIMARY KEY (dispatch_id, line_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_dispatch_lines_disp ON dispatch_lines(dispatch_id, line_no)`,
+  // Proof of delivery. The CRM stopped at "the lorry left", which is the moment
+  // the shop stops being able to answer the only question a customer asks after
+  // dispatch: did it arrive, and who signed for it.
+  `ALTER TABLE dispatches ADD COLUMN pod_no TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_date TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_by TEXT`,
+  `ALTER TABLE dispatches ADD COLUMN pod_note TEXT`,
+  // How many tables of the configuration this order is. The BOM sheet counts one
+  // table; an order for six tables is the same sheet six times over. Kept on the
+  // order rather than multiplied into every BOM row, so changing it re-costs the
+  // whole order instead of silently rewriting line quantities.
+  `ALTER TABLE orders ADD COLUMN tables INTEGER`,
+  // ---------------------------------------------------------------- when the money comes in
+  //
+  // An order has carried a rate and a tonnage since it was priced, so its value
+  // was never in question. When that value is payable was, and the shop runs on
+  // the answer: the advance buys the steel, the second tranche lets the lorry
+  // leave, the balance follows the signature.
+  //
+  // Three integer-ish shares on the order rather than three enum values, because
+  // a customer who pays on delivery and one who pays a third up front are doing
+  // the same thing in different proportions. `pay.ts` is the only place that
+  // divides a contract by them.
+  `ALTER TABLE orders ADD COLUMN pay_advance REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_before_dispatch REAL`,
+  `ALTER TABLE orders ADD COLUMN pay_after_delivery REAL`,
+  // Money that arrived. One row per transfer, because a customer who pays the
+  // advance in two NEFTs has paid the advance and the screen should say so; and
+  // because a payment can be filed against the wrong milestone and has to be
+  // movable without rewriting the order.
+  `CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount REAL NOT NULL,
+    paid_on TEXT,
+    ref TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id, paid_on)`,
+  // ---------------------------------------------------------------- the paper before the order
+  //
+  // The workspace began at a confirmed order, so everything upstream of it lived
+  // in WhatsApp and somebody's head. A quotation is a priced promise with a date
+  // after which it is worth nothing, and the customer's PO is checked against it
+  // before an order exists at that figure. `src/quote.ts` holds the arithmetic.
+  //
+  // Kept out of the snapshot on purpose: a quote is one sheet a person opens, and
+  // quoting history grows without bound - an order book does not, but a file of
+  // every sheet ever offered does.
+  `CREATE TABLE IF NOT EXISTS quotes (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    customer TEXT NOT NULL,
+    project TEXT,
+    structure_type TEXT,
+    kwp REAL,
+    mt REAL,
+    tables INTEGER,
+    ohp_pct REAL,
+    gst_pct REAL,
+    basic REAL,
+    taxable REAL,
+    total REAL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    sent_on TEXT,
+    valid_days INTEGER,
+    po_no TEXT,
+    po_date TEXT,
+    po_value REAL,
+    order_id TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, created_at)`,
+
+  // A job that leaves the gate.
+  //
+  // The three numbers that matter are sent weight, returned weight and the
+  // vendor's bill, and they only make sense together - which is why they live on
+  // one row rather than in a ledger nobody joins up. The loss is deliberately
+  // stored as nothing at all: it is sent minus returned, computed in outside.ts,
+  // because a stored difference is a number that goes stale the first time
+  // somebody corrects a weight.
+  `CREATE TABLE IF NOT EXISTS outside_jobs (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL,
+    vendor TEXT NOT NULL,
+    process TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT 'kg',
+    rate REAL NOT NULL DEFAULT 0,
+    gst_pct REAL,
+    sent_kg REAL,
+    back_kg REAL,
+    sent_nos REAL,
+    back_nos REAL,
+    kwp REAL,
+    challan_no TEXT,
+    sent_on TEXT,
+    back_on TEXT,
+    bill_no TEXT,
+    bill_date TEXT,
+    bill_amount REAL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_order ON outside_jobs(order_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_outside_status ON outside_jobs(status, created_at)`,
+  // One challan is one job. Two rows for the same challan is how a bill gets
+  // paid twice.
+  //
+  // Partial, and only where a challan number exists: two jobs for the same
+  // vendor and process with no challan yet is the ordinary case - the first has
+  // not been numbered, and the second is the next lot. Indexing those as equal
+  // would refuse a real job with a database error, which is exactly what
+  // happened the first time this ran.
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once ON outside_jobs(order_id, vendor, process, challan_no)
+     WHERE challan_no IS NOT NULL AND challan_no <> ''`,
+  `CREATE TABLE IF NOT EXISTS quote_lines (
+    quote_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    hsn TEXT,
+    qty REAL NOT NULL DEFAULT 1,
+    unit TEXT,
+    rate REAL NOT NULL DEFAULT 0,
+    remark TEXT,
+    PRIMARY KEY (quote_id, line_no)
+  )`,
+
+  // ------------------------------------------------------------- sales desk
+  // The enquiry, before there is a customer. Every other table in this file
+  // starts from a customer that already exists; this is the only one that may
+  // not, because that is the order in which the work actually arrives.
+  //
+  // `prospect` rather than `customer` on purpose: it is free text, it may be a
+  // person's first name, and half of them will never become a `customers` row.
+  // `customer_id` is written only when the lead is won and an order is raised.
+  `CREATE TABLE IF NOT EXISTS leads (
+    id TEXT PRIMARY KEY,
+    no TEXT NOT NULL UNIQUE,
+    prospect TEXT NOT NULL,
+    customer_id TEXT,
+    project TEXT,
+    site TEXT,
+    stage TEXT NOT NULL DEFAULT 'new',
+    source TEXT,
+    owner_sub TEXT,
+    owner_name TEXT,
+    phone TEXT,
+    email TEXT,
+    contact TEXT,
+    kwp REAL,
+    value REAL,
+    quote_id TEXT,
+    order_id TEXT,
+    follow_up_on TEXT,
+    last_touch_at TEXT,
+    lost_reason TEXT,
+    lost_note TEXT,
+    notes TEXT,
+    response_days INTEGER,
+    closed_at TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+
+  // One row per time a person touched the lead. The stage is recorded with the
+  // touch so the history survives the lead's own stage moving on - "contacted on
+  // the 3rd, measured on the 9th" is the shape of a deal being worked, and it
+  // cannot be reconstructed from the current stage alone.
+  `CREATE TABLE IF NOT EXISTS lead_touches (
+    id TEXT PRIMARY KEY,
+    lead_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    stage TEXT,
+    note TEXT,
+    by_sub TEXT,
+    by_name TEXT,
+    next_on TEXT
+  )`,
+
+  // A month's number for one person, or for the shop when `owner_sub` is ''.
+  // Separate from `settings` because it is a row per month per person and
+  // rewriting a JSON blob to change one number is how two people's targets get
+  // lost at once.
+  `CREATE TABLE IF NOT EXISTS sales_targets (
+    owner_sub TEXT NOT NULL,
+    month TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    updated_by TEXT,
+    PRIMARY KEY (owner_sub, month)
+  )`,
+
+  // ---------------------------------------------------------------- connections
+  //
+  // Where enquiries come from, and what happened to the last one that arrived.
+  //
+  // One row per channel the shop has switched on, not one row per lead: the
+  // questions here are "is this working" and "when did it last bring anything",
+  // and neither can be answered from the leads alone - a channel that has gone
+  // quiet looks exactly like a shop with no leads.
+  //
+  // `secret` is the token the sender signs with. It is stored because the
+  // endpoint has to compare it on a request that carries no session; it is never
+  // read back out to the browser (see `connectionView`), only replaced.
+  `CREATE TABLE IF NOT EXISTS sales_connections (
+    key TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    label TEXT,
+    secret TEXT,
+    config TEXT,
+    last_at TEXT,
+    last_note TEXT,
+    last_ok INTEGER,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    updated_at TEXT,
+    updated_by TEXT
+  )`,
+
+  // What arrived, and what became of it. Kept apart from `leads` because the
+  // interesting rows are the ones that did NOT become a lead: a duplicate that
+  // updated an enquiry, or a payload this shop could not read, is exactly what
+  // somebody is looking for when the channel "stopped working".
+  `CREATE TABLE IF NOT EXISTS sales_intake (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    at TEXT NOT NULL,
+    external_id TEXT,
+    lead_id TEXT,
+    outcome TEXT NOT NULL,
+    note TEXT,
+    payload TEXT
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads (stage)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_follow ON leads (follow_up_on)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads (owner_sub)`,
+  `CREATE INDEX IF NOT EXISTS idx_lead_touches_lead ON lead_touches (lead_id)`,
 ];
 /**
  * `ALTERS` holds two different kinds of statement, and the repair has to treat
@@ -602,6 +942,65 @@ export const ALTERS: string[] = [
  * free plan allows **50 queries per Worker invocation**, which the first request
  * after a deploy cannot afford to spend on statements that only re-learn that a
  * table exists.
+ */
+// ---------------------------------------------------------- the sales dashboard
+//
+// `orders.owner_sub` is the account that brought the order. `sales_owner` stays
+// exactly as it is - it is printed on documents and typed by people who know who
+// took the call - but it is a name, and a name is not an identity. Everything
+// that groups work by person reads the sub and falls back to the name only where
+// the dashboard can say out loud that it is guessing.
+//
+// `leads.from_sub` is who referred the enquiry, for the case the desk already
+// supports: a telecaller records it, a rep owns it. Without it, the chain from
+// "whose lead was this" to "whose order is this" breaks at exactly the point
+// somebody asks the question.
+// The columns first, then the indexes on them.
+//
+// This split is not tidiness. These two lived in the one create-batch at first,
+// and `CREATE INDEX ... ON orders(owner_sub)` failed because the column it named
+// did not exist yet - which failed the *whole* batch, so the columns were never
+// added either, and every request 500'd with "no such column: owner_sub". An
+// index has to be built after the thing it indexes, so it gets its own batch
+// that runs after the column loop.
+// The columns go into ALTERS itself, so they are part of the declared shape and
+// the schema fingerprint sees them. Only the indexes need their own batch, and
+// they run after the column loop below.
+ALTERS.push(
+  'ALTER TABLE orders ADD COLUMN owner_sub TEXT',
+  'ALTER TABLE leads ADD COLUMN from_sub TEXT',
+  // Where an enquiry arrived from, and the sender's own id for it. Both are
+  // written by the intake route only; a lead typed in by hand has neither, which
+  // is why both are nullable rather than defaulted.
+  'ALTER TABLE leads ADD COLUMN channel TEXT',
+  'ALTER TABLE leads ADD COLUMN external_id TEXT',
+  'ALTER TABLE leads ADD COLUMN last_inbound_at TEXT',
+  'ALTER TABLE leads ADD COLUMN whatsapp TEXT',
+  'ALTER TABLE leads ADD COLUMN city TEXT',
+  'ALTER TABLE leads ADD COLUMN campaign TEXT',
+  'ALTER TABLE leads ADD COLUMN segment TEXT',
+  'ALTER TABLE leads ADD COLUMN priority TEXT',
+  'ALTER TABLE leads ADD COLUMN monthly_bill REAL',
+  'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
+);
+const ALTERS_SALES_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
+  'CREATE INDEX IF NOT EXISTS idx_orders_podate ON orders(po_date)',
+  // The intake route looks an arrival up by these two before it writes anything,
+  // so they are indexed like any other lookup a request makes.
+  'CREATE INDEX IF NOT EXISTS idx_leads_external ON leads(external_id)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone)',
+];
+
+/**
+ * The statements that may run in the idempotent create batch.
+ *
+ * `CREATE ... IF NOT EXISTS` cannot fail - with one exception that cost a
+ * workspace its boot: a `CREATE INDEX` on a column added by the loop *below* it.
+ * The index is idempotent but the column it names is not there yet, so it failed
+ * the whole batch, the columns never ran, and every request answered "no such
+ * column: owner_sub". An index on a new column therefore never travels here; it
+ * runs in `ALTERS_SALES_INDEXES`, after the columns.
  */
 const ALTERS_CREATE = ALTERS.filter((sql) =>
   /^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i.test(sql.trim()),
@@ -631,12 +1030,34 @@ const ALTERS_COLUMN = ALTERS.filter((sql) => !ALTERS_CREATE.includes(sql));
 //     touches nothing in this list, the poll returns the same token and open
 //     tabs never notice the change.
 const REVISION_TABLES = [
+  // A payment moves the card the moment it is recorded, so it must wake the tabs
+  // exactly like a stage does.
+  'payments',
+  // A quote that becomes an order changes the order book, and another tab with
+  // the quote list open should see it. Not in the snapshot, but still a change
+  // worth waking for.
+  'quotes',
+  // A job going out or coming back changes what is in the shed, and the order
+  // screen says so. It must wake the tabs the way a dispatch does.
+  'outside_jobs',
   'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
   'customers', 'attachments', 'saved_views', 'notification_reads',
   // A send is shown on the invoice it belongs to, so it must wake the poll.
   'doc_sends',
+  // The BOM reaches the screen that prices the order, so a change to a
+  // configuration or an order's own sheet has to wake the tabs.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // A lorry's manifest reaches the challan, the order drawer and the balance
+  // per item, so it has to wake the poll like any other row.
+  'dispatch_lines',
+  // Two salespeople on the same enquiry is the one thing a lead board must
+  // never allow, so a stage move on one screen has to reach the other tab.
+  'leads', 'lead_touches', 'sales_targets',
+  // Switching a channel on, or the last enquiry it delivered, is shown on the
+  // settings tab beside the switch, so it has to wake the poll.
+  'sales_connections', 'sales_intake',
 ] as const;
 
 /**
@@ -701,7 +1122,39 @@ const REVISION_TABLES = [
 // 33: `login_otps`, the code mailed to a mailbox when the authenticator app is
 // not to hand. Keyed by the login ticket, so it dies with the sign-in it belongs
 // to and cannot be replayed from another browser.
-export const SCHEMA_VERSION = 33;
+//
+// 34: the bill of material - `bom_configs`, `bom_config_lines`, `order_bom`.
+// The exchange rate between the unit the shop sells in (kWp) and the unit it
+// buys, makes and weighs in (kg) is the sheet, and until now that sheet lived in
+// Excel beside the app. Three tables, nothing dropped, no existing row touched:
+// an order without a BOM behaves exactly as it did before this version.
+//
+// 35: `dispatch_lines` and the four POD columns on `dispatches`. A challan is a
+// list of pieces, not a tonnage, and delivery is a signature, not a departure.
+// Additive only: an existing dispatch keeps its quantity, gets no lines, and
+// prints the single line it always printed.
+//
+// 36: `payments`, and the three payment shares on `orders`. When the money comes
+// in, as opposed to how much of it there is. Additive: an order with no shares
+// reads as "no terms yet" and is not chased, and an order with no payments owes
+// what it always owed.
+//
+// 37: `quotes` and `quote_lines`. The paper before the order: what was offered,
+// at what rate, until when, and the PO that answered it. Two new tables and no
+// change to anything existing, so an order book is untouched by it.
+//
+// 38, 39: see the comment on the columns themselves.
+//
+// 41: connections. Where an enquiry comes from, what the last one did, and the
+// sender's own id so a lead that arrives twice updates instead of duplicating.
+// Two new tables and three nullable columns on `leads`; nothing existing changes.
+//
+// 40: the sales dashboard. `orders.owner_sub` and `leads.from_sub` - the account,
+// not the typed name. `orders.sales_owner` has always been free text, so a
+// per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
+// three salespeople, and a typo into a fourth. Two nullable columns and one
+// backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
+export const SCHEMA_VERSION = 42;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
@@ -815,6 +1268,72 @@ async function existingColumns(db: D1Database): Promise<Map<string, Set<string>>
   }
 }
 
+/**
+ * Give old orders the account they belong to - but only when there is exactly one.
+ *
+ * Every order in the book before this version carries a name and no account.
+ * Without a backfill the first thing the new dashboard would say is that the
+ * shop has never sold anything, which is worse than saying nothing.
+ *
+ * The rule is deliberately narrow. A name is turned into an account only when
+ * **exactly one** account folds to it; two people called Neha, or a name nobody
+ * answers to, leaves the order unattributed. That is not laziness - a bar with
+ * the wrong person's name on it is a figure somebody quotes in a review, and the
+ * fix for "unattributed" is one click while the fix for "quietly wrong" is a
+ * quarter of bad decisions.
+ *
+ * Folding here matches `foldName` in `analytics.ts`: case, punctuation and runs
+ * of spaces go, and nothing else. It is spelled out rather than imported because
+ * the schema module is loaded on every cold start and must not pull the
+ * dashboard's dependencies in with it.
+ */
+export async function backfillOrderOwners(db: D1Database): Promise<number> {
+  // `.all()` rather than `.first()`, and both statements guarded: this runs inside
+  // the boot path, and a reader that throws here on an empty or half-built
+  // database would take the whole workspace down to fix a bar chart.
+  const pending = await db
+    .prepare("SELECT id, sales_owner FROM orders WHERE owner_sub IS NULL AND TRIM(COALESCE(sales_owner, '')) != ''")
+    .all<{ id: string; sales_owner: string }>()
+    .catch(() => ({ results: [] as Array<{ id: string; sales_owner: string }> }));
+  const rows = (pending && pending.results) || [];
+  if (!rows.length) return 0;
+  const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>()
+    .catch(() => ({ results: [] as any[] }));
+  const fold = (v: unknown) =>
+    String(v || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const byName = new Map<string, string[]>();
+  for (const p of (people && people.results) || []) {
+    const keys = new Set<string>();
+    const name = fold(p.name);
+    if (name) keys.add(name);
+    const email = String(p.email || '');
+    if (email.includes('@')) {
+      const local = fold(email.split('@')[0].replace(/[._-]+/g, ' '));
+      if (local) keys.add(local);
+    }
+    for (const k of keys) {
+      const list = byName.get(k) || [];
+      if (!list.includes(String(p.sub))) list.push(String(p.sub));
+      byName.set(k, list);
+    }
+  }
+  const writes: Array<{ id: string; sub: string }> = [];
+  for (const r of rows) {
+    const list = byName.get(fold(r.sales_owner));
+    if (list && list.length === 1) writes.push({ id: String(r.id), sub: list[0] });
+  }
+  // One statement per match, in a single batch: D1 charges per query, and a book
+  // of two hundred orders must not cost two hundred round trips on the first
+  // request after a deploy.
+  const chunk = 40;
+  for (let i = 0; i < writes.length; i += chunk) {
+    const slice = writes.slice(i, i + chunk);
+    await db.batch(slice.map((w) =>
+      db.prepare('UPDATE orders SET owner_sub = ? WHERE id = ? AND owner_sub IS NULL').bind(w.sub, w.id)));
+  }
+  return writes.length;
+}
+
 export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> {
   // The whole schema check is ONE row: `revision` carries the change counter, the
   // schema version and the newest audit id, so a poll learns everything it needs
@@ -890,6 +1409,9 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
         /* column already present, or a shape this runtime will not change */
       }
     }
+    // Indexes on columns the loop above just added. Own batch, after the
+    // columns, because an index cannot be built on a column that is not there.
+    await db.batch(ALTERS_SALES_INDEXES.map((sql) => db.prepare(sql)));
     // After ALTERS: every table the triggers reference now exists. Kept in
     // batches so it costs two round trips rather than ninety.
     await db.batch(POST_DDL_DROP.map((sql) => db.prepare(sql)));
@@ -911,6 +1433,18 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
       )
       .bind(SCHEMA_VERSION)
       .run();
+    // Work that depends on rows rather than on shape, run once, after the columns
+    // exist. Guarded by its own column so a repair in the middle does not do it
+    // twice: an owner is written once and then belongs to the person.
+    try {
+      await backfillOrderOwners(db);
+    } catch (e) {
+      // A backfill that fails must not stop the app from opening: the column
+      // stays empty, those orders show as unattributed, and the screen offers a
+      // one-click fix. Losing a bar is survivable; a workspace that will not load
+      // is not.
+      console.error('owner backfill skipped', e);
+    }
     // The row as it now stands, so the caller's poll does not read it again.
     const fresh = await db
       .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')

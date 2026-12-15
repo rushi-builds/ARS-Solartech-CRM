@@ -4,20 +4,56 @@
 
 // Every permission a role can hold. The matrix in Settings edits these.
 export const ACCESS_ACTIONS = [
-  'order', 'ovr', 'settings', 'users', 'delete', 'approve',
+  'order', 'quote_read', 'quote_write', 'ovr', 'settings', 'users', 'delete', 'approve',
   // Holding a whole order: the site is not ready, the advance has not come. It
   // stops every step at once, so it is a power of its own and not a stage tick -
   // the person who may mark Material done is not automatically the person who
   // may stop the order.
   'hold',
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+  // Team leads can assign work without receiving the power to finish the stage.
+  'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch',
+  // The sales desk's three acts, and they are three because they are three
+  // different amounts of trust - see the note below on why they are not one.
+  'lead', 'lfup', 'lwon',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
   // two different things to trust somebody with.
   'send',
+  // Where the enquiries come from: the six channels, their keys, and the address
+  // each sender posts to. It is `settings` split in two, because the two are
+  // different amounts of trust: changing a planning number is a decision about
+  // the work, and switching on a webhook is a key to the front door of the
+  // enquiry list. A manager may do the first and should not have to be the
+  // person who holds the second.
+  'conn',
 ] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
+
+/**
+ * Why the sales desk is three ticks and not one.
+ *
+ * `page_sales` decides who reads the board. That is a different question from
+ * what they may do on it, and the shop asks the second one constantly: a field
+ * engineer should be able to put an enquiry in and follow it up, but closing one
+ * as lost is a judgement that changes the shop's own record of why it is not
+ * getting the work. A telecaller takes the calls; the person who decides a deal
+ * is dead is the one who has to say why.
+ *
+ * So:
+ *
+ *  - `lead` - record an enquiry and log a call against it. The two acts of
+ *    somebody whose job is to answer the phone and keep the note.
+ *  - `lfup` - give the enquiry its next date. Without it a lead can be created
+ *    and read, and can still drift: the follow-up is the promise, and who makes
+ *    promises is worth deciding.
+ *  - `lwon` - close a deal one way or the other: won, or lost with a reason.
+ *    This is the one that moves the numbers a review is held on.
+ *
+ * None of them raises an order. A won lead becomes work through `order`, under
+ * Orders, which is where putting work on the plant has always lived.
+ */
 
 /**
  * The screens themselves, ticked one by one.
@@ -30,14 +66,108 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
  * all", and a page tick must never answer yes to that.
  */
 export const WORK_PAGES = [
-  'page_dashboard', 'page_orders', 'page_design', 'page_dispatch', 'page_reports',
+  'page_dashboard', 'page_orders', 'page_quotations', 'page_design', 'page_dispatch', 'page_reports',
   'page_customers', 'page_capacity', 'page_analytics',
+  // The sales desk. Its own tick and not `page_orders`, because the two answer
+  // different questions: the order book is the work the plant has agreed to do,
+  // and a lead is a conversation that may never become work. Somebody who may
+  // read every order in the shed has no business reading a prospect's phone
+  // number, and a salesperson chasing enquiries should not have to be trusted
+  // with the production schedule to do it. The quote carryover below keeps the
+  // existing rule - quoting still follows Orders - so nothing gained a door and
+  // nothing lost one.
+  'page_sales',
+  // One desk per floor. A floor that had no screen reads the order book and
+  // guesses; these are the same three questions the Design desk asks, asked
+  // where the work actually happens.
+  'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk',
+] as const;
+/** The four floor desks, as page ticks. */
+export const DESK_PAGES = [
+  'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk',
 ] as const;
 export const ADMIN_PAGES = [
   'page_users', 'page_settings', 'page_activity', 'page_sessions',
 ] as const;
 export const PAGE_ACTIONS = [...WORK_PAGES, ...ADMIN_PAGES] as const;
 export type AccessMap = Record<string, string[]>;
+
+/**
+ * The screens, and what a person can *do* on each one.
+ *
+ * The Access screen is a mirror, not a second vocabulary: every page here is a
+ * tab in the sidebar, and the controls listed under it are the ones that page
+ * actually draws. "Full" on Orders therefore means the eight stage ticks plus
+ * holding, approving, deleting and confirming a sale - the things a person
+ * pressing buttons on that screen would use - rather than a permission name
+ * invented for a settings page.
+ *
+ * A control belongs to exactly one page. Two copies of one tick is how two
+ * screens end up disagreeing about the same person, and the person finds out by
+ * being refused at the moment they needed to work.
+ */
+export interface PageDef {
+  key: string;
+  label: string;
+  group: 'Work' | 'Administration';
+  /** The controls this page draws, in the order the screen draws them. */
+  controls: string[];
+}
+
+export const PAGES: PageDef[] = [
+  { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
+  {
+    // The order book itself: raise one, confirm the sale, hold it, approve the
+    // final date, take it away. The stage ticks live on the floor's own desk,
+    // because that is the screen the department works on - two places to tick
+    // "material" is two places to disagree about whether it was booked.
+    key: 'page_orders', label: 'Orders', group: 'Work',
+    controls: ['order', 'sal', 'hold', 'approve', 'delete'],
+  },
+  { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
+  // The enquiry, before there is a customer - a screen of its own and no
+  // controls of its own, because the acts on it (record, log a call, close as
+  // lost) are the working of a lead rather than a plant permission. Raising the
+  // order a won lead becomes is `order`, under Orders, where it already lived.
+  {
+    // Three ticks, in the order a lead travels: record it, give it a next date,
+    // end it. A screen with no controls of its own would be one decision for the
+    // whole desk, and the shop does not make it that way - see the note on
+    // `lead`/`lfup`/`lwon` above.
+    key: 'page_sales', label: 'Sales & CRM', group: 'Work',
+    controls: ['lead', 'lfup', 'lwon'],
+  },
+  { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf', 'assign_production'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc', 'assign_qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp', 'assign_dispatch'] },
+  { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
+  { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
+  { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
+  { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
+  { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
+  { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  {
+    // Two powers, because the Settings screen holds two different things: the
+    // planning numbers and the mail server, and - last tab - where enquiries
+    // come from. A person can be trusted with one and not the other.
+    key: 'page_settings', label: 'Settings', group: 'Administration',
+    controls: ['settings', 'conn', 'ovr'],
+  },
+  { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
+  { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
+];
+
+/**
+ * The powers that are not a screen: signing in, and any access control the
+ * office invents for itself. They are edited on the same screen, in the same
+ * way, under one heading - a tick nobody can find is a tick nobody can give.
+ */
+export const WORKSPACE_PAGE: PageDef = {
+  key: 'page_workspace', label: 'Workspace', group: 'Work', controls: [],
+};
+
 
 /**
  * Per-person overrides, keyed by account sub. A key that is present replaces
@@ -72,7 +202,18 @@ export type DeptGrants = Record<string, Record<string, string[]>>;
  * knows how to enforce (`login`) are enforced at the door. A key is a slug made
  * from the label, so the same label always lands on the same tick.
  */
-export type AccessDef = { key: string; label: string };
+export type AccessDef = {
+  key: string;
+  label: string;
+  /**
+   * The page the office added it to, when it is not one of the screens.
+   *
+   * Without this every invented access fell to Workspace however it was meant:
+   * "Store entry" belongs on the Purchase desk, and an admin who adds it there
+   * expects to find it there tomorrow.
+   */
+  page?: string;
+};
 
 // Presets. Owner is never limited; custom roles follow their department.
 // The work screens plus Settings, which is where a person changes their own
@@ -88,14 +229,32 @@ export const DEFAULT_ACCESS: AccessMap = {
   // nothing else: no mail server, no team roster, no letterhead. Users & roles is
   // the admin's screen now, so the tick for it is not here either. An admin can
   // still hand any of it to an owner, one tick at a time.
-  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings'],
+  // `page_activity` on the owner, and only that one of the four admin ticks: the
+  // backup route is gated on it, and the person who set the workspace up is
+  // exactly who should be able to take a copy of it. The other three stay with
+  // the admin, which is where this deliberately put them.
+  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'],
   admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
   manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
-  editor: ['order', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp', ...STAFF_PAGES],
-  viewer: [...STAFF_PAGES],
+  // `lead`/`lfup` are the desk's everyday work and an editor had all of it
+  // before this was split, so they keep it - taking an ability away in an
+  // upgrade is the one thing a version step must never do quietly. `lwon` is
+  // *not* here: closing a deal as lost is the judgement this split exists for,
+  // and it becomes a tick somebody makes on purpose.
+  editor: ['order', 'quote_read', 'quote_write', 'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
+    'lead', 'lfup', ...STAFF_PAGES],
+  // A rep is an editor whose day is the sales desk. The tick is a page, so it
+  // changes what they can open and nothing about what they can do - a rep still
+  // cannot raise an order without the Sales department allowing it.
+  // `page_sales` arrives through STAFF_PAGES (it is a work page), and listing it
+  // twice here made the default save a list the matrix then stored twice - which
+  // read as "access changed" on every subsequent save and locked an owner out of
+  // their own Settings. One mention, from the one place every role gets it.
+  'sales rep': ['order', 'quote_read', 'quote_write', 'sal', 'lead', 'lfup', 'lwon', ...STAFF_PAGES],
+  viewer: [...STAFF_PAGES.filter((key) => key !== 'page_quotations')],
 };
 
 /**
@@ -108,7 +267,7 @@ export const DEFAULT_ACCESS: AccessMap = {
  * to gain the tick the role already had, or the upgrade itself would take order
  * entry away from every Sales editor - the opposite of a fix.
  */
-export const ACCESS_VERSION = 8;
+export const ACCESS_VERSION = 13;
 
 /**
  * Bring a stored settings row up to the Access rules in this build.
@@ -127,7 +286,7 @@ export const ACCESS_VERSION = 8;
  * nothing else. Only the role list moves, so an owner an admin has ticked
  * something for keeps it: a personal grant is a decision, not a default.
  */
-export function withAccessVersion<S extends {
+function withLegacyAccessVersion<S extends {
   access?: AccessMap;
   accessVersion?: number;
   accessDept?: Record<string, string[]>;
@@ -150,6 +309,29 @@ export function withAccessVersion<S extends {
   const giveHold = (list: string[]) => {
     if (list.includes('hold')) return;
     if (list.includes('approve') || list.includes('ovr') || list.includes('page_settings')) list.push('hold');
+  };
+  /**
+   * The four floor desks, handed to the floors that already work those steps.
+   *
+   * A desk follows the tick for its own stage - the person who may mark Material
+   * done is the person whose morning the Purchase desk is - so nothing here
+   * invents a permission: every desk given is given to somebody who could
+   * already act on that step. `role` is passed only so the two roles that
+   * already see every screen keep seeing every screen.
+   */
+  const giveDesks = (list: string[], role: string) => {
+    const give = (tick: string, page: string) => {
+      if (list.includes(tick) && !list.includes(page)) list.push(page);
+    };
+    give('mat', 'page_purchase');
+    give('ps', 'page_production');
+    give('pf', 'page_production');
+    give('qc', 'page_qc');
+    give('dsp', 'page_dispatchdesk');
+    give('disp', 'page_dispatchdesk');
+    if (role === 'admin' || role === 'manager' || role === 'owner') {
+      for (const page of DESK_PAGES) if (!list.includes(page)) list.push(page);
+    }
   };
 
   // The v1 shortcut that let an Editor's department decide order entry. It is
@@ -237,9 +419,147 @@ export function withAccessVersion<S extends {
     const accessPeople = copyListMap(s.accessPeople);
     for (const list of Object.values(accessDept)) giveHold(list);
     for (const list of Object.values(accessPeople)) giveHold(list);
+    // v8 -> v9 rides in the same pass, for the same reason v7 -> v8 does: a
+    // workspace on v6 must not lose the desk pages because the hold step
+    // returned first.
+    for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
+    for (const list of Object.values(accessDept)) giveDesks(list, '');
+    for (const list of Object.values(accessPeople)) giveDesks(list, '');
     return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
   }
+  // v8 -> v9: the four floor desks.
+  //
+  // A page nobody was given is a page nobody can open, and an upgrade that ships
+  // a tab greyed out for the whole shop is not an upgrade - it is the v6 -> v7
+  // mistake with four more tabs. Each desk follows the floor it belongs to:
+  // whoever may work that stage gets its desk, and the two full roles that
+  // already see everything (admin, manager) are covered by DEFAULT_ACCESS.
+  //
+  // Deliberately a *grant*, not a default: the shop then takes a desk away from
+  // somebody on a screen that finally has a box for it, which is a decision with
+  // a name and a date on it.
+  // The owner's Activity tick.
+  //
+  // A grant to the role only. A personal list beats the role's, so an owner who
+  // has been narrowed by hand would stay narrowed - and that is the right answer:
+  // somebody took that tick away from them on purpose, and an upgrade must not
+  // quietly put it back. Nobody else gains a view of the audit trail for the sake
+  // of a download.
+  const giveBackup = (access: AccessMap) => {
+    const list = access.owner;
+    if (Array.isArray(list) && !list.includes('page_activity')) list.push('page_activity');
+  };
+  // The sales desk follows the order book, for roles and for nobody else: a
+  // department rule and a personal list can only ever *narrow* what a role
+  // holds, so the role is the one place this grant has to land.
+  // The two acts that were implicit in "may open the desk" until v12. Given to
+  // whoever holds the screen, because that is exactly what they could do the day
+  // before the split.
+  const giveSalesActs = (access: AccessMap) => {
+    for (const list of Object.values(access)) {
+      if (!Array.isArray(list) || !list.includes('page_sales')) continue;
+      if (!list.includes('lead')) list.push('lead');
+      if (!list.includes('lfup')) list.push('lfup');
+    }
+  };
+  const giveSales = (access: AccessMap) => {
+    for (const list of Object.values(access)) {
+      if (Array.isArray(list) && list.includes('page_orders') && !list.includes('page_sales')) {
+        list.push('page_sales');
+      }
+    }
+  };
+  if (from < 9) {
+    for (const [role, list] of Object.entries(access)) if (Array.isArray(list)) giveDesks(list, role);
+    const accessDept = copyListMap(s.accessDept);
+    const accessPeople = copyListMap(s.accessPeople);
+    for (const list of Object.values(accessDept)) giveDesks(list, '');
+    for (const list of Object.values(accessPeople)) giveDesks(list, '');
+    // v9 -> v10 rides in the same pass: a workspace still on v6 must not stop at
+    // the desks and never reach the backup tick.
+    giveBackup(access);
+    return { ...s, access, accessDept, accessPeople, accessVersion: ACCESS_VERSION };
+  }
+  // v9 -> v10: the owner holds Activity, so the workspace can be copied.
+  //
+  // The backup route is gated on the Activity screen, and the owner preset did
+  // not carry it - so the person who set the workspace up, and who has the most
+  // right to a copy of it, was the one account that could not take one. An
+  // opinion pinned to the owner, deliberately narrowed to that role: an admin
+  // already has the tick, and nobody else should gain a view of the audit trail
+  // for the sake of a download.
+  if (from < 10) {
+    giveBackup(access);
+    // v10 -> v11 rides in the same pass, for the reason every step since v7 has:
+    // a workspace still on v6 must not stop at the backup tick and never reach
+    // the sales desk.
+    giveSales(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
+  // v10 -> v11: the sales desk, given to exactly the people who already quote.
+  //
+  // Quoting is gated on `page_orders` today (see PAGE_OF_VIEW in the browser),
+  // and a sales desk that arrived ticked nowhere would be a tab that opens a
+  // blank screen for the whole shop - the v6 -> v7 mistake with a new name.
+  //
+  // So it follows Orders, and follows it in the shape of an *implication* rather
+  // than a copy: whoever may open the order book may open the desk. Somebody who
+  // was given the desk on its own keeps it, because a list is only ever added to
+  // here. Nobody who could not quote gains a view of a prospect's phone number.
+  if (from < 11) {
+    giveSales(access);
+    // v11 -> v12 rides in the same pass: a workspace still on v6 must reach the
+    // sales ticks as well as the sales screen.
+    giveSalesActs(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
+  // v11 -> v12: the sales desk's acts, split out of the screen.
+  //
+  // `page_sales` shipped with no controls of its own, which meant one decision
+  // for the whole desk: either somebody worked every enquiry or none. The three
+  // acts are now ticks. Two of them - record an enquiry, set its next date - go
+  // to everybody who already had the desk, because they already had that
+  // ability and an upgrade must not quietly take it away.
+  //
+  // `lwon` - closing a deal as won or lost - is *not* given to editors. It is
+  // the judgement the split exists for, and a role that never had a name for it
+  // should meet it as a box somebody ticks on purpose. Owners, admins, managers
+  // and the sales-rep preset hold it already, so no desk goes unworkable.
+  if (from < 12) {
+    giveSalesActs(access);
+    return { ...s, access, accessVersion: ACCESS_VERSION };
+  }
   return { ...s, access, accessVersion: ACCESS_VERSION };
+}
+
+
+/** Add the quotation door and writing action wherever their old equivalents existed.
+ * Every explicit list is migrated, including per-person extra-floor grants.
+ * Run after legacy migrations, whose historical early returns must remain intact.
+ */
+export function withAccessVersion<S extends {
+  access?: AccessMap; accessVersion?: number; accessDept?: Record<string, string[]>;
+  accessPeople?: PeopleAccess; accessGrants?: DeptGrants; accessCustom?: AccessDef[];
+}>(s: S): S {
+  if (Number(s.accessVersion || 0) >= ACCESS_VERSION) return s;
+  const migrated = withLegacyAccessVersion(s);
+  const copy = (list: string[]): string[] => {
+    // Earlier migrations seed WORK_PAGES; that set now includes quotations,
+    // so remove their implicit grant before applying the v13 carry-over rule.
+    const out = list.filter((key) => key !== 'page_quotations');
+    // Keep the two old conditions separate: for a multi-department person the
+    // Orders page and Order action can come from different floors. Both are
+    // required by the capability map, so an Orders-only viewer gains no rates.
+    if (out.includes('page_orders')) out.push('page_quotations');
+    if (out.includes('order') && !out.includes('quote_read')) out.push('quote_read');
+    if (out.includes('order') && !out.includes('quote_write')) out.push('quote_write');
+    return out;
+  };
+  const map = (src: Record<string, string[]> | undefined) => Object.fromEntries(
+    Object.entries(src || {}).map(([key, list]) => [key, Array.isArray(list) ? copy(list) : list]));
+  const grants = Object.fromEntries(Object.entries(migrated.accessGrants || {}).map(([sub, floors]) => [sub, map(floors)]));
+  return { ...migrated, access: map(migrated.access), accessDept: map(migrated.accessDept),
+    accessPeople: map(migrated.accessPeople), accessGrants: grants, accessVersion: ACCESS_VERSION };
 }
 
 /**
@@ -491,17 +811,55 @@ export type AssignMode = 'off' | 'pool' | 'busy' | 'named';
 export type AssignRule = { mode: AssignMode; sub?: string | null };
 
 /**
- * Off until the shop says otherwise.
+ * The old per-step rule, kept only so a workspace saved under it still reads.
  *
- * Auto-assignment changes who owns work without anybody clicking, so it must
- * never arrive switched on: a plant that upgrades on a Monday morning should not
- * find its drawings handed out by a rule nobody wrote. One select per stage in
- * Settings, and the rule starts working from the next hand-over.
+ * The screen no longer offers it: one switch on the Team tab decides now, and
+ * the system does the choosing. `autoAssign` is what the app reads; a `named` or
+ * `busy` row found in an old record is how the switch learns it should start
+ * switched on (see the migration in `getSettings`).
  */
 export const DEFAULT_ASSIGN: Record<string, AssignRule> = ASSIGN_STAGES.reduce(
   (out, key) => { out[key] = { mode: 'off' as AssignMode, sub: null }; return out; },
   {} as Record<string, AssignRule>,
 );
+
+/**
+ * How much work one person is carrying, and how big it is.
+ *
+ * `mt` is the tonnage of the orders they hold open steps on, which is what makes
+ * this different from counting steps: one man holding a 40 MT job is carrying
+ * more steel than one holding four 2 MT jobs, and the shop says so out loud.
+ */
+export type FloorLoad = { sub: string; name: string; open: number; mt: number };
+
+/**
+ * Nobody is handed a seventh open step.
+ *
+ * A rule that keeps piling work on the least-loaded person still ends up piling
+ * it on somebody, so there is a ceiling. When the whole floor is at it, the step
+ * stays in the pool and waits for a person - an overloaded desk is a decision,
+ * not something an algorithm should make quietly.
+ */
+export const AUTO_ASSIGN_CAP = 6;
+
+/**
+ * Who gets this step: the person on the floor carrying the least steel.
+ *
+ * Ties go to the fewest open steps, then to the name, so the same input always
+ * picks the same person - a rule that flickers between two people on every
+ * hand-over is one nobody can plan around.
+ */
+export function pickForFloor(rows: FloorLoad[], cap: number = AUTO_ASSIGN_CAP): FloorLoad | null {
+  const eligible = rows.filter((r) => (Number(r.open) || 0) < cap);
+  if (!eligible.length) return null;
+  return eligible.slice().sort((a, b) => {
+    const byMt = (Number(a.mt) || 0) - (Number(b.mt) || 0);
+    if (byMt) return byMt;
+    const byOpen = (Number(a.open) || 0) - (Number(b.open) || 0);
+    if (byOpen) return byOpen;
+    return String(a.name || a.sub).localeCompare(String(b.name || b.sub));
+  })[0];
+}
 
 export type Settings = {
   dur: { des: number; apr: number; pro: number; qc: number; dsp: number };
@@ -530,16 +888,69 @@ export type Settings = {
    * check, and a Production reminder every four hours is noise while a Design
    * reminder every four hours is useful.
    */
-  stageSla: Record<StageKey, { days: number; mailEvery: number }>;
   /**
-   * Who gets the work when a step becomes live. Off / pool / least busy / a named
-   * person, per step, because a plant hands out drawings and lorry loads on
-   * different rules.
+   * How long a step may sit, and how the floor is chased about it.
+   *
+   * `days` is the grace past the step's date (0 = late the day after it was
+   * due). `chase` is the answer the Settings screen actually asks for:
+   *
+   *   auto    the app decides - daily on the first day late, twice a day from
+   *           the second, every six hours from the fifth;
+   *   never   no chase mail at all; the dashboard still shows it red;
+   *   daily / twice   one or two mails a day;
+   *   custom  `days` and `mailEvery` as typed.
+   */
+  stageSla: Record<StageKey, { days: number; mailEvery: number; chase?: ChaseMode }>;
+  /**
+   * The legacy per-step rule. Still stored and still read back, but the screen
+   * no longer edits it - `autoAssign` is the answer now.
    */
   assign?: Record<string, AssignRule>;
+  /**
+   * One switch: when a step goes live and nobody holds it, the system picks the
+   * person on that floor carrying the least steel.
+   */
+  autoAssign: boolean;
   notify: NotifySettings;
   company: CompanySettings;
 };
+
+export const CHASE_MODES = ['auto', 'never', 'daily', 'twice', 'custom'] as const;
+export type ChaseMode = typeof CHASE_MODES[number];
+
+/**
+ * The app's own ladder, for the Auto answer.
+ *
+ * One mail on the first day a step is late, twice a day while it is a couple of
+ * days behind, and every six hours once it is a working week late - by then it
+ * is not a reminder, it is a fire. Days, not hours: the shop reads dates.
+ */
+export function chaseLadder(lateBy: number): number {
+  const n = Math.max(0, Math.round(Number(lateBy) || 0));
+  return n <= 1 ? 24 : n <= 4 ? 12 : 6;
+}
+
+/**
+ * How often a late step is chased, in hours. 0 means never - the bell and the
+ * red row still say the step is late, but no mail leaves.
+ *
+ * This is the only place the question is answered. The sweep asks it, the
+ * Settings card shows the five answers it comes from, and the smoke proves the
+ * two agree - a cadence written twice is a cadence that drifts.
+ */
+export function chaseEveryHours(mode: ChaseMode, lateBy: number, mailEvery?: number): number {
+  switch (mode) {
+    case 'never': return 0;
+    case 'daily': return 24;
+    case 'twice': return 12;
+    case 'custom': {
+      const n = Math.round(Number(mailEvery));
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.max(1, Math.min(168, n));
+    }
+    default: return chaseLadder(lateBy);
+  }
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   dur: { des: 5, apr: 2, pro: 7, qc: 1, dsp: 1 },
@@ -557,15 +968,18 @@ export const DEFAULT_SETTINGS: Settings = {
   profileDepts: {},
   accessCustom: [],
   assign: { ...DEFAULT_ASSIGN },
+  // Off until the shop says otherwise: a plant that upgrades on a Monday should
+  // not find its drawings handed out by a rule nobody switched on.
+  autoAssign: false,
   stageSla: {
-    sal: { days: 1, mailEvery: 5 },
-    des: { days: 1, mailEvery: 5 },
-    apr: { days: 1, mailEvery: 5 },
-    mat: { days: 1, mailEvery: 5 },
-    ps: { days: 1, mailEvery: 5 },
-    pf: { days: 1, mailEvery: 5 },
-    qc: { days: 1, mailEvery: 5 },
-    dsp: { days: 1, mailEvery: 5 },
+    sal: { days: 0, mailEvery: 24, chase: 'auto' },
+    des: { days: 0, mailEvery: 24, chase: 'auto' },
+    apr: { days: 0, mailEvery: 24, chase: 'auto' },
+    mat: { days: 0, mailEvery: 24, chase: 'auto' },
+    ps: { days: 0, mailEvery: 24, chase: 'auto' },
+    pf: { days: 0, mailEvery: 24, chase: 'auto' },
+    qc: { days: 0, mailEvery: 24, chase: 'auto' },
+    dsp: { days: 0, mailEvery: 24, chase: 'auto' },
   },
   notify: {
     email: false, whatsapp: false, webhook: '', escalate: 2,
@@ -793,7 +1207,20 @@ export const parse = (s: string): Date => {
   return ok ? new Date(ok + 'T00:00:00Z') : new Date(NaN);
 };
 
-export const todayISO = (now: Date = new Date()): string => iso(now);
+/**
+ * The shop's own date - not the server's.
+ *
+ * The Worker runs in UTC, and for five and a half hours every evening in Pune
+ * that is *yesterday*. The dashboard said 13 December at 00:27 on the 14th
+ * because every "today" in the app was `new Date().toISOString()`: correct on
+ * the server's clock, a day behind on the one the shop reads out loud. Between
+ * midnight and 05:30 IST that put yesterday's date, yesterday's overdue list and
+ * yesterday's mail day on the screen.
+ *
+ * The app uses Asia/Kolkata as the shop calendar. Callers that explicitly need
+ * another calendar can supply a timezone.
+ */
+export const todayISO = (now: Date = new Date(), tz = 'Asia/Kolkata'): string => zonedNow(tz, now).date;
 
 /**
  * The wall-clock date and hour in a given IANA timezone.
@@ -846,6 +1273,25 @@ export function digestIsDue(
   // cost somebody their whole day's briefing, and the per-person log in
   // mail_log already guarantees the mail itself goes out once.
   return { due: nowM >= at && nowM < at + 30, date, hour, minute };
+}
+
+/**
+ * Why today gets no briefing, in one word an operator can check.
+ *
+ * Two reasons, and they are different questions. The weekday grid is the shop's
+ * standing week - Sunday off, Saturday half - and a declared holiday is the day
+ * the shop is shut even though the grid says open. A briefing on either is a
+ * mail that arrives while nobody is in, which is how the one that matters on a
+ * working Tuesday gets skimmed.
+ */
+export function digestOffReason(settings: Settings, today: string): string {
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
+    ? settings.notify.digestDays
+    : DEFAULT_SETTINGS.notify.digestDays;
+  if (!days[weekday]) return `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`;
+  if ((settings.holidays || []).includes(today)) return 'briefing is off on a declared holiday';
+  return '';
 }
 
 /**

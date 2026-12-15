@@ -407,10 +407,50 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
+  const cap = done.querySelector('.imp-capacity');
+  ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'kWp,Weight,Unit', 'kWp, weight and unit are together in one tidy row');
+  ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'MT', 'kg is first, MT remains the safe default');
+  const salesOwnerRow = done.querySelector('[data-param="sales_owner"]');
+  ok(salesOwnerRow && salesOwnerRow.nextElementSibling.id === 'ordImpDesign', 'design question is immediately after sales owner');
+  ok(!/Their names go on Design/.test(done.querySelector('#ordImpDesignWho').textContent), 'designer explanation is not duplicated');
   const panel = window.document.querySelector('#ordImpScan');
   ok(!!panel && panel.hidden, 'and the scan panel has gone, leaving the rows');
+
+  // The Design question, on the import card. Without it every order from a sheet
+  // opened with nobody on Design, and the drawings sat in the pool.
+  const designCard = window.document.querySelector('#ordImpDesign');
+  ok(!!designCard, 'the review asks whether the design is already done');
+  const designRadios = [...window.document.querySelectorAll('input[name="imp_design_ready"]')];
+  ok(designRadios.map((r) => r.value).join(',') === 'no,yes', 'with No and Yes as the two answers');
+  ok(designRadios[0].checked, 'and No is assumed, because a sheet of new orders has no drawings yet');
+  const designWho = window.document.querySelector('#ordImpDesignWho');
+  ok(!!designWho && designWho.hidden, 'so nobody is asked who made the drawing yet');
+  const yesRadio = window.document.querySelector('input[name="imp_design_ready"][value="yes"]');
+  yesRadio.checked = true;
+  yesRadio.dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(!designWho.hidden, 'Yes opens the designers, because somebody has to be named');
+  // The chips are the Design department: when there is nobody in it the card
+  // says so rather than offering an empty row, and No stays the answer.
+  const designChips = [...window.document.querySelectorAll('[data-act="imp-designer"]')];
+  const designTeam = window.eval(`(((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design')`);
+  ok(designChips.length === designTeam.length,
+    'the designers offered are the Design department, not a typed list', String(designChips.length));
+  if (designChips.length) {
+    designChips[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    ok(designChips[0].classList.contains('on') && designChips[0].getAttribute('aria-pressed') === 'true',
+      'a chip presses on, so the answer is visible');
+    designChips[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    ok(!designChips[0].classList.contains('on'), 'and off again, if it was the wrong person');
+  } else {
+    ok(/nobody is in the design department/i.test(designWho.textContent),
+      'with nobody in Design the card says so instead of offering an empty row');
+  }
+  const noRadio = window.document.querySelector('input[name="imp_design_ready"][value="no"]');
+  noRadio.checked = true;
+  noRadio.dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(designWho.hidden, 'No puts the designers away again');
 
   // Skip is honest: it hides the question, not the value, and can be undone.
   const skipAll = window.document.querySelector('[data-imp-skipall]');
@@ -425,16 +465,21 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const call = posted.find((p) => p.url.includes('/api/import'));
+  const call = posted.find((p) => p.url === '/api/import');
   ok(!!call, 'Import goes straight through, with no form to fill in');
   const body = JSON.parse(call.body);
+  const archived = posted.find((p) => p.url === '/api/import-files');
+  ok(archived?.body.get('oc_ref') === 'OC/26-27/221' && body.rows[0].ref === 'OC/26-27/221', 'the same OC reference reaches the archive and order');
   ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
+  ok(body.rows[0].design_ready === 'no',
+    'and the answer on the card is written on the order, so Design is real work and not a ghost');
 
   // Step three is a receipt, not a refreshed dialog: success, the order details,
   // and the two things a clerk wants next.
@@ -447,6 +492,50 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const another = success.querySelector('[data-imp-another]');
   another.click();
   ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
+}
+
+console.log('\nOC references are never guessed for mixed imports');
+{
+  ok(window.singleArchiveRef([{ ref: 'OC/26-27/221' }, { ref: 'OC/26-27/221' }]) === 'OC/26-27/221', 'one shared OC is used');
+  ok(window.singleArchiveRef([{ ref: 'OC/1' }, { ref: 'OC/2' }]) === '', 'different references are not combined');
+  ok(window.singleArchiveRef([{ ref: 'OC/1' }, {}]) === '', 'a missing reference is not guessed');
+}
+
+console.log('\nquantity units are preserved and reviewed for each order');
+{
+  const kgRows = orders([['Customer', 'Project', 'Quantity (KG)'], ['Acme', 'Site', '1250.5']]).rows;
+  ok(kgRows[0].mt === 1.2505 && kgRows[0]._quantityUnit === 'kg', 'KG header is normalized exactly once');
+  const mixed = orders([['Customer', 'Project', 'Quantity', 'Unit'], ['A', 'Site', '1500', 'kg'], ['B', 'Site', '2.5', 'tonne'], ['C', 'Site', '30', 'litres']]).rows;
+  ok(mixed[0].mt === 1.5 && mixed[1].mt === 2.5 && mixed[2].mt === null && mixed[2]._quantityUnit === '', 'mixed and unknown units are distinguished');
+  const doc = window.extractDocumentOrder([['Customer', 'Acme'], ['Steel structure', '0.5 kg']], 'oc.pdf');
+  ok(doc.order.mt === 0.0005 && doc.order._quantityUnit === 'kg', 'document fractional kg is not rounded away');
+
+  const csv = 'Customer,Project,Quantity,Unit\nA,Site,1500,kg\nB,Site,2.5,tonne\n';
+  window.importModal();
+  const input = window.document.querySelector('#ordImpFile');
+  const bytes = new TextEncoder().encode(csv);
+  Object.defineProperty(input, 'files', { value: [{ name: 'mixed.csv', size: bytes.length, arrayBuffer: async () => bytes.buffer }], configurable: true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 2400));
+  await toReview();
+  const controls = [...window.document.querySelectorAll('[data-import-quantity]')];
+  ok(controls.length === 2 && controls[0].querySelector('select').value === 'kg' && controls[1].querySelector('select').value === 'MT', 'review has a unit picker for each row');
+  controls[1].querySelector('input').value = '500';
+  controls[1].querySelector('select').value = 'kg';
+  controls[1].querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(/0.5 MT/.test(controls[1].textContent), 'conversion preview updates');
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
+  };
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const call = posted.find((p) => p.url === '/api/import');
+  const body = call && JSON.parse(call.body);
+  ok(body && body.rows[0].mt === 1.5 && body.rows[1].mt === 0.5, 'the saved payload contains canonical MT once');
+  ok(body && !('_quantityUnit' in body.rows[0]), 'review metadata is not sent');
 }
 
 console.log('\nthe reading panel shows what it is doing');
@@ -478,19 +567,22 @@ console.log('\na table with a size is imported without being asked anything');
   const done = window.document.querySelector('#ordImpDone');
   ok(/2 orders ready/.test(done.innerHTML), 'the table is read as usual');
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_remarks,ask_sales_owner',
     'the columns the sheet never named are asked for, and the ones it did are not', asks.join(','));
 
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
+  window.document.querySelector('[name=ask_mt]').value = '250.5';
+  window.document.querySelector('[name=ask_mt_unit]').value = 'kg';
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  const body = JSON.parse(posted.find((p) => p.url === '/api/import').body);
   ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
-  ok(body.rows.every((r) => r.mt === null), 'with MT empty, because the sheet has no MT and none was invented');
+  ok(body.rows.every((r) => r.mt === 0.2505), 'missing quantity is converted from kg for both rows');
 }
 
 console.log('\nthe value on the file is the value of the order, and owners are suggested');
@@ -569,7 +661,7 @@ console.log('\na table that is really missing something asks only for that');
   // it only wears that colour once the eleven points have finished.
   await toReview();
   const names = [...window.document.querySelectorAll('[name^="ask_"]')].map((i) => i.name).sort();
-  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
+  ok(names.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_project,ask_remarks,ask_sales_owner,ask_structure_type',
     'every parameter the thin sheet left out is asked for, once', names.join(','));
   ok(/Missing parameters/.test(window.document.querySelector('#ordImpDone').innerHTML), 'and the panel says so');
 
@@ -577,11 +669,12 @@ console.log('\na table that is really missing something asks only for that');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const body = JSON.parse(posted.find((p) => p.url.includes('/api/import')).body);
+  const body = JSON.parse(posted.find((p) => p.url === '/api/import').body);
   ok(body.rows.every((r) => r.project === 'Rooftop 500'), 'the one project answer filled both rows');
   ok(body.rows.every((r) => r.po_date === null), 'and the dates that were skipped stay empty');
 }
@@ -704,18 +797,17 @@ console.log('\nthe preview shows before anything is saved');
 console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
 {
   const posted = [];
+  let refuseArchive = true;
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
+    if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => refuseArchive ? ({ ok: true, storage: 'none', message: 'Archive unavailable' }) : ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.importModal();
   const input = window.document.querySelector('#ordImpFile');
   const bytes = xlsxFile();
-  const file = {
-    name: 'orders.xlsx',
-    size: bytes.length,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  };
+  const file = new window.File([bytes], 'orders.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  file.arrayBuffer = async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   input.dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 2400));
@@ -746,7 +838,16 @@ console.log('\nthe whole flow in the dialog: drop a file, see it, import it');
   const form = window.document.querySelector('#modalForm');
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
-  const call = posted.find((p) => p.url.includes('/api/import'));
+  ok(posted.some((p) => p.url === '/api/import-files') && !posted.some((p) => p.url === '/api/import'), 'a missing archive blocks order creation even when the server says HTTP 200');
+  ok(form.isConnected && /no orders were imported/i.test(window.document.body.textContent), 'failure is visible and the form remains for retry');
+  posted.length = 0;
+  refuseArchive = false;
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  const copy = posted.find((p) => p.url === '/api/import-files');
+  ok(!!copy && copy.body.get('file') === file, 'the original browser File is sent to the archive');
+  ok(posted.findIndex((p) => p.url === '/api/import-files') < posted.findIndex((p) => p.url === '/api/import'), 'archive succeeds before orders are created');
+  const call = posted.find((p) => p.url === '/api/import');
   ok(!!call, 'pressing Import posts the rows to /api/import');
   let body = {};
   try {
@@ -809,6 +910,22 @@ console.log('\nthe import dialog is drawn the way the shop drew it');
  * The two questions the intake form asks, when the sheet already answers them.
  * A sheet that names its designers should not need the office to re-type them.
  */
+console.log('\nmembers account for unmatched orders and the selected period');
+{
+  const rendered = window.eval(`(function () {
+    S.dash.period = 'month'; S.dash.member = '';
+    const d = { period: { label: 'This month' }, measure:'orders', total:{value:0,tons:0,kwp:0,count:10},
+      bookCount:12, outsidePeriod:2, teams:[{sub:'s1',name:'Person',count:8,value:0,tons:0,kwp:0}],
+      owners:[{sub:'s1',colour:0,count:8}], members:[], colours:[],
+      unassignedOrders:[{id:'O9',customer:'Unmatched A'}, {id:'O10',customer:'Unmatched B'}] };
+    return dashMembersPage({data:d});
+  })()`);
+  const test = window.document.createElement('div'); test.innerHTML = rendered;
+  ok(/10 orders in this period.*12 in the order book.*2 outside this period/.test(test.textContent), 'period and book totals are distinct and explained');
+  ok(/8 orders/.test(test.textContent) && /2 orders without a matched sales owner/.test(test.textContent), 'member count and unassigned count are both visible');
+  ok(test.querySelectorAll('.sc-unassigned [data-act="open-order"]').length === 2, 'each unassigned order can be opened without guessing its owner');
+}
+
 console.log('\nthe intake answers survive the sheet');
 {
   const rows = window.ordersFromGrid([

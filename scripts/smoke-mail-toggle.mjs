@@ -68,15 +68,21 @@ window.WebSocket = class { constructor() { this.readyState = 0; } send() {} clos
 window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 window.open = () => ({});
 const puts = [];
+// The stored record, as the Worker would hold it. A card posts only the keys it
+// owns now, so the mock answers like the server does: the whole record, with the
+// sent keys laid over it. Answering with the posted body alone made a one-key
+// save look like a settings wipe.
+let stored = JSON.parse(JSON.stringify(bootstrap.settings));
 window.fetch = async (p, opts = {}) => {
   const url = String(p);
   const json = (body) => ({ ok: true, status: 200, json: async () => body });
-  if (url.includes('/api/bootstrap')) return json(JSON.parse(JSON.stringify(bootstrap)));
+  if (url.includes('/api/bootstrap')) return json({ ...JSON.parse(JSON.stringify(bootstrap)), settings: JSON.parse(JSON.stringify(stored)) });
   if (opts.method === 'PUT' && url.includes('/api/settings')) {
     let body = null;
     try { body = JSON.parse(opts.body || '{}'); } catch { /* recorded as null */ }
     puts.push(body);
-    return json({ ok: true, warnings: [], settings: body, note: 'delta', revision: '2', seq: 1, changes: {} });
+    stored = { ...stored, ...(body || {}) };
+    return json({ ok: true, warnings: [], settings: JSON.parse(JSON.stringify(stored)), note: 'delta', revision: '2', seq: 1, changes: {} });
   }
   return json({ note: 'delta', revision: '1', seq: 1, changes: {}, expanded: {} });
 };

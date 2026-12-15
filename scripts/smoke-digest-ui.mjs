@@ -92,7 +92,7 @@ const text = window.document.body.textContent;
 // The briefing controls moved into the Email & AI Dispatch card; the separate
 // briefing card is gone, and having both is what made two controls share one
 // data-notify key.
-ok(/Email & AI Dispatch/i.test(text), 'the dispatch card is on the Settings page');
+ok(/The morning briefing, the alerts, and who gets them/i.test(text), 'the dispatch card is on the Settings page');
 ok(!!q('[data-notify="digest"]'), 'digest on/off checkbox exists');
 ok(!!q('[data-notify="urgent"]'), 'urgent mail checkbox exists');
 ok(!!q('[data-notify="digestAt"]'), 'send-time input exists');

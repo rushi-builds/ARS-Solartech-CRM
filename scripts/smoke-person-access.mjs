@@ -20,6 +20,7 @@ import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 
 const fail = [];
+const eq = (a, b, label) => ok(a === b, label, `${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
 const ok = (cond, label, extra = '') => {
   console.log(`  ${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? '  ' + extra : ''}`);
   if (!cond) fail.push(label);
@@ -54,6 +55,24 @@ ok(can(user('editor', 'Design'), 'mat', A) === false, 'and cannot touch material
 ok(can(user('editor', 'Marketing'), 'ps', A) === false, 'a department with no stage mapping gets nothing');
 ok(can(user('editor', 'Production'), 'ps', A) === true, 'an editor in Production works production');
 ok(eachAction(capabilities(user('editor', null), A)), 'no department is no access, not every access');
+// The sales desk's three acts are Sales work, so the department has to say yes
+// before the preset does. They shipped as plain preset ticks first, which meant
+// an Editor with no department - the account the check above exists for - could
+// record enquiries and close deals dead while being allowed nothing else.
+const salesActs = ['lead', 'lfup', 'lwon'];
+const salesCaps = (u) => salesActs.filter((a) => capabilities(u, A)[a]);
+eq(salesCaps(user('editor', 'Sales / Coordination')).join(','), 'lead,lfup',
+  'a Sales editor works the desk, minus the closing judgement');
+eq(salesCaps(user('editor', 'Design')).join(','), '',
+  'and a Design editor has no enquiries to record');
+eq(salesCaps(user('editor', null)).join(','), '',
+  'nor does an editor with no department at all');
+eq(salesCaps(user('sales rep', 'Sales / Coordination')).join(','), 'lead,lfup,lwon',
+  'a sales rep closes his own deals');
+eq(salesCaps(user('sales rep', 'Design')).join(','), 'lead,lfup,lwon',
+  'and a rep keeps his desk even on another floor, because the role is the desk');
+eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
+  'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
 ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
 
@@ -63,11 +82,15 @@ const mine = capabilities(user('editor', 'Design'), A, people);
 ok(mine.mat === true && mine.des === false && mine.order === false, 'the personal list is the whole answer for that account');
 ok(can(user('editor', 'Design', 'u2'), 'des', A, people) === true, 'the next editor still follows the role');
 ok(eachAction(capabilities(user('editor', 'Design'), A, { u1: [] })), 'an empty personal list is read-only, not "use the role"');
-ok(Object.values(actionsOnly(capabilities(user('owner', null), A, { u1: [] }))).every(Boolean), 'the owner is never limited');
+ok(eachAction(capabilities(user('owner', null), A, { u1: [] })), 'an explicit empty Owner list denies actions');
 
 console.log('the screens are a different question, and the owner is not exempt');
 ok(can(user('owner', null), 'page_dashboard', A) === true, 'an owner sees the work pages its role holds');
-ok(can(user('owner', null), 'page_activity', A) === false, 'but not the activity trail, which is the admin\'s');
+// Changed on purpose: the backup route is gated on this tick, and the person who
+// set the workspace up should be able to copy it. Only this one of the four admin
+// screens moved; the roster, the devices and Settings' siblings did not.
+ok(can(user('owner', null), 'page_activity', A) === true, 'and the activity trail, because a backup needs it');
+ok(can(user('owner', null), 'page_users', A) === false, 'but still not the roster, which stays the admin\'s');
 ok(can(user('admin', null), 'page_activity', A) === true, 'the admin always keeps its own Administration screens');
 ok(can(user('admin', null), 'page_activity', { admin: [] }) === true,
   'even against a matrix that ticks nothing for it: the keys cannot lock themselves out');
@@ -173,6 +196,13 @@ await new Promise((r) => setTimeout(r, 300));
 const d = window.document;
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
 const tickBoxes = () => [...d.querySelectorAll('[data-access-tick]')];
+// The card draws one page at a time now, so a test that is about a control has
+// to open the page that control lives on - the same click a person makes.
+const openPage = async (key) => {
+  const tab = [...d.querySelectorAll('.acc-page')].find((t) => t.dataset.page === key);
+  if (tab) tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 60));
+};
 const tickOf = (key) => tickBoxes().find((b) => b.getAttribute('data-access-tick') === key);
 // Both are the app's own picker now: click the button, then the option - the
 // same two clicks a person makes.
@@ -233,15 +263,29 @@ ok(window.eval('pickMenuCap(2000, 170, 900)') === 320, 'capped at 320px however 
 ok(window.eval('pickMenuCap(300, 290, 900)') === 140, 'and never squashed to nothing');
 proto.getBoundingClientRect = realRect;
 d.body.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-ok(JSON.stringify(deptOptions.slice(0, -1)) === JSON.stringify(EIGHT), 'it offers exactly the eight departments', deptOptions.join(' · '));
-ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… as the last thing in the list');
+ok(deptOptions[0] === '__all__', 'All departments comes first, where it is easy to find',
+  deptOptions.join(' · '));
+ok(JSON.stringify(deptOptions.slice(1, 1 + EIGHT.length)) === JSON.stringify(EIGHT),
+  'then exactly the eight departments', deptOptions.join(' · '));
+ok(deptOptions[deptOptions.length - 1] === '__custom__', 'with + Custom department… at the end');
+ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning'), 'and none of the retired names');
 ok(!deptOptions.includes('Super Admin') && !deptOptions.includes('Production Planning') && !deptOptions.includes('Inventory'),
   'and none of the retired names');
 ok(whoPick?.querySelector('.pick-lbl')?.textContent === 'All (Everyone in this department)',
   'the closed control shows the whole label, unclipped');
 ok(/Members/.test(d.querySelector('[data-access-card]')?.textContent || ''), 'the second picker is labelled Members');
-ok(tickBoxes().length >= 15, 'the actions are a list of ticks', `(${tickBoxes().length})`);
+const tabs = [...d.querySelectorAll('.acc-page')];
+ok(tabs.length >= 13, 'the pages are a rail of tabs', `${tabs.length} tabs`);
+ok(tabs.map((t) => t.querySelector('.acc-page-name').textContent).includes('Orders'),
+  'every screen is a tab, named the way the sidebar names it');
+ok(d.querySelector('.acc-detail-h')?.textContent === 'Orders',
+  'and it opens on a page that has something to decide');
+ok(tickBoxes().length >= 5, 'the controls of that page are the ticks', `(${tickBoxes().length})`);
 ok(tickBoxes().some((b) => b.getAttribute('data-access-tick') === 'delete'), 'Delete is in the list');
+ok(/^Open Orders$/.test(d.querySelector('[data-access-page]')?.parentElement.querySelector('span')?.textContent.trim() || ''),
+  'the door is the first point');
+ok(d.querySelectorAll('[data-access-tick]').length >= 5 && !/No access|View only|Everything/.test(d.textContent),
+  'and every point below it is a thing the person can do');
 ok(!/changes apply live/.test(d.querySelector('[data-access-card]')?.textContent || ''),
   'the instruction paragraph is gone - the two pickers say it themselves');
 
@@ -258,10 +302,13 @@ ok(!whoOpts.includes('u3'), 'a disabled account is left out');
 ok(!whoOpts.includes('u5'), 'and someone from another department is not here');
 
 console.log('All edits the department rule; a person edits themselves');
+await openPage('page_design');
 ok(tickOf('des')?.checked === true, 'the department preview shows what its roles allow');
 ok(tickOf('des')?.disabled === false, 'and an admin can change it');
+await openPage('page_orders');
 await chooseWho('u2');
 ok(/Ravi/.test(d.querySelector('.access-person')?.textContent || ''), 'the person on screen is named');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === false, 'their own ticks start from their role');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
@@ -273,6 +320,7 @@ ok(!!personal && !personal.accessDept?.Design, 'and does not touch the departmen
 
 await chooseDept('Design');
 await chooseWho('');
+await openPage('page_purchase');
 tickOf('mat').checked = true;
 fire(tickOf('mat'), 'change');
 await save();
@@ -288,8 +336,10 @@ await chooseWho('');
 if (tickOf('order')) { tickOf('order').checked = false; fire(tickOf('order'), 'change'); }
 await save();
 await chooseWho('u4');
+await openPage('page_orders');
 ok(tickOf('order')?.checked === false,
   'what All took away is gone for the person too - they follow the department');
+await openPage('page_purchase');
 ok(tickOf('mat')?.checked === true, 'and everything the department still allows is still ticked');
 await save();
 const unchanged = puts[puts.length - 1];
@@ -297,6 +347,9 @@ ok(!!unchanged && !unchanged.accessPeople?.u4,
   'saving without a change leaves them following the department, not frozen on a copy');
 
 console.log('a new access control can be added after Delete');
+// An invented access is not a screen, so it lives on the Workspace tab - the
+// page that holds everything that is not one of the twelve.
+await openPage('page_workspace');
 const newInput = d.querySelector('[data-access-new]');
 ok(!!newInput, 'there is a box for a new access control');
 ok(!!d.querySelector('[data-act="add-access-key"]'), 'and a button to add it');
@@ -304,10 +357,13 @@ if (newInput) {
   newInput.value = 'Login';
   d.querySelector('[data-act="add-access-key"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 150));
+  ok(!puts.some((b) => Array.isArray(b.accessCustom) && b.accessCustom.some((x) => x.key === 'login')),
+    'adding it writes nothing yet - the card waits for Save');
+  ok(!!tickOf('login'), 'a tick box for it appears in the list');
+  await save();
   const added = puts[puts.length - 1];
   ok(!!added && Array.isArray(added.accessCustom) && added.accessCustom.some((x) => x.key === 'login' && x.label === 'Login'),
-    'it is saved as a real control named Login', JSON.stringify(added?.accessCustom));
-  ok(!!tickOf('login'), 'a tick box for it appears in the list');
+    'and Save writes it as a real control named Login', JSON.stringify(added?.accessCustom));
   ok(!!d.querySelector('[data-act="del-access-key"]'), 'an invented control can be removed again');
 }
 
@@ -317,8 +373,9 @@ const wasDept = dWrap.querySelector('.pick-lbl').textContent;
 dWrap.querySelector('[data-act="pick-open"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await new Promise((r) => setTimeout(r, 20));
 const customOpt = [...dWrap.querySelectorAll('.pick-opt')].find((o) => o.dataset.value === '__custom__');
-ok(!!customOpt, '+ Custom department… is the last option in that list');
-ok([...dWrap.querySelectorAll('.pick-opt')].pop()?.dataset.value === '__custom__', 'and the very last one');
+ok(!!customOpt, '+ Custom department… is in that list');
+ok([...dWrap.querySelectorAll('.pick-opt')][0]?.dataset.value === '__all__',
+  'and All departments is the very first option in it');
 if (customOpt) {
   customOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 120));
@@ -356,12 +413,12 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   }
   await chooseWho('u6');
   await new Promise((r) => setTimeout(r, 250));
+  await openPage('page_users');
   const usersTick = tickOf('users');
   ok(!!usersTick, 'the owner is in the members list with a Users box');
   ok(usersTick && !usersTick.disabled, 'and that box is live, unlike the rest of an owner\'s list');
-  ok(!!tickOf('order')?.disabled, 'while New order stays locked: an owner is full access anyway');
-  ok(/full access by role/.test(d.querySelector('[data-access-card]').textContent),
-    'the card says so in words');
+  ok(/action ticks control their access/.test(d.querySelector('[data-access-card]').textContent),
+    'the card explains that Owner actions follow the ticks');
   puts.length = 0;
   if (usersTick) {
     usersTick.checked = true;
@@ -371,14 +428,21 @@ console.log('\nthe owner in the list can be given this screen, and only that');
   const body = puts[puts.length - 1] || {};
   ok(Array.isArray(body.accessPeople?.['u6']) && body.accessPeople['u6'].includes('users'),
     'saving writes exactly that one key for the owner', JSON.stringify(body.accessPeople?.['u6']));
-  ok(!(body.accessPeople?.['u6'] || []).some((k) => k.startsWith('page_')),
-    'and not a frozen copy of every screen it can open',
+  // Ticking a control opens the screen it acts on, and nothing else: the list is
+  // that page plus the tick, not a copy of every screen the owner could open.
+  ok((body.accessPeople?.['u6'] || []).filter((k) => k.startsWith('page_')).join('|') === 'page_users',
+    'and the screen it needs, not a frozen copy of every screen it can open',
     JSON.stringify(body.accessPeople?.['u6']));
+
+  // The other boxes stay shut for an owner: role already says yes.
+  await openPage('page_orders');
+  ok(!!tickOf('order') && !tickOf('order').disabled, 'an administrator can edit the Owner order action');
 
   // Your own account is the one thing nobody edits here: an owner cannot hand
   // themselves this screen, which is exactly why an admin has to.
   await chooseWho('u1');
   await new Promise((r) => setTimeout(r, 250));
+  await openPage('page_users');
   ok(!!tickOf('users')?.disabled, 'and your own Users box stays locked');
 }
 

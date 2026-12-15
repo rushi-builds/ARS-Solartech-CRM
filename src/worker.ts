@@ -71,7 +71,9 @@ import { buildDelta, revisionValue, newestSeq } from './delta';
 import {
   ACCESS_ACTIONS,
   PAGE_ACTIONS,
+  PAGES,
   ASSIGN_STAGES,
+  CHASE_MODES,
   DEFAULT_ACCESS,
   DEFAULT_SETTINGS,
   DEPTS,
@@ -84,6 +86,7 @@ import {
   validDate,
   zonedNow,
   digestIsDue,
+  digestOffReason,
   adminReportIsDue,
   noticeFor,
   noticeSignature,
@@ -91,9 +94,14 @@ import {
   withAccessVersion,
   seedCustomAccess,
   planOrder,
+  chaseEveryHours,
   foldDept,
   sameDept,
+  AUTO_ASSIGN_CAP,
+  pickForFloor,
   type AssignMode,
+  type FloorLoad,
+  type ChaseMode,
   type CompanySettings,
   type Settings,
   type StageKey,
@@ -103,6 +111,7 @@ import {
   capabilities,
   cleanDeptList,
   departmentsOf,
+  onSalesTeam,
   sharesDept,
   canSeeActivity,
   createAccessRequest,
@@ -126,6 +135,7 @@ import {
   disableTotp,
   listDeptAdmins,
   dashboard,
+  lastActivityByOrder,
   decideAccessRequest,
   deleteDispatch,
   deleteOrder,
@@ -139,6 +149,7 @@ import {
   isDeptSuperAdmin,
   isRootAdmin,
   canEditAccess,
+  matrixGranted,
   listAccessRequests,
   noUsersYet,
   purgeSessions,
@@ -171,6 +182,36 @@ import {
   deleteUserAccount,
   analytics,
   attachmentCounts,
+  listBomConfigs,
+  listBomLines,
+  saveBomConfig,
+  listOrderBom,
+  applyBomConfig,
+  clearOrderBom,
+  listDispatchLines,
+  listPayments,
+  paymentsOf,
+  addPayment,
+  deletePayment,
+  listQuotes,
+  getQuote,
+  allQuoteLines,
+  saveQuote,
+  setQuoteStatus,
+  markQuoteConverted,
+  deleteQuote,
+  listOutsideJobs,
+  listLeads, getLead, saveLead, deleteLead, listLeadTouches, addLeadTouch,
+  listSalesTargets, setSalesTarget,
+  listConnections, getConnection, saveConnection, markConnection,
+  recordIntake, listIntake,
+  getOutsideJob,
+  saveOutsideJob,
+  setOutsideStatus,
+  deleteOutsideJob,
+  saveDispatchLines,
+  dispatchLinesOf,
+  setPod,
   listAttachments,
   countAttachments,
   saveAttachment,
@@ -243,14 +284,41 @@ import {
   type User,
 } from './db';
 import { inspectFile } from './files';
+import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
+import { deliveryState, shipBalance, shipComplete, shipKey, shipLabel, shipPieces, type ShipLine } from './ship';
 import { csvOf, zipStore } from './backup';
 import {
   DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare,
   deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend,
-  buildStatement, renderDoc, renderStatement, saveEdits,
+  buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits,
 } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
-import { forceHttpsUrl, httpsTarget, isHttpsRequest } from './https';
+import { forceHttpsUrl, frameAncestorsFor, httpsTarget, isHttpsRequest } from './https';
+import { inr } from './money';
+import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
+import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
+import {
+  OUTSIDE_BASES, outsideCost, outsideState, outsideNext, outsideShrink, outsideUnit,
+  outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent,
+} from './outside';
+import {
+  LEAD_STAGES, LEAD_SOURCES, LOST_REASONS,
+  leadIsOpen, leadStageLabel, leadProgress, leadMayMove, leadSourceLabel,
+  lostReasonLabel, leadLostProblem, leadOverdue, leadChase, leadNext,
+  leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline,
+  targetPace,
+} from './sales';
+import {
+  CHANNELS, channelOf, sourceFor, readArrival, sameLead, mergeArrival, phoneKey,
+  type Arrival,
+} from './intake';
+import {
+  addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf, salesTeamRows, periodRows,
+  MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk,
+  inWindow, nextActionFor, pipelineCards, pipelineColumns, stageDwell, stageOdds,
+  periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure,
+  type Period,
+} from './analytics';
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -366,7 +434,12 @@ app.use('*', async (c, next) => {
   await next();
   const h = new Headers(c.res.headers);
   if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
-  if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'SAMEORIGIN');
+  // X-Frame-Options cannot express "this other host may frame me" - it has no
+  // allowlist - so on a preview request it is left off entirely and the CSP's
+  // frame-ancestors decides. Everywhere else the old same-origin rule stands.
+  if (!h.has('X-Frame-Options') && !frameAncestorsFor(c.req.raw).includes('e2b.app')) {
+    h.set('X-Frame-Options', 'SAMEORIGIN');
+  }
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (!h.has('Permissions-Policy')) h.set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   if (!h.has('Content-Security-Policy')) {
@@ -388,7 +461,7 @@ app.use('*', async (c, next) => {
         // makes a browser show a mixed-content warning on an otherwise correct
         // setup.
         "upgrade-insecure-requests",
-        "frame-ancestors 'self'",
+        frameAncestorsFor(c.req.raw),
         "base-uri 'self'",
         "form-action 'self'",
       ].join('; '),
@@ -1236,6 +1309,10 @@ app.use('/api/*', async (c, next) => {
   // session and cannot: they are authenticated by their own signature, checked
   // in the route itself, and the route answers 401 to anything unsigned.
   if (new URL(c.req.url).pathname.startsWith('/api/webhooks/')) return next();
+  // The enquiry intake is the same kind of request: a website form or IndiaMART
+  // posting from its own server, with no session. It authenticates with the
+  // channel's key, checked in the route, and answers 403 to anything without it.
+  if (new URL(c.req.url).pathname.startsWith('/api/intake/')) return next();
   // The row itself, not just a yes/no: it carries the change counter and the
   // newest audit id, so the poll below does not pay for a second read of a row
   // this request has already paid for.
@@ -1282,7 +1359,10 @@ app.use('/api/*', async (c, next) => {
 // Every state change must come from this site's own pages.
 app.use('/api/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
-    if (!sameOrigin(c.req.raw, siteOrigin(c))) {
+    // A sender posting an enquiry is not a browser on this site, so it has no
+    // Origin to match. It is guarded by its own token instead - see the route.
+    const path = new URL(c.req.url).pathname;
+    if (!path.startsWith('/api/intake/') && !sameOrigin(c.req.raw, siteOrigin(c))) {
       return c.json({ error: 'bad_origin' }, 403);
     }
   }
@@ -1320,6 +1400,19 @@ function guard(c: any, action: Action) {
   return null;
 }
 
+/** A dedicated floor delegation only applies to the floor the actor works on. */
+function floorAssignmentGrant(user: User, stage: StageKey, caps: Record<string, boolean>): boolean {
+  const keys: Record<string, string> = { mat: 'assign_purchase', ps: 'assign_production',
+    pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' };
+  const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+  return !!keys[stage] && !!caps[keys[stage]] && !!floor &&
+    departmentsOf(user).some((d) => sameDept(d, floor));
+}
+
+function designDelegationGrant(user: User, caps: Record<string, boolean>): boolean {
+  return !!caps.das && departmentsOf(user).some((dept) => sameDept(dept, 'Design'));
+}
+
 /**
  * A read-only account reads. It does not write into the order book.
  *
@@ -1338,7 +1431,9 @@ function guard(c: any, action: Action) {
  */
 function guardWrite(c: any) {
   const caps: Record<string, boolean> = c.get('caps') || {};
-  if (ACCESS_ACTIONS.some((a) => caps[a])) return null;
+  // A quotation-only or assignment-only grant is not permission to change the
+  // order book's notes and tags.
+  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch'].includes(a) && caps[a])) return null;
   return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
 }
 
@@ -1938,6 +2033,24 @@ function forClient(o: any) {
   return { ...o, live };
 }
 
+/** Effective permissions for the Access editor only. A person can be added to
+ * Management from another department, so the baseline covers every account.
+ * Older workspaces can have separate per-department grants. Starting from the
+ * server's actual answer prevents changing a checkbox from silently taking away
+ * (or inventing) unrelated permissions when those old grants become one list.
+ */
+function managementAccessLists(users: User[], settings: Settings): Record<string, string[]> {
+  const custom = (settings.accessCustom || []).map((d) => d.key);
+  return Object.fromEntries(users.map((u) => {
+    const caps = capabilities(u, settings.access, settings.accessPeople, custom, settings.accessDept, settings.accessGrants);
+    // `users` also controls who edits this matrix, and role presets alone must
+    // never grant that authority. Preserve the matrix's explicit answer, not
+    // the broader operational capability of an Owner or Manager.
+    caps.users = matrixGranted(u, 'users', settings.accessPeople, settings.accessDept);
+    return [u.sub, Object.keys(caps).filter((key) => caps[key])];
+  }));
+}
+
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
@@ -1957,9 +2070,53 @@ async function snapshot(c: any) {
   const heads = headsFrom(roster);
   const tags = await listOrderTags(db);
   const qc = await qcSummary(db);
+  // The configurations and the sheets already sold. Two queries for the whole
+  // workspace, not one per configuration: a desk that lists twenty sheets must
+  // not cost twenty reads, and the sheet itself is small next to the order book.
+  const [bomConfigs, bomLines, bomOrders, shipLines, payments] = await Promise.all([
+    listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
+  ]);
+  // Said out loud rather than left to chance: the BOM and the manifests are two
+  // dead weights on every poll when the shop has not started using them, and a
+  // snapshot is parsed by every open tab every twenty seconds. One boolean each,
+  // and an empty map when there is nothing to say.
+  const hasBom = Object.keys(bomOrders).length > 0;
+  const hasShip = Object.keys(shipLines).length > 0;
+  // A payment is four short fields, but there is still no reason for a shop that
+  // has never recorded one to parse the key on every poll.
+  // Only payments against an order that is actually here. A row left orphaned by
+  // an earlier delete belongs to no card, and sending it would put a name in the
+  // map that nothing on screen can draw.
+  const liveIds = new Set(orders.map((o: any) => String(o.id)));
+  for (const id of Object.keys(payments)) {
+    if (!liveIds.has(String(id))) delete payments[id];
+  }
+  const hasPay = Object.keys(payments).length > 0;
+  // A term that was never set is zero on every order, and the card reads zero as
+  // "no terms yet" - so it is not sent at all rather than sent three times on
+  // every row of the order book.
+  const withTerms = (o: any) => {
+    const a = Number(o.pay_advance) || 0;
+    const b = Number(o.pay_before_dispatch) || 0;
+    const c = Number(o.pay_after_delivery) || 0;
+    if (!a && !b && !c) {
+      const { pay_advance, pay_before_dispatch, pay_after_delivery, ...rest } = o;
+      return rest;
+    }
+    return o;
+  };
+  // The shop's own day, not the server's: at 00:27 in Pune the Worker is still
+  // on yesterday in UTC, and a dashboard that says 13 December on the 14th is
+  // wrong in a way every other date on the screen inherits. One notion of
+  // "today" for the whole app - `todayISO` - and it is the calendar in the
+  // office. The configured zone still decides *when* the briefing is sent; it
+  // does not get a second opinion about which day it is.
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
-  const dash = dashboard(enriched, 16, settings);
+  // The audit trail, read once for the whole book: the attention list needs to
+  // say how long each late order has sat untouched, and asking per order would
+  // be twelve queries to draw one card.
+  const dash = dashboard(enriched, 16, settings, await lastActivityByOrder(db));
   const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
   // Admins see every request; everyone else only sees their own.
   const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
@@ -2000,14 +2157,81 @@ async function snapshot(c: any) {
       needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !(await twoStepOn(c.env.DB, user.sub)),
     },
     capabilities: caps,
+    ...(canEditAccess(user, settings.accessPeople, settings.accessDept)
+      ? { accessPersonCaps: managementAccessLists(users, settings) } : {}),
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
     // so the TL knows there is a drawing to open before he approves one.
-    orders: enriched.map((o) => ({
+    orders: enriched.map((o) => withTerms({
       ...forClient(o), tags: tags[o.id] || [], qc: qc[o.id] || null, files: fileCounts[o.id] || 0,
     })),
+    // Who the order form may credit, and what each person's colour is on the
+    // sales dashboard. Both are derived from the Access matrix rather than typed
+    // anywhere, so the picker and the charts cannot disagree with who actually
+    // holds the desk. Cheap: one pass over the users already in memory.
+    salesTeam: (users || [])
+      .filter((u: any) => onSalesTeam(u))
+      .map((u: any) => ({ sub: u.sub, name: u.name, dept: u.dept, job_title: u.job_title })),
+    // Orders the book cannot attribute to an account: the dashboard offers a fix
+    // rather than binning them under "(nobody)" forever.
+    ownerless: enriched
+      .filter((o: any) => !o.owner_sub)
+      .map((o: any) => ({ id: o.id, customer: o.customer, sales_owner: o.sales_owner }))
+      .slice(0, 200),
     tags: await listAllTags(db),
-    dispatches,
+    // The bill of material, as the design floor keeps it, plus the sheet each
+    // order was actually sold on. A workspace with no configurations sends empty
+    // maps, which is exactly what the screen draws for a shop that has not
+    // started using them - nothing about an order changes because these are here.
+    bom: {
+      configs: bomConfigs.map((cfg) => ({
+        ...cfg,
+        lines: (bomLines[cfg.id] || []).map(bomLineOut),
+      })),
+      // Only orders that actually have a sheet: an order with no BOM sends no key
+      // at all, so a workspace that has not started using sheets pays nothing
+      // for the feature - and a shop with one sheet does not pay for the other
+      // ninety-nine orders' worth of empty arrays.
+      orders: hasBom
+        ? Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) => [id, lines.map(bomLineOut)]))
+        : {},
+    },
+    // What each lorry carried, and where it got to.
+    //
+    // Deliberately NOT one entry per dispatch id. Every dispatch is already in
+    // the snapshot, so keyed-by-id maps here paid for the ids twice - a tracked
+    // key, a nested object and a delivery object for every lorry the shop has
+    // ever sent. The lines ride on the dispatch row they belong to, and the
+    // delivery state is derived from the three POD columns the row already
+    // carries. Repeating an id costs bytes; `deliveryState` is a pure function,
+    // so the server and the browser work it out from the same fields.
+    // A lorry with no manifest contributes nothing at all, so a workspace that
+    // has not started using lines sends `{}` and pays nothing for the feature.
+    ship: {
+      lines: hasShip
+        ? Object.fromEntries(Object.entries(shipLines).map(([id, rows]) => [id, rows.map(shipLineOut)]))
+        : {},
+    },
+    // Money received, keyed by order, and only the four fields the card needs:
+    // the id to delete it by, the tranche it settles, the amount, and the date it
+    // landed. The reference and the note belong to the row on screen, and are
+    // read with the order when the drawer opens.
+    payments: hasPay
+      ? Object.fromEntries(Object.entries(payments).map(([id, rows]) => [id, rows.map((r) => ({
+        id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on,
+      }))]))
+      : {},
+    // A delivery signature is three small fields, and a workspace that has never
+    // recorded one should not pay for the keys on every lorry on every poll. The
+    // columns only appear on a dispatch that actually has a signature; the
+    // screen treats a missing key as "in transit", which is the truth.
+    dispatches: dispatches.map((d: any) => {
+      if (!d.pod_date && !d.pod_by && !d.pod_no) {
+        const { pod_date, pod_by, pod_no, pod_note, ...rest } = d;
+        return rest;
+      }
+      return d;
+    }),
     stakeholders,
     deptPeople: rosterWithCaps(roster, users, settings),
     stageRequests,
@@ -2031,6 +2255,10 @@ async function snapshot(c: any) {
     today,
     meta: {
       stages: STAGE_META,
+      // The Access screen is a mirror of these pages: one tab per screen, with
+      // the controls that screen draws. Sent from here so the page list and the
+      // permission keys cannot come apart.
+      pages: PAGES,
       depts: deptChoicesFor(users),
       roles: ROLES,
       accessRoles: Object.keys(settings.access),
@@ -2123,6 +2351,15 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
   // The hand-over is planned for the confirmation date, exactly as the drawer
   // shows it; measured from today it would read as late on a fresh order.
   await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  // A row in order_stages is per stage, so this one does not create the Design
+  // row. It is written here anyway: every caller wants the drawing to be real
+  // work the moment the order is - the form relies on it for "not done yet",
+  // and the import had no Design row at all until this line.
+  const design = await db
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id)
+    .first<{ actual_date: string | null }>();
+  if (!design) await assignStage(db, id, 'des', [], u.sub);
 }
 
 /**
@@ -2163,7 +2400,13 @@ async function tellDesignFloor(c: any, items: { id: string; customer?: string | 
     if (!p.active || p.sub === by.sub || mailSilent(settings, p)) continue;
     const caps = capabilities(p, settings.access, settings.accessPeople, custom,
       settings.accessDept, settings.accessGrants);
-    if (!caps.des) continue;
+    // Who is told: anybody who may touch Design, and anybody whose department
+    // it is. Choosing the department is how the shop says "these people are the
+    // design floor" - waiting for an admin to also tick Design on each of them
+    // meant drawings arrived and nobody in the department heard about it.
+    const inDept = String(p.dept || '') === 'Design'
+      || ((p as any).depts || []).includes('Design');
+    if (!caps.des && !inDept) continue;
     await notifyUser(c, p, many ? 'New drawings to take' : 'New drawing to take', what, items[0].id).catch(() => {});
   }
 }
@@ -2246,7 +2489,17 @@ app.post('/api/orders', async (c) => {
     }, 400);
   }
 
-  await saveOrder(c.env.DB, id, { ...body, status: str(body.status) || 'open' }, c.get('user').sub, true);
+  // Whose order is it, as an account and not a name.
+  //
+  // Three answers, in the order that keeps the chain intact: the account picked
+  // on the form; else the account that owns the lead this order came from, so a
+  // rep who closes his own enquiry does not have to name himself twice; else the
+  // person typing it, because an order somebody just raised is theirs until
+  // somebody says otherwise. `sales_owner` stays what it was - what the form
+  // says - so nothing printed changes.
+  const raisedBy: User = c.get('user');
+  const ownerSub = await resolveOrderOwner(c.env.DB, body, raisedBy);
+  await saveOrder(c.env.DB, id, { ...body, owner_sub: ownerSub, status: str(body.status) || 'open' }, raisedBy.sub, true);
   const u: User = c.get('user');
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'create',
     `${u.name || u.email || 'user'} created order ${id} for ${str(body.customer) || 'customer'}`);
@@ -2291,7 +2544,15 @@ app.patch('/api/orders/:id', async (c) => {
       message: 'Design is marked done - name the designer who made the drawing.',
     }, 400);
   }
-  await saveOrder(c.env.DB, id, body, c.get('user').sub, false);
+  // A corrected name must not leave the old account behind: if the form names a
+  // different sales owner, the account is re-resolved from it. An edit that says
+  // nothing about the owner leaves attribution exactly as it was.
+  const edit = { ...body };
+  if (edit.owner_sub === undefined && edit.sales_owner !== undefined) {
+    const typed = String(edit.sales_owner || '').trim();
+    edit.owner_sub = typed ? await resolveOrderOwner(c.env.DB, { sales_owner: typed }, c.get('user')) : null;
+  }
+  await saveOrder(c.env.DB, id, edit, c.get('user').sub, false);
   const u: User = c.get('user');
   // The intake answer is not a note: a drawing that was made before the order
   // and is only now being recorded takes its place on the pipeline here, and
@@ -2723,7 +2984,7 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
   // QC cleared. So the ask is open to the step's own people, the team of the step
   // that follows it, and an admin - not only to whoever may tick the step.
   const nextStage = STAGES[STAGES.indexOf(stage) + 1];
-  const isFull = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
+  const isFull = me.role === 'admin' || me.role === 'manager';
   if (!isFull && !caps[stage] && !(nextStage && caps[nextStage])) {
     return c.json({ error: 'forbidden', message: 'You cannot send this step back' }, 403);
   }
@@ -2775,6 +3036,9 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
 app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+  // A floor assignment tick delegates that floor only; it does not grant the
+  // broader cross-floor authority held by existing stage/full-role workflows.
+  let floorDelegationOnly = false;
   // On Design there are two ways in: working the drawing (`des`) and moving it
   // between designers (`das`). A TL who approves drawings does not have to be
   // the person who ticks the design off.
@@ -2782,8 +3046,16 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     const caps: Record<string, boolean> = c.get('caps') || {};
     if (!caps.des && !caps.das) return guard(c, 'des');
   } else {
-    const denied = guard(c, stage as Action);
-    if (denied) return denied;
+    const user: User = c.get('user');
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    const tl = floorAssignmentGrant(user, stage, caps);
+    if (!tl) {
+      const denied = guard(c, stage as Action);
+      if (denied) return denied;
+    } else {
+      const full = ['owner', 'admin', 'manager'].includes(user.role);
+      floorDelegationOnly = !(full && caps[stage]);
+    }
   }
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
@@ -2817,11 +3089,27 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     wanted = current.map((p) => p.sub);
   }
 
+  const actorCaps: Record<string, boolean> = c.get('caps') || {};
+  const onTeam = current.some((person) => person.sub === me.sub);
+  const selfClaim = current.length === 0 && wanted.length === 1 && wanted[0] === me.sub;
+  if (stage === 'des') {
+    const fullDesign = full && (actorCaps.des || actorCaps.das);
+    if (!fullDesign && !designDelegationGrant(me, actorCaps) && !(actorCaps.des && (onTeam || selfClaim))) {
+      return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
+    }
+  } else if (!floorAssignmentGrant(me, stage, actorCaps) &&
+      !(actorCaps[stage] && (full || onTeam || selfClaim))) {
+    return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
+  }
   const next: StageAssignee[] = [];
   const stageSettings = await getSettings(c.env.DB);
   for (const sub of [...new Set(wanted)].slice(0, 12)) {
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    const floor = STAGE_META.find((m) => m.key === stage)?.dept;
+    if (floorDelegationOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
+      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
+    }
     // Any shared department, or somebody an admin has given this step to in
     // Access control - that is the point of granting Management Design work.
     if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, stageSettings)) {
@@ -2864,7 +3152,8 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
   const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
   // Asking for work is for the department that owns the step and for whoever can
   // place orders: sales asks Design, a designer asks a colleague to take it on.
-  if (!full && !caps.order && !caps[stage as Action]) {
+  if (!(me.role === 'admin' || me.role === 'manager') && !caps.order && !caps[stage as Action] &&
+      !(stage === 'des' && caps.das) && !floorAssignmentGrant(me, stage, caps)) {
     return c.json({ error: 'forbidden', message: 'You cannot ask for this stage' }, 403);
   }
   const id = c.req.param('id');
@@ -2996,6 +3285,2500 @@ app.post('/api/orders/:id/approval', async (c) => {
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, approve ? 'approved' : 'approval_reset',
     approve ? 'Final approval given' : 'Final approval reopened');
   return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** A BOM line as the browser and the PDF both read it. */
+function bomLineOut(line: any) {
+  return {
+    item_no: String(line.item_no ?? ''),
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: String(line.finish || 'HDG'),
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    unit_wt: line.unit_wt === null || line.unit_wt === undefined ? null : Number(line.unit_wt),
+    // ACTUAL WEIGHT is the sheet's own per-piece weight and the column its TOTAL
+    // is built from, so it travels as `pc_wt` and is what the arithmetic uses.
+    pc_wt: line.pc_wt === undefined ? null : (line.pc_wt === null ? null : Number(line.pc_wt)),
+    qty: Number(line.qty) || 0,
+    sort: Number(line.sort) || 0,
+  };
+}
+
+// ---------------------------------------------------------------- bill of material
+/**
+ * The sheets the design floor keeps.
+ *
+ * A configuration is a template, not an order: `2PX4_15` is sold again and again
+ * with a different table count. Reading them is open to anybody who may see the
+ * order book - it is the shop's own product list - and writing them is the
+ * Design power, because the sheet is a drawing by another name.
+ */
+app.get('/api/bom', async (c) => {
+  const [configs, lines] = await Promise.all([listBomConfigs(c.env.DB), listBomLines(c.env.DB)]);
+  return c.json({
+    ok: true,
+    configs: configs.map((cfg) => ({ ...cfg, lines: (lines[cfg.id] || []).map(bomLineOut) })),
+  });
+});
+
+/**
+ * Save a configuration from a pasted sheet.
+ *
+ * The sheet is the design floor's own Excel, pasted as it is: fourteen rows typed
+ * into a form is how a feature like this gets abandoned in a week. Each row is
+ * answered on its own - a row that cannot be read comes back with the reason and
+ * the rest are saved - and the totals are recomputed here rather than trusted,
+ * because a pasted sheet is where last month's formula survives beside this
+ * month's number.
+ */
+app.post('/api/bom/configs', async (c) => {
+  const denied = guard(c, 'des');
+  if (denied) return denied;
+  const body = await jsonBody(c);
+  const code = str(body.code, 40);
+  if (!code) return c.json({ error: 'code_required', message: 'Give the configuration a name - 2PX4_15' }, 400);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({
+      error: 'no_lines',
+      message: 'No row could be read - paste the sheet with a component and a quantity on each line',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    }, 400);
+  }
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  const me: User = c.get('user');
+  const id = str(body.id, 40) || `cfg-${code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  await saveBomConfig(c.env.DB, {
+    id, code,
+    name: str(body.name, 120),
+    angle: num(body.angle),
+    walkway: body.walkway ? 1 : 0,
+    module_wp: num(body.module_wp),
+    notes: str(body.notes, 500),
+  }, lines, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'bom', id, 'save',
+    `${code} saved: ${lines.length} parts, ${totals.weightKg} kg, ${totals.kwp || '-'} kWp`);
+  return c.json({
+    ok: true,
+    id,
+    saved: lines.length,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8),
+    totals,
+    ...await receipt(c),
+  });
+});
+
+/** Put a configuration on an order, as a copy the order keeps for good. */
+app.post('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id, mt FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const cfgId = str(body.config_id, 60);
+  if (!cfgId) return c.json({ error: 'config_required' }, 400);
+  const cfg = await c.env.DB.prepare('SELECT * FROM bom_configs WHERE id = ?').bind(cfgId).first<any>();
+  if (!cfg) return c.json({ error: 'config_not_found' }, 404);
+  const lines = await listBomLines(c.env.DB);
+  const sheet = lines[cfgId] || [];
+  if (!sheet.length) return c.json({ error: 'empty_config', message: 'That configuration has no parts' }, 400);
+  const me: User = c.get('user');
+  await applyBomConfig(c.env.DB, id, sheet as any, cfg.code, me.sub);
+  const totals = bomTotals(sheet as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(cfg.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `${cfg.code} put on ${id}: ${totals.weightKg} kg`);
+  return c.json({ ok: true, config_code: cfg.code, totals, ...await receipt(c) });
+});
+
+/** A sheet typed straight onto an order, for the one-off no template covers. */
+app.post('/api/orders/:id/bom/paste', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const parsed = parseBomSheet(str(body.sheet, 40000) || '');
+  const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
+  if (!good.length) {
+    return c.json({ error: 'no_lines', message: 'No row could be read from that sheet',
+      problems: parsed.filter((p) => !p.ok).slice(0, 8) }, 400);
+  }
+  const me: User = c.get('user');
+  const lines = good.map((p, i) => ({ ...p.line, sort: i })) as any[];
+  await applyBomConfig(c.env.DB, id, lines, null, me.sub);
+  const totals = bomTotals(lines as BomLine[], {
+    tables: num(body.tables) || 1,
+    modules: num(body.modules) || 0,
+    moduleWp: num(body.module_wp) || 0,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom',
+    `BOM typed on ${id}: ${lines.length} parts, ${totals.weightKg} kg`);
+  return c.json({ ok: true, saved: lines.length, totals,
+    problems: parsed.filter((p) => !p.ok).slice(0, 8), ...await receipt(c) });
+});
+
+/** The order's sheet, with what it weighs and what it is worth. */
+app.get('/api/orders/:id/bom', async (c) => {
+  const id = c.req.param('id');
+  const all = await listOrderBom(c.env.DB);
+  const lines = all[id] || [];
+  const body = c.req.query();
+  const totals = bomTotals(lines as BomLine[], {
+    tables: Number(body.tables) || 1,
+    modules: Number(body.modules) || 0,
+    moduleWp: Number(body.module_wp) || 0,
+  });
+  const quote = bomQuote(totals, {
+    basis: body.basis === 'kwp' ? 'kwp' : 'kg',
+    rate: Number(body.rate) || 0,
+    ohpPct: Number(body.ohp) || 0,
+    gstPct: Number(body.gst) ?? 18,
+  });
+  return c.json({ ok: true, lines: lines.map(bomLineOut), totals, quote });
+});
+
+/** Take the sheet off an order. The order keeps working without one. */
+app.delete('/api/orders/:id/bom', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  await clearOrderBom(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the paper before the order
+
+/**
+ * Quotations.
+ *
+ * Deliberately NOT in the snapshot: quoting history grows without bound, where
+ * the order book does not, and a quote is one sheet a person opens rather than a
+ * list every screen draws from. The page fetches on open, like Activity does.
+ *
+ * `guard(c, 'order')` on every route, including the read: a quote carries the
+ * shop's rates, which is the most commercially sensitive number it holds.
+ */
+app.get('/api/quotes', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const rows = await listQuotes(c.env.DB);
+  const all = await allQuoteLines(c.env.DB);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quotes: rows.map((q) => ({
+      ...q,
+      lines: (all[q.id] || []).length,
+      state: quoteState(q as any, today),
+      next: quoteNext(q as any, today),
+      daysLeft: quoteDaysLeft(q.sent_on, Number(q.valid_days) || 0, today),
+      po: poCheck(q as any),
+    })),
+  });
+});
+
+app.get('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const found = await getQuote(c.env.DB, c.req.param('id'));
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    today,
+    quote: found.quote,
+    lines: found.lines,
+    totals: quoteTotals(found.lines as any, {
+      ohpPct: Number(found.quote.ohp_pct) || 0,
+      gstPct: Number(found.quote.gst_pct) || 0,
+    }),
+    state: quoteState(found.quote as any, today),
+    next: quoteNext(found.quote as any, today),
+    po: poCheck(found.quote as any),
+  });
+});
+
+app.post('/api/quotes', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // A quotation that became an order is the record of why that order exists, at
+  // what rate, on what terms. Rewriting its lines afterwards would leave an order
+  // nobody can explain - and the screen hides the Save button, so the only way
+  // to reach this is a hand-made request. The server is the guard, not the button.
+  if (body && body.id) {
+    const before = await getQuote(c.env.DB, String(body.id));
+    if (before && before.quote.status === 'converted') {
+      return c.json({
+        error: 'converted',
+        message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and cannot be rewritten. Write a new quotation instead.`,
+        orderId: before.quote.order_id,
+      }, 409);
+    }
+  }
+  const saved = await saveQuote(c.env.DB, body || {}, (body && body.lines) || [], me.sub);
+  if (!saved) return c.json({ error: 'bad_request', message: 'A quotation needs a customer' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `Quotation ${saved.no} for ${String((body && body.customer) || '').slice(0, 60)}: ${inr(saved.total)}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...await receipt(c) });
+});
+
+/** Mark it sent - which starts the validity clock, because the customer has it now. */
+app.post('/api/quotes/:id/sent', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const on = validDate(String((body && body.on) || '')) || todayISO();
+  const days = Math.min(365, Math.max(1, Number((body && body.valid_days) || found.quote.valid_days || 30)));
+  await c.env.DB.prepare(
+    `UPDATE quotes SET status = 'sent', sent_on = ?, valid_days = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(on, days, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${found.quote.no} sent to the customer, valid ${days} days`);
+  return c.json({ ok: true, sent_on: on, valid_days: days, expires: quoteExpiry(on, days), ...await receipt(c) });
+});
+
+/**
+ * The customer's PO, against the quotation it answers.
+ *
+ * The value is checked here and the answer is returned, but a disagreement does
+ * not block the record: the PO is a fact that arrived, and refusing to write it
+ * down would lose it. What the handoff does is refuse to run until somebody has
+ * seen the difference.
+ */
+app.post('/api/quotes/:id/po', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const poNo = str(body && body.po_no, 60);
+  if (!poNo) return c.json({ error: 'bad_request', message: 'A PO needs its number' }, 400);
+  const poDate = validDate(String((body && body.po_date) || '')) || todayISO();
+  const raw = body && body.po_value;
+  const poValue = raw === null || raw === undefined || raw === '' ? null : Math.max(0, Math.round((Number(raw) || 0) * 100) / 100);
+  await c.env.DB.prepare(
+    `UPDATE quotes SET po_no = ?, po_date = ?, po_value = ?, status = 'po_received',
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(poNo, poDate, poValue, nowISO(), me.sub, id).run();
+  const check = poCheck({ total: found.quote.total, po_value: poValue });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `PO ${poNo} recorded against ${found.quote.no}${check.state === 'differs' ? ` - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}` : ''}`);
+  return c.json({ ok: true, po: check, ...await receipt(c) });
+});
+
+/**
+ * Enter the order from the quote.
+ *
+ * This is the join the user described: the OC is generated from the system and
+ * the order is entered from it, because the customer's PO answered our
+ * quotation. So the order is created through exactly the same path a hand-typed
+ * order takes - `saveOrder`, the sales handover, the design team, the stage
+ * plan - rather than by a shortcut that would produce an order missing its
+ * handover.
+ *
+ * A PO that disagrees with the quotation is refused *unless* the caller says it
+ * has been accepted (`accept_po_value`), so a typo cannot quietly become an
+ * order at the wrong figure. The refusal names the difference.
+ */
+app.post('/api/quotes/:id/convert', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const orderDenied = guard(c, 'order');
+  if (orderDenied) return orderDenied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  const q = found.quote;
+  if (q.order_id) {
+    return c.json({ error: 'already_converted', message: `${q.no} is already order ${q.order_id}`, orderId: q.order_id }, 409);
+  }
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const check = poCheck(q as any);
+  if (check.state === 'differs' && !(body && body.accept_po_value === true)) {
+    return c.json({
+      error: 'po_differs',
+      // `inr()` already carries the sign, so the gap is named in words: a message
+      // that reads "- -₹13,416.00 apart" is one somebody has to decode at the
+      // exact moment they are being asked to make a commercial decision.
+      message: `The PO says ${inr(check.poValue)} and the quotation says ${inr(check.quoteValue)} - ${inr(Math.abs(check.delta))} ${check.delta > 0 ? 'more' : 'less'}. Confirm which figure is agreed before entering the order.`,
+      po: check,
+    }, 409);
+  }
+  const fields = quoteToOrderFields(q, { po_no: q.po_no, po_date: q.po_date, po_value: q.po_value });
+  if (!fields.customer) return c.json({ error: 'bad_request', message: 'This quotation has no customer' }, 400);
+  // Anything the person typed on the way in wins over what the quote carried:
+  // the customer may have been renamed, the delivery date moved.
+  const override = (body && body.order) || {};
+  const merged: Record<string, any> = { ...fields, ...override };
+  delete merged.id;
+
+  const orderId = str((body && body.id), 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
+  const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(orderId).first();
+  if (exists) return c.json({ error: 'duplicate_id', message: `Order ${orderId} already exists` }, 409);
+
+  await saveOrder(c.env.DB, orderId, { ...merged, status: 'open' }, me.sub, true);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'create',
+    `${me.name || me.email || 'user'} entered order ${orderId} from quotation ${q.no}`);
+  await openSalesHandover(c.env.DB, orderId, me);
+  // The quote is the record of what was offered; it becomes history here.
+  await markQuoteConverted(c.env.DB, id, orderId, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+    `${q.no} entered as order ${orderId}`);
+  return c.json({ ok: true, orderId, no: q.no, ...await receipt(c) });
+});
+
+app.post('/api/quotes/:id/status', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  // `converted` is not settable here on purpose: it is a consequence of an order
+  // existing, and a quote that says so without one is a lie on the screen.
+  if (!['draft', 'sent', 'accepted', 'po_received', 'lost'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getQuote(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // Nor can the record be marked "draft" again to escape the rule above.
+  if (before.quote.status === 'converted' && status !== 'converted') {
+    return c.json({
+      error: 'converted',
+      message: `${before.quote.no} is the record of order ${before.quote.order_id || ''} and its status does not change.`,
+    }, 409);
+  }
+  const okd = await setQuoteStatus(c.env.DB, id, status, me.sub);
+  if (!okd) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${id}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/quotes/:id', async (c) => {
+  const denied = guard(c, 'page_quotations');
+  if (denied) return denied;
+  const writeDenied = guard(c, 'quote_write');
+  if (writeDenied) return writeDenied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const found = await getQuote(c.env.DB, id);
+  if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
+  // A quote that produced an order is the paper trail for that order. Deleting it
+  // would leave an order nobody can explain.
+  if (found.quote.order_id) {
+    return c.json({
+      error: 'has_order',
+      message: `${found.quote.no} is the source of order ${found.quote.order_id} and cannot be deleted`,
+    }, 409);
+  }
+  await deleteQuote(c.env.DB, id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote', `Quotation ${found.quote.no} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the work that leaves the gate
+
+/**
+ * An order's outside process, with the arithmetic already done.
+ *
+ * The screen could do this itself, and does, for the live repaint. This exists
+ * so that the number a person reads and the number a test asserts come from the
+ * same function - the same reason `/api/quotes` returns its totals.
+ */
+/**
+ * One job, as the screen and the test both see it.
+ *
+ * The cost is computed from the stored row rather than stored beside it: a bill
+ * amount kept in a column goes stale the moment somebody corrects a weight, and
+ * the vendor's bill is the one number in this feature that a human types in.
+ */
+function outsideView(row: any) {
+  const job = {
+    basis: row.basis,
+    rate: Number(row.rate) || 0,
+    gstPct: row.gst_pct,
+    sentKg: row.sent_kg,
+    backKg: row.back_kg,
+    sentNos: row.sent_nos,
+    backNos: row.back_nos,
+    kwp: row.kwp,
+  };
+  const state = outsideState({ ...job, status: row.status, billNo: row.bill_no });
+  return {
+    ...row,
+    state,
+    next: outsideNext(state),
+    cost: outsideCost(job as any),
+    shrink: outsideShrink(job as any),
+    missing: outsideMissingPieces(job as any),
+    qtyLabel: outsideQtyLabel(job as any),
+    unit: outsideUnit(row.basis),
+    // What the vendor's bill says, against what our own arithmetic says it
+    // should be. A gap here is the commonest thing to query on a job work bill.
+    billDelta: row.bill_amount === null || row.bill_amount === undefined
+      ? null
+      : Math.round((Number(row.bill_amount) - outsideCost(job as any).total) * 100) / 100,
+  };
+}
+
+app.get('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const orderId = c.req.query('order') || '';
+  const rows = await listOutsideJobs(c.env.DB, orderId || undefined);
+  return c.json({
+    ok: true,
+    jobs: rows.map(outsideView),
+    ledger: outsideLedger(rows.map((r) => ({
+      basis: r.basis as any, rate: Number(r.rate) || 0, gstPct: r.gst_pct,
+      sentKg: r.sent_kg, backKg: r.back_kg, sentNos: r.sent_nos, backNos: r.back_nos,
+      kwp: r.kwp, no: r.no, status: r.status, billNo: r.bill_no,
+    }))),
+    bases: OUTSIDE_BASES,
+  });
+});
+
+app.get('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  return c.json({ ok: true, job: outsideView(row) });
+});
+
+app.post('/api/outside', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const orderId = String((body && body.order_id) || '').trim();
+  if (!orderId) return c.json({ error: 'bad_request', message: 'A job work needs an order' }, 400);
+
+  // A closed job is history: the pieces came back, the bill was paid. Editing it
+  // afterwards would move money that has already left.
+  if (body && body.id) {
+    const before = await getOutsideJob(c.env.DB, String(body.id));
+    if (before && before.status === 'closed') {
+      return c.json({
+        error: 'closed',
+        message: `${before.no} is closed and paid. Write a new job instead.`,
+      }, 409);
+    }
+  }
+
+  // More steel cannot leave for galvanising than the order's own sheet weighs.
+  // Caught at entry, because the same job entered twice reads as a doubled order
+  // rather than as a mistake, and by then somebody has billed for it.
+  //
+  // The weight comes from the order's BOM, not from a column on the order: an
+  // order is priced in MT but its steel is itemised on the sheet, and the sheet
+  // is the only place the kg actually exists.
+  const bomAll = await listOrderBom(c.env.DB);
+  const orderLines = (bomAll[orderId] || []) as BomLine[];
+  const orderKg = orderLines.length
+    ? bomTotals(orderLines, { tables: Number((body && body.tables) || 1) || 1 }).weightKg
+    : 0;
+  const sentKg = Number((body && body.sent_kg) || 0);
+  const othersRows = await listOutsideJobs(c.env.DB, orderId);
+  const alreadyOut = othersRows
+    .filter((r) => String(r.id) !== String((body && body.id) || ''))
+    .reduce((s2, r) => s2 + (Number(r.sent_kg) || 0), 0);
+  if (orderKg > 0 && outsideOverSent(alreadyOut + sentKg, orderKg)) {
+    return c.json({
+      error: 'over_sent',
+      message: `That would send ${Math.round(alreadyOut + sentKg)} kg out against a sheet weighing ${Math.round(orderKg)} kg. Check the weighment before saving.`,
+    }, 409);
+  }
+
+  let saved;
+  try {
+    saved = await saveOutsideJob(c.env.DB, body || {}, me.sub);
+  } catch (e) {
+    // The unique index is the last line of defence against the same challan
+    // being entered twice. A constraint error reaching the browser as a 500 is
+    // the app telling somebody "something went wrong" about a mistake they can
+    // actually fix, so it is named here instead.
+    const text = String((e as any)?.message || '');
+    if (/UNIQUE/i.test(text)) {
+      return c.json({
+        error: 'duplicate',
+        message: `That challan is already recorded against ${String((body && body.vendor) || 'this vendor')}. Open the existing job instead of adding a second one.`,
+      }, 409);
+    }
+    throw e;
+  }
+  if (!saved) return c.json({ error: 'bad_request', message: 'A job work needs an order, a vendor and a process' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'outside',
+    `Job work ${saved.no}: ${String((body && body.process) || '')} at ${String((body && body.vendor) || '')}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, ...await receipt(c) });
+});
+
+app.post('/api/outside/:id/status', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const status = String((body && body.status) || '');
+  if (!['draft', 'out', 'back', 'billed', 'closed'].includes(status)) {
+    return c.json({ error: 'bad_status' }, 400);
+  }
+  const before = await getOutsideJob(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job does not reopen. The bill is paid; a reopened row is a row an
+  // accountant has to reconcile twice.
+  if (before.status === 'closed' && status !== 'closed') {
+    return c.json({ error: 'closed', message: `${before.no} is closed and paid, and does not reopen.` }, 409);
+  }
+  await setOutsideStatus(c.env.DB, id, status, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', before.order_id, 'outside',
+    `Job work ${before.no}: ${status}`);
+  return c.json({ ok: true, status, ...await receipt(c) });
+});
+
+app.delete('/api/outside/:id', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const row = await getOutsideJob(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such job work' }, 404);
+  // A closed job is a paid bill. Deleting it removes a payment from the books
+  // without removing the money that left the bank.
+  if (row.status === 'closed') {
+    return c.json({ error: 'closed', message: `${row.no} is closed and paid and cannot be deleted` }, 409);
+  }
+  await deleteOutsideJob(c.env.DB, row.id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', row.order_id, 'outside',
+    `Job work ${row.no} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- the sales desk
+/**
+ * The enquiry, before there is a customer.
+ *
+ * Gated on `page_sales` and on nothing else, which is the difference between
+ * this and the order book. `page_orders` is "the plant has agreed to build this"
+ * and it carries rates, tonnage and dates. A lead carries a phone number, a
+ * guess at the size and a follow-up date - it is a conversation, and the two
+ * audiences are different: a production manager has no business reading a
+ * prospect's phone number, and a salesperson chasing enquiries should not need
+ * the production schedule to do their job.
+ *
+ * A read is gated the same as a write. A lead list is a list of everybody the
+ * shop is talking to and what they are worth, which is the most commercially
+ * useful thing in the building to somebody who has just left to work for a
+ * competitor.
+ */
+function salesDenied(c: any) {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.page_sales) {
+    return c.json({
+      error: 'forbidden',
+      message: 'The sales desk needs the Sales screen. An admin can hand it over in Access control.',
+    }, 403);
+  }
+  return null;
+}
+
+/**
+ * May this account work the sales desk at all, and may it do this particular act?
+ *
+ * Two questions, in this order, because they fail differently. No `page_sales`
+ * means the screen is not theirs at all - a 403 that says so. The screen but no
+ * act means they can read the board and change nothing - a 403 that names the
+ * act, so the fix is obvious ("ask for Follow-up").
+ *
+ * `guardWrite` is deliberately not used here: its question is "do you work here
+ * at all", and a salesperson whose only power is `lead` still works here. That is
+ * what the three ticks in `plan.ts` are for.
+ */
+function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (caps[action]) return null;
+  const words = {
+    lead: 'Recording an enquiry',
+    lfup: 'Setting a follow-up date',
+    lwon: 'Closing a deal as won or lost',
+  } as const;
+  return c.json({
+    error: 'forbidden',
+    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales & CRM.`,
+  }, 403);
+}
+
+/**
+ * What the shop's own rate per kWp is, for valuing a lead nobody has priced.
+ *
+ * Read from settings rather than compiled in: it is a commercial decision that
+ * moves, and a constant in a Worker file would be wrong the week it moved. Zero
+ * means "not set", and `leadValue` then declines to invent a number rather than
+ * reporting every unpriced enquiry as worth nothing.
+ */
+/**
+ * Whose order this is, as an account.
+ *
+ * Three answers in a deliberate order. The account picked on the form wins,
+ * because somebody said so out loud. Then the lead this order came from: a rep
+ * who closes his own enquiry should not have to type his own name twice, and
+ * that inheritance is what makes "whose lead became whose order" answerable at
+ * all. Then the person raising it - an order somebody just entered is theirs
+ * until somebody says otherwise.
+ *
+ * The name is still matched to an account when no sub was picked, but only
+ * through the same refusing attributor the dashboard uses. If it cannot be
+ * resolved the order is stored unattributed and the dashboard offers a one-click
+ * fix, rather than quietly crediting whoever happened to be logged in.
+ */
+async function resolveOrderOwner(db: D1Database, body: any, me: User): Promise<string | null> {
+  const picked = str(body && body.owner_sub, 80);
+  if (picked) {
+    const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(picked).first();
+    if (known) return picked;
+  }
+  const fromLead = str(body && body.from_lead, 80);
+  if (fromLead) {
+    const lead = await db.prepare('SELECT owner_sub FROM leads WHERE id = ?').bind(fromLead).first<any>();
+    if (lead && lead.owner_sub) {
+      const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(String(lead.owner_sub)).first();
+      if (known) return String(lead.owner_sub);
+    }
+  }
+  const typed = String((body && body.sales_owner) || '').trim();
+  if (typed) {
+    const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>();
+    const sub = attributor(((people && people.results) || []) as any).subFor(typed);
+    if (sub) return sub;
+  }
+  // Nobody picked and nothing typed: the order is the typist's.
+  return me && me.sub ? me.sub : null;
+}
+
+function shopRatePerKwp(settings: any): number {
+  const candidates = [settings && settings.rate_per_kwp, settings && settings.sales_rate_per_kwp];
+  for (const v of candidates) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+/** A lead, with its arithmetic already done by `sales.ts`. */
+/**
+ * Where an enquiry arrived from, said the way the desk says it.
+ *
+ * A lead has two facts about its origin: `source`, which is the shop's own
+ * category ("digital", "referral") and is chosen by whoever recorded it, and
+ * `channel`, which is the machine that delivered it ("indiamart", "whatsapp").
+ * The second is the one a rep wants, because "IndiaMART" tells them what kind of
+ * conversation to expect and "digital" does not. The row carries both, labelled,
+ * and the label falls back to the source when a lead was typed by hand.
+ */
+function channelLabel(channel: string, source: string): string {
+  const ch = String(channel || '').trim();
+  if (ch) {
+    const hit = CHANNELS.find((c) => c.key === ch);
+    if (hit) return hit.label;
+    return ch.charAt(0).toUpperCase() + ch.slice(1);
+  }
+  return source ? leadSourceLabel(source) : '';
+}
+
+function leadView(row: any, today: string, ratePerKwp: number) {
+  const money = leadValue({
+    kwp: row.kwp, value: row.value, quoted: row.quoted_amount,
+  }, ratePerKwp);
+  return {
+    ...row,
+    stage_label: leadStageLabel(row.stage),
+    open: leadIsOpen(row.stage),
+    chase: leadChase(row, today),
+    overdue: leadOverdue(row, today),
+    next: leadNext(row, today),
+    value_calc: money.amount,
+    value_source: money.source,
+    source_label: leadSourceLabel(row.source || ''),
+    // The machine it arrived from, and whether that arrival is what created it.
+    channel: row.channel || '',
+    channel_label: channelLabel(row.channel || '', row.source || ''),
+    inbound_at: row.last_inbound_at || null,
+    lost_label: lostReasonLabel(row.lost_reason || ''),
+    progress: leadProgress(row.stage),
+  };
+}
+
+app.get('/api/leads', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const today = todayISO();
+  const settings = await getSettings(c.env.DB);
+  const ratePerKwp = shopRatePerKwp(settings);
+  const rows = await listLeads(c.env.DB, {
+    stage: c.req.query('stage') || undefined,
+    owner: c.req.query('owner') || undefined,
+  });
+  // A quotation's total, where a lead has one, so the board can value a deal at
+  // the number the customer actually saw rather than at a guess.
+  const quotes = await listQuotes(c.env.DB);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  //  The owner's name, not the owner's sub.
+  //
+  // `owner_name` is written by whoever raised the enquiry: a person's name when a
+  // human filled the form, and the person's sub when an import or an API call did.
+  // The desk row, the call list and the pipeline card are all read at a glance,
+  // and a UUID in the "owner" column is not a name anybody can act on. Every row
+  // goes through the accounts table here, once, so those three screens agree.
+  const people = ((await c.env.DB
+    .prepare('SELECT sub, name, email FROM users WHERE active = 1')
+    .all<any>()).results || []).map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const named = (sub: unknown, raw: unknown): string | null => {
+    const text = raw ? String(raw).trim() : '';
+    const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(text);
+    const bySub = sub ? people.find((p) => p.sub === String(sub)) : null;
+    if (bySub && bySub.name) return String(bySub.name);
+    if (text && !isId) return text;
+    // An archived person still has a name in the sub, and keeping it is the
+    // difference between "Ravi booked this" and "nobody booked this".
+    const byEmail = text.includes('@') ? people.find((p) => String(p.email || '') === text) : null;
+    return byEmail && byEmail.name ? String(byEmail.name) : (isId ? null : (text || null));
+  };
+  const enriched = rows.map((r) => ({
+    ...r,
+    quoted_amount: r.quote_id ? (quotedById.get(String(r.quote_id)) || 0) : 0,
+    owner_name: named(r.owner_sub, r.owner_name),
+    owner_label: named(r.owner_sub, r.owner_name) || 'Unassigned',
+  }));
+  const leads = enriched.map((r) => leadView(r, today, ratePerKwp));
+  const months = monthsWithTargets(await listSalesTargets(c.env.DB));
+  return c.json({
+    ok: true,
+    today,
+    ratePerKwp,
+    leads,
+    stages: LEAD_STAGES,
+    sources: LEAD_SOURCES,
+    lostReasons: LOST_REASONS,
+    funnel: leadFunnel(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
+    lost: lostBreakdown(enriched as any),
+    reps: repScoreboard(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
+    targets: await targetBoard(c.env.DB, today),
+    months,
+  });
+});
+
+/** The months that have a target, newest first, so the screen offers the right ones. */
+function monthsWithTargets(rows: Array<{ month: string }>): string[] {
+  const set = new Set(rows.map((r) => String(r.month)));
+  set.add(todayISO().slice(0, 7));
+  return [...set].sort().reverse();
+}
+
+/**
+ * Target against bookings, for the shop and for each person.
+ *
+ * "Booked" is won leads, valued the way the board values them. That is a choice
+ * and it is the defensible one: the thing a sale is measured by here is the deal
+ * the customer said yes to, not the invoice that follows it, because the plant
+ * books capacity the day the deal lands.
+ */
+async function targetBoard(db: D1Database, today: string) {
+  const month = today.slice(0, 7);
+  const rows = await listLeads(db);
+  const settings = await getSettings(db);
+  const ratePerKwp = shopRatePerKwp(settings);
+  const quotes = await listQuotes(db);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const targets = await listSalesTargets(db);
+
+  const wonIn = (ownerName: string | null) =>
+    rows.filter((r) =>
+      r.stage === 'won' &&
+      String(r.closed_at || '').slice(0, 7) === month &&
+      (ownerName === null || String(r.owner_name || '') === ownerName))
+      .reduce((s, r) => s + leadValue({
+        kwp: r.kwp, value: r.value,
+        quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
+      }, ratePerKwp).amount, 0);
+
+  const shopTarget = Number(targets.find((t) => t.owner_sub === '' && t.month === month)?.amount) || 0;
+  const perRep = targets
+    .filter((t) => t.month === month && t.owner_sub !== '')
+    .map((t) => ({
+      owner: t.owner_sub,
+      amount: Number(t.amount) || 0,
+      ...targetPace(Number(t.amount) || 0, wonIn(t.owner_sub), month, today),
+    }));
+
+  return {
+    month,
+    shop: { amount: shopTarget, ...targetPace(shopTarget, wonIn(null), month, today) },
+    reps: perRep,
+    // Every target anyone has written for a month that is not this one, so the
+    // screen can show history without a second request.
+    all: targets,
+  };
+}
+
+/**
+ * The sales dashboard: everything one request.
+ *
+ * The screen has a period, a measure, a calendar, a year of bars, a split by
+ * person and a split by source - and all of them have to agree with each other.
+ * Answering that with six routes would be six chances for two of them to be
+ * computed over slightly different rows, and the shop would find out when a pie
+ * did not add up to its own total. So the rows are read once, valued once, and
+ * every shape on the screen is cut from the same list.
+ *
+ * Gated by `page_sales`, the same tick that opens the desk. There is no new act:
+ * this page reads, and the three acts already cover everything it links to.
+ */
+app.get('/api/sales/board', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const today = todayISO();
+  const key = (str(c.req.query('period'), 12) || 'all') as any;
+  const measure = (str(c.req.query('measure'), 12) || 'value') as Measure;
+  const period: Period = periodOf(key, today, {
+    from: c.req.query('from'), to: c.req.query('to'),
+  });
+
+  const [orderRows, leadRows, quoteRows, userRows, settings, targets, touchRows] = await Promise.all([
+    listOrderRows(c.env.DB),
+    listLeads(c.env.DB),
+    listQuotes(c.env.DB),
+    listUsers(c.env.DB),
+    getSettings(c.env.DB),
+    listSalesTargets(c.env.DB),
+    // Every touch, once: the board needs the last thing that happened to each
+    // enquiry (that is what "idle" means) and how long a stage usually takes.
+    // Read here rather than per lead, because the board draws all of them.
+    c.env.DB.prepare('SELECT lead_id, at, kind, stage FROM lead_touches ORDER BY at ASC')
+      .all<any>().then((r) => (r.results || []) as any[]).catch(() => [] as any[]),
+  ]);
+  // The rate the shop sells at. Settings first; when nobody has set it, the order
+  // book is the better answer than zero - an enquiry with 150 kWp and no typed
+  // value is worth something, and showing the whole pipeline as Rs 0 because a
+  // setting was left blank is the kind of number people stop believing.
+  const settingsRate = shopRatePerKwp(settings);
+  const bookedRate = ((orderRows || []) as any[])
+    .filter((o) => Number(o.kwp) > 0 && Number(o.rate) > 0)
+    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.kwp) * Number(o.rate) }), { kwp: 0, value: 0 });
+  // Last resort: a new shop with no orders yet still has a selling price in the
+  // quotation form. Without this the pipeline reads Rs 0 on the day the desk is
+  // first used, which is the day somebody decides the dashboard is broken.
+  const fallbackRate = 45000;
+  const ratePerKwp = settingsRate > 0
+    ? settingsRate
+    : (bookedRate.kwp > 0 ? Math.round(bookedRate.value / bookedRate.kwp) : fallbackRate);
+
+  // Who is on the sales team: the accounts that stand in the Sales department.
+  //
+  // This used to be every active account, which put the owner and the design
+  // desk on the sales scoreboard with zero orders against their names - a chart
+  // of people who are not selling. The department is the shop's own answer, and
+  // it is already stored (`dept` + `depts`, folded through `departmentsOf`), so
+  // the team is derived rather than typed a second time.
+  //
+  // Accounts are still built from everybody, because an order may credit a
+  // person who has since moved desks and their name must still resolve; only
+  // the team strip and the team route use `salesAccounts`.
+  const accounts = ((userRows || []) as any[])
+    .filter((u) => u && u.sub)
+    .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const salesAccounts = ((userRows || []) as any[])
+    .filter((u) => onSalesTeam(u))
+    .map((u) => ({ sub: String(u.sub), name: u.name, email: u.email }));
+  const who = attributor(accounts);
+
+  // A quote's total, and the lead that points at it, so an order with no rate of
+  // its own can still be valued at the number the customer was shown.
+  const quoteTotal = new Map<string, number>(
+    ((quoteRows || []) as any[]).map((q) => [String(q.id), Number(q.total) || 0]),
+  );
+  const leadByOrder = new Map<string, any>();
+  for (const l of (leadRows || []) as any[]) {
+    if (l && l.order_id) leadByOrder.set(String(l.order_id), l);
+  }
+
+  /**
+   * The day a deal counts on.
+   *
+   * The customer's PO date, because that is the day the shop committed to the
+   * work. Then the confirmation date, then the day the order was entered - a
+   * book that predates PO dates would otherwise show a shop with no history.
+   * A dispatch or invoice date would move last month's figure into this one every
+   * time a lorry was late, which is exactly the sort of drift a dashboard must
+   * not have.
+   */
+  const dayOf = (o: any): string => {
+    const po = String(o.po_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(po)) return po;
+    const conf = String(o.conf_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(conf)) return conf;
+    return String(o.created_at || '').slice(0, 10);
+  };
+
+  // The order book carries only what its own columns say. The account that
+  // brought each order is keyed on top of it here rather than read off the row,
+  // because an order written before `owner_sub` existed has none - and the
+  // backfill is allowed to decline to guess.
+  const ownerSubs = await c.env.DB
+    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
+    .all<any>().catch(() => ({ results: [] as any[] }));
+  const subOf = new Map<string, string>(
+    ((ownerSubs && (ownerSubs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
+  );
+  const deals: DealRow[] = ((orderRows || []) as any[]).map((o) => {
+    const lead = leadByOrder.get(String(o.id));
+    const money = dealValue({
+      rate: o.rate, mt: o.mt,
+      quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
+      leadValue: lead ? leadValue({ kwp: lead.kwp, value: lead.value }, ratePerKwp).amount : 0,
+    });
+    // Attribution: the account on the order, else the account on the lead that
+    // became it, else the typed name resolved through the refusing attributor.
+    const sub = String(subOf.get(String(o.id)) || (lead && lead.owner_sub) || '').trim()
+      || who.subFor(String(o.sales_owner || ''));
+    return {
+      id: String(o.id),
+      no: o.id,
+      customer: o.customer,
+      project: o.project,
+      date: dayOf(o),
+      owner_sub: sub || null,
+      owner_name: o.sales_owner || (lead && lead.owner_name) || null,
+      kwp: o.kwp == null ? null : Number(o.kwp),
+      mt: o.mt == null ? null : Number(o.mt),
+      value: money.value,
+      source: money.source,
+      source_label: lead ? leadSourceLabel(String(lead.source || '')) : null,
+      stage: o.live ? o.live.stage : null,
+      status: o.status || null,
+      // Kept for the source chart and the member detail, which need the enquiry
+      // behind the order rather than the order alone.
+      lead_id: lead ? String(lead.id) : null,
+      lead_source: lead ? String(lead.source || '') || null : null,
+    } as any;
+  });
+
+  const inPeriod = periodRows(deals, period);
+  const prev = previousPeriod(period);
+  const before = prev ? windowRows(deals, prev.from, prev.to) : [];
+
+  const total = totalsOf(inPeriod);
+  const beforeTotal = totalsOf(before);
+
+  // The chart always shows at least the year, even when the period chip is
+  // "This month": a single bar is not a trend, and the question behind the chart
+  // is "how is this month going", which needs the eleven around it.
+  // Twelve bars, always: a year is the unit the shop thinks in, and a chart that
+  // grows a thirteenth column because a "12 month" window happens to cross a
+  // year boundary is a chart nobody can read at a glance. The window the numbers
+  // are totalled over is still the period; this only decides how far back the
+  // bars reach, and it never reaches back past the period if that started later.
+  const windowStart = addMonthsTo(period.to || today, -11).slice(0, 7) + '-01';
+  // A period longer than the window (or "All") starts its own bars earlier; a
+  // shorter one - "This month" - still gets the eleven months behind it, because
+  // one bar is not a trend and the question behind the chart is "how is this
+  // month going" rather than "what did December do on its own".
+  const bucketFrom = period.from && period.from < windowStart ? period.from : windowStart;
+  const buckets = monthBuckets(windowRows(deals, bucketFrom, period.to || today), bucketFrom, period.to || today, today);
+
+  const owners = byOwner(inPeriod, (sub, fallback) => who.nameFor(sub, fallback), measure);
+  // A person with enquiries but no order yet is still a person on the team, and
+  // their card has to be clickable - a zero bar that does nothing is a dead end
+  // on the one screen that is supposed to start a conversation about them.
+  const ownerSeen = new Set(owners.map((o) => o.sub));
+  for (const l of (leadRows || []) as any[]) {
+    const sub = String(l.owner_sub || '').trim() || who.subFor(String(l.owner_name || ''));
+    if (!sub || ownerSeen.has(sub)) continue;
+    ownerSeen.add(sub);
+    const name = who.nameFor(sub, String(l.owner_name || ''));
+    if (!name) continue;
+    owners.push({
+      sub, name, value: 0, tons: 0, kwp: 0, count: 0, share: 0,
+      colour: owners.length,
+    } as any);
+  }
+
+  // Targets for the months on the chart, so the bar chart can draw the line the
+  // shop set rather than only the line it managed.
+  const shopTargets = new Map<string, number>();
+  for (const t of (targets || []) as any[]) {
+    if (String(t.owner_sub || '') === '') shopTargets.set(String(t.month), Number(t.amount) || 0);
+  }
+
+  const leadsIn = period.key === 'all' ? (leadRows || []) : (leadRows || []).filter((l: any) =>
+    inWindow(String(l.closed_at || l.created_at || '').slice(0, 10), period.from, period.to));
+
+  /**
+   * The funnel, with what it costs to drop out.
+   *
+   * Counts alone flatter a pipeline: "11 contacted" says nothing about whether
+   * contact is where the deals die. Each step carries the step before it and the
+   * rate between them, so the screen can print 24 -> 11 and the 46% beside it,
+   * which is the only number that tells anybody where to spend a morning.
+   *
+   * A lead sits at exactly one stage, so this is a snapshot, not a cohort: it
+   * answers "where is the work standing right now", and the win rate beside it
+   * is computed over decided leads only, never over the whole list.
+   */
+  const stageOrder = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'];
+  const stageCount = new Map<string, { count: number; amount: number }>();
+  for (const k of stageOrder) stageCount.set(k, { count: 0, amount: 0 });
+  for (const l of (leadRows || []) as any[]) {
+    const stage = stageOrder.includes(String(l.stage)) ? String(l.stage) : 'new';
+    const row = stageCount.get(stage)!;
+    row.count += 1;
+    row.amount += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  }
+  const funnelSteps = ['new', 'contacted', 'measured', 'quoted', 'won'].map((k, i, all) => {
+    const here = stageCount.get(k)!;
+    // Won is reached by every lead that is won; every other step is "this far or
+    // further", which is what a funnel means. Lost leads never reach it.
+    const atOrBeyond = all.slice(i).reduce((sum, x) => sum + (stageCount.get(x) || { count: 0 }).count, 0);
+    const prevKey = all[i - 1];
+    const prevAtOrBeyond = prevKey
+      ? all.slice(i - 1).reduce((sum, x) => sum + (stageCount.get(x) || { count: 0 }).count, 0)
+      : atOrBeyond;
+    return {
+      key: k,
+      label: leadStageLabel(k),
+      count: here.count,
+      amount: Math.round(here.amount),
+      reached: atOrBeyond,
+      rate: i === 0 ? null : (prevAtOrBeyond > 0 ? Math.round((atOrBeyond / prevAtOrBeyond) * 100) : null),
+    };
+  });
+  const decided = (stageCount.get('won')!.count) + (stageCount.get('lost')!.count);
+  const winRate = decided > 0 ? Math.round((stageCount.get('won')!.count / decided) * 100) : null;
+
+  /**
+   * The pipeline: every open enquiry as a card, the odds the shop actually
+   * closes at, and how long a stage normally takes.
+   *
+   * `last touch` is stamped onto each lead here, because "nothing has happened
+   * for nine days" is the number that catches a deal going quiet and it is not a
+   * column on the lead - it is the newest row in `lead_touches`.
+   */
+  const lastTouch = new Map<string, string>();
+  for (const t of touchRows as any[]) {
+    const at = String(t.at || '');
+    if (!at) continue;
+    const id = String(t.lead_id);
+    if (!lastTouch.has(id) || at > lastTouch.get(id)!) lastTouch.set(id, at);
+  }
+  const leadsForBoard = ((leadRows || []) as any[]).map((l) => ({
+    ...l,
+    last_touch_at: lastTouch.get(String(l.id)) || l.created_at || null,
+  }));
+  const cardValue = (l: any) => leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  const cards = pipelineCards(leadsForBoard, today, {
+    valueOf: cardValue,
+    // The board is read, not queried: a card whose owner line says a UUID is a
+    // card nobody can act on. `owner_name` on a lead can be a name, a stale name
+    // or - after an import - the person's sub, so every card goes through the
+    // attributor, which knows the subs in this snapshot.
+    names: (l: any) => {
+      const sub = l.owner_sub ? String(l.owner_sub) : '';
+      const raw = l.owner_name ? String(l.owner_name) : '';
+      const known = who.nameFor(sub, raw || null);
+      if (known) return known;
+      // A value that looks like an id is never a name.
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(raw) ? null : (raw || null);
+    },
+    stageLabel: leadStageLabel,
+  });
+  const odds = stageOdds(funnelSteps, stageCount.get('won')!.count);
+  const oddsOf = new Map(odds.map((o) => [o.key, o]));
+  const dwell = stageDwell(touchRows as any[]);
+  const columns = pipelineColumns(cards, LEAD_STAGES as any).map((col) => ({
+    ...col,
+    cards: col.cards.map((c) => ({
+      ...c,
+      weight: Math.round(c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate)),
+      next: nextActionFor(c, dwell[c.stage] === undefined ? null : dwell[c.stage]),
+    })),
+  }));
+  /**
+   * One person's file: what they brought, what is open, and what they lost.
+   *
+   * A leaderboard that only counts wins rewards the wrong thing - a rep with
+   * twelve enquiries and three orders may be working harder than one with three
+   * enquiries and three orders. So each person carries their own funnel, and the
+   * board shows the rate as well as the total.
+   */
+  const byPerson = new Map<string, {
+    open: number; openValue: number; won: number; wonValue: number;
+    lost: number; lostValue: number; leads: any[];
+  }>();
+  const personOf = (l: any): string => String(l.owner_sub || '') || (who.subFor(String(l.owner_name || '')) || '');
+  for (const l of (leadRows || []) as any[]) {
+    const sub = personOf(l);
+    if (!sub) continue;
+    if (!byPerson.has(sub)) byPerson.set(sub, { open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0, lostValue: 0, leads: [] });
+    const box = byPerson.get(sub)!;
+    const worth = leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    if (leadIsOpen(String(l.stage))) { box.open += 1; box.openValue += worth; }
+    else if (l.stage === 'won') { box.won += 1; box.wonValue += worth; }
+    else if (l.stage === 'lost') { box.lost += 1; box.lostValue += worth; }
+    box.leads.push({
+      id: String(l.id), no: String(l.no || ''), prospect: String(l.prospect || ''),
+      stage: String(l.stage || ''), value: worth,
+      follow_up_on: l.follow_up_on ? String(l.follow_up_on).slice(0, 10) : null,
+      last_touch_at: lastTouch.get(String(l.id)) || l.created_at || null,
+      closed_at: l.closed_at ? String(l.closed_at).slice(0, 10) : null,
+      lost_reason: l.lost_reason ? String(l.lost_reason) : null,
+    });
+  }
+  // An order may be entered directly, without any enquiry. Such an owner still
+  // needs a member file; the old lead-only map silently dropped them.
+  for (const deal of deals as any[]) {
+    const sub = String(deal.owner_sub || '');
+    if (sub && !byPerson.has(sub)) byPerson.set(sub, { open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0, lostValue: 0, leads: [] });
+  }
+  const memberFiles = [...byPerson.entries()].map(([sub, box]) => {
+    const decided = box.won + box.lost;
+    // Their own orders, not only the enquiries they carry: a person's file is
+    // read after the month closes, and the month closed on orders. An order
+    // whose enquiry never existed (put in by the office) still belongs to them.
+    const mine = (deals as any[])
+      .filter((x) => String(x.owner_sub || '') === sub)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const ordersValue = mine.reduce((n, x) => n + (Number(x.value) || 0), 0);
+    return {
+      sub,
+      name: who.nameFor(sub, (mine.find((x) => x.owner_name) || {}).owner_name || null),
+      ...box,
+      orders: mine.length,
+      ordersValue,
+      recent: mine.slice(0, 6).map((x) => ({
+        id: String(x.id), no: String(x.no || ''), customer: String(x.customer || ''),
+        date: String(x.date || '').slice(0, 10), value: Number(x.value) || 0,
+      })),
+      winRate: decided > 0 ? Math.round((box.won / decided) * 100) : null,
+      decided,
+    };
+  });
+
+  /**
+   * Each person's last twelve months, for their own file.
+   *
+   * This is the one chart on the sales screen, and it is inside a person rather
+   * than on the overview: "how has Ravi gone since January" is a question you
+   * ask about a person, and a shop-wide bar chart on the front page was a large
+   * thing answering a question nobody opened the page to ask.
+   */
+  const membersChart: Record<string, Array<{ month: string; value: number; count: number }>> = {};
+  for (const m of memberFiles) {
+    const months = new Map<string, { value: number; count: number }>();
+    for (let i = 11; i >= 0; i--) {
+      const key = String(addMonthsTo(today.slice(0, 7) + '-01', -i)).slice(0, 7);
+      months.set(key, { value: 0, count: 0 });
+    }
+    for (const deal of deals as any[]) {
+      if (String(deal.owner_sub || '') !== m.sub) continue;
+      const key = String(deal.date || '').slice(0, 7);
+      const box = months.get(key);
+      if (!box) continue;
+      box.value += Number(deal.value) || 0;
+      box.count += 1;
+    }
+    membersChart[m.sub] = [...months.entries()].map(([month, box]) => ({ month, ...box }));
+  }
+
+  /**
+   * Why the shop loses, and which source actually pays.
+   *
+   * Two questions that are cheap to answer here and impossible to answer from a
+   * total: a channel that sends three enquiries and wins two is better than one
+   * that sends thirty and wins three, and a "rate too high" loss is a pricing
+   * decision while "stopped answering" is a follow-up decision. Neither is worth
+   * a separate screen; both are worth one line each.
+   */
+  const lossRows = ((leadRows || []) as any[]).filter((l) => l.stage === 'lost');
+  const lossBy = new Map<string, { label: string; count: number; value: number }>();
+  for (const l of lossRows) {
+    const key = String(l.lost_reason || 'other');
+    if (!lossBy.has(key)) lossBy.set(key, { label: lostReasonLabel(key), count: 0, value: 0 });
+    const row = lossBy.get(key)!;
+    row.count += 1;
+    row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  }
+  const sourceRows = new Map<string, { label: string; leads: number; won: number; value: number }>();
+  for (const l of (leadRows || []) as any[]) {
+    const key = String(l.source || 'other');
+    if (!sourceRows.has(key)) sourceRows.set(key, { label: leadSourceLabel(key), leads: 0, won: 0, value: 0 });
+    const row = sourceRows.get(key)!;
+    row.leads += 1;
+    if (l.stage === 'won') {
+      row.won += 1;
+      row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    }
+  }
+
+
+  /**
+   * The three numbers a dashboard is read for, and the ring they are drawn on.
+   *
+   * Won, open and lost are a partition of every enquiry - each one sits in
+   * exactly one of them - so the ring adds up to the whole board and no slice is
+   * a leftover. The target is not a slice: it is a line the ring is measured
+   * against, because "how much of the number is covered" is a fraction, and a
+   * fraction drawn as a pie slice turns the target into a category.
+   */
+  const wonLeads = stageCount.get('won') || { count: 0, amount: 0 };
+  const lostLeads = stageCount.get('lost') || { count: 0, amount: 0 };
+  const openLeads = ['new', 'contacted', 'measured', 'quoted']
+    .reduce((acc, k) => {
+      const row = stageCount.get(k) || { count: 0, amount: 0 };
+      return { count: acc.count + row.count, amount: acc.amount + row.amount };
+    }, { count: 0, amount: 0 });
+  // What the open pipeline is worth if the shop's own stage rates hold. Needed
+  // by the ring, which is drawn before the pipeline object at the bottom.
+  const weightedPipeline = cards.reduce(
+    (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
+  );
+  const monthTarget = shopTargets.get(String(today).slice(0, 7)) || 0;
+  const monthBucket = buckets.find((b) => String(b.month) === String(today).slice(0, 7));
+  const monthBooked = monthBucket ? Number(monthBucket.value) || 0 : 0;
+  const targetRing = {
+    target: monthTarget,
+    booked: monthBooked,
+    covered: monthTarget > 0 ? Math.min(999, Math.round((monthBooked / monthTarget) * 100)) : null,
+    // What is still open, valued at the shop's own stage rates: the honest
+    // answer to "will this month land", rather than a wish.
+    left: monthTarget > 0 ? Math.max(0, monthTarget - monthBooked) : 0,
+    month: String(today).slice(0, 7),
+    // What the ring is made of: cash already booked, cash the open pipeline is
+    // worth at the shop's own stage rates, and the gap that is left. Three
+    // segments, so a glance says "how much of the number is real" rather than
+    // "how many enquiries exist" - the counts are the legend underneath.
+    // Measured against the target, not against each other: the ring is the
+    // month's number, so a full circle means the target is covered. Booking
+    // more than the target caps the booked arc at a whole ring and the chip
+    // says "over", which is the only reading that keeps the arc and the % in
+    // agreement.
+    segments: (() => {
+      const booked = Math.max(0, monthBooked);
+      const likely = Math.max(0, Math.round(weightedPipeline));
+      const target = monthTarget;
+      if (target <= 0) {
+        return [
+          { key: 'booked', label: 'Booked', value: booked, share: 0, colour: 0 },
+          { key: 'likely', label: 'Pipeline, weighted', value: likely, share: 0, colour: 1 },
+        ];
+      }
+      const bookedIn = Math.min(booked, target);
+      const likelyIn = Math.min(likely, target - bookedIn);
+      const gap = Math.max(0, target - bookedIn - likelyIn);
+      return [
+        { key: 'booked', label: 'Booked', value: booked, share: bookedIn / target, colour: 0 },
+        { key: 'likely', label: 'Pipeline, weighted', value: likely, share: likelyIn / target, colour: 1 },
+        { key: 'gap', label: 'Still to find', value: gap, share: gap / target, colour: 2 },
+      ];
+    })(),
+    slices: [
+      { key: 'won', label: 'Won', count: wonLeads.count, value: Math.round(wonLeads.amount), colour: 0 },
+      { key: 'open', label: 'In play', count: openLeads.count, value: Math.round(openLeads.amount), colour: 1 },
+      { key: 'lost', label: 'Lost', count: lostLeads.count, value: Math.round(lostLeads.amount), colour: 2 },
+    ],
+  };
+
+  /**
+   * The same chart at three sizes: a day, a month, a year.
+   *
+   * The period control decides the grain, because that is what the person
+   * asked for by choosing it - "this month" wants days, "this year" wants
+   * months. Bars beyond the window are still sent for the wider view so that
+   * switching grain is a redraw and not a request.
+   */
+  const trend = (() => {
+    const grain = period.key === 'day' ? 'day'
+      : (period.key === 'week' || period.key === 'month' || period.key === 'custom') ? 'day'
+        : 'month';
+    const out: Array<{ key: string; label: string; won: number; open: number; lost: number; orders: number }> = [];
+    if (grain === 'day') {
+      // The month the period ends in, so "today" is the right-hand bar.
+      const anchor = String(period.to || today).slice(0, 7);
+      const days = new Date(Date.UTC(Number(anchor.slice(0, 4)), Number(anchor.slice(5, 7)), 0)).getUTCDate();
+      for (let d = 1; d <= days; d += 1) {
+        const date = `${anchor}-${String(d).padStart(2, '0')}`;
+        out.push({ key: date, label: String(d), won: 0, open: 0, lost: 0, orders: 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const deal of deals as any[]) {
+        const i = at.get(String(deal.date || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].won += Number(deal.value) || 0;
+        out[i].orders += 1;
+      }
+      // Enquiries that arrived on a day, whether or not they are closed: the
+      // second bar is "what came in", which is what a sales day is judged on.
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 10));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    } else {
+      for (const b of buckets) {
+        out.push({ key: b.month, label: b.label, won: Number(b.value) || 0, open: 0, lost: 0, orders: Number(b.count) || 0 });
+      }
+      const at = new Map(out.map((b, i) => [b.key, i]));
+      for (const l of (leadRows || []) as any[]) {
+        const i = at.get(String(l.created_at || '').slice(0, 7));
+        if (i === undefined) continue;
+        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      }
+    }
+    return { grain, bars: out.map((b) => ({ ...b, won: Math.round(b.won), open: Math.round(b.open) })) };
+  })();
+
+  /**
+   * What happened on each day of the last year, as a list in time order.
+   *
+   * The calendar says which day was busy; this says what made it busy, for any
+   * day somebody can click - not only today. Built here because the times are
+   * the shop's own and the client has no clock the server trusts.
+   */
+  const dayEvents: Record<string, Array<{ time: string; what: string; title: string; detail: string; id: string | null; value: number }>> = {};
+  const pushDay = (date: string, item: any) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    (dayEvents[date] = dayEvents[date] || []).push(item);
+  };
+  for (const deal of deals as any[]) {
+    const date = String(deal.date || '').slice(0, 10);
+    pushDay(date, {
+      time: '', what: 'order',
+      title: `Order booked${deal.customer ? ` - ${deal.customer}` : ''}`,
+      detail: [deal.kwp ? `${Math.round(Number(deal.kwp))} kWp` : '', deal.project || ''].filter(Boolean).join(' · '),
+      id: String(deal.id), value: Number(deal.value) || 0,
+    });
+  }
+  for (const l of (leadRows || []) as any[]) {
+    const worth = Math.round(leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount);
+    const landed = String(l.created_at || '').slice(0, 10);
+    if (landed) {
+      pushDay(landed, {
+        time: String(l.created_at || '').slice(11, 16), what: 'lead',
+        title: `Enquiry${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: `${leadSourceLabel(String(l.source || ''))} · ${leadStageLabel(String(l.stage || 'new'))}`,
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+    const closed = String(l.closed_at || '').slice(0, 10);
+    if (closed && (l.stage === 'won' || l.stage === 'lost')) {
+      pushDay(closed, {
+        time: String(l.closed_at || '').slice(11, 16), what: l.stage === 'won' ? 'won' : 'lost',
+        title: `${l.stage === 'won' ? 'Won' : 'Lost'}${l.prospect ? ` - ${l.prospect}` : ''}`,
+        detail: l.stage === 'lost' ? lostReasonLabel(String(l.lost_reason || 'other')) : 'closed as won',
+        id: l.id ? String(l.id) : null, value: worth,
+      });
+    }
+  }
+  // Touches are the calls and the visits, and they are what a day actually
+  // looked like: a day of ten calls and no orders is a good day, not an empty one.
+  const leadById = new Map((leadRows || []).map((l: any) => [String(l.id), l]));
+  for (const t of touchRows as any[]) {
+    const date = String(t.at || '').slice(0, 10);
+    if (!date) continue;
+    const lead: any = leadById.get(String(t.lead_id)) || {};
+    pushDay(date, {
+      time: String(t.at || '').slice(11, 16), what: 'touch',
+      title: `${touchKindLabel(String(t.kind || ''))}${lead.prospect ? ` - ${lead.prospect}` : ''}`,
+      detail: t.stage ? leadStageLabel(String(t.stage)) : '',
+      id: t.lead_id ? String(t.lead_id) : null, value: 0,
+    });
+  }
+  for (const date of Object.keys(dayEvents)) {
+    dayEvents[date].sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
+    dayEvents[date] = dayEvents[date].slice(0, 30);
+  }
+  const todayItems = dayEvents[String(today).slice(0, 10)] || [];
+
+  // Who did the most on the day - one person, named, because a team strip says
+  // "who exists" and this says "who moved it today".
+  const dayStar = (() => {
+    const day = String(today).slice(0, 10);
+    const score = new Map<string, { count: number; value: number }>();
+    for (const deal of deals as any[]) {
+      if (String(deal.date || '').slice(0, 10) !== day) continue;
+      const sub = String(deal.owner_sub || '');
+      if (!sub) continue;
+      const box = score.get(sub) || { count: 0, value: 0 };
+      box.count += 1;
+      box.value += Number(deal.value) || 0;
+      score.set(sub, box);
+    }
+    const top = [...score.entries()].sort((a, b) => b[1].value - a[1].value)[0];
+    if (!top) return null;
+    return { sub: top[0], name: who.nameFor(top[0], null) || '', count: top[1].count, value: Math.round(top[1].value) };
+  })();
+
+  return c.json({
+    ok: true,
+    today,
+    measure,
+    measures: MEASURES,
+    period,
+    previous: prev,
+    total,
+    bookCount: deals.length,
+    outsidePeriod: deals.length - inPeriod.length,
+    unassignedOrders: inPeriod.filter((o) => !o.owner_sub).map((o) => ({ id: o.id, customer: o.customer, owner_name: o.owner_name })),
+    before: beforeTotal,
+    delta: {
+      value: deltaOf(total.value, beforeTotal.value),
+      tons: deltaOf(total.tons, beforeTotal.tons),
+      kwp: deltaOf(total.kwp, beforeTotal.kwp),
+      count: deltaOf(total.count, beforeTotal.count),
+    },
+    average: total.count ? Math.round(total.value / total.count) : 0,
+    members: memberFiles,
+    membersChart,
+    losses: [...lossBy.entries()].map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => b.count - a.count),
+    sourceQuality: [...sourceRows.entries()].map(([key, v]) => ({
+      key, ...v, rate: v.leads > 0 ? Math.round((v.won / v.leads) * 100) : null,
+    })).sort((a, b) => b.value - a.value || b.leads - a.leads),
+    pipeline: {
+      columns,
+      cards,
+      weighted: Math.round(weightedPipeline),
+      idle: cards.filter((c) => c.idle).length,
+      undated: cards.filter((c) => c.chase === 'undated').length,
+      late: cards.filter((c) => c.chase === 'chase').length,
+      odds: odds.map((o) => ({ ...o, rate: Math.round(o.rate * 1000) / 10 })),
+      dwell,
+    },
+    funnel: {
+      steps: funnelSteps,
+      lost: stageCount.get('lost')!.count,
+      lostAmount: Math.round(stageCount.get('lost')!.amount),
+      decided,
+      winRate,
+      // The pipeline the shop is holding right now, and what it is worth if the
+      // stage rates hold. Cash already booked is not in here.
+      openValue: funnelSteps
+        .filter((f) => f.key !== 'won')
+        .reduce((sum, f) => sum + f.amount, 0),
+      openCount: funnelSteps.filter((f) => f.key !== 'won').reduce((sum, f) => sum + f.count, 0),
+    },
+    buckets,
+    trend,
+    targetRing,
+    dayTimeline: { day: String(today).slice(0, 10), items: todayItems },
+    dayEvents,
+    dayStar,
+    targetLine: buckets.map((b) => shopTargets.get(b.month) || 0),
+    owners,
+    colours: OWNER_COLOURS,
+    sources: bySource(
+      leadsIn.map((l: any) => ({ source: l.source })),
+      (k) => leadSourceLabel(k),
+      (l: any) => l.stage === 'won',
+    ),
+    calendar: calendarWeeks(today.slice(0, 7), windowRows(deals, `${today.slice(0, 7)}-01`,
+      `${today.slice(0, 7)}-31`)),
+    // A year of months, so the calendar can be stepped back through without a
+    // request per month. Twelve grids of at most 31 cells is smaller than one
+    // extra round trip, and it keeps the month picker instant.
+    calendars: (() => {
+      const out: Record<string, any> = {};
+      const anchor = `${today.slice(0, 7)}-01`;
+      // Which day an enquiry arrived, and which day it was decided: the dot on
+      // the calendar is only worth drawing if it says something the fill behind
+      // the number does not, and "three enquiries came in" does.
+      const leadDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        const day = String(l.created_at || '').slice(0, 10);
+        if (day) leadDays.set(day, (leadDays.get(day) || 0) + 1);
+      }
+      const closeDays = new Map<string, number>();
+      for (const l of (leadRows || []) as any[]) {
+        if (l.stage !== 'won' && l.stage !== 'lost') continue;
+        const day = String(l.closed_at || '').slice(0, 10);
+        if (day) closeDays.set(day, (closeDays.get(day) || 0) + 1);
+      }
+      for (let i = 0; i < 12; i += 1) {
+        const month = String(addMonthsTo(anchor, -i)).slice(0, 7);
+        const grid = calendarWeeks(month, windowRows(deals, `${month}-01`, `${month}-31`));
+        out[month] = grid.map((week) => week.map((cell) => {
+          if (!cell) return cell;
+          const leads = leadDays.get(cell.date) || 0;
+          const closed = closeDays.get(cell.date) || 0;
+          const mark = Number(cell.count) > 0 ? 'won' : (leads > 0 ? 'lead' : (closed > 0 ? 'close' : ''));
+          return { ...cell, leads, closed, mark };
+        }));
+      }
+      return out;
+    })(),
+    deals: inPeriod
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)))
+      .slice(0, 400),
+    unattributed: who.unresolved(
+      (orderRows || []).filter((o: any) => !o.owner_sub).map((o: any) => ({
+        owner_name: o.sales_owner, owner_sub: o.owner_sub,
+      })),
+    ),
+    // One row per person in Sales, whether or not they booked anything this
+    // period: a zero is information (nobody has called that person's list), and
+    // hiding it makes the team look smaller than it is.
+    //
+    // A second way onto the strip: somebody who is carrying work or has booked
+    // it this period belongs on it whatever their department says. The owner of
+    // the shop sits in Admin, and the strip - being a department list - left him
+    // off the desk while his own file stayed readable, so the page showed two
+    // names where the team list showed three, and a person with four records
+    // could not be opened from the morning screen at all. The order is the
+    // month's own: whoever did the most, first.
+    teams: salesTeamRows(salesAccounts, memberFiles, owners),
+  });
+});
+
+/** A touch, in words: the drawer's buttons post `call` and friends. */
+function touchKindLabel(kind: string): string {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'call') return 'Call';
+  if (k === 'whatsapp') return 'WhatsApp';
+  if (k === 'visit') return 'Visit';
+  if (k === 'meeting') return 'Meeting';
+  if (k === 'mail' || k === 'email') return 'Mail';
+  if (k === 'quote' || k === 'quotation') return 'Quotation';
+  if (k === 'note') return 'Note';
+  return 'Touch';
+}
+
+/**
+ * Who may be picked as an order's owner: everybody who holds the sales desk.
+ *
+ * The shop's answer to "who is on the sales team" was the Access matrix, so this
+ * list is derived from it rather than typed into a second place that can disagree
+ * with it.
+ */
+/**
+ * The channels, as the settings tab sees them.
+ *
+ * The secret never leaves the server - `secret` here is a boolean saying "one is
+ * set", which is all the card needs to draw (`Replace the key` vs `Add the key`).
+ * A screen that can read a webhook token back out is a screen that puts it in a
+ * screenshot.
+ */
+function connectionView(ch: (typeof CHANNELS)[number], row: any, origin: string) {
+  const config = (() => {
+    try {
+      const v = row && row.config ? JSON.parse(String(row.config)) : {};
+      return v && typeof v === 'object' ? v : {};
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    key: ch.key,
+    label: ch.label,
+    note: ch.note,
+    source: ch.source,
+    // Who the feed hands its enquiries to. The sub is what the picker needs,
+    // the name is what the card says when the person has since left.
+    ownerSub: String(config.owner_sub || ''),
+    ownerName: String(config.owner_name || ''),
+    setup: ch.setup,
+    needsSecret: ch.needsSecret,
+    fields: (ch.fields || []).map((f) => ({
+      key: f.key, label: f.label, hint: f.hint || null, secret: !!f.secret,
+      value: f.secret ? null : str(config[f.key], 120),
+      set: f.secret ? !!str(config[`${f.key}_set`], 10) : true,
+    })),
+    enabled: !!(row && row.enabled),
+    hasSecret: !!(row && str(row.secret, 200)),
+    lastAt: (row && row.last_at) || null,
+    lastOk: row && row.last_ok == null ? null : !!(row && row.last_ok),
+    lastNote: (row && row.last_note) || null,
+    // The address every sender posts to. One route, six channels: a shop adds a
+    // channel by switching it on, not by deploying anything.
+    url: `${origin}/api/intake/${ch.key}`,
+  };
+}
+
+app.get('/api/sales/connections', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const rows = await listConnections(c.env.DB);
+  const byKey = new Map(rows.map((r: any) => [String(r.key), r]));
+  const recent = await listIntake(c.env.DB, 30);
+  const origin = siteOrigin(c);
+  return c.json({
+    ok: true,
+    channels: CHANNELS.map((ch) => connectionView(ch, byKey.get(ch.key), origin)),
+    recent,
+    canEdit: !!(c.get('caps') || {}).conn,
+  });
+});
+
+/**
+ * Switch a channel on, or give it its key.
+ *
+ * Editing is `settings`, because a webhook token is a key to the front door: it
+ * can write enquiries into the list, and the list is what the shop works from.
+ * The route answers with the whole set, so the screen repaints from one truth.
+ */
+app.post('/api/sales/connections/:key', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  // `conn`, not `settings`: the Connections tab is its own point in Access
+  // control, because a webhook key is a different thing to trust somebody with
+  // than a planning number. See `ACCESS_INCLUDES` in plan.ts for why the two are
+  // not one tick.
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.conn) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Connections need their own tick. An admin can give it in Access control, under Settings.',
+    }, 403);
+  }
+  const key = c.req.param('key');
+  const ch = channelOf(key);
+  if (!ch) return c.json({ error: 'unknown_channel', message: `There is no "${key}" channel.` }, 404);
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const me: User = c.get('user');
+
+  // A channel cannot be switched on without what it needs: an endpoint with no
+  // key is an endpoint anybody on the internet can post leads through.
+  const before = await getConnection(c.env.DB, key);
+  const givenSecret = body.secret === undefined
+    ? (before && before.secret ? null : null)   // undefined means "unchanged"
+    : str(body.secret, 200) || null;
+  const secretNow = body.secret === undefined ? (before ? before.secret : null) : givenSecret;
+  const enabled = body.enabled === undefined ? !!(before && before.enabled) : !!body.enabled;
+
+  // Extra fields are stored as they are, with secrets kept under a `_set` flag
+  // rather than in the clear: WhatsApp's verify token is echoed by Meta on a GET
+  // and has to be compared, so it is stored, but it is never sent back.
+  const prevConfig = (() => {
+    try { return before && before.config ? JSON.parse(String(before.config)) : {}; } catch { return {}; }
+  })() as Record<string, any>;
+  const config: Record<string, any> = { ...prevConfig };
+  for (const f of ch.fields || []) {
+    if (body[f.key] === undefined) continue;
+    const val = str(body[f.key], 200);
+    if (f.secret) {
+      if (val) { config[f.key] = val; config[`${f.key}_set`] = '1'; }
+      else if (val === '') { config[f.key] = ''; config[`${f.key}_set`] = ''; }
+    } else {
+      config[f.key] = val;
+    }
+  }
+
+  // Somebody has to own what arrives.
+  //
+  // A feed that delivers twenty enquiries a day into `owner_sub = null` delivers
+  // them to nobody: they appear on the desk, every rep reads the list, and each
+  // one assumes another rep is ringing. The connection therefore carries a
+  // default owner, and the webhook stamps it on every lead it creates. The
+  // panel offers this as "own what arrives" rather than a hidden behaviour,
+  // because a shop that wants a shared pile should be able to choose one.
+  if (body.owner_sub !== undefined) {
+    config.owner_sub = str(body.owner_sub, 80);
+    // The name as it was at the moment it was set, so a lead created after the
+    // person left still says who it belonged to.
+    const who = config.owner_sub
+      ? await c.env.DB.prepare('SELECT name, email FROM users WHERE sub = ?').bind(config.owner_sub).first<any>()
+      : null;
+    config.owner_name = who ? (who.name || who.email || '') : '';
+  }
+
+  // A switch that is on and has never had a key gets one generated, so the shop
+  // can paste it into IndiaMART without inventing a password first.
+  let secret = secretNow;
+  if (enabled && ch.needsSecret && !secret) secret = crypto.randomUUID().replace(/-/g, '');
+
+  await saveConnection(c.env.DB, key, {
+    enabled,
+    secret: secret || null,
+    config: Object.keys(config).length ? JSON.stringify(config) : null,
+  }, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'sales_connections', 'edited',
+    `${ch.label} switched ${enabled ? 'on' : 'off'}`);
+
+  const rows = await listConnections(c.env.DB);
+  const byKey = new Map(rows.map((r: any) => [String(r.key), r]));
+  return c.json({
+    ok: true,
+    channels: CHANNELS.map((x) => connectionView(x, byKey.get(x.key), siteOrigin(c))),
+    // Returned once, on the save that created it, so it can be pasted into the
+    // sender. It is not returned by the GET, which is what keeps it out of a
+    // screenshot of the settings page.
+    secret: body.secret === undefined || body.secret === '' ? (secret || null) : null,
+  });
+});
+
+/**
+ * The one intake endpoint.
+ *
+ * Six senders, one address per channel. It is outside the session on purpose: a
+ * website form has no login, and IndiaMART posts from its own servers. What
+ * stands in for the session is the channel's own secret, in `X-Webhook-Token`,
+ * `?token=` or a `token` in the body - whichever the sender can do, because some
+ * of them can only do one.
+ *
+ * The order of work is the order of the questions:
+ *   1. Is this channel known and switched on?
+ *   2. Did it bring its key?
+ *   3. Can the payload be read into an enquiry?
+ *   4. Is this person already in the list?
+ *   5. Write it, and say what happened.
+ */
+app.all('/api/intake/:key', async (c) => {
+  const key = c.req.param('key');
+  const ch = channelOf(key);
+  if (!ch) return c.json({ ok: false, error: 'unknown_channel' }, 404);
+
+  // Meta verifies a WhatsApp webhook with a GET that carries a challenge and has
+  // to be echoed back, or the number is never connected. It is answered before
+  // the switch is checked, because the switch is what the verification lets you
+  // turn on.
+  if (c.req.method === 'GET') {
+    const mode = c.req.query('hub.mode');
+    const token = c.req.query('hub.verify_token');
+    const challenge = c.req.query('hub.challenge');
+    if (mode && token !== undefined && challenge !== undefined) {
+      const row = await getConnection(c.env.DB, key);
+      let want = '';
+      try {
+        want = String((JSON.parse(String((row && row.config) || '{}')) || {}).verify_token || '');
+      } catch { want = ''; }
+      if (want && token === want) return c.text(String(challenge), 200);
+      return c.json({ ok: false, error: 'bad_verify_token' }, 403);
+    }
+    return c.json({ ok: false, error: 'method' }, 405);
+  }
+
+  const row = await getConnection(c.env.DB, key);
+  if (!row || !row.enabled) {
+    return c.json({
+      ok: false,
+      error: 'channel_off',
+      message: `${ch.label} is switched off. Turn it on in Sales & CRM -> Settings -> Connections.`,
+    }, 403);
+  }
+
+  const body = await jsonBody(c).catch(() => ({}) as any);
+  const given = c.req.header('x-webhook-token') || c.req.query('token')
+    || (body && typeof body.token === 'string' ? body.token : '');
+  const want = String(row.secret || '');
+  if (!want) {
+    return c.json({ ok: false, error: 'no_secret', message: 'This channel has no key set.' }, 403);
+  }
+  if (!(await sameSecret(want, given))) {
+    await recordIntake(c.env.DB, { channel: key, outcome: 'refused', note: 'Wrong or missing token', payload: body });
+    await markConnection(c.env.DB, key, false, 'Refused a request with the wrong token');
+    return c.json({ ok: false, error: 'bad_token' }, 403);
+  }
+
+  const arrival: Arrival = readArrival(key, body);
+  if (arrival.problem) {
+    await recordIntake(c.env.DB, {
+      channel: key, externalId: arrival.external_id, outcome: 'unreadable',
+      note: arrival.problem, payload: body,
+    });
+    await markConnection(c.env.DB, key, false, arrival.problem);
+    // 200 on an unreadable body: the sender retries a 4xx forever, and a retry
+    // storm on a mailing list is worse than one row in the intake log.
+    return c.json({ ok: false, error: 'unreadable', message: arrival.problem }, 200);
+  }
+
+  // Who owns it: the channel's default owner when one was set, else nobody. A
+  // website enquiry does not belong to a rep until somebody claims it, and
+  // inventing an owner would make the scoreboard lie.
+  let defaultOwner = '';
+  let defaultOwnerName = '';
+  try {
+    const cfg = JSON.parse(String(row.config || '{}')) || {};
+    defaultOwner = str(cfg.owner_sub, 80);
+    defaultOwnerName = str(cfg.owner_name, 120);
+  } catch { defaultOwner = ''; }
+
+  const all = await listLeads(c.env.DB);
+  const matchId = sameLead(arrival, all as any[]);
+  const nowIso = nowISO();
+
+  if (matchId) {
+    const before = all.find((l: any) => String(l.id) === matchId) as any;
+    // A closed lead is a decision somebody took. A new enquiry from the same
+    // person is a new conversation, not a reason to reopen the old one - so the
+    // note is written and the stage is left alone.
+    const patch: Record<string, any> = mergeArrival(before || {}, arrival);
+    patch.last_inbound_at = nowIso;
+    if (!before.channel) patch.channel = key;
+    if (arrival.external_id && !before.external_id) patch.external_id = arrival.external_id;
+    const saved = await saveLead(c.env.DB, { ...(before || {}), ...patch, id: matchId }, before.created_by || 'intake');
+    await addLeadTouch(c.env.DB, {
+      leadId: matchId, kind: 'inbound', stage: before.stage,
+      note: `Came in again from ${ch.label}${arrival.notes ? ` - ${arrival.notes.slice(0, 200)}` : ''}`,
+      bySub: null, byName: ch.label, at: nowIso,
+    });
+    await recordIntake(c.env.DB, {
+      channel: key, externalId: arrival.external_id, leadId: matchId,
+      outcome: 'updated', note: `Matched ${before.no}`, payload: body,
+    });
+    await markConnection(c.env.DB, key, true, `Updated ${before.no}`);
+    return c.json({ ok: true, action: 'updated', id: matchId, no: saved ? saved.no : before.no });
+  }
+
+  const input: Record<string, any> = {
+    prospect: arrival.prospect,
+    stage: 'new',
+    source: sourceFor(key),
+    channel: key,
+    external_id: arrival.external_id,
+    phone: arrival.phone,
+    email: arrival.email,
+    site: arrival.site,
+    kwp: arrival.kwp,
+    value: arrival.value,
+    notes: arrival.notes,
+    last_inbound_at: nowIso,
+    owner_sub: defaultOwner || null,
+    // The name is written with the sub, so a desk row says "Neha" and not a
+    // uuid, and so the row still reads correctly after that account is archived.
+    owner_name: defaultOwner ? (defaultOwnerName || defaultOwner) : null,
+  };
+  const saved = await saveLead(c.env.DB, input, defaultOwner || 'intake');
+  if (!saved) {
+    await recordIntake(c.env.DB, { channel: key, outcome: 'refused', note: 'No name to save', payload: body });
+    return c.json({ ok: false, error: 'bad_request' }, 400);
+  }
+  await addLeadTouch(c.env.DB, {
+    leadId: saved.id, kind: 'created', stage: 'new',
+    note: `Arrived from ${ch.label}`, bySub: null, byName: ch.label, at: nowIso,
+  });
+  await recordIntake(c.env.DB, {
+    channel: key, externalId: arrival.external_id, leadId: saved.id,
+    outcome: 'created', note: arrival.prospect, payload: body,
+  });
+  await markConnection(c.env.DB, key, true, `New enquiry: ${arrival.prospect}`);
+  return c.json({ ok: true, action: 'created', id: saved.id, no: saved.no });
+});
+
+app.get('/api/sales/team', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const [userRows, deals] = await Promise.all([
+    listUsers(c.env.DB), listOrderRows(c.env.DB),
+  ]);
+  // The same rule as the board: the sales team is the Sales department, not
+  // everybody who can open the page. An admin who can read every desk is not a
+  // salesperson, and the picker must not offer them as one.
+  const people = ((userRows || []) as any[])
+    .filter((u) => onSalesTeam(u));
+  const who = attributor(people.map((u) => ({ sub: String(u.sub), name: u.name, email: u.email })));
+  const dealsBy = new Map<string, number>();
+  const subs = await c.env.DB
+    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
+    .all<any>().catch(() => ({ results: [] as any[] }));
+  const subOf = new Map<string, string>(
+    ((subs && (subs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
+  );
+  for (const o of (deals || []) as any[]) {
+    const sub = String(subOf.get(String(o.id)) || '').trim() || who.subFor(String(o.sales_owner || ''));
+    if (sub) dealsBy.set(sub, (dealsBy.get(sub) || 0) + 1);
+  }
+  return c.json({
+    ok: true,
+    people: people.map((u) => ({
+      sub: String(u.sub), name: u.name, email: u.email, dept: u.dept, role: u.role,
+      job_title: u.job_title, photo_at: u.photo_at,
+      orders: dealsBy.get(String(u.sub)) || 0,
+    })),
+  });
+});
+
+app.get('/api/leads/:id', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const row = await getLead(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  const today = todayISO();
+  const settings = await getSettings(c.env.DB);
+  const touches = await listLeadTouches(c.env.DB, row.id);
+  let quoted = 0;
+  if (row.quote_id) {
+    const q = await getQuote(c.env.DB, String(row.quote_id));
+    quoted = q ? Number(q.quote.total) || 0 : 0;
+  }
+  return c.json({
+    ok: true,
+    today,
+    lead: leadView({ ...row, quoted_amount: quoted }, today, shopRatePerKwp(settings)),
+    touches: leadTimeline(touches as any),
+  });
+});
+
+app.post('/api/leads', async (c) => {
+  const denied = salesAct(c, 'lead');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const body = await jsonBody(c).catch(() => ({} as any));
+
+  // A closed lead is a decision somebody already took. Moving it is the one edit
+  // that could undo that quietly - see `leadMayMove` in `sales.ts` for why the
+  // ends are one-way.
+  if (body && body.id) {
+    const before = await getLead(c.env.DB, String(body.id));
+    if (before) {
+      const move = leadMayMove(before.stage, String(body.stage || before.stage));
+      if (!move.ok) {
+        return c.json({ error: 'closed', message: move.why }, 409);
+      }
+    }
+  }
+
+  if (!body.id && body.stage && body.stage !== 'new') {
+    const needs = body.stage === 'won' || body.stage === 'lost' ? 'lwon' : 'lfup';
+    const stageDenied = salesAct(c, needs);
+    if (stageDenied) return stageDenied;
+  }
+  const problems = leadProblems(body || {});
+  if (problems.length) {
+    return c.json({ error: 'invalid', message: problems[0], problems }, 400);
+  }
+
+  // A fresh lead is owned by whoever is entering it unless somebody else is named:
+  // "whose enquiry is this" is the question the scoreboard is built on, and a
+  // lead with no owner shows up under "(nobody)" forever.
+  const input = { ...(body || {}) };
+  if (!input.id && !input.owner_sub) {
+    // The account, not the name: `owner_sub` is joined against accounts, so a
+    // name in that column credits nobody and cannot be repaired by reading it.
+    input.owner_sub = me.sub;
+    input.owner_name = me.name;
+  }
+  if (input.owner_sub) {
+    const owner = await getUser(c.env.DB, String(input.owner_sub));
+    if (!owner || !owner.active) return c.json({ error: 'invalid', message: 'Choose an active sales owner.' }, 400);
+    input.owner_name = owner.name;
+  }
+  if (input.monthly_bill !== undefined && input.monthly_bill !== null && input.monthly_bill !== '' &&
+      (!Number.isFinite(Number(input.monthly_bill)) || Number(input.monthly_bill) < 0)) {
+    return c.json({ error: 'invalid', message: 'Monthly bill must be zero or more.' }, 400);
+  }
+  if (input.follow_up_time && (!input.follow_up_on || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.follow_up_time)))) {
+    return c.json({ error: 'invalid', message: 'Choose a follow-up date and a valid time.' }, 400);
+  }
+
+  const saved = await saveLead(c.env.DB, input, me.sub);
+  if (!saved) return c.json({ error: 'bad_request', message: 'A lead needs a name' }, 400);
+
+  // The stage a lead is in and the story of how it got there are written in one
+  // act, because two acts is two chances for them to disagree.
+  const stage = String(input.stage || 'new');
+  if (saved.created) {
+    await addLeadTouch(c.env.DB, {
+      leadId: saved.id, kind: 'created', stage,
+      note: `Enquiry recorded${input.source ? ` (${leadSourceLabel(String(input.source))})` : ''}`,
+      nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
+    });
+  } else {
+    await addLeadTouch(c.env.DB, {
+      leadId: saved.id, kind: 'edit', stage,
+      note: null, nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
+    });
+  }
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, saved.created ? 'created' : 'edited',
+    `${saved.no}: ${String(input.prospect || '')} - ${leadStageLabel(stage)}`);
+  return c.json({ ok: true, id: saved.id, no: saved.no, created: saved.created, ...await receipt(c) });
+});
+
+/**
+ * Move a lead, and say why in a line.
+ *
+ * A stage change is its own route rather than a field on the edit form because
+ * it is the event the whole desk is about: it is what write-ups report, what the
+ * funnel counts, and what a rep does four times before lunch. Burying it inside
+ * a general save makes "how long did this sit at quoted" unanswerable.
+ */
+app.post('/api/leads/:id/stage', async (c) => {
+  const id0 = c.req.param('id');
+  // Which tick this needs depends on where it is going, so the body is read
+  // first and the act is chosen from it: moving a deal along is Follow-up work,
+  // and ending it - won, or lost with a reason - is the tick that moves the
+  // numbers a review is held on.
+  const peek = await jsonBody(c).catch(() => ({} as any));
+  const targetStage = String((peek && peek.stage) || '');
+  const needs = targetStage === 'won' || targetStage === 'lost' ? 'lwon' : 'lfup';
+  const denied = salesAct(c, needs);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = id0;
+  const body = peek;
+  const to = String((body && body.stage) || '');
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+
+  const move = leadMayMove(before.stage, to);
+  if (!move.ok) return c.json({ error: 'closed', message: move.why }, 409);
+
+  if (to === 'lost') {
+    const why = leadLostProblem(body && body.lost_reason, body && body.lost_note);
+    if (why) return c.json({ error: 'invalid', message: why }, 400);
+  }
+
+  const saved = await saveLead(c.env.DB, {
+    ...before,
+    stage: to,
+    follow_up_on: body && body.follow_up_on !== undefined ? body.follow_up_on : before.follow_up_on,
+    follow_up_time: body && body.follow_up_on !== undefined && body.follow_up_on !== before.follow_up_on ? null : (before as any).follow_up_time,
+    lost_reason: to === 'lost' ? body && body.lost_reason : null,
+    lost_note: to === 'lost' ? body && body.lost_note : null,
+    closed_at: to === 'won' || to === 'lost' ? todayISO() : null,
+  }, me.sub);
+  if (!saved) return c.json({ error: 'bad_request' }, 400);
+
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: 'stage', stage: to,
+    note: (body && body.note) || null,
+    nextOn: body && body.follow_up_on ? String(body.follow_up_on) : null,
+    bySub: me.sub, byName: me.name,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'stage',
+    `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}`);
+  return c.json({ ok: true, stage: to, note: move.why || null, ...await receipt(c) });
+});
+
+/**
+ * A call happened, or a note was written against a lead.
+ *
+ * The follow-up date is set in the same act as the note, because "I rang them
+ * and they said call back Thursday" is one thought and typing it into two boxes
+ * is how the Thursday gets lost. An empty date clears it, which is how somebody
+ * says "do not chase this again".
+ */
+app.post('/api/leads/:id/touch', async (c) => {
+  const denied = salesAct(c, 'lead');
+  if (denied) return denied;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  // Logging the call is one act; promising the next one is another.
+  const setsDate = body && body.next_on !== undefined && String(body.next_on || '') !== '';
+  if (setsDate && !(c.get('caps') || {}).lfup) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Logging the call is fine. Setting the next date needs Follow-up - an admin can give it in Access control.',
+    }, 403);
+  }
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  if (!leadIsOpen(before.stage)) {
+    return c.json({
+      error: 'closed',
+      message: `${before.no} is ${leadStageLabel(before.stage).toLowerCase()} and does not take follow-ups.`,
+    }, 409);
+  }
+  const nextOn = body && body.next_on !== undefined ? String(body.next_on || '').slice(0, 10) : undefined;
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: String((body && body.kind) || 'call'),
+    stage: before.stage,
+    note: body && body.note ? String(body.note) : null,
+    nextOn: nextOn || null,
+    bySub: me.sub, byName: me.name,
+  });
+  // `last_touch_at` and `follow_up_on` move with it, so the board's ordering is
+  // one column read rather than a join against the history on every draw.
+  await saveLead(c.env.DB, {
+    ...before,
+    last_touch_at: todayISO(),
+    follow_up_on: nextOn !== undefined ? nextOn : before.follow_up_on,
+    follow_up_time: nextOn !== undefined && nextOn !== before.follow_up_on ? null : (before as any).follow_up_time,
+  }, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'touch',
+    `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+app.delete('/api/leads/:id', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  if (!(c.get('caps') || {}).delete) {
+    return c.json({ error: 'forbidden', message: 'Deleting an enquiry needs the Delete control' }, 403);
+  }
+  const row = await getLead(c.env.DB, c.req.param('id'));
+  if (!row) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  // A won lead became an order. Deleting the enquiry would leave the order
+  // without the record of where it came from, and the win rate would drop by one
+  // for a deal that is still being built in the shed.
+  if (row.stage === 'won' || row.order_id) {
+    return c.json({
+      error: 'converted',
+      message: `${row.no} is won and became an order. Delete the order instead if that is what you mean.`,
+    }, 409);
+  }
+  await deleteLead(c.env.DB, row.id);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', row.id, 'deleted',
+    `${row.no}: ${row.prospect} deleted`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * A lead becomes an order.
+ *
+ * Deliberately the last step and deliberately manual. The obvious "one click"
+ * would raise an order from a lead with no customer, no rate and no PO, which is
+ * the form the shop has to fill in properly anyway - so the link is recorded and
+ * the order itself is raised on the order book, where the customer master and
+ * the quotation already live. What this route does is close the loop on the
+ * lead: its stage, its order id, its customer.
+ */
+app.post('/api/leads/:id/convert', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  // Raising an order is a different power from working an enquiry. A rep may
+  // open the desk without being trusted to put work on the plant.
+  const canOrder = guard(c, 'order');
+  if (canOrder) return canOrder;
+  const me: User = c.get('user');
+  const id = c.req.param('id');
+  const body = await jsonBody(c).catch(() => ({} as any));
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  if (before.stage !== 'won') {
+    return c.json({
+      error: 'not_won',
+      message: 'Only a won enquiry becomes an order. Mark it won first - that is the moment the customer said yes.',
+    }, 409);
+  }
+  const orderId = String((body && body.order_id) || '').trim();
+  if (!orderId) return c.json({ error: 'bad_request', message: 'Which order? Give the order id.' }, 400);
+  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(orderId).first<any>();
+  if (!order) return c.json({ error: 'not_found', message: `There is no order ${orderId}` }, 404);
+  if (before.order_id) {
+    return c.json({
+      error: 'converted',
+      message: `${before.no} already points at ${before.order_id}.`,
+    }, 409);
+  }
+  await saveLead(c.env.DB, { ...before, order_id: orderId, customer_id: before.customer_id }, me.sub);
+  await addLeadTouch(c.env.DB, {
+    leadId: id, kind: 'converted', stage: before.stage,
+    note: `Became order ${orderId}`, bySub: me.sub, byName: me.name,
+  });
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'lead',
+    `${before.no}: ${before.prospect} became this order`);
+  return c.json({ ok: true, order_id: orderId, ...await receipt(c) });
+});
+
+/**
+ * A month's number, per person or for the shop.
+ *
+ * One route for both because they are the same row with a different key, and a
+ * second route would be a second place for "which month" to be decided. `sub` of
+ * empty means the whole shop.
+ */
+app.post('/api/sales/target', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const me: User = c.get('user');
+  // The monthly number is the sales desk's own business, and it is the desk that
+  // is held to it - so the shop's target is set from the sales screen by
+  // anybody who works that screen. A person's own target is a management
+  // decision, and stays with the roles that write other people's work.
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const who = String((c.get('user') as User).role || '');
+  const senior = caps.ovr || who === 'owner' || who === 'admin' || who === 'manager';
+  const body0 = await jsonBody(c).catch(() => ({} as any));
+  const forPerson = String((body0 && body0.sub) || '').trim();
+  const maySet = senior || (!forPerson && (caps.lead || caps.page_sales));
+  if (!maySet) {
+    return c.json({
+      error: 'forbidden',
+      message: 'Somebody else\'s target is a manager\'s call. The shop\'s own number is set on the sales screen.',
+    }, 403);
+  }
+  const body = body0;
+  const month = String((body && body.month) || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) {
+    return c.json({ error: 'bad_request', message: 'Which month? Give it as 2026-12.' }, 400);
+  }
+  const amount = Number((body && body.amount) || 0);
+  if (!Number.isFinite(amount) || amount < 0) {
+    return c.json({ error: 'bad_request', message: 'A target is an amount in rupees, zero or more.' }, 400);
+  }
+  await setSalesTarget(c.env.DB, String((body && body.sub) || ''), month, amount, me.sub);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'sales-target', 'target',
+    `${month}: target ${amount} for ${String((body && body.sub) || 'the shop')}`);
+  return c.json({ ok: true, month, amount, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- when the money comes in
+
+/**
+ * An order's payment picture, computed the one way.
+ *
+ * The order's basic value is tonnage × rate and its contract is that plus GST -
+ * the same two numbers the invoice prints, so the card and the paper cannot
+ * disagree. `pay.ts` then divides the contract by the agreed shares; nothing
+ * here does arithmetic of its own.
+ */
+function paymentView(row: any, payments: any[]) {
+  const mt = Number(row && row.mt) || 0;
+  const rate = row && row.rate !== null && row.rate !== undefined ? Number(row.rate) : null;
+  const gst = row && row.gst !== null && row.gst !== undefined ? Number(row.gst) : null;
+  const basic = rate === null || !Number.isFinite(rate) ? null : Math.round(mt * rate * 100) / 100;
+  const plan = payPlan(
+    { advance: row.pay_advance, before_dispatch: row.pay_before_dispatch, after_delivery: row.pay_after_delivery },
+    basic, gst, payments,
+  );
+  return {
+    order_id: row.id,
+    terms: plan.terms,
+    pct: plan.pct,
+    whole: plan.whole,
+    basic: plan.basic,
+    gst: plan.gst,
+    contract: plan.contract,
+    milestones: plan.milestones,
+    received: plan.received,
+    remaining: plan.remaining,
+    state: plan.state,
+  };
+}
+
+/**
+ * The terms on this order, and every rupee against them.
+ *
+ * The arithmetic is `src/pay.ts`, not a second copy on the screen: the drawer,
+ * an invoice and this route all have to divide the same contract the same way,
+ * and the one place that does it is the one place it can be wrong.
+ */
+app.get('/api/orders/:id/pay', async (c) => {
+  const id = c.req.param('id');
+  const rows = await listOrderRows(c.env.DB);
+  const row = rows.find((r: any) => String(r.id) === String(id)) as any;
+  if (!row) return c.json({ error: 'not_found', message: 'No such order' }, 404);
+  const payments = await paymentsOf(c.env.DB, id);
+  const out = paymentView(row, payments);
+  // The reference and the note are read here rather than carried in the
+  // snapshot: the card is the only screen that shows them.
+  return c.json({
+    ok: true,
+    ...out,
+    rows: payments.map((r) => ({
+      id: r.id, kind: r.kind, amount: r.amount, paid_on: r.paid_on, ref: r.ref, note: r.note,
+    })),
+  });
+});
+
+/** The three shares. Anybody who may price the order may set how it is paid for. */
+app.put('/api/orders/:id/pay/terms', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const terms = payTerm((body as any).terms || body);
+  await c.env.DB.prepare(
+    `UPDATE orders SET pay_advance = ?, pay_before_dispatch = ?, pay_after_delivery = ?,
+       updated_at = ?, updated_by = ? WHERE id = ?`,
+  ).bind(terms.advance, terms.before_dispatch, terms.after_delivery, nowISO(), me.sub, id).run();
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'pay-terms',
+    `Payment terms on ${id}: ${payPctLabel(terms.advance)}/${payPctLabel(terms.before_dispatch)}/${payPctLabel(terms.after_delivery)}`);
+  return c.json({ ok: true, terms, whole: payWhole(terms) });
+});
+
+/** One payment landing. */
+app.post('/api/orders/:id/payments', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({} as any));
+  const amount = Math.round((Number((body as any).amount) || 0) * 100) / 100;
+  if (!(amount > 0)) {
+    return c.json({ error: 'bad_request', message: 'A payment has to be an amount above zero' }, 400);
+  }
+  // The order has to exist. Without this an amount against a mistyped id is
+  // accepted, counted in nobody's contract and impossible to find again - money
+  // in the table that belongs to no order is worse than a refused click.
+  const exists = await c.env.DB.prepare('SELECT 1 AS one FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!exists) return c.json({ error: 'not_found', message: 'No such order' }, 404);
+  const made = await addPayment(c.env.DB, id, body, me.sub);
+  if (!made) return c.json({ error: 'bad_request', message: 'The payment could not be recorded' }, 400);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment',
+    `${inr(amount)} received against ${id}`);
+  return c.json({ ok: true, id: made, ...await receipt(c) });
+});
+
+/** A payment filed twice, or against the wrong order. */
+app.delete('/api/orders/:id/payments/:payId', async (c) => {
+  const denied = guard(c, 'order');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const payId = c.req.param('payId');
+  const me: User = c.get('user');
+  const gone = await deletePayment(c.env.DB, id, payId);
+  if (!gone) return c.json({ error: 'not_found', message: 'No such payment on this order' }, 404);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'payment', `A payment removed from ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+// ---------------------------------------------------------------- what left on the lorry
+/** A dispatch line as the browser, the challan and the balance all read it. */
+function shipLineOut(line: any) {
+  return {
+    line_no: Number(line.line_no) || 0,
+    part_code: line.part_code || null,
+    component: String(line.component || ''),
+    section: line.section || null,
+    finish: line.finish || null,
+    length_m: line.length_m === null || line.length_m === undefined ? null : Number(line.length_m),
+    qty: Number(line.qty) || 0,
+    unit: String(line.unit || 'Nos'),
+    remark: line.remark || null,
+  };
+}
+
+/**
+ * What is still in the yard, per item, for one order.
+ *
+ * `ordered` is the order's own BOM sheet multiplied by its table count - the
+ * table count is a property of the order, so it is applied here rather than
+ * stored on every line. An order with no sheet has no `ordered` side, and the
+ * answer is simply what the lorries carried.
+ */
+async function orderBalance(db: D1Database, orderId: string) {
+  const [bom, lines] = await Promise.all([listOrderBom(db), listDispatchLines(db)]);
+  const order = await db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>();
+  const tables = Math.max(1, Number(order?.tables) || 1);
+  // One table's sheet, multiplied by how many tables the order is: the sheet is
+  // written for one, and an order for six is that sheet six times over.
+  const sheet = (bom[orderId] || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
+  // Only the dispatches belonging to THIS order count against it.
+  const mine = await db.prepare('SELECT id FROM dispatches WHERE order_id = ?').bind(orderId).all<{ id: string }>();
+  const ids = new Set((mine.results || []).map((r) => r.id));
+  const forOrder: ShipLine[] = Object.entries(lines)
+    .filter(([dispatchId]) => ids.has(dispatchId))
+    .flatMap(([, rows]) => rows as ShipLine[]);
+  return { balance: shipBalance(sheet as any, forOrder), sheet, tables };
+}
+
+/** Put the manifest on a dispatch, or read it back. */
+app.get('/api/dispatches/:id/lines', async (c) => {
+  const lines = await dispatchLinesOf(c.env.DB, c.req.param('id'));
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any) });
+});
+
+app.put('/api/dispatches/:id/lines', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, order_id FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  const raw = Array.isArray(body.lines) ? body.lines.slice(0, 200) : [];
+  const lines = raw
+    .filter((l: any) => l && String(l.component || '').trim())
+    .map((l: any, i: number) => ({
+      line_no: i + 1,
+      part_code: str(l.part_code, 40),
+      component: str(l.component, 200) || 'Part',
+      section: str(l.section, 120),
+      finish: str(l.finish, 20),
+      length_m: num(l.length_m),
+      qty: num(l.qty) ?? 0,
+      unit: str(l.unit, 12) || 'Nos',
+      remark: str(l.remark, 200),
+    }));
+  const me: User = c.get('user');
+  await saveDispatchLines(c.env.DB, id, lines as any);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, 'lines',
+    `${lines.length} line(s) on ${id}`);
+  return c.json({ ok: true, lines: lines.map(shipLineOut), pieces: shipPieces(lines as any), ...await receipt(c) });
+});
+
+/** Proof of delivery. The signature the shop could not produce before. */
+app.post('/api/dispatches/:id/pod', async (c) => {
+  const denied = guard(c, 'disp');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, adate FROM dispatches WHERE id = ?').bind(id).first<any>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const body = await jsonBody(c);
+  // A signature with no date is not a delivery: it is a note. The date defaults
+  // to today only when a signature is actually named.
+  const by = str(body.pod_by, 120);
+  const on = str(body.pod_date, 20) || (body.clear ? null : (by ? todayISO() : null));
+  if (!body.clear && !on) {
+    return c.json({ error: 'pod_date_required', message: 'When did it reach them?' }, 400);
+  }
+  await setPod(c.env.DB, id, {
+    pod_no: str(body.pod_no, 60),
+    pod_date: on,
+    pod_by: by,
+    pod_note: str(body.pod_note, 400),
+  });
+  const me: User = c.get('user');
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'dispatch', id, on ? 'pod' : 'pod_clear',
+    on ? `Delivery signed by ${by || 'the customer'} on ${on}` : `Delivery signature removed from ${id}`);
+  return c.json({ ok: true, pod: { pod_no: str(body.pod_no, 60), pod_date: on, pod_by: by }, ...await receipt(c) });
+});
+
+/** The order's balance, item by item. */
+app.get('/api/orders/:id/ship', async (c) => {
+  const id = c.req.param('id');
+  const { balance, tables } = await orderBalance(c.env.DB, id);
+  const dispatches = await c.env.DB
+    .prepare('SELECT id, qty, adate, pdate, vehicle, pod_date, pod_by, pod_no FROM dispatches WHERE order_id = ? ORDER BY id')
+    .bind(id).all<any>();
+  const today = todayISO();
+  return c.json({
+    ok: true,
+    tables,
+    balance,
+    complete: shipComplete(balance),
+    dispatches: (dispatches.results || []).map((d) => ({
+      ...d,
+      delivery: deliveryState(d, today),
+    })),
+  });
 });
 
 // ---------------------------------------------------------------- department people
@@ -3196,8 +5979,8 @@ function notifyWarnings(raw: any): string[] {
  * the label is what is drawn. Nothing else accepts an arbitrary string, so this
  * is the only door a new permission can come through.
  */
-function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
-  const out: { key: string; label: string }[] = [];
+function sanitizeAccessCustom(raw: any): { key: string; label: string; page?: string }[] {
+  const out: { key: string; label: string; page?: string }[] = [];
   if (!Array.isArray(raw)) return out;
   for (const item of raw) {
     const label = String(item?.label ?? item?.key ?? '').trim().slice(0, 40);
@@ -3215,7 +5998,11 @@ function sanitizeAccessCustom(raw: any): { key: string; label: string }[] {
     // app's own, and a second meaning for one of them could never be enforced.
     if ((PAGE_ACTIONS as readonly string[]).includes(key)) continue;
     if (out.some((d) => d.key === key)) continue;
-    out.push({ key, label });
+    // The page it was added on, when that page is a real screen. Anything else
+    // means "no page of its own", and the card files it under Workspace.
+    const page = (PAGE_ACTIONS as readonly string[]).includes(String(item?.page || ''))
+      ? String(item.page) : '';
+    out.push(page ? { key, label, page } : { key, label });
     if (out.length >= 12) break;
   }
   return out;
@@ -3354,15 +6141,32 @@ function sanitizeSettings(raw: any): Settings {
     // quietly switch the chase off for a stage nobody can see is stuck.
     stageSla: STAGES.reduce((out, key) => {
       const row = raw?.stageSla?.[key];
+      // Four answers plus the app's own ladder. An older row has no `chase`,
+      // so it is read from the cadence it already stored - a workspace that
+      // never opened this card keeps chasing exactly as it did.
+      const hours = Number(row?.mailEvery);
+      const chase: ChaseMode = CHASE_MODES.includes(row?.chase as ChaseMode)
+        ? row.chase as ChaseMode
+        : (Number.isFinite(hours) && hours === 12 ? 'twice'
+          : Number.isFinite(hours) && hours >= 24 ? 'daily' : 'custom');
       out[key] = {
         days: Math.round(clamp(row?.days, 0, 60, DEFAULT_SETTINGS.stageSla[key].days)),
-        mailEvery: Math.round(clamp(row?.mailEvery, 1, 168, DEFAULT_SETTINGS.stageSla[key].mailEvery)),
+        // 0 is allowed and means "never", which is a real answer on this card.
+        mailEvery: Math.round(clamp(row?.mailEvery, 0, 168, DEFAULT_SETTINGS.stageSla[key].mailEvery)),
+        chase,
       };
       return out;
     }, {} as Settings['stageSla']),
-    // Who gets the work, step by step. Only the five steps that are somebody's
-    // day job can carry a rule, and only the four words the screen offers - a
-    // typo must not become a rule that assigns to nobody or to everybody.
+    // One switch for who gets the work. A workspace that set a step to "least
+    // busy" or "a named person" under the old table is reading `true` here even
+    // though the key was never written - the same behaviour it was already
+    // getting, not a Monday-morning surprise in either direction.
+    autoAssign: raw?.autoAssign === true
+      || (raw?.autoAssign === undefined
+        && ASSIGN_STAGES.some((k) => ['busy', 'named'].includes(String(raw?.assign?.[k]?.mode || '')))),
+    // The old per-step rule is still stored and still read back, so a downgrade
+    // (or a tab left open over the deploy) sees what it wrote. The screen no
+    // longer edits it and nothing assigns from it.
     assign: ASSIGN_STAGES.reduce((out, key) => {
       const row = raw?.assign?.[key];
       const mode = (['off', 'pool', 'busy', 'named'] as AssignMode[])
@@ -3720,14 +6524,25 @@ function restrictPeople(before: Record<string, string[]>, next: Record<string, s
 }
 
 app.put('/api/settings', async (c) => {
-  const denied = guard(c, 'settings');
-  if (denied) return denied;
   const body = await jsonBody(c);
-  const s = sanitizeSettings(body);
+  let s = sanitizeSettings(body);
   const u: User = c.get('user');
+  // The Access matrix is independently grantable. Its holder may save the
+  // matrix without also gaining authority over planning or company settings.
+  const before = await getSettings(c.env.DB);
+  if (!(c.get('caps') as Record<string, boolean>)?.settings) {
+    if (!canEditAccess(u, before.accessPeople, before.accessDept)) return guard(c, 'settings');
+    const matrixKeys = new Set(['access', 'accessDept', 'accessPeople', 'accessGrants', 'profileDepts', 'accessCustom', 'accessVersion']);
+    for (const key of Object.keys(before)) {
+      if (!matrixKeys.has(key) && body[key] !== undefined && !sameJson(body[key], (before as any)[key])) {
+        return c.json({ error: 'forbidden', message: 'You cannot change planning or company settings' }, 403);
+      }
+    }
+    s = { ...before, access: s.access, accessDept: s.accessDept, accessPeople: s.accessPeople,
+      accessGrants: s.accessGrants, profileDepts: s.profileDepts, accessCustom: s.accessCustom };
+  }
   // Without the Users power (a department super admin on a lower role) the
   // access matrix cannot move Users/Settings/Delete/Approval or the top roles.
-  const before = await getSettings(c.env.DB);
   // The mail server, the senders, the letterhead and the firm's own details are
   // the Admin login's plumbing - the same people Access control belongs to. The
   // planning form does not show them to an owner any more, and hiding a tab is
@@ -3770,6 +6585,26 @@ app.put('/api/settings', async (c) => {
   // The firm's own details are edited on one card only; every other save posts
   // the rest of Settings without them and must not blank the invoice header.
   if (!body || body.company === undefined) s.company = before.company;
+  // The mail tab and the planning tab are two cards with one row of truth
+  // between them. A card sends only the keys it owns; a key it did not send is
+  // unchanged, not empty. Without this, saving the plan posted defaults for the
+  // mail settings it never showed - the same value written from two places, and
+  // whichever saved last won.
+  if (!body || body.notify === undefined) s.notify = before.notify;
+  if (!body || body.stageSla === undefined) s.stageSla = before.stageSla || {};
+  if (!body || body.assign === undefined) s.assign = before.assign || {};
+  // A save that does not carry the switch leaves it where it was - unless that
+  // save is the old per-step table arriving with "least busy" in it, which is the
+  // switch being asked for in the only language that record knows.
+  if (!body || body.autoAssign === undefined) {
+    const legacy = ASSIGN_STAGES.some((k) => ['busy', 'named'].includes(String(body?.assign?.[k]?.mode || '')));
+    if (!legacy) s.autoAssign = before.autoAssign === true;
+  }
+  if (!body || body.dur === undefined) s.dur = before.dur;
+  if (!body || body.cap === undefined) s.cap = before.cap;
+  if (!body || body.tight === undefined) s.tight = before.tight;
+  if (!body || body.off === undefined) s.off = before.off;
+  if (!body || body.holidays === undefined) s.holidays = before.holidays;
   // Who may edit the matrix, and the rule the Settings screen draws from.
   //
   // The owner always may. So may the Super Admin department - the old rule, kept
@@ -3789,6 +6624,8 @@ app.put('/api/settings', async (c) => {
     s.accessPeople = before.accessPeople;
     s.accessDept = before.accessDept || {};
     s.accessCustom = before.accessCustom || [];
+    s.accessGrants = before.accessGrants || {};
+    s.profileDepts = before.profileDepts || {};
     // Say so, instead of saving the plan and quietly dropping the matrix - that
     // silent drop is what made the form look like it had worked.
     //
@@ -3805,7 +6642,11 @@ app.put('/api/settings', async (c) => {
     const sentDept = !body || body.accessDept === undefined
       ? null
       : JSON.stringify(before.accessDept || {}) !== JSON.stringify(asked.accessDept || {});
-    if (sentAccess === true || sentPeople === true || sentCustom === true || sentDept === true) {
+    const sentGrants = body && body.accessGrants !== undefined &&
+      JSON.stringify(before.accessGrants || {}) !== JSON.stringify(asked.accessGrants || {});
+    const sentProfiles = body && body.profileDepts !== undefined &&
+      JSON.stringify(before.profileDepts || {}) !== JSON.stringify(asked.profileDepts || {});
+    if (sentAccess === true || sentPeople === true || sentCustom === true || sentDept === true || sentGrants || sentProfiles) {
       return c.json(
         {
           error: 'matrix_locked',
@@ -3859,8 +6700,9 @@ app.put('/api/settings', async (c) => {
     for (const person of people) {
       const mine = granted[person.sub] || {};
       const had = (before.accessGrants && before.accessGrants[person.sub]) || {};
+      let effectiveDepts = departmentsOf(person);
       if (Object.keys(mine).length || Object.keys(had).length) {
-        const was = departmentsOf(person);
+        const was = effectiveDepts;
         // A floor that was granted and is not granted now was taken back here, so
         // it leaves with the grant. Anything else on the account stays.
         const target = was.filter((d) => !Object.keys(had).some((k) => sameDept(k, d))
@@ -3871,11 +6713,11 @@ app.put('/api/settings', async (c) => {
         const same = target.length === was.length
           && target.every((d) => was.some((x) => x.toLowerCase() === d.toLowerCase()));
         if (!same) await updateUser(c.env.DB, person.sub, { dept: person.dept ?? null, depts: target });
+        effectiveDepts = target;
       }
       const askShow = (s.profileDepts && s.profileDepts[person.sub]) || [];
       if (askShow.length) {
-        const depts = departmentsOf(person);
-        const keep = askShow.filter((d) => depts.some((x) => sameDept(x, d)));
+        const keep = askShow.filter((d) => effectiveDepts.some((x) => sameDept(x, d)));
         if (keep.length) shown[person.sub] = keep;
       }
     }
@@ -4920,7 +7762,18 @@ app.post('/api/import', async (c) => {
           });
         }
       } else {
-        waiting.push({ id, customer });
+        // "No" means the drawing is work. The row has to exist for it to be work
+        // on: without it the order appeared in the book with no Design step at
+        // all, so it never reached the Design desk and nobody was told. The form
+        // has always done this through openSalesHandover; the import did not.
+        const desMeta = STAGE_META.find((m) => m.key === 'des') || { key: 'des', label: 'Design & BOM', dept: 'Design' };
+        const auto = await assignForStage(c.env.DB, id, desMeta, await getSettings(c.env.DB), await listUsers(c.env.DB), u)
+          .catch(() => null);
+        if (auto) {
+          await tellDesignTeam(c, id, customer, [{ sub: auto.sub, name: auto.name || auto.email || null }], u).catch(() => {});
+        } else {
+          waiting.push({ id, customer });
+        }
       }
       created++;
     } catch (err) {
@@ -4980,19 +7833,21 @@ app.post('/api/import-files', async (c) => {
   }
   const mime = seen.mime;
 
-  // Upload to Drive folder 'Uploaded Files' under the existing Apps Script root.
+  // The bridge must support slash-separated paths (see README) before this is deployed.
   const sent = await driveUpload(c.env, {
     base64: base64Of(bytes),
-    fileName: filename,
+    fileName: archiveOriginalName(filename, String(form.get('oc_ref') || '')),
     mimeType: mime,
-    folder: 'Uploaded Files',
+    folder: 'ARS Software Cloud Data/OC and Imported Orders',
+    dedupeScope: 'import-original',
   });
   if (!sent.ok) {
-    // Non-fatal: do not fail the order if archiving fails.
-    return c.json({ ok: true, storage: 'none', message: sent.message || 'Archive unavailable' });
+    // Never acknowledge an archive that did not save the bytes. The import
+    // screen keeps the form open so the user can retry without creating orders.
+    return c.json({ ok: false, error: 'archive_unavailable', message: sent.message || 'Archive unavailable' }, 502);
   }
 
-  return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'Uploaded Files', name: filename, size: bytes.length });
+  return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'ARS Software Cloud Data/OC and Imported Orders', name: filename, size: bytes.length });
 });
 
 
@@ -5514,17 +8369,22 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   }
   const roster = await deptRoster(db);
   const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today, hour } = zonedNow(zone);
+  // The hour is the configured zone's - that is what "09:00" means - but the
+  // day is the shop's, the same day every other screen and every claim in the
+  // app is filed under. Taking both from `zonedNow` gave a workspace on a
+  // different zone two calendars, and the alert sweep then refused to mail
+  // because "today's briefing" had been claimed under tomorrow's date.
+  const { hour } = zonedNow(zone);
+  const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
 
-  // Which weekday is it where the work is happening, not where the server is.
-  // 0 = Sunday, matching Date.getDay() and the digestDays array.
+  // Which weekday is it where the work is happening, not where the server is -
+  // and is the shop even open. `digestOffReason` owns both answers so the
+  // Settings copy and the send cannot disagree.
   const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
-  const days = Array.isArray(settings.notify.digestDays) && settings.notify.digestDays.length === 7
-    ? settings.notify.digestDays
-    : DEFAULT_SETTINGS.notify.digestDays;
-  if (!opts.force && !days[weekday]) {
-    return { skipped: `briefing is off on ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday]}`, sent: 0, failed: 0, people: 0, day: today, hour };
+  const dayOff = digestOffReason(settings, today);
+  if (!opts.force && dayOff) {
+    return { skipped: dayOff, sent: 0, failed: 0, people: 0, day: today, hour };
   }
 
   // Everyone who could get mail, minus the ones switched off. A muted person is
@@ -5701,8 +8561,15 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
     // for the first mail of the day) are what the sweep did before there was a
     // setting, so an upgraded workspace chases exactly as it did.
     const sla = (settings.stageSla || (DEFAULT_SETTINGS.stageSla as any))?.[stageKey] || {};
-    const grace = Math.max(0, Math.min(60, Number(sla.days ?? 1)));
-    const everyHours = Math.max(1, Math.min(168, Number(sla.mailEvery ?? 24)));
+    const grace = Math.max(0, Math.min(60, Number(sla.days ?? 0)));
+    // How often the floor hears about this step:
+    //   auto    the app's ladder - daily on day one, twice a day from day two,
+    //           every six hours from day five;
+    //   never   no chase mail; the bell and the dashboard still say it is late;
+    //   custom  the two numbers as typed.
+    const chase: ChaseMode = CHASE_MODES.includes(sla.chase) ? sla.chase : 'auto';
+    const lateBy = days < 0 ? -days : 0;
+    const everyHours = chaseEveryHours(chase, lateBy, Number(sla.mailEvery ?? 24));
 
     // A step nobody has taken. Every step has this window - a batch sitting with
     // no name on it is the one thing a head can still fix today - and its length
@@ -5774,7 +8641,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       // it is one mail when it slips and then at most one reminder a week,
       // which is what urgentAlreadySent enforces. Nothing here fires twice for
       // the same fact, and a failed send is always retried.
-      if (settings.notify.email && settings.notify.urgent && t.email) {
+      if (chase !== 'never' && settings.notify.email && settings.notify.urgent && t.email) {
         const mail = buildUrgentMail(t, title, body, o.id, settings, kind, days, mailOrigin(env));
         if (!mail) continue;
         const urgentKind = `urgent:${stageKey}:${o.id}:${kind}`;
@@ -5928,7 +8795,8 @@ type EventSweepResult = {
 async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean } = {}): Promise<EventSweepResult> {
   const settings = await getSettings(db);
   const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today, hour } = zonedNow(zone);
+  const { hour } = zonedNow(zone);
+  const today = todayISO();
   const out: EventSweepResult = {
     today, security: 0, sales: 0, turn: 0, sent: 0, failed: 0, capped: 0, seeded: [], skipped: '',
   };
@@ -5960,7 +8828,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       .prepare(
         `SELECT id, at, actor_sub, actor_name, entity, entity_id, action, detail
            FROM events
-          WHERE id > ? AND entity IN ('user', 'session', 'access', 'settings')
+          WHERE id > ? AND entity IN ('user', 'session', 'access', 'settings', 'system')
           ORDER BY id LIMIT 200`,
       )
       .bind(cur.value)
@@ -5994,21 +8862,30 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
             : 0;
           if (fact.severity === 'high' && highToday < 4) {
+            const isSystem = fact.type === 'system_error';
             const payload = buildEventMail(user, settings, {
               kind: 'security',
-              label: 'Security',
+              // A broken server and a changed password are both the admin's mail,
+              // but they are not both "Security": the label is what the person
+              // scans before opening, and "System alert" is the one that says
+              // the software is unwell rather than somebody misbehaving.
+              label: isSystem ? 'System alert' : 'Security',
               // Never reworded by the assistant: a warning is read fastest in the
               // words the person who wrote the rule chose.
-              subject: `${fact.label} - ${fact.about}`,
-              title: fact.label,
+              subject: `${isSystem ? 'Caution' : fact.label} - ${fact.about}`,
+              title: isSystem ? `Caution: ${fact.label.toLowerCase()}` : fact.label,
               // The audit line first: it is the one that names the account, the
               // role, or what was changed. `about` says who did it.
               items: [{ head: fact.detail, sub: fact.about }],
-              note: 'This goes to the owner and the admin only. Nothing in ARS was changed by this mail.',
+              note: fact.type === 'system_error'
+                ? 'Nothing in your data was touched. This is the server, not the work - it goes to the admin only, and it repeats every two hours until it stops.'
+                : 'This goes to the admin only. Nothing in ARS was changed by this mail.',
               foot: 'Activity has the full trail.',
             });
             if (!payload) continue;
-            const status = await sendEventMail(env, settings, user, payload, securityMailKey(r.sub, today, fact), 'security', today);
+            const status = await sendEventMail(env, settings, user, payload,
+              securityMailKey(r.sub, today, fact, fact.type === 'system_error' ? bucketKey(String(fact.at), 120) : ''),
+              'security', today);
             if (status === 'sent') { out.security++; out.sent++; } 
             else if (status === 'failed') { out.failed++; break; }
           } else {
@@ -6212,18 +9089,63 @@ function salesOrderLine(o: any): string {
  * megabytes each, they already live in the Drive folder, and the manifest below
  * names every one of them so nothing is invisible.
  */
+/**
+ * Every table a restore would need to put the workspace back.
+ *
+ * This list is the one place a new feature can quietly lose data: a table that
+ * is not here is not backed up, and nothing says so until somebody restores
+ * after a bad day and finds the quotations gone. Phase 2 through 6 added six
+ * tables - the bill of material, the lorry manifests, the money, the quotations,
+ * the job work - and none of them were in this list, so a "full backup" was
+ * missing everything the shop had done since.
+ *
+ * A smoke reads this against the schema: every table except the ones that are
+ * deliberately not carried (sessions, caches, throttle counters) must appear.
+ */
 const BACKUP_TABLES = [
   'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
   'doc_links', 'user_likes', 'notification_reads',
+  // The bill of material: the configurations the design floor maintains, and the
+  // sheet as it was sold on each order.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // What each lorry carried. A dispatch restores as a number without this.
+  'dispatch_lines',
+  // Money received, and the terms it was promised on.
+  'payments',
+  // The quotations and the paper they became.
+  'quotes', 'quote_lines',
+  // The work that left the gate.
+  'outside_jobs',
+  // Work asked for and not yet done. Not a cache: a request somebody made that
+  // the next person has to answer.
+  'stage_requests',
+  // The sales desk: the enquiries themselves, the story of how each one moved,
+  // and the numbers the shop is held to. Lose these and the win rate, the
+  // funnel and the reason last quarter was bad all go with them.
+  'leads', 'lead_touches', 'sales_targets',
+  // Where those enquiries come from. The table carries the channels' keys, and a
+  // restore without it leaves six switched-off channels whose senders are still
+  // posting into an endpoint that now refuses them - so it travels with the rest.
+  // The intake log travels too: it is the only record of what a channel sent
+  // that could not be read.
+  'sales_connections', 'sales_intake',
+  // The bytes of a file. `attachments` without these restores an index of
+  // filenames pointing at nothing.
+  'attachment_chunks',
 ];
 // Columns that must not leave the server, per table. `photo` is a data URL the
 // profile card draws - a megabyte of base64 that no restore needs.
 const BACKUP_HIDDEN: Record<string, string[]> = {
   users: ['pass_hash', 'photo'],
   notifications: ['html'],
+  // A channel's key is a credential: it lets whoever holds it write enquiries
+  // into the desk. A backup file gets mailed around, so the key does not travel
+  // in it. A restored channel comes back switched on with no key, which the
+  // intake log says plainly, and the shop pastes the key once.
+  sales_connections: ['secret'],
 };
 
 /** Hex SHA-256 of a file body, for the manifest inside a backup. */
@@ -6464,7 +9386,7 @@ app.post('/api/mail/broadcast', async (c) => {
   if (!targets.length) {
     return c.json({ error: 'nobody', message: dept ? `Nobody in ${dept} has an address that takes mail.` : 'Nobody has an address that takes mail.' }, 400);
   }
-  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const today = todayISO();
   const id = shortHash(`${me.sub}|${dept}|${subject}|${message}|${today}`);
   const out = { sent: 0, failed: 0, skipped: 0, people: targets.length, today };
   for (const u of targets) {
@@ -6620,6 +9542,10 @@ function settingsForNonAdmin(s: Settings): Record<string, unknown> {
   delete row.accessCustom;
   delete row.accessGrants;
   delete row.profileDepts;
+  // The chase ladder is read by one screen - Planning, inside Settings - and it
+  // is now eight rows of four keys. A floor tab never renders it, so it is not
+  // sent to a floor tab; the client keeps the copy it already has.
+  delete row.stageSla;
   row.notify = { mailMute: (s.notify && s.notify.mailMute) || [] };
   return row;
 }
@@ -6692,6 +9618,10 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
     }
   }
+  if ((changes.settings || (Array.isArray(changes.users) && changes.users.length))
+    && canEditAccess(user, settings.accessPeople, settings.accessDept)) {
+    out.accessPersonCaps = managementAccessLists(await users(), settings);
+  }
   if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
   if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
@@ -6750,14 +9680,18 @@ app.get('/api/delta', async (c) => {
   // The row the guard already read. Without it a poll reads it twice; with it,
   // a poll with nothing to report reads exactly one row in total.
   const revRow = c.get('revRow') as RevisionRow | undefined;
+  const today = todayISO();
+  const clientDay = c.req.query('day');
   const cursor = {
     rev: String(c.req.query('rev') || ''),
-    seq: Number(c.req.query('seq')),
+    // Date-derived order status and dashboard totals must all be recomputed at
+    // midnight, even if no database row changed while the tab was open.
+    seq: clientDay && clientDay !== today ? 0 : Number(c.req.query('seq')),
   };
   const delta = await buildDelta(
     db,
     cursor,
-    todayISO(),
+    today,
     () => snapshot(c),
     revRow ? { rev: revRow.n ?? 0, seq: revRow.events_seq ?? 0 } : undefined,
   );
@@ -6853,8 +9787,7 @@ app.post('/api/mail/test', async (c) => {
   const [settings, orders, stages, dispatches, users] = await Promise.all([
     getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db), listUsers(db),
   ]);
-  const zone = settings.notify.tz || 'Asia/Kolkata';
-  const { date: today } = zonedNow(zone);
+  const today = todayISO();
   const roster = await deptRoster(db);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   const payload = buildDigest(me, enriched, settings, users, today, { origin: mailOrigin(c.env, c) });
@@ -6890,7 +9823,10 @@ app.get('/api/mail/today', async (c) => {
     return c.json({ error: 'forbidden', message: 'Only an admin can read the mail log' }, 403);
   }
   const settings = await getSettings(c.env.DB);
-  const { date: day } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  // The shop's day, the same one the sweep filed its rows under - not the
+  // server's. Reading a different calendar here is how the card said "pending"
+  // about a mail that had already gone out.
+  const day = todayISO();
   const rows = await c.env.DB
     .prepare('SELECT sub, kind, to_addr, status, error, sent_at FROM mail_log WHERE day = ? ORDER BY sent_at DESC')
     .bind(day)
@@ -6980,7 +9916,7 @@ app.get('/api/digest/preview', async (c) => {
     listUsers(c.env.DB),
   ]);
   const roster = await deptRoster(c.env.DB);
-  const { date: today } = zonedNow(settings.notify.tz || 'Asia/Kolkata');
+  const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   const who = wantSub ? users.find((u) => u.sub === wantSub) : users.find((u) => u.sub === me.sub) || me;
   if (!who) return c.json({ error: 'not_found' }, 404);
@@ -7714,7 +10650,12 @@ app.post('/api/ai/act', async (c) => {
       case 'assign_stage': {
         const stage = p.stage as StageKey;
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
-        if (!caps[stage as Action]) throw new Error(`You cannot assign ${stage}`);
+        const fullRole = ['owner', 'admin', 'manager'].includes(me.role);
+        const floorOnly = floorAssignmentGrant(me, stage, caps) && !(fullRole && caps[stage]);
+        const fullDesign = fullRole && (caps.des || caps.das);
+        if (stage === 'des' ? !(fullDesign || designDelegationGrant(me, caps)) : !(floorOnly || (fullRole && caps[stage]))) {
+          throw new Error(`You cannot assign ${stage}`);
+        }
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
         const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
@@ -7729,6 +10670,8 @@ app.post('/api/ai/act', async (c) => {
           // know an opaque sub to put work on somebody.
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
+          const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+          if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) throw new Error('Pick somebody in this stage’s department');
           if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, settings)) {
             throw new Error('That person does not work this step - give them access to it first');
           }
@@ -8160,6 +11103,21 @@ function safeName(name: string): string {
   return ext ? `${cut}.${ext}` : cut;
 }
 
+/** Short Drive names, with the local save date and a known reference. */
+function archiveLabel(value: string | null | undefined): string {
+  return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
+}
+function archiveOriginalName(filename: string, ocRef?: string | null): string {
+  const clean = safeName(filename);
+  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
+  // If a document has no single known OC number (e.g. a mixed spreadsheet),
+  // keep its original name instead of inventing a number.
+  return `${archiveLabel(ocRef) || match[1]}_${todayISO()}${match[2] || ''}`;
+}
+function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
+  return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
+}
+
 /**
  * The department whose turn it is on this order: the team that owns the next
  * unfinished step, i.e. the people who actually use the drawing that was just
@@ -8203,53 +11161,54 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * alerts table's key), and nothing at all when every step is done.
  */
 /**
- * The person on a floor with the least work in front of them.
+ * How much work each person on a floor is carrying, and how big it is.
  *
- * Least busy, not fairest: the shop's question is "who can take this today",
- * and the answer is the one whose name is on the fewest unfinished steps. Ties
- * go to whoever was given work longest ago, so the same two people do not swap
- * every order; a name that has never had anything sorts first, which is what
- * makes a new designer get work at all.
- *
- * Inactive accounts are never picked, and neither is an owner or an admin: they
- * run the place, they are not the floor's queue.
+ * Tonnage, not a step count: one man holding a 40 MT job is carrying more steel
+ * than one holding four 2 MT jobs, and the shop says so out loud. Owners and
+ * admins are left out - they are not the ones being handed design or dispatch
+ * work - and so is a floor's inactive accounts.
  */
-async function leastBusyOn(db: D1Database, people: User[], dept: string): Promise<User | null> {
-  const team = people.filter((p) => p.active && p.sub && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
+async function floorLoads(db: D1Database, people: User[], dept: string): Promise<FloorLoad[]> {
+  const team = people.filter((p) => p.active && p.sub
+    && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
     && departmentsOf(p).some((d) => sameDept(d, dept)));
-  if (!team.length) return null;
+  if (!team.length) return [];
   const rows = await db.prepare(
     `SELECT os.assigned_sub AS assigned_sub, os.assigned_name AS assigned_name,
-            os.assigned_list AS assigned_list, os.updated_at AS at
+            os.assigned_list AS assigned_list, o.mt AS mt
        FROM order_stages os JOIN orders o ON o.id = os.order_id
       WHERE o.status = 'open' AND os.actual_date IS NULL`,
   ).all<any>();
   const open = new Map<string, number>();
-  const last = new Map<string, string>();
+  const mt = new Map<string, number>();
   for (const r of rows.results || []) {
+    const weight = Number(r.mt) || 0;
+    const seen = new Set<string>();
     for (const p of readAssignees(r)) {
+      if (!p.sub || seen.has(p.sub)) continue;
+      seen.add(p.sub);
       open.set(p.sub, (open.get(p.sub) || 0) + 1);
-      const at = String(r.at || '');
-      if (at && at > (last.get(p.sub) || '')) last.set(p.sub, at);
+      mt.set(p.sub, (mt.get(p.sub) || 0) + weight);
     }
   }
-  return team.slice().sort((a, b) => {
-    const byLoad = (open.get(a.sub) || 0) - (open.get(b.sub) || 0);
-    if (byLoad) return byLoad;
-    const byAge = String(last.get(a.sub) || '').localeCompare(String(last.get(b.sub) || ''));
-    if (byAge) return byAge;
-    return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''));
-  })[0] || null;
+  return team.map((p) => ({
+    sub: p.sub,
+    name: p.name || p.email || '',
+    open: open.get(p.sub) || 0,
+    mt: Math.round((mt.get(p.sub) || 0) * 10) / 10,
+  }));
 }
 
 /**
  * Put a name on a step before anybody asks.
  *
  * Called when a step becomes live - the hand-over above it is finished - and when
- * an order is taken. Three of the four rules do nothing here: Off keeps the old
- * behaviour, Pool leaves it to whoever accepts, and a step somebody has already
- * been put on is never overwritten. The remaining rule is the whole feature:
- * either the person the shop named for that step, or the least busy one.
+ * an order is taken. One switch decides and the system does the choosing: the
+ * person on that floor carrying the least steel, ties going to the fewest open
+ * steps and then to the name. Approval and QC never come through here, a step
+ * somebody has already accepted is never overwritten, and when the whole floor
+ * is at the ceiling the step stays in the pool - an overloaded desk is a
+ * decision for a person, not something an algorithm should make quietly.
  */
 async function assignForStage(
   db: D1Database,
@@ -8260,24 +11219,30 @@ async function assignForStage(
   by: User,
 ): Promise<User | null> {
   if (!(ASSIGN_STAGES as readonly string[]).includes(stage.key)) return null;
-  const rule = (settings.assign || {})[stage.key];
-  if (!rule || rule.mode === 'off' || rule.mode === 'pool') return null;
+  if (settings.autoAssign !== true) return null;
   const row = await db
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(orderId, stage.key)
     .first<any>();
-  // A human decision outranks a rule: somebody already accepted this step, and
+  // A human decision outranks a switch: somebody already accepted this step, and
   // assigning over them would quietly take work off a person's desk.
   if (readAssignees(row).length) return null;
-  let pick: User | null = null;
-  if (rule.mode === 'named' && rule.sub) {
-    pick = people.find((p) => p.sub === rule.sub && p.active) || null;
+  const loads = await floorLoads(db, people, stage.dept);
+  const best = pickForFloor(loads);
+  if (!best) {
+    // Every desk on that floor is at the ceiling. Say so once, and let a person
+    // decide - silently piling it on somebody is how a rule loses its trust.
+    if (loads.length) {
+      await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign_skipped',
+        `${stage.label} left in the pool: every ${stage.dept} desk is at ${AUTO_ASSIGN_CAP} open steps`);
+    }
+    return null;
   }
-  if (!pick) pick = await leastBusyOn(db, people, stage.dept);
+  const pick = people.find((p) => p.sub === best.sub && p.active) || null;
   if (!pick) return null;
   await assignStage(db, orderId, stage.key, [{ sub: pick.sub, name: pick.name || pick.email || null }], by.sub);
   await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign',
-    `${stage.label} assigned to ${pick.name || pick.email} (${rule.mode === 'named' ? 'named person' : 'least busy'})`);
+    `${stage.label} assigned to ${pick.name || pick.email} (least work: ${best.open} open step${best.open === 1 ? '' : 's'}, ${best.mt} MT)`);
   return pick;
 }
 
@@ -8460,7 +11425,7 @@ app.post('/api/attachments', async (c) => {
   // 10 MB drawing from eating the workspace's 5 GB of database - and D1 is the
   // stop-gap for the day the bridge is down, so a person with a drawing in hand
   // is not told to come back later.
-  const folder = orderId ? `Orders/${orderId}` : `Customers/${customerId}`;
+  const folder = 'ARS Software Cloud Data/Other Files';
   let storage = 'd1';
   let r2Key: string | null = null;
   let data: string | null = null;
@@ -8475,8 +11440,12 @@ app.post('/api/attachments', async (c) => {
     });
     storage = 'r2';
   } else if (driveConfigured(c.env)) {
+    const archiveInfo = orderId || customerId;
+    const ext = /\.[A-Za-z0-9]{1,8}$/.exec(filename)?.[0] || '';
+    const fileLabel = ext ? filename.slice(0, -ext.length) : filename;
     const sent = await driveUpload(c.env, {
-      base64: base64Of(bytes), fileName: filename, mimeType: mime, folder,
+      base64: base64Of(bytes), fileName: archiveNamedFile(fileLabel, archiveInfo, ext), mimeType: mime, folder,
+      dedupeScope: 'attachment',
     });
     if (sent.ok) {
       storage = 'gdrive';
@@ -9039,6 +12008,8 @@ app.post('/api/orders/bulk', async (c) => {
       .run();
     changed = Number((res as any)?.meta?.changes ?? 0);
   } else if (action === 'tag') {
+    const denied = guardWrite(c);
+    if (denied) return denied;
     const tag = String(body.value || '').trim().toLowerCase().slice(0, 24);
     if (!tag) return c.json({ error: 'bad_value' }, 400);
     for (const id of ids) {
@@ -9049,6 +12020,8 @@ app.post('/api/orders/bulk', async (c) => {
       changed++;
     }
   } else if (action === 'untag') {
+    const denied = guardWrite(c);
+    if (denied) return denied;
     const tag = String(body.value || '').trim().toLowerCase();
     const res = await c.env.DB
       .prepare(`DELETE FROM order_tags WHERE tag = ? AND order_id IN (${marks})`)
@@ -9061,15 +12034,23 @@ app.post('/api/orders/bulk', async (c) => {
     // become a way round the floor rule the picker obeys.
     const stage = String(body.stage || 'des') as StageKey;
     if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
+    const fullRole = ['owner', 'admin', 'manager'].includes(u.role);
+    const floorOnly = floorAssignmentGrant(u, stage, caps) && !(fullRole && caps[stage]);
     if (stage === 'des') {
-      if (!caps.des && !caps.das) return guard(c, 'des');
-    } else {
-      const denied = guard(c, stage as Action);
-      if (denied) return denied;
+      const fullDesign = fullRole && (caps.des || caps.das);
+      if (!fullDesign && !designDelegationGrant(u, caps)) {
+        return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
+      }
+    } else if (!floorOnly && !(fullRole && caps[stage])) {
+      return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
     }
     const sub = str(body.sub, 60);
     const target = sub ? await getUser(c.env.DB, sub) : null;
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
+    const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+    if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
+      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
+    }
     const bulkSettings = await getSettings(c.env.DB);
     const full = ['owner', 'admin', 'manager'].includes(String(u.role || '').toLowerCase());
     if (!full && !sharesDept(target, u) && !hasStageAccess(target, stage, bulkSettings)) {
@@ -9128,16 +12109,24 @@ app.post('/api/orders/bulk', async (c) => {
 // `customer` is the order file's customer-facing twin: same order, different
 // paper - what the customer is given, so it can be downloaded, mailed and linked
 // on its own.
-const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer']);
+const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer', 'quote']);
 /** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
 // The typed lines live with the order they are about, so a correction made on
 // the customer's copy is the same correction on the internal file.
-const docStoreKind = (kind: string) => (kind === 'invoice' || kind === 'challan' ? 'invoice' : 'order');
+const docStoreKind = (kind: string) => {
+  if (kind === 'invoice' || kind === 'challan') return 'invoice';
+  // A quotation is its own paper, so it keeps its own pencil marks: a correction
+  // made on the offer must not appear on the order that came from it, or the
+  // other way round.
+  if (kind === 'quote') return 'quote';
+  return 'order';
+};
 
 /** Build a document by its kind: the one place that knows what each kind means. */
 function buildAnyDoc(db: D1Database, kind: string, id: string) {
   if (kind === 'order') return buildOrderDoc(db, id);
   if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  if (kind === 'quote') return buildQuoteDoc(db, id);
   return buildInvoice(db, id);
 }
 
@@ -9150,8 +12139,14 @@ function docIdOf(kind: string, paramId: string): string {
 }
 
 app.get('/api/docs/:kind/:id', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
+  // Priced paper behind the order power. A quotation carries rates before any
+  // order exists, so it is at least as sensitive as an invoice.
   const denied = guard(c, 'order');
-  if (denied && !(c.get('caps') as any)?.send) return denied;
+  if (denied && !(c.get('caps') as any)?.send && c.req.param('kind') !== 'quote') return denied;
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
   const id = docIdOf(kind, c.req.param('id'));
@@ -9187,11 +12182,17 @@ app.get('/api/docs/:kind/:id', async (c) => {
 });
 
 app.put('/api/docs/:kind/:id/edits', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+    const writeDenied = guard(c, 'quote_write');
+    if (writeDenied) return writeDenied;
+  }
   // Writing on the office's own paper is not the same permission as mailing it
   // out: the order power (or the QC power, for an inspection) is what a pencil
   // needs. The whitelist of fields is the real guard.
   const caps0 = (c.get('caps') ?? {}) as Record<string, boolean>;
-  if (!caps0.send && !caps0.order && !caps0.qc) {
+  if (!caps0.send && !caps0.order && !caps0.qc && !(c.req.param('kind') === 'quote' && caps0.quote_write)) {
     return c.json({ error: 'forbidden', message: 'You cannot edit this document' }, 403);
   }
   const kind = c.req.param('kind');
@@ -9220,6 +12221,11 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   if (kind === 'order' || kind === 'customer') {
     order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
     if (!order) return c.json({ error: 'not_found' }, 404);
+  } else if (kind === 'quote') {
+    const quote = await getQuote(c.env.DB, id);
+    if (!quote) return c.json({ error: 'not_found' }, 404);
+    if (quote.quote.status === 'converted') return c.json({ error: 'converted', message: 'A converted quotation cannot be changed' }, 409);
+    if (Object.keys(numbers).length) return c.json({ error: 'bad_number', message: 'Change quotation figures on its lines instead' }, 400);
   } else {
     const built = await buildInvoice(c.env.DB, id);
     if (!built) return c.json({ error: 'not_found' }, 404);
@@ -9286,7 +12292,7 @@ app.put('/api/docs/:kind/:id/edits', async (c) => {
   if (asked && Object.keys(asked).length) touched.push(`${Object.keys(asked).length} line(s) edited`);
   else if (asked && !Object.keys(asked).length && !touched.length) touched.push('every typed line cleared');
   if (touched.length) {
-    const word = kind === 'customer' ? 'customer confirmation' : kind === 'order' ? 'order file' : 'invoice';
+    const word = kind === 'customer' ? 'customer confirmation' : kind === 'order' ? 'order file' : kind === 'quote' ? 'quotation' : 'invoice';
     await logEvent(c.env.DB, { sub: u.sub, name: u.name },
       kind === 'invoice' || kind === 'challan' ? 'dispatch' : 'order', id, 'edit',
       `${u.name || 'user'} edited ${word} ${id}: ${touched.join(', ')}`);
@@ -9348,11 +12354,16 @@ app.post('/api/webhooks/whatsapp', async (c) => {
 
 /** The file itself, for a signed-in person who just wants the PDF. */
 app.get('/api/docs/:kind/:id/pdf', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const caps = c.get('caps') as Record<string, boolean>;
-  if (!caps.order && !caps.send) return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
+  if (!caps.order && !caps.send && c.req.param('kind') !== 'quote') return c.json({ error: 'forbidden', message: 'You cannot open this document' }, 403);
   const kind = c.req.param('kind');
   if (!DOC_KIND_OK.has(kind)) return c.json({ error: 'bad_kind' }, 400);
-  const out = await renderDoc(c.env, kind, docIdOf(kind, c.req.param('id'))).catch((e: any) => {
+  const save = new URL(c.req.url).searchParams.has('download');
+  const out = await renderDoc(c.env, kind, docIdOf(kind, c.req.param('id')), save).catch((e: any) => {
     console.error('pdf failed', e && (e.stack || e.message));
     return null;
   });
@@ -9361,15 +12372,16 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
   // sheet's Download button asks for it, the customer's link does not. A
   // download is a person's "keep this", so the paper joins the archive under
   // the Reports folder - one subfolder per kind - with the day it was printed.
-  const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
-    const day = new Date().toISOString().slice(0, 10);
     try {
+      if (!out.archiveFingerprint) throw new Error('Cannot verify report duplicate status');
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: `${day} - ${out.filename}`,
+        fileName: archiveNamedFile(kind, out.orderId || out.docNo),
         mimeType: 'application/pdf',
-        folder: `Reports/${kind}`,
+        folder: `ARS Software Cloud Data/Reports/${kind}`,
+        dedupeScope: `document:${kind}:${c.req.param('id')}`,
+        dedupeFingerprint: out.archiveFingerprint,
       });
       if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
     } catch (e) {
@@ -9413,20 +12425,28 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
   if (!caps.order && !caps.send) {
     return c.json({ error: 'forbidden', message: 'A statement carries prices, so it needs order or send access.' }, 403);
   }
-  const out = await renderStatement(c.env, c.req.param('customerId')).catch((e: any) => {
+  const save = new URL(c.req.url).searchParams.has('download');
+  const out = await renderStatement(c.env, c.req.param('customerId'), save).catch((e: any) => {
     console.error('statement failed', e && (e.stack || e.message));
     return null;
   });
   if (!out) return c.json({ error: 'not_found', message: 'That customer could not be found' }, 404);
-  const save = new URL(c.req.url).searchParams.has('download');
   if (save) {
-    const day = new Date().toISOString().slice(0, 10);
     try {
+      if (!out.archiveFingerprint) throw new Error('Cannot verify report duplicate status');
+      // A statement can cover many orders. Include a number only when there is
+      // exactly one, using the same customer-name match as buildStatement.
+      const matches = await c.env.DB.prepare('SELECT id, ref FROM orders WHERE TRIM(LOWER(customer)) = TRIM(LOWER(?)) LIMIT 2')
+        .bind(out.archiveCustomer).all<{ id: string; ref: string | null }>();
+      const orders = matches.results || [];
+      const only = orders.length === 1 ? orders[0] : null;
       const sent = await driveUpload(c.env, {
         base64: base64Of(out.bytes),
-        fileName: `${day} - ${out.filename}`,
+        fileName: archiveNamedFile('statement', only?.id || (orders.length > 1 ? 'multiple-orders' : out.customerId)),
         mimeType: 'application/pdf',
-        folder: 'Reports/statement',
+        folder: 'ARS Software Cloud Data/Reports/statement',
+        dedupeScope: `statement:${c.req.param('customerId')}`,
+        dedupeFingerprint: out.archiveFingerprint,
       });
       if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
     } catch (e) {
@@ -9445,6 +12465,10 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
 
 /** A link the customer can open without an account. */
 app.post('/api/docs/:kind/:id/link', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const denied = guard(c, 'send');
   if (denied) return denied;
   const kind = c.req.param('kind');
@@ -9466,6 +12490,10 @@ app.post('/api/docs/:kind/:id/link', async (c) => {
  * that it was handed over rather than pretending it knows what happened next.
  */
 app.post('/api/docs/:kind/:id/send', async (c) => {
+  if (c.req.param('kind') === 'quote') {
+    const quoteDenied = guard(c, 'page_quotations');
+    if (quoteDenied) return quoteDenied;
+  }
   const denied = guard(c, 'send');
   if (denied) return denied;
   const kind = c.req.param('kind');
@@ -9485,6 +12513,10 @@ app.post('/api/docs/:kind/:id/send', async (c) => {
   const docs: Array<{ kind: string; id: string; built: any }> = [];
   for (const d of asked) {
     if (!DOC_KIND_OK.has(d.kind)) continue;
+    if (d.kind === 'quote') {
+      const quoteDenied = guard(c, 'page_quotations');
+      if (quoteDenied) return quoteDenied;
+    }
     const built = await buildAnyDoc(c.env.DB, d.kind, d.id);
     if (built) docs.push({ ...d, built });
   }
@@ -9680,13 +12712,27 @@ app.notFound((c) => {
 // in the log, with a short reference that also goes to the browser: a D1 error
 // message can name a table, a query and sometimes a row, and none of that
 // belongs on a screen in the office, let alone one a customer is looking at.
-app.onError((err, c) => {
+app.onError(async (err, c) => {
   if (err instanceof HTTPException) {
     const res = err.getResponse();
     return c.newResponse(res.body, res);
   }
   const ref = crypto.randomUUID().slice(0, 8);
   console.error('UNCAUGHT', ref, c.req.method, c.req.path, (err as any)?.stack || err);
+  // One audit row per failed request, filed under `system`. The sweep reads it
+  // and mails the admin - this is the only path by which a database error, a
+  // bad binding or a code fault reaches a human without somebody opening the
+  // dashboard. The path is stored as the entity id because that is the
+  // signature: the same endpoint failing twelve times is one fact that repeats,
+  // not twelve.
+  try {
+    const line = String((err as any)?.message || err || 'error').replace(/\s+/g, ' ').slice(0, 240);
+    await logEvent(c.env.DB, { sub: null, name: null }, 'system', c.req.path.slice(0, 120), 'error',
+      `${c.req.method} ${c.req.path.slice(0, 120)} - ${line} [${ref}]`);
+  } catch {
+    // The database is the likeliest thing to be down here. Losing the notice is
+    // acceptable; losing the 500 response is not.
+  }
   return c.json({
     error: 'internal',
     message: `Something went wrong on our side and nothing was saved by that request. Try again; if it keeps happening, quote ${ref}.`,

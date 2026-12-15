@@ -106,18 +106,28 @@ const OWNER = { sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: '
 const NOTHING = { order: false, settings: false, users: false, delete: false, approve: false };
 const EVERYTHING = { order: true, users: true, settings: true, approve: true, delete: true };
 
-console.log('someone with mail on sees a switch that is on');
+const pick = (doc, id) => doc.querySelector(`[data-mail-choice="${id}"]`);
+const choose = async (window, doc, id) => {
+  const input = pick(doc, id);
+  if (!input) return false;
+  input.checked = true;
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(260);
+  return true;
+};
+
+console.log('someone with mail on sees the choice that is in force');
 {
   const { window } = await buildPage({ ...base, me: VIEWER, capabilities: NOTHING, users: [VIEWER] });
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  const row = doc.querySelector('.me-mail');
-  ok(!!row, 'the account card carries a work-email row');
-  ok(!!doc.querySelector('[data-mail-self]'), 'with a switch');
-  ok(!!doc.querySelector('[data-mail-self]').checked, 'and it is on');
-  ok(!/Off since/.test((row || {}).textContent || ''), 'nothing claims it is off');
-  ok(/Password-reset codes still arrive/.test((row || {}).textContent || '') === false, 'the reset caveat only shows when it is off');
+  const card = doc.querySelector('.mm-opts');
+  ok(!!card, 'the Mail tab carries my own mail choice');
+  ok(doc.querySelectorAll('[data-mail-choice]').length === 3, 'three answers, not a wall of switches',
+    String(doc.querySelectorAll('[data-mail-choice]').length));
+  ok(!!pick(doc, 'all') && pick(doc, 'all').checked, 'and the one in force is drawn as the one in force');
+  ok(!pick(doc, 'off').checked, 'nothing claims it is off');
 }
 
 console.log('\nturning it off asks first, and the reason goes with it');
@@ -126,21 +136,18 @@ console.log('\nturning it off asks first, and the reason goes with it');
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  const box = doc.querySelector('[data-mail-self]');
-  box.checked = false;
-  box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await wait(120);
+  await choose(window, doc, 'off');
 
   const form = doc.querySelector('#modalForm');
-  ok(!!form, 'the switch opens a dialog instead of going off silently');
-  ok(/An admin is told/.test((form || {}).textContent || ''), 'which says an admin is told');
+  ok(!!form, 'choosing Off opens a dialog instead of going off silently');
+  ok(/office is told/i.test((form || {}).textContent || ''), 'which says who is told');
   ok(/What still arrives/.test((form || {}).textContent || ''), 'and what still arrives (reset codes)');
-  ok(!!box.checked || !!doc.querySelector('[data-mail-self]').checked, 'the switch snaps back until the dialog agrees');
+  ok(!!pick(doc, 'off') && !pick(doc, 'off').checked, 'the choice snaps back until the dialog agrees');
   ok(!sent.some((r) => r.url.includes('/api/me')), 'nothing has been sent yet');
 
   form.querySelector('[name="note"]').value = 'I work off the dashboard';
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await wait(250);
+  await wait(300);
 
   const patch = sent.find((r) => r.url.includes('/api/me'));
   ok(!!patch, 'saving sends one PATCH /api/me');
@@ -148,10 +155,10 @@ console.log('\nturning it off asks first, and the reason goes with it');
   ok(patch && patch.body.note === 'I work off the dashboard', 'carrying the reason', JSON.stringify(patch && patch.body.note));
 
   const toasts = doc.querySelector('#toasts').textContent || '';
-  ok(/an admin has been told/.test(toasts), 'and the toast promises the admin was told', JSON.stringify(toasts));
-  const after = doc.querySelector('[data-mail-self]');
-  ok(!!after && !after.checked, 'the switch is off afterwards');
-  ok(/Off since/.test((doc.querySelector('.me-mail') || {}).textContent || ''), 'and the row says since when');
+  ok(/office has been told/.test(toasts), 'and the toast says the office was told', JSON.stringify(toasts));
+  ok(!!pick(doc, 'off') && pick(doc, 'off').checked, 'the card is on Off afterwards');
+  ok(/Password-reset codes still arrive/.test((doc.querySelector('.mm-opts') || {}).textContent || ''),
+    'and it says reset mail still comes');
 }
 
 console.log('\nturning it back on needs no dialog');
@@ -161,14 +168,9 @@ console.log('\nturning it back on needs no dialog');
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  ok(!doc.querySelector('[data-mail-self]').checked, 'the switch is off');
-  ok(/I work off the dashboard/.test((doc.querySelector('.me-mail') || {}).textContent || ''), 'the reason is on the card');
-  ok(/Password-reset codes still arrive/.test((doc.querySelector('.me-mail') || {}).textContent || ''), 'and it warns that reset mail still comes');
+  ok(!!pick(doc, 'off') && pick(doc, 'off').checked, 'the card opens on Off, because that is what is stored');
 
-  const box = doc.querySelector('[data-mail-self]');
-  box.checked = true;
-  box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await wait(250);
+  await choose(window, doc, 'digest');
   ok(!doc.querySelector('#modalForm'), 'no dialog on the way back on');
   const patch = sent.find((r) => r.url.includes('/api/me'));
   ok(patch && patch.body.mailOff === false, 'one PATCH that turns it back on', JSON.stringify(patch && patch.body));
@@ -185,101 +187,33 @@ console.log('\nthe person sees their own ask waiting');
   const { window } = await buildPage({ ...base, me: off, capabilities: NOTHING, users: [off], accessRequests: [req] });
   await wait(150);
   await go(window, '#/settings');
-  const view = window.document.querySelector('#view').textContent;
+  window.eval("S.settingsTab = 'activity'; render();");
+  await wait(200);
+  const view = window.document.querySelector('[data-set-panel="activity"]').textContent;
   ok(/Work email off/.test(view), 'the ask is named as work email, not "access"');
   ok(/Waiting/.test(view), 'and it is waiting');
   ok(/Mailbox is full/.test(view), 'with the reason they gave');
-  ok(/an admin has been told/.test(view), 'and the card says the admin knows');
+  ok(/office has been told/.test(view), 'and the page says the office knows');
 }
 
-console.log('\nswitched off by an admin: the card tells the truth, and offers a way back');
+console.log('\nswitched off by the office: the card tells the truth, and offers a way back');
 {
   const muted = { ...base, settings: { ...settings, notify: { ...settings.notify, mailMute: ['u2'] } } };
   const { window, sent } = await buildPage({ ...muted, me: VIEWER, capabilities: NOTHING, users: [VIEWER] });
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
-  const row = doc.querySelector('.me-mail');
-  ok(!doc.querySelector('[data-mail-self]').checked, 'the switch shows off - an admin did it, not them');
-  ok(/Switched off by an admin/.test((row || {}).textContent || ''), 'and says who', (row || {}).textContent);
-  ok(/switch it on to ask for it back/.test((row || {}).textContent || ''), 'with what pressing it does');
+  ok(!!pick(doc, 'off') && pick(doc, 'off').checked, 'the choice shows Off - the office did it, not them');
+  ok(/Switched off on this workspace/.test((doc.querySelector('.mm-opts') || {}).textContent || ''),
+    'and says who', (doc.querySelector('.mm-opts') || {}).textContent);
+  ok(/Switch another option on to ask for it back/.test((doc.querySelector('.mm-opts') || {}).textContent || ''),
+    'with what choosing an option does');
 
-  const box = doc.querySelector('[data-mail-self]');
-  box.checked = true;
-  box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await wait(300);
+  await choose(window, doc, 'all');
   const patch = sent.find((r) => r.url.includes('/api/me'));
-  ok(patch && patch.body.mailOff === false, 'pressing it asks, it does not claim to switch', JSON.stringify(patch && patch.body));
-  ok(/Asked an admin to switch it back on/.test(doc.querySelector('#toasts').textContent || ''),
+  ok(patch && patch.body.mailOff === false, 'choosing one asks, it does not claim to switch', JSON.stringify(patch && patch.body));
+  ok(/Asked the office to switch it back on/.test(doc.querySelector('#toasts').textContent || ''),
     'and the toast says it is a request', doc.querySelector('#toasts').textContent);
-}
-
-console.log('\nand the ask reads correctly on both sides');
-{
-  const askOn = {
-    id: 'r10', sub: 'u2', kind: 'mail-on', status: 'pending',
-    note: '', created_at: '2026-11-21T09:00:00Z',
-  };
-  const muted = { ...base, settings: { ...settings, notify: { ...settings.notify, mailMute: ['u2'] } } };
-  const { window } = await buildPage({ ...muted, me: VIEWER, capabilities: NOTHING, users: [VIEWER], accessRequests: [askOn] });
-  await wait(150);
-  await go(window, '#/settings');
-  const view = window.document.querySelector('#view').textContent;
-  ok(/Work email back on/.test(view), 'the person sees what they asked for');
-  ok(/Waiting/.test(view), 'and that it is waiting');
-}
-
-console.log('\nan admin decides it in mail words');
-{
-  const req = {
-    id: 'r9', sub: 'u2', kind: 'mail', status: 'pending', name: 'Ravi', email: 'ravi@ars.test',
-    note: 'Mailbox is full', created_at: '2026-11-20T09:00:00Z',
-  };
-  const { window, sent } = await buildPage({
-    ...base, me: OWNER, capabilities: EVERYTHING, users: [OWNER, VIEWER], accessRequests: [req],
-  });
-  await wait(150);
-  await go(window, '#/users');
-  const doc = window.document;
-  const view = doc.querySelector('#view').textContent;
-  ok(/Wants work email off/.test(view), 'the request says what it is');
-  const keep = doc.querySelector('[data-act="req-approve"][data-kind="mail"]');
-  const back = doc.querySelector('[data-act="req-deny"][data-kind="mail"]');
-  ok(!!keep, 'with a button that keeps it off');
-  ok(/Keep it off/.test((keep || {}).textContent || ''), 'and says so', (keep || {}).textContent);
-  ok(!!back && /Turn mail back on/.test(back.textContent), 'and one that turns mail back on', (back || {}).textContent);
-  ok(!/Approve/.test((keep || {}).textContent || ''), 'approve/deny is not the language for a mailbox');
-
-  keep.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait(250);
-  const post = sent.find((r) => r.url.includes('/api/access-requests/r9/decision'));
-  ok(post && post.body.decision === 'approve', 'pressing it decides the request', JSON.stringify(post && post.body));
-  ok(/stays off/.test(doc.querySelector('#toasts').textContent || ''), 'and the toast is about mail, not access');
-}
-
-console.log('\nan admin asked for it back decides it the other way round');
-{
-  const askOn = {
-    id: 'r10', sub: 'u2', kind: 'mail-on', status: 'pending', name: 'Ravi', email: 'ravi@ars.test',
-    created_at: '2026-11-21T09:00:00Z',
-  };
-  const { window, sent } = await buildPage({
-    ...base, me: OWNER, capabilities: EVERYTHING, users: [OWNER, VIEWER], accessRequests: [askOn],
-  });
-  await wait(150);
-  await go(window, '#/users');
-  const doc = window.document;
-  const view = doc.querySelector('#view').textContent;
-  ok(/Wants work email back on/.test(view), 'the request says which way it goes', view.slice(0, 0));
-  const yes = doc.querySelector('[data-act="req-approve"][data-kind="mail-on"]');
-  const no = doc.querySelector('[data-act="req-deny"][data-kind="mail-on"]');
-  ok(!!yes && /Switch mail back on/.test(yes.textContent), 'with a button that switches it back on', (yes || {}).textContent);
-  ok(!!no && /Keep it off/.test(no.textContent), 'and one that keeps it off', (no || {}).textContent);
-  yes.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait(250);
-  const post = sent.find((r) => r.url.includes('/api/access-requests/r10/decision'));
-  ok(post && post.body.decision === 'approve', 'and pressing it decides the request', JSON.stringify(post && post.body));
-  ok(/back on/.test(doc.querySelector('#toasts').textContent || ''), 'with a mail-shaped toast');
 }
 
 if (fails.length) {

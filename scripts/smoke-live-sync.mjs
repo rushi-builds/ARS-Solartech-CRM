@@ -16,7 +16,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { build as esbuild } from 'esbuild';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -183,8 +183,19 @@ try {
   const triggers = firstRow(`SELECT COUNT(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'`)?.n;
   // Three triggers per synced table. The document tables joined the list, so the
   // count moves with the schema; what matters is that every table has its three.
-  if (triggers === 51) ok('51 triggers created', '(17 tables x 3)');
-  else bad('51 triggers created', `got ${triggers}, expected 51`);
+  // Three triggers per table the poll watches, and the list grows with the
+  // features: it was 17 tables when this test was written. The shape is what
+  // matters - exactly three per watched table, none orphaned - so the expected
+  // count is read from the list rather than hard-coded a second time.
+  // Read the watched-table list as text: no regex, because a regex written
+  // through a shell once already turned its escapes into literal backslashes
+  // and quietly counted the wrong number.
+  const schemaSrc = readFileSync('src/schema.ts', 'utf8');
+  const listAt = schemaSrc.indexOf('const REVISION_TABLES = [');
+  const listEnd = schemaSrc.indexOf('] as const;', listAt);
+  const watched = (schemaSrc.slice(listAt, listEnd).match(/'[a-z_]+'/g) || []).length;
+  if (triggers === watched * 3) ok(`${watched * 3} triggers created`, `(${watched} tables x 3)`);
+  else bad(`${watched * 3} triggers created`, `got ${triggers}, expected ${watched * 3}`);
 
   const settings = await call('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Test' });
   if (settings.status === 200) ok('owner account created');

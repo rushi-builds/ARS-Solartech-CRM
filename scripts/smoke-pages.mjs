@@ -44,9 +44,13 @@ const { DEFAULT_ACCESS, PAGE_ACTIONS, WORK_PAGES, ADMIN_PAGES, ACCESS_VERSION, w
 
 console.log('\nthe screens are their own ticks, grouped like the menu');
 {
-  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 12, 'twelve screens', String(PAGE_ACTIONS.length));
-  ok(WORK_PAGES.length === 8 && ADMIN_PAGES.length === 4, 'eight work pages and four under Administration',
+  ok(Array.isArray(PAGE_ACTIONS) && PAGE_ACTIONS.length === 18, 'eighteen screens', String(PAGE_ACTIONS.length));
+  ok(WORK_PAGES.length === 14 && ADMIN_PAGES.length === 4, 'fourteen work pages and four under Administration',
     `${WORK_PAGES.length} + ${ADMIN_PAGES.length}`);
+  // One desk per floor, beside the Design desk they were modelled on.
+  for (const page of ['page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk']) {
+    ok(WORK_PAGES.includes(page), `${page} is a work page`);
+  }
   for (const page of ['page_dashboard', 'page_orders', 'page_activity', 'page_sessions']) {
     ok(PAGE_ACTIONS.includes(page), `${page} is one of them`);
   }
@@ -65,10 +69,13 @@ console.log('\nAdministration starts with the admin');
   ok(ownerPages.includes('page_dashboard') && ownerPages.includes('page_settings'),
     'an owner holds the work pages and Settings', ownerPages.join(', '));
   ok(!ownerPages.includes('page_users'), 'and not the roster: the owner is the owner, not a second admin');
-  ok(!ownerPages.includes('page_activity'), 'nor the activity trail');
+  // The backup route is gated on this one, so the owner holds it - and nothing
+  // else from Administration moved with it.
+  ok(ownerPages.includes('page_activity'), 'the activity trail, because a backup is gated on it');
   ok(!ownerPages.includes('page_sessions'), 'nor the signed-in devices');
   const ownerOnly = ownerPages.filter((k) => !WORK_PAGES.includes(k) && k !== 'page_settings');
-  ok(ownerOnly.length === 0, 'nothing from Administration beyond Settings itself', ownerOnly.join(', '));
+  ok(ownerOnly.every((k) => k === 'page_activity'),
+    'nothing from Administration beyond Settings and the backup tick', ownerOnly.join(', '));
   ok(!DEFAULT_ACCESS.manager.filter((k) => k.startsWith('page_')).includes('page_activity'),
     'and a manager does not either');
   ok(DEFAULT_ACCESS.viewer.filter((k) => k === 'page_settings').length === 1,
@@ -77,7 +84,7 @@ console.log('\nAdministration starts with the admin');
 
 console.log('\nthe upgrade adds the ticks instead of taking screens away');
 {
-  ok(ACCESS_VERSION === 8, 'the matrix rules are on version 8 (Hold order arrives)', String(ACCESS_VERSION));
+  ok(ACCESS_VERSION === 13, 'the matrix rules are on version 13 (independent quotations)', String(ACCESS_VERSION));
   const old = withAccessVersion({
     access: { owner: ['order', 'page_users'], admin: ['order'], manager: ['order'], editor: ['order', 'des'], viewer: [] },
     accessVersion: 2,
@@ -100,6 +107,25 @@ console.log('\nthe upgrade adds the ticks instead of taking screens away');
   ok(custom.access['store keeper'].includes('page_orders') &&
     !custom.access['store keeper'].includes('page_activity'),
     'a custom role gets the work pages and nothing from Administration');
+
+  for (const version of [2, 6, 8, 11, 12]) {
+    const migrated = withAccessVersion({ accessVersion: version,
+      access: { editor: ['page_orders', 'order'] },
+      accessDept: { Design: ['page_orders', 'order'] },
+      accessPeople: { person: ['page_orders', 'order'] },
+      accessGrants: { person: { Production: ['page_orders', 'order'], Dispatch: ['page_dashboard'] } },
+    });
+    for (const list of [migrated.access.editor, migrated.accessDept.Design,
+      migrated.accessPeople.person, migrated.accessGrants.person.Production]) {
+      ok(list.includes('page_quotations') && list.includes('quote_read') && list.includes('quote_write'),
+        `v${version} carries quote access into each explicit list`);
+    }
+    ok(!migrated.accessGrants.person.Dispatch.includes('page_quotations'),
+      `v${version} does not give quotations to an unrelated floor`);
+    const changed = {...migrated, accessPeople: {...migrated.accessPeople, person: ['page_orders', 'order']}};
+    ok(!withAccessVersion(changed).accessPeople.person.includes('page_quotations'),
+      `v${version} upgrade never restores a later untick`);
+  }
 
   // v6 -> v7: the Design desk. It follows Orders rather than being handed to
   // everybody, and a list that was written without Orders - a floor kept to the
@@ -163,7 +189,7 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   const links = (w) => [...w.document.querySelectorAll('#nav a')]
     .filter((a) => !a.hasAttribute('hidden')).map((a) => a.getAttribute('href'));
 
-  const ownerCaps = { settings: true, users: true, order: true };
+  const ownerCaps = { settings: true, conn: true, users: true, order: true };
   for (const p of WORK_PAGES) ownerCaps[p] = true;
   ownerCaps.page_settings = true;
   ownerCaps.page_users = false;
@@ -187,62 +213,57 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
   ok(shown2.includes('#/activity') && shown2.includes('#/sessions'),
     'ticking them puts both back on the sidebar', shown2.join(' '));
 
-  // The owner's Settings is three tabs: the plan, the people, and one mail to
-  // all of them. The letterhead and the mail server are the Admin login's, and
-  // a shop that has an Admin is the case that counts.
+  // Settings is a profile card and four subjects. The letterhead, the mail
+  // server and the matrix are the Admin login's, and a shop that has an Admin is
+  // the case that counts.
   const ownerRow = { sub: 'u1', name: 'Amol Sonar', role: 'owner', dept: 'Management', email: 'a@ars.test', active: 1 };
   const tiles = (w) => [...w.document.querySelectorAll('.set-tab')].map((b) => b.dataset.tab);
   const wS = boot(ownerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(500);
   const ownerTabs = tiles(wS);
-  ok(ownerTabs.join(' ') === 'planning team mail', 'an owner\'s Settings has Planning, Team and Mail', ownerTabs.join(' '));
+  ok(ownerTabs.join(' ') === 'planning mail team activity connections',
+    'an owner\'s Settings is Planning, Mail, Team, Activity, then Connections last', ownerTabs.join(' '));
   const ownerSettingsHtml = wS.document.querySelector('#view').innerHTML;
-  ok(/Lead Times &amp; Plant Capacity|Lead Times & Plant Capacity/.test(ownerSettingsHtml),
-    'Planning is the planning control');
-  ok(/Mail everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
-    'Mail is one card that mails everybody: a subject and a message');
-  ok(!/Mail &amp; alerts/.test(ownerSettingsHtml), 'and the admin\'s mail server is not on it');
-  ok(!/data-access-card/.test(ownerSettingsHtml), 'nor Access control');
-  ok(!/Backup &amp; import/.test(ownerSettingsHtml), 'nor the backup');
-  // Their own account - password, profile, how often mail arrives.
+  ok(!!wS.document.querySelector('[data-set="cap"]') && /Step timings/.test(ownerSettingsHtml),
+    'Planning opens on the numbers, one table');
+  ok(/Message everyone/.test(ownerSettingsHtml) && !!wS.document.querySelector('[data-bc2-subject]'),
+    'Mail keeps the one card that mails everybody');
+  ok(!wS.document.querySelector('[data-notify="email"]'), 'and the mail server is not drawn for them');
+  ok(!wS.document.querySelector('[data-access-card]'), 'nor Access control');
+  ok(!wS.document.querySelector('[data-set-panel="documents"]'), 'nor the letterhead');
   ok(/change-my-password/.test(ownerSettingsHtml), 'the owner can still change their own password');
-  // The card belongs at the top of Team - not pinned above the tab strip, where
-  // it pushed the plan down the page and read like a header nobody asked for.
-  const teamPanel = wS.document.querySelector('[data-set-panel="team"]');
-  ok(!!teamPanel && !!teamPanel.querySelector('.me-card'), 'the account card sits at the top of Team');
-  const aboveTabs = [...wS.document.querySelector('#view').children]
-    .filter((el) => !el.classList.contains('set-tabs') && !el.classList.contains('set-panel'));
-  ok(aboveTabs.length === 0, 'and nothing of it is left above the tabs', String(aboveTabs.length));
-  const rows = [...teamPanel.querySelectorAll('.me-mail-row')];
-  ok(/Delivery frequency/.test(rows[0]?.textContent || ''), 'frequency is the first question');
-  ok(/Incoming mails/.test(rows[1]?.textContent || ''), 'and the switch sits under it');
-
-  const freq = wS.document.querySelector('[data-mail-mode]');
-  ok(!!freq && [...freq.options].map((o) => o.textContent.trim()).join('|') === 'All mails|Daily morning mail',
-    'and pick how often mail arrives', freq ? [...freq.options].map((o) => o.textContent.trim()).join(' / ') : 'missing');
+  // The profile card is the top of the page now: it is what the page is about.
+  const me = wS.document.querySelector('.set-me');
+  ok(!!me && !!me.querySelector('.me-actions'), 'the profile card leads the page, with its three buttons');
+  ok(!!me && /Amol Sonar/.test(me.textContent), 'and it names the account it belongs to');
+  const freq = [...wS.document.querySelectorAll('[data-mail-choice]')].map((x) => x.dataset.mailChoice);
+  ok(freq.join('|') === 'digest|all|off', 'and mail arrives under three real answers', freq.join(' / '));
+  ok(!!wS.document.querySelector('.mm-opts .mm-opt.on'), 'one of them drawn as the one in force');
 
   // A manager holds no roster tick either, so the back office stays shut.
-  const managerCaps = { settings: true, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
+  // A manager holds Settings but not Connections: the two are separate ticks, and
+  // this is the fixture that proves the tab bar reads them separately.
+  const managerCaps = { settings: true, conn: false, order: true, users: false, page_settings: true, page_dashboard: true, page_users: false };
   const wm = boot(managerCaps, '#/settings', [ownerRow, ADMIN_ROW]);
   await wait(400);
   const managerTabs = tiles(wm);
-  ok(managerTabs.join(' ') === 'planning team mail', 'a manager gets the same three - no Documents', managerTabs.join(' '));
-  ok(/data-access-card/.test(wm.document.querySelector('#view').innerHTML) === false,
-    'and no Access control card');
+  ok(managerTabs.join(' ') === 'planning mail team activity', 'a manager gets the four and no Connections tab, because the ticks are separate', managerTabs.join(' '));
+  ok(!wm.document.querySelector('[data-access-card]'), 'and no Access control card');
 
-  // The admin keeps all four.
-  const adminCaps = { settings: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
+  // The admin keeps the workspace tools.
+  const adminCaps = { settings: true, conn: true, users: true, page_settings: true, page_users: true, page_dashboard: true };
   const wa = boot(adminCaps, '#/settings', [ownerRow, ADMIN_ROW], 'admin');
   await wait(400);
   const adminTabs = tiles(wa);
-  ok(adminTabs.join(' ') === 'planning team mail documents', 'the admin keeps the letterhead too', adminTabs.join(' '));
+  ok(adminTabs.join(' ') === 'planning mail team activity access documents data connections',
+    'the admin keeps Access, the letterhead and the data', adminTabs.join(' '));
 
   // A fresh workspace has no Admin yet, and then the owner must be able to
   // finish the setup - letterhead, mail server - or nothing could ever be set.
   const wFresh = boot(ownerCaps, '#/settings');
   await wait(400);
   const freshTabs = tiles(wFresh);
-  ok(freshTabs.join(' ') === 'planning team mail documents',
+  ok(freshTabs.join(' ') === 'planning mail team activity documents connections',
     'with no Admin account yet, the owner can still finish the setup', freshTabs.join(' '));
 
   // A hand-typed address is turned away before the screen is drawn.
@@ -259,17 +280,23 @@ console.log('\nthe sidebar is the list of ticks, and nothing else');
 
 console.log('\nthe card shows both groups, and every page is a box');
 {
-  const card = appJs.slice(appJs.indexOf('const ACCESS_PAGES'), appJs.indexOf('const PAGE_OF_VIEW'));
+  // The pages the card draws, in the card's own fallback table: the Worker sends
+  // the same list, so the tabs and the permissions cannot come apart.
+  const card = appJs.slice(appJs.indexOf('const ACCESS_PAGE_FALLBACK'), appJs.indexOf('const WORKSPACE_PAGE'));
   for (const label of ['Dashboard', 'Orders', 'Dispatch log', 'Reports', 'Customers', 'Capacity plan', 'Analytics']) {
-    ok(card.includes(`'${label}'`), `${label} is a tick`);
+    ok(card.includes(`'${label}'`), `${label} is a tab`);
   }
-  ok(/'Users & roles', 'Administration'/.test(card), 'Users & roles sits under Administration');
-  ok(/'Activity', 'Administration'/.test(card) && /'Sessions & devices', 'Administration'/.test(card),
+  ok(/label: 'Users & roles', group: 'Administration'/.test(card), 'Users & roles sits under Administration');
+  ok(/label: 'Activity', group: 'Administration'/.test(card) && /label: 'Sessions & devices', group: 'Administration'/.test(card),
     'with Activity and Sessions & devices');
-  const markup = appJs.slice(appJs.indexOf('access-pages'), appJs.indexOf('access-pages') + 600);
-  ok(/Work pages/.test(markup) && /Administration/.test(markup), 'the card draws both headings');
-  ok(/function accessKeys\(\)[\s\S]{0,220}ACCESS_PAGES\.map/.test(appJs),
-    'and saving keeps a page tick, not just the actions');
+  const markup = appJs.slice(appJs.indexOf('const rail ='), appJs.indexOf('const rail =') + 1400);
+  ok(/acc-group">Work</.test(markup) && /Administration/.test(markup), 'the rail draws both headings');
+  ok(/function accessKeys\(\)[\s\S]{0,300}flatMap\(pagePoints\)/.test(appJs),
+    'and saving keeps a page tick, from the same catalogue the rail is drawn from');
+  ok(/function pagePoints\(p\)[\s\S]{0,400}page_workspace/.test(appJs),
+    'Workspace has no door: it is where invented accesses live, not a screen');
+  ok(/data-act="access-page"/.test(appJs) && !/data-act="access-level"/.test(appJs),
+    'a page is a door, and the panel answers in points, never in a word');
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

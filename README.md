@@ -162,6 +162,25 @@ past its due date RED.
   and eight recovery codes are handed out once and stored as hashes. After that
   a right password answers with a five-minute, single-use ticket instead of a
   session, and the code finishes the sign-in. Switching it off costs a code.
+- **Every tab is sections, a line each, one save.** No settings tab is the wordy
+  one: each section is a heading, one line saying what it is for, then the
+  control. Nothing on any of the four tabs is longer than 160 characters, and no
+  card is named twice. Planning, Mail and Documents each end in one save bar;
+  the letterhead's three buttons became one "Save documents".
+- **Mail timing lives in Mail, and only in Mail.** The per-stage chase numbers
+  (late after, remind every) and the escalate line used to sit in Planning next
+  to the lead times, so "how often is this mailed" had two answers in two tabs.
+  The Mail tab now owns every one of them, and it has one Save that writes the
+  delivery settings plus the late numbers.
+- **One card, one key.** Each settings card posts only the keys it owns, and the
+  Worker keeps what it was not sent. Before this, every card posted the whole
+  settings object back, so the second card to save could put back a value the
+  first had just changed - the same number written twice, by two screens that
+  did not know about each other.
+- **Who gets mail: department, then role, then person.** Each department has one
+  picker - everyone on that floor, or only one role on it - over the per-person
+  switches that are the saved truth. The picker moves the same checkboxes the
+  person rows use, so it can never disagree with the list under it.
 - **Two ways to answer the second step.** The code field takes six digits
   whichever way they arrived: from the authenticator app, or from the account's
   own mailbox ("Email me a code instead" — six digits, 10 minutes, 5 tries, 5
@@ -417,24 +436,28 @@ neither the picker nor the button.
 
 ### Who gets the work
 
-A step that is nobody's sits until somebody takes it. **Settings → Planning → Who
-gets the work** lets the shop say otherwise, step by step, for the five steps that
-are somebody's day job - Design & BOM, Material, Production, Packing and Dispatch:
+A step that is nobody's sits until somebody takes it. **Settings → Team → Auto-assign
+work** is one switch that says otherwise:
 
 * **Off** (the default) - nothing is written; the step waits for whoever accepts it.
-* **Pool** - left to the floor, the way it worked before the rule existed.
-* **Least busy on the floor** - the person with the fewest unfinished steps, so the
-  order goes where there is room. Ties go to whoever was given work longest ago,
-  and somebody with nothing at all goes first, which is how a new designer gets
-  work on day one. Inactive accounts, owners and admins are never picked.
-* **A named person** - that one person, every time.
+* **On** - when a step goes live, the system puts a name on it.
+
+The name is the person on that floor carrying the least work, and "least" means
+steel before it means steps: the tonnage of the orders whose open steps are
+theirs, then how many open steps there are, then the name so the answer does not
+flicker between two people. The card draws that ranking live, so the person
+flipping the switch can see who would get the next job before flipping it.
+
+Nobody is handed more than six open steps. When a whole floor is at the ceiling
+the step stays in the pool and the Activity log says why - an overloaded desk is a
+decision for a person, not something an algorithm should make quietly.
 
 The rule fires when a step becomes live: the order is taken in (with no designer
 named), or the step above it is finished. It writes into the same stage row a
-person's **Accept** would, so the desk, the drawer, the planned dates and the chase
-mail all read one record. It never assigns over somebody - a person who has already
-accepted a step keeps it - and a named person whose account is switched off falls
-back to the least busy on that floor rather than leaving the work in the air.
+person's **Accept** would, so the desk, the drawer, the planned dates and the
+chase mail all read one record. It never assigns over somebody - a person who has
+already accepted a step, or a designer named at intake, keeps it. Approval and QC
+are never handed out this way: the TL has to look, and QC has to inspect.
 
 ### Seeing the drawing
 
@@ -540,6 +563,10 @@ Storage is tried in this order:
    locally", so nobody believes it reached the archive.
 
 #### The bridge
+
+For the ARS Software Cloud Data archive, deploy `scripts/gdrive-bridge.gs`
+(version 3); the minimal example below does not support deduplication and must
+not be used with that routing.
 
 Create an Apps Script project in the storage account and deploy it as a Web App
 (*Execute as: me*, *Who has access: anyone with the link*). The link is public -
@@ -956,3 +983,34 @@ rows it is supposed to add up.
 
 Rounding is done once, at the line, and the two halves of a CGST/SGST split are
 derived from the same paise so they always add back to the tax.
+
+#### Nested ARS Software Cloud Data archive
+
+The Worker routing for this hierarchy requires the Apps Script in
+`scripts/gdrive-bridge.gs`, **deployed as a new version of the existing web app
+before deploying the Worker**. Keep the existing bridge secret private and
+unchanged during that update; rotate it separately, in coordination with the
+Worker secret. Confirm the script executes as the account owning the archive.
+The script uses the original `CRM_Cloud_Attachments` root and creates paths
+beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
+
+* Order-import originals: `OC and Imported Orders`, named `OC-number_date` when
+  all imported rows share one reference. If no single reference is known, use
+  the original filename and date instead of guessing.
+* Downloaded document and statement PDFs: `Reports/<document kind>`, named
+  `document-kind_order-number_date`. Multi-order statements say
+  `multiple-orders`; unlinked documents use their document/customer ID. Merely
+  viewing a document does not archive it. Browser-printed dashboard reports and
+  CSV exports are not currently sent to Drive. PDF download still succeeds if
+  the archive fails, with the failure in Worker logs.
+* Order/customer attachments: `Other Files`, named with original file name,
+  order/customer ID, and IST date. R2, if bound, still takes precedence; when
+  the Drive bridge is unavailable smaller files may be kept in D1 instead.
+
+Bridge version 3 reuses identical uploaded bytes in the same folder. For PDFs
+it compares a deterministic second render excluding only generated print-time
+stamps; the template, assets and actual data are included. Real content changes
+remain separate files with a suffix if their short names collide. A lock guards
+concurrent uploads. This only applies to new, marked files, within their folder
+and record scope; it does not scan or migrate older files. The Worker checks
+bridge version and path rather than claiming success with an older bridge.

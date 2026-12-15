@@ -24,6 +24,24 @@ function fmt(d) {
   if (p.length !== 3) return esc(d);
   return `${p[2]} ${MON[+p[1] - 1]} ${p[0].slice(2)}`;
 }
+
+/**
+ * The same date, shorter: `26 Dec`.
+ *
+ * The app writes `07 Nov 26` everywhere, and that is right in a table where a
+ * column has room for the year. In a narrow column it falls over on the 20th to
+ * the 31st of a month: `26 Dec 26` prints the same number twice and the reader
+ * cannot tell the day from the year. A delivery date is read against today, so
+ * the year is the part that can be dropped - and it is kept when it is not this
+ * year, because then it is the part that matters.
+ */
+function fmtDay(d) {
+  if (!d) return '-';
+  const p = String(d).slice(0, 10).split('-');
+  if (p.length !== 3) return esc(d);
+  const year = p[0] === String(new Date().getFullYear()) ? '' : ` ${p[0]}`;
+  return `${p[2]} ${MON[+p[1] - 1]}${year}`;
+}
 function daysBetween(a, b) {
   if (!a || !b) return null;
   return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
@@ -70,6 +88,18 @@ function n1(v) {
   const x = Number(v);
   if (!Number.isFinite(x)) return '-';
   return String(Math.round(x * 10) / 10);
+}
+// An individual order can be entered in kilograms, so rounding it to one
+// decimal tonne would hide or misstate the quantity on the order and its papers.
+function orderMt(v) {
+  const x = Number(v);
+  return Number.isFinite(x) ? String(x) : '-';
+}
+/** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
+function n3(v) {
+  const x = Number(v);
+  if (!Number.isFinite(x)) return '-';
+  return String(Math.round(x * 1000) / 1000);
 }
 function initials(name, email) {
   const src = (name || email || '?').trim();
@@ -335,17 +365,14 @@ async function syncFetchDelta(signal) {
   const q = new URLSearchParams();
   if (SYNC.token) q.set('rev', SYNC.token);
   if (SYNC.seq !== null) q.set('seq', String(SYNC.seq));
+  if (S.d.today) q.set('day', S.d.today);
   const data = await api('/api/delta?' + q.toString(), 'GET', undefined,
     { timeout: TIMEOUT_SYNC_MS, signal });
   if (data.note === 'full') {
     if (!data.snapshot || !data.snapshot.me) return null;
-    S.d = data.snapshot;
-    saveCache();
-    SYNC.token = String(data.revision);
-    SYNC.seq = Number(data.seq);
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
-    return null;
+    // Let the normal apply/repaint path handle it, so a midnight refresh is
+    // visible and never replaces the snapshot while somebody is typing.
+    return data;
   }
   const empty = !data.expanded || Object.keys(data.expanded).length === 0;
   if (empty && !(data.deleted || []).length) {
@@ -858,6 +885,9 @@ const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
   truck: '<rect x="1.5" y="6.5" width="12" height="9" rx="1.5"/><path d="M13.5 10h4l3 3v2.5h-7z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  flame: '<path d="M12 3c3 4 5 6 5 9a5 5 0 0 1-10 0c0-1.4.6-2.6 1.6-3.8"/><path d="M12 21a2.5 2.5 0 0 0 2.5-2.5c0-1.5-2.5-4-2.5-4s-2.5 2.5-2.5 4A2.5 2.5 0 0 0 12 21z"/>',
+  rupee: '<path d="M7 4h9"/><path d="M7 9h9"/><path d="M13.5 4c3 0 4.5 1.9 4.5 4.2 0 3.1-2.4 4.8-6 4.8H7l6.5 7"/>',
   chart: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M18 14.6c2 .7 3 2.4 3 4.4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -871,6 +901,13 @@ const ICONS = {
   upload: '<path d="M12 16V4"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M4 20h16"/>',
   docUp: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-4.5"/><path d="M9.8 14.7L12 12.5l2.2 2.2"/>',
   building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
+  funnel: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+  list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/>',
+  // The three the dashboard tiles ask for. They were named but never drawn, so
+  // three of the four tiles rendered an empty box beside their label.
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  trend: '<path d="M3 17l5.5-5.5 3.5 3.5L21 6"/><path d="M15.5 6H21v5.5"/>',
   tag: '<path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9z"/><circle cx="8" cy="8" r="1.4"/>',
   paperclip: '<path d="M20.5 11.6l-8.4 8.4a5.3 5.3 0 0 1-7.5-7.5l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
@@ -894,6 +931,10 @@ const ICONS = {
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
   chevron: '<path d="M6 9.5l6 6 6-6"/>',
+  // The calendar's month arrows. There was no left/right pair, and a lone
+  // chevron pointing down is not a "previous".
+  back: '<path d="M14.5 6l-6 6 6 6"/>',
+  next: '<path d="M9.5 6l6 6-6 6"/>',
   // Show / hide what is being typed in a password field.
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/>',
   // The two social links a profile card can carry. Instagram is a camera,
@@ -994,6 +1035,64 @@ const S = {
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
   qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
+  /**
+   * The bill of material, per order, for the panel that shows it.
+   *
+   * Deliberately cached by order id: opening the same order twice must not make
+   * the drawer ask the server again, and closing one order must not leave its
+   * sheet under the next order's name.
+   */
+  bom: { orderId: null, lines: [], totals: null, loading: false, error: '' },
+  /** The sheet being pasted, before it is saved. */
+  bomPaste: '',
+  /** What a lorry is carrying, being edited. */
+  ship: { dispatchId: null, lines: [], loading: false, saving: false },
+  /** The signature being typed, per dispatch. */
+  pod: { dispatchId: null, by: '', date: '', no: '' },
+  /**
+   * Quotations.
+   *
+   * Deliberately not in the snapshot: quoting history grows without bound where
+   * the order book does not, and a quote is one sheet a person opens. Fetched on
+   * open, like Activity, and cached in `fresh` so a repaint does not re-ask.
+   */
+  quotes: { rows: [], fresh: false, loading: false, failed: false, error: '' },
+  /**
+   * The sales desk.
+   *
+   * Same shape as quotes and for the same reason: a lead board is a list a
+   * person opens, not data every screen draws from, and the history behind one
+   * lead grows without bound. `filter` is the only thing kept locally - which
+   * tab of the board is showing - so a repaint does not throw somebody back to
+   * the first tab while they are reading.
+   */
+  sales: {
+    rows: [], fresh: false, loading: false, failed: false, error: '',
+    stages: [], sources: [], lostReasons: [], funnel: null, lost: null,
+    reps: [], targets: null, rate: 0, today: '',
+    // Empty means "nobody has chosen yet": the desk opens on the first tab that
+    // has something in it. A brand-new enquiry has no follow-up date, so it lands
+    // under No date - opening on Today showed an empty table to somebody whose
+    // enquiries were all there, which reads as a CRM with nothing in it.
+    filter: '', owner: '', q: '',
+  },
+  /**
+   * The dashboard above the desk, and the team beside it.
+   *
+   * One page with three tabs rather than three pages, because the three
+   * questions are the same question asked at different distances - what did we
+   * sell, who sold it, and what is still a promise. `tab` is where the person is;
+   * `period` and `measure` are what the charts are showing. All three survive a
+   * repaint, so a live update never throws somebody out of the view they chose.
+   */
+  dash: {
+    tab: 'board', period: 'all', measure: 'value', from: '', to: '', customPending: false,
+    data: null, loading: false, error: '', day: '', month: '', member: '', chartBar: '', calMonth: '',
+  },
+  /** One lead open, with its history and whatever is half-typed into it. */
+  lead: { id: null, row: null, touches: [], loading: false, error: '', form: null },
+  /** One quote open in the editor, and its unsaved rows. */
+  qedit: { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null },
   // Access control is edited one role, then one person, at a time; `draft`
   // holds unsaved ticks so a repaint cannot quietly undo them.
   accessUI: { role: '', sub: '', draft: null },
@@ -1025,10 +1124,22 @@ const VIEWS = {
   analytics: { title: 'Analytics', sub: 'Throughput, department cycle times and delivery performance', icon: 'chart' },
   kit: { title: 'Dispatch kit', sub: 'The paperwork for one lorry load', icon: 'truck' },
   design: { title: 'Design desk', sub: 'Drawings on the desk, in the pool and waiting on the TL', icon: 'pen' },
+  // One desk per floor, drawn by one function: the same three questions a
+  // department asks every morning, answered where that department works.
+  purchase: { title: 'Purchase desk', sub: 'Material to raise, material on its way, and material that is overdue', icon: 'box' },
+  production: { title: 'Production floor', sub: 'Batches to start, batches on the floor, and what is overdue', icon: 'gear' },
+  qc: { title: 'QC desk', sub: 'Inspection coming in, inspection on the sheet, and what failed', icon: 'shield' },
+  dispatchdesk: { title: 'Dispatch desk', sub: 'Ready to load, partly gone, and what is still standing in the yard', icon: 'truck' },
   reports: { title: 'Reports', sub: 'The documents that leave the building - print, or save as PDF', icon: 'file' },
   // The report itself is a document rather than a page: it carries which one,
   // and for an order file which order. Like the kit it is not in the nav.
   report: { title: 'Report', sub: 'An A4 document', icon: 'file' },
+  // The paper before the order. Quoting history grows without bound, which is
+  // why this screen fetches its own list instead of riding in the snapshot.
+  quotes: { title: 'Quotations', sub: 'What was offered, at what rate, and until when', icon: 'rupee' },
+  // The enquiry, before there is a customer - and the only screen in the app
+  // whose whole subject is a conversation that may never become work.
+  sales: { title: 'Sales & CRM', sub: 'Every enquiry, what it is worth, and who to ring today', icon: 'rupee' },
 };
 
 /* ── API ───────────────────────────────────────────────────── */
@@ -1381,6 +1492,19 @@ function mergeMeta(next) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
+  if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
+    const dayChanged = S.d && S.d.today !== payload.snapshot.today;
+    S.d = payload.snapshot;
+    S.fresh = true;
+    SYNC.token = String(payload.revision);
+    SYNC.seq = Number(payload.seq);
+    if (dayChanged && S.sales) {
+      S.sales.today = S.d.today;
+      S.sales.fresh = false;
+      S.sales.failed = false;
+    }
+    return true;
+  }
   const snap = S.d;
   if (!snap) return false;
   // Did the book itself move? The dashboard, the workload and the pipeline are
@@ -1425,6 +1549,7 @@ function applyDelta(payload) {
   }
   // Sent when the matrix, or this account's own row, just moved.
   if (ex.capabilities) snap.capabilities = ex.capabilities;
+  if (ex.accessPersonCaps) snap.accessPersonCaps = ex.accessPersonCaps;
   if (Array.isArray(ex.users)) {
     const map = new Map((snap.users || []).map((u) => [u.sub, u]));
     for (const u of ex.users) map.set(u.sub, u);
@@ -1509,7 +1634,7 @@ function orderSort(a, b) {
    what was there - not an approximation of it. */
 
 /** Text fields a modal can set on an order, so a patch can be previewed. */
-const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date',
+const ORDER_FIELDS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'po_date', 'conf_date',
   'due_date', 'priority', 'sales_owner', 'remarks', 'status', 'desired_date', 'production_date',
   'approval'];
 
@@ -1761,7 +1886,8 @@ function previewPatch(order, patch) {
 // v3: the snapshot now carries `analytics`. A v2 cache painted first and was
 // then only repaired by deltas, which never add that key - so the analytics tab
 // fell back to its own request every reload until a full snapshot arrived.
-const CACHE_KEY = 'ars-snapshot-v3';
+// v4 adds the server-verified Management access baseline.
+const CACHE_KEY = 'ars-snapshot-v4';
 // How old a cached snapshot may be and still be painted first. The delta repairs
 // it, so the age only matters as a sanity bound: a week-old cache in a tab left
 // open over a holiday is better replaced than reconciled.
@@ -1817,6 +1943,7 @@ function bootClear() {
 }
 
 function showGate(mode = 'login') {
+  document.getElementById('enquiry-portal')?.remove();
   const setup = mode === 'setup';
   bootClear();
   $('#gate').hidden = false;
@@ -1858,6 +1985,7 @@ function needsTwoStep() {
 }
 
 function showTwoStepGate() {
+  document.getElementById('enquiry-portal')?.remove();
   bootClear();
   $('#gate').hidden = false;
   $('#shell').hidden = true;
@@ -2037,7 +2165,7 @@ function forgotPasswordFlow(email = '') {
         </span>
       </label>
       <div class="auth-note">${icon('info')}
-        <span>No email linked? Ask your workspace admin to reset it under <b>Users &amp; roles</b>.</span>
+        <span>No email linked? Ask the office to reset it under <b>Users &amp; roles</b>.</span>
       </div>`,
     submitHtml: `Send reset code ${icon('arrowRight')}`,
     busyLabel: 'Sending…',
@@ -2047,7 +2175,7 @@ function forgotPasswordFlow(email = '') {
       const res = await api('/api/auth/forgot', 'POST', { email: addr });
       closeModal();
       if (res && res.mail === 'off') {
-        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
+        toast('This workspace cannot send mail - ask the office to reset your password', 'warn', 'No mail');
         return;
       }
       toast('If that address is on the workspace, a code is on its way', 'ok', 'Check your inbox');
@@ -2490,7 +2618,7 @@ function wireAuthForms() {
         }
         apply(res);
         render();
-        toast('Admin account created', 'ok');
+        toast('Account created', 'ok');
       } catch (e) {
         // A locked first door says so in words the person can act on, and puts
         // the caret in the field that unlocks it.
@@ -2512,7 +2640,7 @@ function wireAuthForms() {
    render
    ══════════════════════════════════════════════════════════════ */
 function render() {
-  if (!S.d) return;
+  if (!S.d) { document.getElementById('enquiry-portal')?.remove(); return; }
   // An admin account without a second step gets the setup card and nothing else.
   if (needsTwoStep()) { showTwoStepGate(); return; }
   // A mail's link asked for one order. It is opened here, not in routeFromHash,
@@ -2530,7 +2658,7 @@ function render() {
     // A hand-typed hash, or a tick the admin took away while this tab was open.
     // Nothing behind it is drawn, and nothing is fetched for it.
     const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v));
     if (fallback) {
@@ -2603,6 +2731,10 @@ function render() {
     dashboard: viewDashboard,
     orders: viewOrders,
     design: viewDesign,
+    purchase: () => viewDesk('purchase'),
+    production: () => viewDesk('production'),
+    qc: () => viewDesk('qc'),
+    dispatchdesk: () => viewDesk('dispatch'),
     dispatch: viewDispatch,
     capacity: viewCapacity,
     users: viewUsers,
@@ -2615,6 +2747,8 @@ function render() {
     kit: viewKit,
     reports: viewReports,
     report: viewReport,
+    quotes: viewQuotes,
+    sales: viewSalesDash,
   })[S.view]();
   const viewEl = $('#view');
   // The view used to be torn down and rebuilt with a staggered "rise" animation
@@ -2650,6 +2784,7 @@ function render() {
     patchHtml(viewEl, html);
   }
   viewEl.dataset.view = S.view;
+  syncEnquiryDialog();
   // The kit is a document rather than a screen: the shell hides the nav, the
   // topbar and the page furniture for it, so what prints is the sheet.
   document.body.dataset.view = S.view;
@@ -2693,6 +2828,14 @@ const ALERT_TONE = {
   // A step nobody has taken. Amber, not red: nothing is late yet, but a drawing
   // with no name on it is the one thing the TL can still fix today.
   unclaimed: 'amber',
+  // The sales desk's own events. All blue on purpose: an enquiry recorded, a
+  // lead edited, a stage moved or a call logged is somebody working, not
+  // something broken and not something waiting on the reader. Blue is the colour
+  // of "this happened" - and it is said here rather than left to fall through,
+  // because a fall-through cannot be told apart from a kind nobody mapped.
+  created: 'blue', edit: 'blue', stage: 'blue', touch: 'blue', converted: 'blue',
+  // An enquiry that came in from a channel: the same blue, for the same reason.
+  inbound: 'blue',
 };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
@@ -2920,7 +3063,10 @@ function renderNav() {
   // exactly the list the admin handed this account - nothing is drawn that the
   // screen behind it would refuse to open.
   const items = [
-    { id: 'dashboard' }, { id: 'orders' }, { id: 'design' }, { id: 'dispatch' }, { id: 'reports' }, { id: 'customers' },
+    { id: 'dashboard' }, { id: 'orders' }, { id: 'sales' },
+    { id: 'design' }, { id: 'purchase' }, { id: 'production' },
+    { id: 'qc' }, { id: 'dispatchdesk' }, { id: 'dispatch' }, { id: 'quotes' },
+    { id: 'reports' }, { id: 'customers' },
     { id: 'capacity' }, { id: 'analytics' },
     { sep: 'Administration' },
     { id: 'users' },
@@ -3001,7 +3147,9 @@ function greeting() {
 
 function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
-  const label = ({ RED: 'Late', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
+  // RED is an order whose forecast misses its due date, so the badge says that
+  // instead of the word "Late", which sat beside "Delayed" and meant neither.
+  const label = ({ RED: 'Misses date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -3017,6 +3165,60 @@ function ragBadge(rag) {
  * It also refuses to flatter itself. If QC has not been cleared, the sheet says
  * so in the stage list instead of showing a clean document.
  */
+/**
+ * What is on the lorry, as the sheet the customer signs.
+ *
+ * This page has called itself "Packing list & delivery challan" since it was
+ * written, and until now the only list on it was the order's stages: the parts
+ * went out on a PDF nobody could edit, and the printable kit showed a tonnage.
+ * A packing list without the packing is a heading.
+ *
+ * The tonnage still prints underneath, because it is what the invoice is worked
+ * out from and the two must be readable against each other.
+ */
+function kitParts(d, dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  if (!lines.length) {
+    return `<section class="kit-parts empty">
+      <h2>Packing list</h2>
+      <p class="kit-none">No pieces were recorded against this lorry. The sheet still carries the tonnage
+      below, which is what the customer signs for at the gate.</p>
+      ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+        data-id="${esc(dispatchId)}">${icon('box')} Add the pieces</button>` : ''}
+    </section>`;
+  }
+  return `<section class="kit-parts">
+    <h2>Packing list</h2>
+    <table class="kit-lines">
+      <thead><tr>
+        <th class="n">#</th><th>Part code</th><th>Description</th><th>Section</th>
+        <th class="n">L (m)</th><th class="n">Qty</th><th>Unit</th><th>Finish</th><th>Remark</th>
+      </tr></thead>
+      <tbody>
+        ${lines.map((l, i) => `<tr>
+          <td class="n">${i + 1}</td>
+          <td class="mono">${esc(l.part_code || '-')}</td>
+          <td><b>${esc(l.component || 'Part')}</b></td>
+          <td>${esc(l.section || '-')}</td>
+          <td class="n">${l.length_m ? n3(l.length_m) : '-'}</td>
+          <td class="n">${n1(l.qty)}</td>
+          <td>${esc(l.unit || 'Nos')}</td>
+          <td>${esc(l.finish || '-')}</td>
+          <td class="rm">${esc(l.remark || '')}</td>
+        </tr>`).join('')}
+      </tbody>
+      <tfoot><tr>
+        <td colspan="5">${lines.length} line${lines.length === 1 ? '' : 's'}</td>
+        <td class="n" colspan="4">${pieces} Nos${d.qty ? ` · ${n1(d.qty)} MT` : ''}</td>
+      </tr></tfoot>
+    </table>
+    ${cap('disp') ? `<button type="button" class="btn ghost small no-print" data-act="ship-edit"
+      data-id="${esc(dispatchId)}">${icon('pencil')} Edit the pieces</button>` : ''}
+  </section>`;
+}
+
 function viewKit(orderId, dispatchId) {
   const kit = orderId ? { orderId, dispatchId } : (S.kit || {});
   const o = (S.d.orders || []).find((x) => x.id === kit.orderId);
@@ -3090,6 +3292,8 @@ function viewKit(orderId, dispatchId) {
         <div><span>Dispatched</span><b>${fmt(d.adate || d.pdate)}</b></div>
       </div>
 
+      ${kitParts(d, dispatchId)}
+
       <section class="kit-two">
         <div>
           <h2>Deliver to</h2>
@@ -3149,24 +3353,50 @@ const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').
 
 function todayBoard() {
   const me = S.d.me || {};
-  const mine = S.todayScope === 'mine';
+  // Three questions, not one: the whole plant, the steps with my name on them,
+  // and my floor's steps. "Mine" used to mean the second and the third at once,
+  // which is not an answer a department head can work from.
+  const scope = ['me', 'dept'].includes(S.todayScope) ? S.todayScope : 'all';
+  const myDepts = deptListOf(me);
+  const deptLabel = myDepts.length ? myDepts.join(' / ') : 'your';
   const everyone = (S.d.orders || [])
     .filter((o) => o.live.rag !== 'CLOSED')
     .map((o) => {
       const meta = S.d.meta.stages.find((m) => m.key !== 'ps' && !(o.a || {})[m.key]);
       const asg = (o.asg || {})[meta?.key] || {};
+      const people = Array.isArray(asg.all) && asg.all.length ? [...asg.all] : [asg];
+      // Production is one live step on the board, but start and completion
+      // have separate assignees. Include the start team while it is unfinished.
+      if (meta?.key === 'pf' && !(o.a || {}).ps) {
+        const start = (o.asg || {}).ps || {};
+        const team = Array.isArray(start.all) && start.all.length ? start.all : [start];
+        for (const p of team) {
+          if ((p.sub || p.name) && !people.some((x) => p.sub ? x.sub === p.sub : !x.sub && same(x.name, p.name))) people.push(p);
+        }
+      }
       const d = o.live.daysLeft;
-      // "Mine" is two things: the step whose name is on me, and the step that
-      // belongs to my department - which is what a person means by "my work".
-      const isMine = (asg.name && same(asg.name, me.name)) || (meta && same(meta.dept, me.dept));
-      return { o, stageKey: meta?.key, who: asg.name || '', d, isMine: !!isMine };
+      return {
+        o,
+        stageKey: meta?.key,
+        who: people.map((p) => p.name || '').filter(Boolean).join(', '),
+        d,
+        // An account ID distinguishes two people with the same name. Only old
+        // name-only records need the name fallback.
+        onMe: people.some((p) => p.sub ? !!me.sub && p.sub === me.sub : !!p.name && !!me.name && same(p.name, me.name)),
+        onDept: !!(meta && myDepts.some((dept) => same(meta.dept, dept))),
+      };
     })
     .sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
-  const rows = mine ? everyone.filter((r) => r.isMine) : everyone;
+  const rows = scope === 'me' ? everyone.filter((r) => r.onMe)
+    : scope === 'dept' ? everyone.filter((r) => r.onDept)
+      : everyone;
 
+  const scopeBtn = (id, label, title) => `<button type="button" class="scope-btn${scope === id ? ' on' : ''}"
+      data-act="today-scope" data-scope="${id}" title="${esc(title)}">${esc(label)}</button>`;
   const scopeSwitch = `<span class="scope-switch">
-      <button type="button" class="scope-btn${mine ? '' : ' on'}" data-act="today-scope" data-scope="all">Everyone</button>
-      <button type="button" class="scope-btn${mine ? ' on' : ''}" data-act="today-scope" data-scope="mine">Mine</button>
+      ${scopeBtn('all', 'Everyone', 'Every live step in the plant')}
+      ${scopeBtn('me', 'Me', 'Only the steps with your name on them')}
+      ${scopeBtn('dept', 'My dept', `Steps on the ${deptLabel} desk`)}
     </span>`;
 
   if (!everyone.length) {
@@ -3179,7 +3409,9 @@ function todayBoard() {
           <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div></div>
         ${scopeSwitch}
       </div>
-      <div class="empty">Nothing of yours is next - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} below belong${everyone.length === 1 ? 's' : ''} to other departments.
+      <div class="empty">${scope === 'me'
+    ? `Nothing has your name on it right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other people.`
+    : `Nothing is on the ${esc(deptLabel)} desk right now - the ${everyone.length} live step${everyone.length === 1 ? '' : 's'} belong to other floors.`}
         <button type="button" class="btn ghost small" data-act="today-scope" data-scope="all" style="margin-top:10px">Show everyone</button></div>
     </div>`;
   }
@@ -3191,7 +3423,7 @@ function todayBoard() {
         <div><p class="h-eyebrow">Today</p><h3>Who does what next</h3></div>
       </div>
       <div class="inline">
-        <span class="hint">${rows.filter((r) => (r.d ?? 0) < 0).length} late · ${rows.filter((r) => r.d === 0).length} due today</span>
+        <span class="hint">${rows.filter((r) => r.d === 0).length} due today</span>
         ${scopeSwitch}
       </div>
     </div>
@@ -3210,8 +3442,83 @@ function todayBoard() {
         </button>`;
       }).join('')}
     </div>
-    ${rows.length > 8 ? `<p class="sub-line" style="margin:6px 18px 14px">Showing the 8 most urgent of ${rows.length}. Open Orders for the rest.</p>` : ''}
+    ${rows.length > 8 ? `<div class="today-more">
+      <span class="sub-line">Showing the 8 most urgent of ${rows.length}.</span>
+      <button type="button" class="link-btn" data-act="kpi-go"
+        data-go="${esc(JSON.stringify({ view: 'orders', status: 'open' }))}">See all ${rows.length} in Orders</button>
+    </div>` : ''}
   </div>`;
+}
+
+/**
+ * The head of the attention card: what the list adds up to.
+ *
+ * Four numbers, because they are four different sentences: how many orders are
+ * late, how many have only slipped their forecast, how many have sat untouched,
+ * and how much tonnage is standing behind all of it. A card whose head is "3 SOP
+ * flags" is a card about paperwork; this one is about deliveries.
+ */
+function attentionBlock(a) {
+  const sum = (S.d.dashboard && S.d.dashboard.attentionSummary) || null;
+  if (!sum || !sum.count) return '';
+  const bits = [];
+  if (sum.late) bits.push(`${sum.late} late`);
+  if (sum.slipping) bits.push(`${sum.slipping} slipping`);
+  if (sum.quiet) bits.push(`${sum.quiet} quiet ${'3'}+ days`);
+  if (sum.unassigned) bits.push(`${sum.unassigned} with nobody on it`);
+  return `${bits.join(' \u00b7 ')} \u00b7 ${n1(sum.mt)} MT standing`;
+}
+
+/**
+ * One late order, as the four questions somebody asks out loud.
+ *
+ * "Kis order ka, kis step par, kaun baitha hai, aur kitne din se kuch nahi hua."
+ * The old row answered two of those and left the reader to open the order to
+ * find the rest. Each line is still a click into the full record - the drawer is
+ * where the history lives - but the list is now readable without it.
+ */
+function attentionRow(a) {
+  const tone = a.tone === 'late' ? 'bad' : (a.tone === 'red' ? 'warn' : 'quiet');
+  const quiet = a.quietDays === null || a.quietDays === undefined
+    ? '<span class="attn-quiet unknown">never touched</span>'
+    : (a.quietOlder
+      ? `<span class="attn-quiet old" title="Last activity ${fmtDay(a.quietFrom)}">${a.quietDays}d quiet</span>`
+      : `<span class="attn-quiet">${a.quietDays === 0 ? 'today' : a.quietDays + 'd'}</span>`);
+  const with_ = a.unassigned
+    ? '<span class="attn-who none">nobody</span>'
+    : `<span class="attn-who">${esc(a.onStepName || 'unassigned')}</span>`;
+  // The delivery line only says something when it says something: an order that
+  // is late but still forecasts inside its promise is a different worry from one
+  // that has already blown the date.
+  const delivery = a.forecast
+    ? (a.dueDate && String(a.forecast) > String(a.dueDate)
+      ? `<span class="attn-date blown" title="Promised ${fmtDay(a.dueDate)}">${fmtDay(a.forecast)}</span>`
+      : `<span class="attn-date" title="Promised ${fmtDay(a.dueDate)}">${fmtDay(a.forecast)}</span>`)
+    : '<span class="attn-date none">no forecast</span>';
+  const why = [];
+  if (a.unassigned) why.push('no name on this step');
+  if (a.sopFlag) why.push(a.sopFlag);
+  if (a.bufferDays !== null && a.bufferDays !== undefined && a.bufferDays < 0) {
+    why.push(`${Math.abs(a.bufferDays)}d past its promise`);
+  }
+  return `<button class="risk-row attn-row ${tone}" data-act="open-order" data-id="${esc(a.id)}"
+      title="${esc(a.id)}${why.length ? ' \u00b7 ' + esc(why.join(' \u00b7 ')) : ''}">
+    <span class="rail"></span>
+    <span class="attn-order">
+      <b>${esc(a.customer || a.id)}</b>
+      <small>${esc(a.id)}${a.mt ? ' \u00b7 ' + n1(a.mt) + ' MT' : ''}</small>
+    </span>
+    <span class="attn-step">
+      <b>${a.stepNo ? a.stepNo + '. ' : ''}${esc(a.step || a.stage)}</b>
+      <small>${esc(a.stepDept || a.withWhom || '')}</small>
+    </span>
+    ${with_}
+    <span class="attn-late">${a.daysOverdue > 0 ? `<b>+${a.daysOverdue}d</b>` : ragBadge(a.rag)}</span>
+    ${quiet}
+    ${delivery}
+    <span class="attn-go">${icon('chevron')}</span>
+    ${why.length ? `<span class="attn-why">${why.map((w) => `<i>${esc(w)}</i>`).join('')}</span>` : ''}
+  </button>`;
 }
 
 function viewDashboard() {
@@ -3224,38 +3531,29 @@ function viewDashboard() {
 
   const top = stages.reduce((a, b) => (b.count > a.count ? b : a), stages[0] || { count: 0, stage: '-' });
   const peak = Math.max(1, ...stages.map((s) => s.count));
-  // Each figure carries where it is counted from, because a number with no way
-  // to the rows behind it is a number to write on paper.
-  const heroStats = [
-    ['Open orders', k.active, 0, '', 'hero-open', { view: 'orders', status: 'open' }],
-    ['Balance', k.balanceMt, 1, ' MT', 'hero-balance', { view: 'orders', status: 'open' }],
-    ['Late stages', k.overdue, 0, '', 'hero-late', { view: 'orders', status: 'open', late: true }],
-  ];
 
+  // No figures in the hero. It used to carry "Open orders" and "Late stages",
+  // which are the first and third tiles written a second time, two lines above
+  // themselves - and a number nobody has to read twice is the only kind worth
+  // showing. The band says the one thing the tiles cannot: where the work is
+  // stacked.
   return `
   <section class="hero">
     <div class="hero-copy">
       <p class="h-eyebrow">Operations control tower</p>
       <h2 class="h-title">${greeting()}</h2>
-      <p class="h-sub">${k.active} live order${k.active === 1 ? '' : 's'} · bottleneck at <strong>${esc(top.stage || '-')}</strong> · ${n1(k.balanceMt)} MT still to dispatch</p>
-    </div>
-    <div class="h-stats">
-      ${heroStats.map(([l, v, dec, suffix, key, go]) => {
-        const inner = `<span>${esc(l)}</span><strong${countAttrs(v, dec, key, suffix)}>${countLabel(v, dec, suffix)}</strong>`;
-        return go
-          ? `<button type="button" class="h-stat h-go" data-act="kpi-go" data-go="${esc(JSON.stringify(go))}"
-              title="Show ${esc(l)}">${inner}</button>`
-          : `<div class="h-stat">${inner}</div>`;
-      }).join('')}
+      <p class="h-sub">${top.count
+        ? `Bottleneck at <strong>${esc(top.stage || '-')}</strong> · the four figures below are the whole book`
+        : 'The four figures below are the whole book.'}</p>
     </div>
   </section>
 
   <div class="grid cols-4">
     ${kpiTile('Active orders', k.active, `${n1(k.activeMt)} MT in the pipeline`, 'accent', 'open orders',
       { view: 'orders', status: 'open' })}
-    ${kpiTile('Late', k.red, 'forecast misses the due date', 'red', 'past due',
+    ${kpiTile('Will miss due date', k.red, 'the forecast is past the promised date', 'red', 'past due',
       { view: 'orders', status: 'open', rag: 'RED' })}
-    ${kpiTile('Delayed', k.overdue, 'stages past their planned date', 'amber', 'past plan',
+    ${kpiTile('Steps overdue', k.overdue, 'live steps past their planned date', 'amber', 'past plan',
       { view: 'orders', status: 'open', late: true })}
     ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule',
       { view: 'orders', status: 'open', rag: 'GREEN' })}
@@ -3269,7 +3567,7 @@ function viewDashboard() {
           <span class="head-ico grey">${icon('chart')}</span>
           <div><p class="h-eyebrow">Flow</p><h3>Pipeline by department</h3></div>
         </div>
-        <span class="hint">${k.active} active · bottleneck: ${esc(top.stage || '-')}</span>
+        <span class="hint">bar length is the work waiting on that stage</span>
       </div>
       <div class="flow">
         ${stages.map((s) => {
@@ -3285,29 +3583,27 @@ function viewDashboard() {
       </div>
   </div>
 
-  <div class="card" style="margin-top:14px">
+  <div class="card attn" style="margin-top:14px">
       <div class="card-head">
         <div class="lead">
           <span class="head-ico grey">${icon('clock')}</span>
           <div><p class="h-eyebrow">Attention</p><h3>Needs attention</h3></div>
         </div>
-        <span class="hint">${k.sopAlerts} SOP flag${k.sopAlerts === 1 ? '' : 's'}</span>
+        <span class="hint">${attentionBlock()}</span>
       </div>
       ${attention.length ? `
+      <div class="attn-legend">
+        <span>Order</span><span>Held at</span><span>With</span><span>Overdue</span><span>Quiet</span><span>Delivery</span>
+      </div>
       <div class="risk-list">
-        ${attention.map((a) => `
-          <div class="risk-row ${a.daysOverdue > 0 || a.rag === 'RED' ? 'bad' : 'warn'}" data-act="open-order" data-id="${esc(a.id)}" title="${esc(a.id)} · ${esc(a.stage)}">
-            <span class="rail"></span>
-            <span class="risk-main">
-              <span class="risk-name">${esc(a.customer || a.id)}</span>
-              <span class="risk-meta">${esc(a.stage)}${a.withWhom ? ' · ' + esc(a.withWhom) : ''}</span>
-            </span>
-            <span class="risk-end">
-              ${a.daysOverdue > 0 ? `<b class="risk-days">+${a.daysOverdue}d</b>` : ragBadge(a.rag)}
-              <small>${fmt(a.forecast)}</small>
-            </span>
-          </div>`).join('')}
-      </div>` : `<div class="empty">Nothing is late. Every stage is inside its planned date.</div>`}
+        ${attention.slice(0, S.attnAll ? 99 : 6).map((a) => attentionRow(a)).join('')}
+      </div>
+      ${attention.length > 6 ? `<div class="attn-more">
+        <button class="btn ghost small" data-act="attn-more">
+          ${S.attnAll ? 'Show the first six' : `Show all ${attention.length}`}
+        </button>
+      </div>` : ''}`
+      : `<div class="empty">Nothing is overdue. Every stage is inside its planned date.</div>`}
   </div>
 
   <div class="card tight" style="margin-top:14px">
@@ -3557,7 +3853,7 @@ function viewOrders() {
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
     <select id="fRag" class="ob-sel">
-      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Late', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
+      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Will miss due date', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
     </select>
     <select id="fStage" class="ob-sel">
       ${opt('all', 'Any stage', S.stage)}
@@ -3567,7 +3863,7 @@ function viewOrders() {
     <button type="button" class="ob-chip${S.lateStep ? ' on' : ''}" data-act="ord-late-step"
       aria-pressed="${S.lateStep ? 'true' : 'false'}"
       title="${S.lateStep ? 'Show every step again' : 'Only orders whose live step is past its planned date'}">
-      ${icon('clock')} Late step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
+      ${icon('clock')} Overdue step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
     </button>
     <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
@@ -3603,7 +3899,7 @@ function viewOrders() {
       <div class="strip">
         <span class="stat"><b>${n1(mt)}</b>MT to dispatch</span>
         <span class="stat"><b>${open.length}</b>open</span>
-        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>late</span>
+        <span class="stat late"><b>${rows.filter((o) => o.live.rag === 'RED').length}</b>past due</span>
       </div>
     </div>
     <div class="table-wrap">
@@ -3686,6 +3982,57 @@ function daysLeftChip(o) {
  * Each one is a chip, and a chip only exists when there is a number in it,
  * because "E-way -" on every row is noise, not information.
  */
+/**
+ * Where this lorry got to - and the one button that makes it true.
+ *
+ * "Dispatched" is a departure. The customer's question is delivery, and the only
+ * honest answer is a name and a date. The chip carries both; the control beside
+ * it records them.
+ */
+function shipStateHtml(x) {
+  const pod = x.pod_date || '';
+  const by = x.pod_by || '';
+  const left = x.adate || '';
+  const today = (S.d && S.d.today) || '';
+  const daysOut = left && today ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86400000) : 0;
+  if (pod) {
+    return `<span class="pod-chip done" title="Delivered${x.pod_no ? ' · POD ' + esc(x.pod_no) : ''}">
+      ${icon('check')}<span>Delivered${by ? ' · ' + esc(by) : ''}${x.pod_date ? ' · ' + fmt(x.pod_date) : ''}</span></span>`;
+  }
+  if (!left) return '';
+  return `<span class="pod-chip wait">
+      ${icon('clock')}<span>In transit${daysOut > 0 ? ` · ${daysOut}d out` : ''}</span></span>
+    ${cap('disp') ? `<button type="button" class="btn ghost small pod-btn" data-act="pod-open" data-id="${esc(x.id)}"
+      title="Record who signed for this load">${icon('pencil')}<span>Signed?</span></button>` : ''}`;
+}
+
+/**
+ * The manifest of one lorry, with its balance.
+ *
+ * On an order with a sheet, every row says what was ordered, what has gone and
+ * what is left - which is the only way to answer "how much of this is still with
+ * you" without walking to the yard.
+ */
+function shipManifestHtml(dispatchId) {
+  const lines = shipLinesOf(dispatchId);
+  if (!lines.length) {
+    return `<div class="empty" style="padding:16px 10px">
+      <span>No packing list on this lorry.</span>
+      ${cap('disp') ? `<button class="btn small ghost" data-act="ship-edit" data-id="${esc(dispatchId)}" style="margin-top:8px">${icon('box')} Add the pieces</button>` : ''}
+    </div>`;
+  }
+  const pieces = lines.filter((l) => (l.unit || 'Nos') === 'Nos')
+    .reduce((n, l) => n + (Number(l.qty) || 0), 0);
+  return `<div class="ship-list">
+    ${lines.map((l) => `<div class="ship-row">
+      <span class="ship-part"><b>${esc(l.component)}</b>${l.section ? `<small>${esc(l.section)}</small>` : ''}</span>
+      <span class="ship-qty num">${n1(l.qty)} ${esc(l.unit || 'Nos')}</span>
+    </div>`).join('')}
+    <div class="ship-foot"><span>Total</span><b>${pieces} Nos</b></div>
+    ${cap('disp') ? `<button class="btn ghost small" data-act="ship-edit" data-id="${esc(dispatchId)}">${icon('pencil')} Edit pieces</button>` : ''}
+  </div>`;
+}
+
 function dispPapers(x) {
   const chips = [
     ['Invoice', x.invoice],
@@ -3698,12 +4045,25 @@ function dispPapers(x) {
     `<span class="disp-paper"><i>${esc(label)}</i>${esc(String(v).trim())}</span>`).join('')}</span>`;
 }
 
+/**
+ * The browser's own calendar day.
+ *
+ * Every fallback below used to be `new Date().toISOString()`, which is UTC: on a
+ * phone in Pune at 00:30 that is still yesterday, so a screen that had not yet
+ * received the snapshot printed the wrong date. The tab is in the shop, so the
+ * tab's clock is the right answer.
+ */
+function todayLocal() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
 function lateProduction(o) {
   const plan = (o.live && o.live.plan) || {};
   const due = plan.pf;
   if (!due) return null;
   if ((o.a && o.a.pf) || (o.live && o.live.rag === 'CLOSED')) return null;
-  const days = daysBetween(due, S.d.today || new Date().toISOString().slice(0, 10));
+  const days = daysBetween(due, S.d.today || todayLocal());
   if (!Number.isFinite(days) || days <= 0) return null;
   return { due, days };
 }
@@ -3714,7 +4074,7 @@ function lateProductionTag(o, size) {
   if (!late) return '';
   const what = late.days === 1 ? '1 day' : `${late.days} days`;
   return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} - ${what} ago">`
-    + `<i></i>Production late<small>${late.days}d</small></span>`;
+    + `<i></i>Production overdue<small>${late.days}d</small></span>`;
 }
 
 /* What the office calls this order.
@@ -3740,7 +4100,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${n1(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.dept)}${o.live.head ? ' · ' + esc(o.live.head) : ''}</small></td>
@@ -3815,7 +4175,7 @@ function fileState(f) {
   // whether anyone had even opened it.
   const waited = String(f.created_at || '').slice(0, 10);
   const due = waited ? addWorkingDays(waited, 2) : '';
-  const late = due ? String(due) < String((S.d && S.d.today) || new Date().toISOString().slice(0, 10)) : false;
+  const late = due ? String(due) < String((S.d && S.d.today) || todayLocal()) : false;
   const watcher = f.checker ? `${f.checker} has to look at it` : 'an Admin has to look at it';
   return {
     tone: late ? 'red' : 'amber',
@@ -4282,7 +4642,7 @@ async function attachFile(orderId, file, kind) {
 
     // 4. Who picks it up next.
     const checker = body && body.checker;
-    mark('ready', 'done', checker ? `${checker} can verify it` : 'An Admin can verify it');
+    mark('ready', 'done', checker ? `${checker} can verify it` : 'The office can verify it');
     panel.pct(100);
     panel.tone(twin ? 'warn' : 'ok');
     panel.summary(twin
@@ -4707,7 +5067,19 @@ function patchHtml(host, html) {
   if (host.__html === html && host.children.length) return;
   const next = document.createElement('div');
   next.innerHTML = html;
-  if (host.children.length !== next.children.length) {
+  // Both counts are counted the same way, in childNodes.
+  //
+  // The comparison used to be `host.children.length !== next.children.length`
+  // and then it *wrote* every childNode, whitespace included. A template that
+  // starts and ends with a newline therefore left the host holding one more node
+  // than the thing it was compared against, so the fast path never matched: the
+  // first paint wrote the markup, `__html` recorded it, and every later paint of
+  // the same view took the "nothing in common" branch. That branch wrote the
+  // nodes without importing them, which moved them out of the detached template
+  // - so on the next call the template was empty, `children.length` was 0, and
+  // the host was blanked. Opening the Enquiries tab drew an empty page and the
+  // next repaint drew the bar alone.
+  if (host.childNodes.length !== next.childNodes.length) {
     // Nothing in common - a different order, or a different panel entirely.
     host.replaceChildren(...Array.from(next.childNodes).map((n) => document.importNode(n, true)));
     host.__html = html;
@@ -4865,14 +5237,14 @@ function openDrawer(id, silent) {
         <span class="hint">${esc(o.live.stage || '')}</span>
       </div>
       <div class="kv">
-        <div><div class="k">Quantity</div><div class="v">${n1(o.mt)} MT</div></div>
+        <div><div class="k">Quantity</div><div class="v">${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
         <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '-')}</div></div>
         <div><div class="k">PO date</div><div class="v">${fmt(o.po_date)}</div></div>
         <div><div class="k">Confirmed</div><div class="v">${fmt(o.conf_date)}</div></div>
         <div><div class="k">Customer due</div><div class="v">${fmt(o.due_date)}</div></div>
         <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
-        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${n1(o.mt)} MT</div></div>
+        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${orderMt(o.mt)} MT</div></div>
         <div><div class="k">Priority</div><div class="v">${esc(o.priority || '-')}</div></div>
         ${(() => {
           const v = orderValue(o);
@@ -4917,6 +5289,37 @@ function openDrawer(id, silent) {
 
     <div class="card tight" style="margin-bottom:14px">
       <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
+          <div><p class="h-eyebrow">Works</p><h3>Bill of material</h3></div></div>
+        ${(S.d.bom && S.d.bom.orders && (S.d.bom.orders[o.id] || []).length)
+          ? `<span class="hint">${(S.d.bom.orders[o.id] || []).length} parts</span>` : ''}
+      </div>
+      <div data-bom-body="${esc(o.id)}">${bomHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('flame')}</span>
+          <div><p class="h-eyebrow">Outside</p><h3>Job work</h3></div></div>
+        <div class="inline">
+          ${oJobsOf(o.id).length ? `<span class="count-pill">${oJobsOf(o.id).length}</span>` : ''}
+          <button class="btn ghost small" data-act="jw-new" data-order="${esc(o.id)}">+ Send out</button>
+        </div>
+      </div>
+      <div data-jw-body="${esc(o.id)}">${outsideHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+          <div><p class="h-eyebrow">Money</p><h3>Payment</h3></div></div>
+        <div class="inline">${payTermsButton(o)}</div>
+      </div>
+      <div data-pay-body="${esc(o.id)}">${payHtml(o.id)}</div>
+    </div>
+
+    <div class="card tight" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('truck')}</span>
           <div><p class="h-eyebrow">Logistics</p><h3>Dispatches</h3></div></div>
         <div class="inline">
@@ -4930,7 +5333,9 @@ function openDrawer(id, silent) {
           <span class="disp-main">
             <b>${n1(x.qty)} MT</b>
             <small>${x.adate ? fmt(x.adate) : 'not dispatched yet'}${x.vehicle ? ' · ' + esc(x.vehicle) : ''}${x.transporter ? ' · ' + esc(x.transporter) : ''}</small>
+            ${shipStateHtml(x)}
             ${dispPapers(x)}
+            <div class="disp-manifest">${shipManifestHtml(x.id)}</div>
           </span>
           <a class="btn ghost small kit-link" href="#/report/invoice/${encodeURIComponent(x.id)}"
             title="${x.invoice ? 'Invoice ' + esc(x.invoice) : 'Invoice sheet - no number yet'}">${icon('file')}<span>${x.invoice ? 'Invoice' : 'Challan'}</span></a>
@@ -5208,13 +5613,19 @@ function whoLines(list) {
  * to write a designer's name onto a drawing. Everybody else asks.
  */
 function stageAssignRight(m, onIt) {
-  if (FULL_ROLES.includes(S.d.me.role)) return true;
-  if (onIt) return true;
-  if (m.key !== 'des' || !cap('das')) return false;
-  // The TL is on the floor the step belongs to. `me.depts` is the stored string
-  // of extra floors, not a list, so it is not read here; a person who looks after
-  // a second floor is a manager, and a manager is `full`.
-  return foldDeptUi(S.d.me.dept) === foldDeptUi(m.dept);
+  // Match the Worker's assignment guard. Being a manager or already assigned
+  // does not restore an action an admin deliberately unticked.
+  const full = FULL_ROLES.includes(S.d.me.role);
+  if (m.key === 'des') {
+    if (full && (cap('des') || cap('das'))) return true;
+    if (onIt && cap('des')) return true;
+    return cap('das') && deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
+  }
+  if (cap(m.key) && (full || onIt)) return true;
+  const assignKey = { mat: 'assign_purchase', ps: 'assign_production',
+    pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' }[m.key];
+  if (!assignKey || !cap(assignKey)) return false;
+  return deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
 }
 
 /**
@@ -5235,7 +5646,7 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
   const full = FULL_ROLES.includes(S.d.me.role);
   // Whoever is already on the step may add a colleague to it; a manager may too;
   // the TL may move drawings between designers. Everybody else asks.
-  const canAssign = full || mine || stageAssignRight(m, false);
+  const canAssign = stageAssignRight(m, mine);
   const waiting = (S.d.stageRequests || [])
     .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
@@ -6097,7 +6508,7 @@ function viewUsers() {
         </tbody>
       </table>
     </div>
-    <p class="sub-line" style="margin:8px 18px 14px">Counts come from stage assignments: open = still to do, late = past its planned date, done = finished in the last 30 days.</p>
+    <p class="sub-line" style="margin:8px 18px 14px">Counts come from stage assignments: open = still to do, overdue = past its planned date, done = finished in the last 30 days.</p>
   </div>
 
   <div class="card flush" style="margin-bottom:14px">
@@ -6699,7 +7110,7 @@ function viewDesign() {
     return d === null || d === undefined ? 9999 : d;
   };
   const ordered = list.slice().sort((a, b) => urgency(a) - urgency(b) || String(a.id).localeCompare(String(b.id)));
-  // "Late only" is a switch on the list in front of you, not a fourth tab: the
+  // "Overdue only" is a switch on the list in front of you, not a fourth tab: the
   // same question is asked of the pool, of your own desk and of the TL's queue.
   const lateAll = ordered.filter((o) => urgency(o) < 0);
   const late = !!S.designLate;
@@ -6775,7 +7186,7 @@ function viewDesign() {
         </div>
         <div class="dsg-meta">
           <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
-          <span>${esc(n1(o.mt))} MT</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
           ${isApproval ? byLine : ''}
@@ -6852,15 +7263,3659 @@ function viewDesign() {
       </div>` : ''}
       <button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
         aria-pressed="${late ? 'true' : 'false'}"
-        title="${late ? 'Show every drawing again' : 'Show only the drawings that are late'}">
-        ${icon('clock')}<span>Late only</span><b>${lateAll.length}</b>
+        title="${late ? 'Show every drawing again' : 'Show only the drawings that are past their date'}">
+        ${icon('clock')}<span>Overdue only</span><b>${lateAll.length}</b>
       </button>
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
     ${shown.length
       ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
-      : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is late' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
+      : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
+}
+
+/* ── the department desks ───────────────────────────────────────
+ *
+ * Five floors ask the same question every morning: what is on my desk, what is
+ * in the pool, and what is late. The Design desk answered it first and its
+ * shape was right, so this is that shape written once and driven from a
+ * profile - not four more copies of it.
+ *
+ * The Design desk keeps its own function and its own words; `viewDesk` is the
+ * same idea for the floors that had no screen and no word yet. Every tab here
+ * is a question the floor actually asks, and every list is read from the same
+ * snapshot the rest of the app draws from: no new endpoint, no new table.
+ */
+
+/** The numbered stage meta for a key, or a fallback that still renders. */
+function stageMetaFor(key) {
+  const meta = (S.d && S.d.meta && Array.isArray(S.d.meta.stages)) ? S.d.meta.stages : [];
+  const hit = meta.find((m) => m.key === key);
+  if (hit) return hit;
+  const fallback = {
+    mat: { key: 'mat', no: 3, label: 'Material procurement', actual: 'Material planning', dept: 'Purchase' },
+    ps: { key: 'ps', no: 4, label: 'Production start', actual: 'Production', dept: 'Production' },
+    pf: { key: 'pf', no: 4, label: 'Production completion', actual: 'Production', dept: 'Production' },
+    qc: { key: 'qc', no: 5, label: 'QC inspection', actual: 'Quality inspection', dept: 'QA / QC' },
+    dsp: { key: 'dsp', no: 6, label: 'Dispatch', actual: 'Packing & dispatch', dept: 'Dispatch' },
+  }[key];
+  return fallback || { key, no: 0, label: key, actual: key, dept: '' };
+}
+
+/** Which floor is the one after this step - the people who find the fault. */
+const NEXT_STAGE_OF = { des: 'apr', sal: 'des', apr: 'mat', mat: 'ps', ps: 'pf', pf: 'qc', qc: 'dsp' };
+
+/**
+ * The four floors, and the two facts each of them needs.
+ *
+ * `arrived` is when the order has actually reached this floor - the step before
+ * is done, so there is something to work on. `open` is when the floor still has
+ * work: a batch stays on the Production floor from the moment it starts until
+ * Production is *complete*, which is two ticks, not one. Getting that wrong is
+ * how a running batch falls off the floor it is sitting on.
+ *
+ * `poolKey` is the tick that takes the work into somebody's hands, so the pool
+ * and "my work" are cut from the same seam the stage table uses.
+ */
+const DESK_PROFILES = {
+  purchase: {
+    stage: 'mat',
+    page: 'page_purchase',
+    title: 'Purchase desk',
+    sub: 'Material to raise, material on its way, and material that is late',
+    icon: 'box',
+    eyebrow: 'Purchase desk',
+    // Material can be raised once the drawing exists - it runs beside approval,
+    // which is the same overlap the plan itself makes.
+    arrived: (o) => !!((o.a || {}).des),
+    open: (o) => !(o.a || {}).mat,
+    poolKey: 'mat',
+    empty: {
+      pool: ['Nothing to raise', 'New orders arrive here as soon as the drawing is done.'],
+      mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
+      late: ['Nothing is overdue', 'Every order on this desk is inside its date.'],
+      all: ['No material is pending', 'Every order on the book has its material in.'],
+    },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All purchase' },
+    defaultTab: 'pool',
+  },
+  production: {
+    stage: 'ps',
+    page: 'page_production',
+    title: 'Production floor',
+    sub: 'Batches to start, batches on the floor, and what is running late',
+    icon: 'gear',
+    eyebrow: 'Production floor',
+    arrived: (o) => !!((o.a || {}).mat),
+    // Two ticks make one floor: it opens at Production start and closes only at
+    // Production completion. Until then the batch is standing in the shop.
+    open: (o) => !((o.a || {}).pf),
+    poolKey: 'ps',
+    empty: {
+      pool: ['Nothing to start', 'A batch arrives here when its drawing is approved and its material is in.'],
+      mine: ['Nothing on the floor', 'A batch you start lands here until it is finished.'],
+      late: ['Nothing is overdue', 'Every batch on the floor is inside its date.'],
+      all: ['No batch is open', 'Every order on the book has been produced.'],
+    },
+    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All production' },
+    defaultTab: 'pool',
+  },
+  qc: {
+    stage: 'qc',
+    page: 'page_qc',
+    title: 'QC desk',
+    sub: 'Inspection coming in, inspection on the sheet, and what failed',
+    icon: 'shield',
+    eyebrow: 'QC desk',
+    arrived: (o) => !!((o.a || {}).pf),
+    open: (o) => !(o.a || {}).qc,
+    // An inspection is a pool by nature: whoever is free picks it up. There is
+    // no "my work" here, and inventing one would draw a second Design desk.
+    poolKey: 'qc',
+    noMine: true,
+    empty: {
+      pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
+      late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
+      all: ['No inspection is pending', 'Every order on the book has been cleared.'],
+    },
+    labels: { pool: 'To inspect', late: 'Overdue', all: 'All inspections' },
+    defaultTab: 'pool',
+  },
+  dispatch: {
+    stage: 'dsp',
+    page: 'page_dispatchdesk',
+    title: 'Dispatch desk',
+    sub: 'Ready to load, partly gone, and what is still standing in the yard',
+    icon: 'truck',
+    eyebrow: 'Dispatch desk',
+    arrived: (o) => !!((o.a || {}).qc),
+    open: (o) => !(o.a || {}).dsp,
+    poolKey: 'dsp',
+    empty: {
+      pool: ['Nothing is ready', 'An order arrives here when QC clears it.'],
+      mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
+      late: ['Nothing is overdue', 'Every load on this desk is inside its date.'],
+      all: ['Nothing is waiting to go', 'Every order on the book has left the yard.'],
+    },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All dispatch' },
+    defaultTab: 'pool',
+  },
+};
+
+/** The profile for a page, or null when the page is not a desk. */
+function deskProfileFor(view) {
+  return DESK_PROFILES[view] || null;
+}
+
+/** The people on a stage of an order, the same shape the stage table reads. */
+function deskPeople(o, stage) {
+  const a = ((o.asg || {})[stage]) || {};
+  if (Array.isArray(a.all) && a.all.length) return a.all.filter((p) => p && p.sub);
+  return a.sub ? [{ sub: a.sub, name: a.name }] : [];
+}
+
+/** How long is left on this step - the same number the Stages card shows. */
+function deskDue(o, stage) {
+  const d = ((o.live && o.live.countdown) || {})[stage];
+  if (d === null || d === undefined) return { text: '', tone: '', days: 9999 };
+  if (d < 0) return { text: `${Math.abs(d)}d late`, tone: 'late', days: d };
+  if (d === 0) return { text: 'due today', tone: 'today', days: d };
+  return { text: `${d}d left`, tone: '', days: d };
+}
+
+/** Where this order has got to on this step, in the words the floor uses. */
+function deskState(o, stage) {
+  const appr = ((o.apr || {})[stage]) || {};
+  if (appr.state === 'changes') return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if ((o.hold || {})[stage]) return { label: 'On hold', tone: 'wait', icon: 'clock' };
+  if (o.a && o.a[stage]) return { label: 'Done', tone: 'done', icon: 'check' };
+  if (deskPeople(o, stage).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
+  return { label: 'Not started', tone: 'idle', icon: 'clock' };
+}
+
+/**
+ * One floor's desk.
+ *
+ * Read top to bottom: who am I on this floor, what can I do, which list am I
+ * looking at, then draw four cards and the rows behind them. Nothing here
+ * writes; accepting, assigning and finishing are the same handlers the stage
+ * table already uses, so a desk cannot drift from the drawer.
+ */
+function viewDesk(view) {
+  const P = DESK_PROFILES[view];
+  if (!P) return '';
+  const m = stageMetaFor(P.stage);
+  const stage = P.stage;
+  const team = stageTeam(m);
+  const me = (S.d.me || {}).sub;
+  const mayAct = cap(stage);
+  const all = (S.d.orders || []).filter((o) => o && o.status === 'open');
+
+  // What this floor actually has in front of it: the order has reached the
+  // floor, and the floor has not finished with it. A closed order is on no
+  // desk at all, and an order that has not arrived is on a floor below.
+  const live = all.filter((o) => P.arrived(o) && P.open(o));
+  const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
+  const mine = P.noMine
+    ? []
+    : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
+  // "Overdue" is its own list, drawn from the same rows, so the tab and the card
+  // above it can never disagree about how many are late.
+  const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
+  const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
+
+  const wanted = (S.deskTab || {})[view];
+  const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
+    .filter((id) => P.labels[id] && !(id === 'mine' && P.noMine)
+      && !(id === 'changes' && !changes.length));
+  const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
+    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
+  const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
+
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
+  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+    : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
+  const ordered = list.slice().sort((a, b) =>
+    deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
+
+  const empty = P.empty[tab] || P.empty.all;
+  const load = new Map();
+  for (const o of live) {
+    for (const p of deskPeople(o, stage)) {
+      const key = p.name || p.sub;
+      load.set(key, (load.get(key) || 0) + 1);
+    }
+  }
+  const loadChips = [...load.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
+
+  const rowHtml = (o) => {
+    const st = deskState(o, stage);
+    const due = deskDue(o, stage);
+    const plan = ((o.live || {}).plan || {})[stage];
+    const people = deskPeople(o, stage);
+    const onIt = people.some((p) => p.sub === me);
+    const assignRight = stageAssignRight(m, onIt);
+    const canTake = !(o.a || {})[stage] && !people.length && mayAct;
+    const appr = ((o.apr || {})[stage]) || {};
+    const why = appr.note
+      ? `<div class="dsg-why">${icon('reopen')}
+          <div class="dsg-why-txt">
+            <b title="${esc(appr.note)}">${esc(appr.note)}</b>
+            <small>${esc(nameOfSub(appr.by) || 'a colleague')}${appr.at ? ` · ${fmt(String(appr.at).slice(0, 10))}` : ''}</small>
+          </div>
+        </div>`
+      : '';
+    const attr = `data-order="${esc(o.id)}" data-stage="${esc(stage)}"`;
+    return `<div class="dsg-row">
+      <div class="dsg-main">
+        <div class="dsg-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+          <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+          <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span>
+        </div>
+        <div class="dsg-meta">
+          <span>${esc(n1(o.kwp))} kWp</span><span class="dot">·</span>
+          <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
+          <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
+          ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
+          ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
+            title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
+          ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
+        </div>
+        ${why}
+      </div>
+      <div class="dsg-side">
+        ${people.length || assignRight
+          ? `<div class="dsg-who stage-who">${assignRight
+              ? stagePickHtml(o, m, team, (o.asg || {})[stage] || {}, 'Assign to')
+              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+          : '<span class="dsg-none">Nobody yet</span>'}
+        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${esc(stage)}">${icon('user')} Accept</button>` : ''}
+      </div>
+    </div>`;
+  };
+
+  const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
+    ? `<button type="button" class="dsg-kpi" data-act="desk-tab" data-tab="${tabId}"
+        title="Show ${esc(P.labels[tabId] || tabId)}">${html}</button>`
+    : `<div class="dsg-kpi flat">${html}</div>`);
+
+  return `
+  <div class="grid cols-4">
+    ${card('mine', kpiTile(P.labels.mine || 'My work', mine.length, mine.length === 1 ? 'order on your desk' : 'orders on your desk', 'accent'))}
+    ${card('pool', kpiTile(P.labels.pool, pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
+    ${card('late', kpiTile('Overdue', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
+    ${card('all', kpiTile(P.labels.all, live.length, 'open on this floor', 'blue'))}
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div class="dsg-head">
+      <div class="lead"><span class="head-ico grey">${icon(P.icon)}</span>
+        <div><p class="h-eyebrow">${esc(P.eyebrow)}</p><h3>${esc(m.label)}</h3></div></div>
+      <div class="set-tabs" role="tablist" aria-label="${esc(P.title)}">
+        ${tabs.map((t) => `<button type="button" class="set-tab${t.id === tab ? ' on' : ''}"
+          role="tab" aria-selected="${t.id === tab ? 'true' : 'false'}"
+          data-act="desk-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
+      </div>
+    </div>
+    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${ordered.length
+      ? `<div class="dsg-list">${ordered.map(rowHtml).join('')}</div>`
+      : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
+  </div>`;
+}
+
+/* ── when the lorry leaves ──────────────────────────────────────
+ *
+ * A load is not dispatched because a step was ticked; it is dispatched when the
+ * lorry leaves. These list the orders that are past QC, so the person loading
+ * the truck works from the same rows as the person who cleared it.
+ */
+function dispatchQueue() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && (o.a || {}).qc && !(o.a || {}).dsp)
+    .sort((a, b) => deskDue(a, 'dsp').days - deskDue(b, 'dsp').days);
+}
+
+/** Orders that have started going but not finished: the balance still in the yard. */
+function dispatchPartly() {
+  return (S.d.orders || [])
+    .filter((o) => o && o.status === 'open' && ((o.live || {}).dispatchedMt > 0))
+    .sort((a, b) => ((b.live || {}).balanceMt || 0) - ((a.live || {}).balanceMt || 0));
+}
+
+/* ── the bill of material, on the order ─────────────────────────
+ *
+ * The order already says what it weighs. This says what it is made of: the parts
+ * on one table, the finish each one needs, and - when it is priced - what the
+ * sheet comes to. The sheet is loaded on demand, because a drawer that fetched
+ * fourteen lines for every order would cost a request nobody asked for.
+ */
+const BOM_FINISHES = ['HDG', 'GP', 'GL', 'MS', 'SS', 'Paint'];
+
+function bomLines() {
+  return (S.d.bom && S.d.bom.orders && S.d.bom.orders[S.bom.orderId]) || S.bom.lines || [];
+}
+
+/** The same arithmetic the Worker uses, on the rows already on screen. */
+function bomWeigh(lines, tables) {
+  const t = Math.max(1, Number(tables) || 1);
+  let kg = 0;
+  let pieces = 0;
+  for (const l of lines || []) {
+    const code = String(l.part_code || '').toUpperCase();
+    const name = String(l.component || '').toUpperCase();
+    const hardware = code.startsWith('HW') || /\b(BOLT|NUT|WASHER|FASTENER)\b/.test(name);
+    const per = Number(l.pc_wt) || (Number(l.length_m) > 0 && Number(l.unit_wt) > 0
+      ? Number(l.length_m) * Number(l.unit_wt) : Number(l.unit_wt) || 0);
+    if (!hardware) kg += per * (Number(l.qty) || 0) * t;
+    pieces += (Number(l.qty) || 0) * t;
+  }
+  return { kg: Math.round(kg * 100) / 100, pieces };
+}
+
+function bomHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const loaded = S.bom.orderId === orderId;
+  // The snapshot carries a sheet only for the orders that have one - an order
+  // with no BOM has no key at all, and an older snapshot has no `bom` at all.
+  const sent = (S.d.bom && S.d.bom.orders) || {};
+  const lines = sent[orderId] || (loaded ? S.bom.lines : []) || [];
+  const tables = Math.max(1, Number(o.tables) || 1);
+  const can = cap('order');
+  if (!lines.length) {
+    return `<div class="bom-empty">
+      <span>No bill of material on this order.</span>
+      ${can ? `<div class="inline" style="margin-top:10px">
+        <button class="btn small primary" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Use a configuration</button>
+        <button class="btn small ghost" data-act="bom-paste" data-id="${esc(orderId)}">${icon('file')} Paste a sheet</button>
+      </div>` : ''}
+    </div>`;
+  }
+  const w = bomWeigh(lines, tables);
+  const kwpOf = Number(o.kwp) || 0;
+  const perKwp = kwpOf > 0 ? Math.round((w.kg / kwpOf) * 10) / 10 : null;
+  return `
+  <div class="bom-sum">
+    <span class="bom-fig"><b>${n1(w.kg)}</b> kg</span>
+    <span class="bom-fig"><b>${w.pieces}</b> pieces</span>
+    <span class="bom-fig"><b>${tables}</b> table${tables === 1 ? '' : 's'}</span>
+    ${perKwp ? `<span class="bom-fig" title="Kilograms of steel per kWp - the number that catches a wrong sheet"><b>${perKwp}</b> kg/kWp</span>` : ''}
+  </div>
+  <div class="bom-table">
+    <div class="bom-head"><span>#</span><span>Part</span><span>Section</span><span>Finish</span><span class="num">L (m)</span><span class="num">Qty</span></div>
+    ${lines.map((l, i) => `<div class="bom-row">
+      <span class="mono dim">${esc(l.item_no || i + 1)}</span>
+      <span class="bom-part"><b>${esc(l.component)}</b>${l.part_code ? `<small>${esc(l.part_code)}</small>` : ''}</span>
+      <span class="bom-sec">${esc(l.section || '-')}</span>
+      <span class="fin ${esc(String(l.finish || 'HDG').toLowerCase())}">${esc(l.finish || 'HDG')}</span>
+      <span class="num">${l.length_m ? n1(l.length_m) : '-'}</span>
+      <span class="num">${n1((Number(l.qty) || 0) * tables)}</span>
+    </div>`).join('')}
+  </div>
+  ${can ? `<div class="inline" style="margin-top:10px">
+    <button class="btn small ghost" data-act="bom-pick" data-id="${esc(orderId)}">${icon('box')} Change configuration</button>
+    <button class="btn small ghost" data-act="bom-clear" data-id="${esc(orderId)}">Clear sheet</button>
+  </div>` : ''}`;
+}
+
+/**
+ * Pick a configuration for this order.
+ *
+ * The list is the shop's own product list, and each row carries its weight, so
+ * the person choosing can see which sheet is the right one without opening it.
+ */
+function bomPickModal(orderId) {
+  const configs = (S.d.bom && S.d.bom.configs) || [];
+  if (!configs.length) {
+    toast('No configuration saved yet - paste a sheet instead', 'warn', 'Bill of material');
+    return bomPasteModal(orderId);
+  }
+  modal({
+    title: 'Which configuration?',
+    sub: 'The sheet is copied onto the order, so editing it later cannot change this order.',
+    body: `<div class="bom-picks">${configs.map((c) => {
+      const w = bomWeigh(c.lines || [], 1);
+      return `<button type="button" class="bom-pick-row" data-act="bom-apply"
+        data-id="${esc(orderId)}" data-cfg="${esc(c.id)}">
+        <span class="bom-pick-code mono">${esc(c.code)}</span>
+        <span class="bom-pick-name">${esc(c.name || c.code)}</span>
+        <span class="bom-pick-meta">${(c.lines || []).length} parts · ${n1(w.kg)} kg${c.module_wp ? ` · ${c.module_wp} Wp` : ''}</span>
+      </button>`;
+    }).join('')}</div>
+    <div class="modal-foot-line">
+      <button type="button" class="btn ghost small" data-act="bom-paste" data-id="${esc(orderId)}">Paste a one-off sheet instead</button>
+    </div>`,
+    submit: null,
+  });
+}
+
+/** Paste the sheet the design floor already keeps. */
+function bomPasteModal(orderId) {
+  modal({
+    title: 'Paste the sheet',
+    sub: 'Copy the rows out of Excel and paste them here - tab or comma separated. A heading row is ignored.',
+    body: `<textarea class="bom-paste" rows="12" spellcheck="false"
+        data-bom-paste placeholder="ITEM NO&#9;PART CODE&#9;COMPONENT DESCRIPTION&#9;PROFILE/SECTION&#9;FINISH&#9;LENGTH (M)&#9;UNIT WT.&#9;WT./PC&#9;ACTUAL WEIGHT&#9;QTY">${esc(S.bomPaste || '')}</textarea>
+      <p class="hint">Columns: item no, part code, component, section, finish, length, unit weight, per-piece weight, qty.</p>`,
+    submit: 'Save the sheet',
+    submitClass: 'primary',
+    // The dialog hands its submit `(data, form)` - data is the FormData object,
+    // not the card. Reading the textarea off the form is the only way to see a
+    // field that has no `name` (a paste box is not a form value).
+    onSubmit: async (_data, form) => {
+      const sheet = (form || document).querySelector('[data-bom-paste]')?.value || '';
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/bom/paste`, 'POST', {
+        sheet, tables: 1, modules: 0, module_wp: 0,
+      }).then((res) => {
+        loadBom(orderId, true);
+        toast('Sheet saved', 'ok', 'Bill of material');
+        return res;
+      });
+    },
+  });
+}
+
+/** Read the order's sheet, once. */
+async function loadBom(orderId, force) {
+  if (!force && S.bom.orderId === orderId) return;
+  S.bom = { ...S.bom, orderId, loading: true, error: '', lines: [] };
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(orderId)}/bom`);
+    if (S.bom.orderId !== orderId) return;
+    S.bom = { orderId, lines: res.lines || [], totals: res.totals || null, loading: false, error: '' };
+    render();
+  } catch (e) {
+    S.bom = { orderId, lines: [], totals: null, loading: false, error: e.message };
+    render();
+  }
+}
+
+/* ── the work that leaves the gate ──────────────────────────────
+ *
+ * Galvanising and powder coating happen in somebody else's shed. The shop's
+ * question is never "what is the status" - it is "how much of my steel is out,
+ * and how much came back". So the block leads with three weights and the money
+ * follows them, rather than a status field with the numbers buried behind it.
+ *
+ * Mirrors `src/outside.ts`, for the same reason `payState` mirrors `payPlan`:
+ * the figure must move as the person types a weighment, and a round trip to
+ * multiply two numbers is not a feature.
+ */
+
+const OUTSIDE_BASES = [
+  { key: 'kg', label: 'By kg', unit: 'kg', note: 'The galvaniser weighs the steel going through the bath.' },
+  { key: 'kwp', label: 'By kWp', unit: 'kWp', note: 'Charged against the array, not the steel.' },
+  { key: 'nos', label: 'By piece', unit: 'Nos', note: 'Per part. Reads naturally for machining.' },
+];
+
+const OUTSIDE_STATES = {
+  draft: { label: 'Being written', tone: 'mute' },
+  out: { label: 'Out with the vendor', tone: 'warn' },
+  back: { label: 'Back', tone: 'ok' },
+  billed: { label: 'Billed', tone: 'info' },
+  closed: { label: 'Closed', tone: 'mute' },
+};
+
+const oNum = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const oRound = (n, p = 2) => Math.round((Number(n) || 0) * (10 ** p)) / (10 ** p);
+const oUnitOf = (basis) => (OUTSIDE_BASES.find((b) => b.key === basis) || OUTSIDE_BASES[0]).unit;
+
+/** What this job is charging for, mirroring `outsideQty`. */
+function oQty(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return oRound(oNum(job.back_nos), 3);
+    if (oNum(job.sent_nos) > 0) return oRound(oNum(job.sent_nos), 3);
+    return null;
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? oRound(oNum(job.kwp), 3) : null;
+  if (oNum(job.back_kg) > 0) return oRound(oNum(job.back_kg), 3);
+  if (oNum(job.sent_kg) > 0) return oRound(oNum(job.sent_kg), 3);
+  return null;
+}
+
+function oQtyLabel(job) {
+  if (job.basis === 'nos') {
+    if (oNum(job.back_nos) > 0) return 'pieces back';
+    if (oNum(job.sent_nos) > 0) return 'pieces sent';
+    return 'pieces not counted';
+  }
+  if (job.basis === 'kwp') return oNum(job.kwp) > 0 ? 'capacity' : 'capacity not set';
+  if (oNum(job.back_kg) > 0) return 'weight back';
+  if (oNum(job.sent_kg) > 0) return 'weight sent';
+  return 'not weighed';
+}
+
+/** The vendor's bill, mirroring `outsideCost`. No overhead: this is money out. */
+function oCost(job) {
+  const rate = oNum(job.rate);
+  const gstPct = job.gst_pct === null || job.gst_pct === undefined || job.gst_pct === ''
+    ? 18 : Math.min(100, Math.max(0, Number(job.gst_pct) || 0));
+  const qty = oQty(job);
+  const priced = qty !== null && rate > 0;
+  const basic = priced ? oRound(rate * qty) : 0;
+  const gst = oRound((basic * gstPct) / 100);
+  return { rate, qty, basic, gstPct, gst, total: oRound(basic + gst), priced };
+}
+
+/** The missing weight, mirroring `outsideShrink`. */
+function oShrink(job) {
+  const sent = oNum(job.sent_kg);
+  const back = oNum(job.back_kg);
+  if (sent <= 0 || back <= 0) return { lostKg: null, lostPct: null, verdict: '', tone: 'none' };
+  const lostKg = oRound(sent - back, 3);
+  const lostPct = oRound((lostKg / sent) * 100);
+  if (lostKg < 0) {
+    return { lostKg, lostPct, tone: 'heavy',
+      verdict: `${oRound(Math.abs(lostKg), 3)} kg came back heavier. Zinc, or the scale drifted.` };
+  }
+  if (lostPct <= 1) return { lostKg, lostPct, tone: 'ok', verdict: `${lostKg} kg stayed behind. Normal for a bath.` };
+  if (lostPct <= 3) return { lostKg, lostPct, tone: 'watch', verdict: `${lostKg} kg gone, ${lostPct}%. Worth a word.` };
+  if (lostPct <= 5) return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% gone. Ask before paying.` };
+  return { lostKg, lostPct, tone: 'bad', verdict: `${lostPct}% did not come back. Hold the bill.` };
+}
+
+/** Where the job is, mirroring `outsideState`: the numbers win over the button. */
+function oState(job) {
+  const sent = oNum(job.sent_kg) > 0 || oNum(job.sent_nos) > 0;
+  const back = oNum(job.back_kg) > 0 || oNum(job.back_nos) > 0;
+  if (!sent && !back) return 'draft';
+  if (sent && !back) return 'out';
+  if (back && !String(job.bill_no || '').trim()) return 'back';
+  if (String(job.status || '') === 'closed') return 'closed';
+  return 'billed';
+}
+
+function oNext(state) {
+  return {
+    draft: { key: 'out', label: 'Send out' },
+    out: { key: 'back', label: 'It came back' },
+    back: { key: 'billed', label: 'Enter the bill' },
+    billed: { key: 'closed', label: 'Mark paid' },
+  }[state] || null;
+}
+
+function oChip(state) {
+  const meta = OUTSIDE_STATES[state] || OUTSIDE_STATES.draft;
+  return `<span class="jw-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** The jobs on this order, from the block's own cache. */
+function oJobsOf(orderId) {
+  const all = (S.outside && S.outside.rows) || [];
+  return all.filter((j) => String(j.order_id) === String(orderId));
+}
+
+/**
+ * The outside-process block on the order.
+ *
+ * Three weighments and a rate, in that order, because that is the order the
+ * facts arrive in: steel goes out, steel comes back, the bill follows. The loss
+ * sits between the first two rather than at the end, so it cannot be read as a
+ * footnote to the money.
+ */
+function outsideHtml(orderId) {
+  const jobs = oJobsOf(orderId);
+  const st = S.outside || {};
+  if (!st.loaded && !st.loading) {
+    // Kicked off here, answered into this block's own host. It does not repaint
+    // the drawer, so calling it from inside the markup is safe.
+    loadOutside(orderId);
+    return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  }
+  if (st.loading && !jobs.length) return '<p class="hint" style="padding:10px 0">Reading the job work…</p>';
+  if (st.error) return `<p class="hint" style="padding:10px 0">${esc(st.error)}</p>`;
+
+  if (!jobs.length) {
+    return `<div class="jw-empty">
+      <p>Nothing has gone out for processing on this order.</p>
+      <p class="hint">Galvanising, powder coating, machining - anything done in somebody else's shed goes out on a challan and comes back weighed.</p>
+    </div>`;
+  }
+
+  // The order's steel, so the ledger can say how much of it is away.
+  const o = (S.d.orders || []).find((x) => String(x.id) === String(orderId));
+  const bomLines = ((S.d.bom && S.d.bom.orders && S.d.bom.orders[orderId]) || []);
+  const orderKg = bomLines.reduce((n, l) => n + (Number(l.weight) || 0), 0) * 1 || 0;
+
+  const sentKg = jobs.reduce((n, j) => n + oNum(j.sent_kg), 0);
+  const backKg = jobs.reduce((n, j) => n + oNum(j.back_kg), 0);
+  const away = jobs.filter((j) => oState(j) === 'out');
+  // Only jobs that have actually been priced contribute. An unweighed job added
+  // in as a zero turns "not weighed yet" into "no charge", and the bar is the one
+  // place a reader looks for what this order has cost.
+  const pricedJobs = jobs.filter((j) => oCost(j).priced);
+  const money = pricedJobs.reduce((n, j) => n + oCost(j).total, 0);
+  const unpriced = jobs.length - pricedJobs.length;
+  const outKg = Math.max(0, oRound(sentKg - backKg, 3));
+  const over = orderKg > 0 && sentKg > orderKg * 1.01;
+
+  const rows = jobs.map((j) => {
+    const state = oState(j);
+    const cost = oCost(j);
+    const shrink = oShrink(j);
+    const next = oNext(state);
+    return `<div class="jw-row" data-jw="${esc(j.id)}">
+      <div class="jw-main">
+        <div class="jw-line1">
+          <b class="mono">${esc(j.no)}</b>
+          ${oChip(state)}
+          <span class="jw-proc">${esc(j.process)}</span>
+          <span class="jw-vendor">${esc(j.vendor)}</span>
+        </div>
+        <div class="jw-weigh">
+          <span><i>sent</i> <b>${j.sent_kg === null ? 'not weighed' : n1(j.sent_kg) + ' kg'}</b></span>
+          <span class="jw-arrow">→</span>
+          <span><i>back</i> <b>${j.back_kg === null ? 'not yet' : n1(j.back_kg) + ' kg'}</b></span>
+          ${shrink.tone !== 'none' ? `<span class="jw-shrink ${shrink.tone}" title="${esc(shrink.verdict)}">${shrink.lostKg > 0 ? `${oRound(shrink.lostPct, 2)}% short` : 'heavier'}</span>` : ''}
+          ${j.challan_no ? `<span class="jw-chal mono">${esc(j.challan_no)}</span>` : ''}
+        </div>
+        ${shrink.tone === 'bad' || shrink.tone === 'heavy' ? `<div class="jw-verdict ${shrink.tone}">${esc(shrink.verdict)}</div>` : ''}
+      </div>
+      <div class="jw-money">
+        ${cost.priced
+          ? `<b>${inr(cost.total)}</b><small>${oRound(cost.qty, 3)} ${esc(oUnitOf(j.basis))} × ${inr(cost.rate)}${cost.gstPct ? ` + ${oRound(cost.gstPct, 1)}% GST` : ''}</small>`
+          : `<span class="hint">${esc(oQtyLabel(j))}</span>`}
+      </div>
+      <div class="jw-act">
+        ${next ? `<button class="btn ghost small" data-act="jw-next" data-id="${esc(j.id)}" data-s="${next.key}">${esc(next.label)}</button>` : ''}
+        <button class="btn ghost small" data-act="jw-edit" data-id="${esc(j.id)}">Edit</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="jw-bar">
+      <div class="jw-stat"><i>out at vendors</i><b>${n1(outKg)} kg</b></div>
+      <div class="jw-stat"><i>returned</i><b>${n1(backKg)} kg</b></div>
+      <div class="jw-stat"><i>vendor cost</i><b>${pricedJobs.length ? inr(money) : 'not billed yet'}</b></div>
+      ${unpriced ? `<div class="jw-stat"><i>not priced</i><b>${unpriced}</b></div>` : ''}
+      ${away.length ? `<div class="jw-stat warn"><i>away</i><b>${away.length}</b></div>` : ''}
+    </div>
+    ${over ? `<p class="jw-warn">${icon('warn')} More steel has gone out for processing (${n1(sentKg)} kg) than the order's sheet weighs (${n1(orderKg)} kg). One of the two is wrong.</p>` : ''}
+    <div class="jw-list">${rows}</div>`;
+}
+
+/**
+ * Read the jobs for this order, once per open.
+ *
+ * Repaints the block's own host rather than calling `render()`, for the same
+ * reason the notes and files blocks do: this is reached from inside the drawer's
+ * markup, and a global repaint from there is the app asking itself to start over
+ * while it is still mid-paint. It also means the answer cannot land on whichever
+ * screen happens to be showing if the drawer was closed while the request was
+ * out.
+ */
+async function loadOutside(orderId, force) {
+  if (!S.outside) S.outside = { rows: [], loaded: false, loading: false, error: '', asking: false };
+  if (!force && S.outside.loaded && S.outside.orderId === orderId) return;
+  // Already in flight: one request, not one per repaint.
+  if (S.outside.asking && S.outside.orderId === orderId) return;
+  S.outside = { ...S.outside, orderId, loading: true, error: '', asking: true };
+  try {
+    const res = await api(`/api/outside?order=${encodeURIComponent(orderId || '')}`);
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: res.jobs || [], loaded: true, loading: false, error: '', orderId, asking: false };
+  } catch (e) {
+    if (S.outside.orderId !== orderId) return;
+    S.outside = { rows: [], loaded: true, loading: false, error: e.message, orderId, asking: false };
+  }
+  const host = document.querySelector(`[data-jw-body="${orderId}"]`);
+  if (host) {
+    host.__html = null;
+    host.innerHTML = outsideHtml(orderId);
+  }
+}
+
+/**
+ * The form for one job.
+ *
+ * The basis decides which two boxes are shown, because asking a galvaniser for
+ * pieces and a machinist for kilograms is how a form becomes a guess. The rate
+ * label follows the basis, so it says "per kg" when it is per kg.
+ */
+function outsideFormHtml(job) {
+  const j = job || { basis: 'kg', rate: '', gst_pct: 18, status: 'draft' };
+  const basis = j.basis || 'kg';
+  const unit = oUnitOf(basis);
+  const weigh = basis === 'nos'
+    ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+       <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+       <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+    : basis === 'kwp'
+      ? `<label>Pieces sent<input data-jwf="sent_nos" type="number" step="1" min="0" value="${j.sent_nos ?? ''}" /></label>
+         <label>Pieces back<input data-jwf="back_nos" type="number" step="1" min="0" value="${j.back_nos ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`
+      : `<label>Weight sent (kg)<input data-jwf="sent_kg" type="number" step="0.001" min="0" value="${j.sent_kg ?? ''}" /></label>
+         <label>Weight back (kg)<input data-jwf="back_kg" type="number" step="0.001" min="0" value="${j.back_kg ?? ''}" /></label>
+         <label>Installed kWp<input data-jwf="kwp" type="number" step="0.01" min="0" value="${j.kwp ?? ''}" disabled /></label>`;
+
+  return `
+    <div class="jw-form">
+      <label>Order<input data-jwf="order_id" value="${esc(j.order_id || '')}" ${job ? 'disabled' : ''} /></label>
+      <label>Vendor<input data-jwf="vendor" value="${esc(j.vendor || '')}" placeholder="Who is doing it" /></label>
+      <label>Process<input data-jwf="process" value="${esc(j.process || '')}" placeholder="Galvanising, powder coating…" /></label>
+      <label>Priced by
+        <select data-jwf="basis">
+          ${OUTSIDE_BASES.map((b) => `<option value="${b.key}" ${b.key === basis ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Rate <span class="jw-unit" data-jw-unit>per ${esc(unit)}</span>
+        <input data-jwf="rate" type="number" step="0.01" min="0" value="${j.rate ?? ''}" /></label>
+      <label>GST %<input data-jwf="gst_pct" type="number" step="0.5" min="0" max="100" value="${j.gst_pct ?? 18}" /></label>
+      ${weigh}
+      <label>Challan no<input data-jwf="challan_no" value="${esc(j.challan_no || '')}" /></label>
+      <label>Sent on<input data-jwf="sent_on" type="date" value="${esc(j.sent_on || '')}" /></label>
+      <label>Back on<input data-jwf="back_on" type="date" value="${esc(j.back_on || '')}" /></label>
+      <label>Vendor bill no<input data-jwf="bill_no" value="${esc(j.bill_no || '')}" /></label>
+      <label>Bill amount<input data-jwf="bill_amount" type="number" step="0.01" min="0" value="${j.bill_amount ?? ''}" /></label>
+      <label class="jw-wide">Notes<input data-jwf="notes" value="${esc(j.notes || '')}" /></label>
+    </div>`;
+}
+
+/** Read the form back, without guessing at blanks. */
+function readOutsideForm(root) {
+  const get = (k) => {
+    const el = root.querySelector(`[data-jwf="${k}"]`);
+    return el && !el.disabled ? el.value : undefined;
+  };
+  const num = (k) => {
+    const v = get(k);
+    if (v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    order_id: get('order_id'),
+    vendor: get('vendor'),
+    process: get('process'),
+    basis: get('basis'),
+    rate: num('rate'),
+    gst_pct: num('gst_pct'),
+    sent_kg: num('sent_kg'),
+    back_kg: num('back_kg'),
+    sent_nos: num('sent_nos'),
+    back_nos: num('back_nos'),
+    kwp: num('kwp'),
+    challan_no: get('challan_no'),
+    sent_on: get('sent_on'),
+    back_on: get('back_on'),
+    bill_no: get('bill_no'),
+    bill_amount: num('bill_amount'),
+    notes: get('notes'),
+  };
+}
+
+/* ── what the lorry is carrying ─────────────────────────────────
+ *
+ * The manifest is edited where the lorry is: one row per part, add a row, take a
+ * row off, and the footer counts the pieces the way the challan does.
+ */
+function shipLinesOf(dispatchId) {
+  return ((S.d.ship && S.d.ship.lines && S.d.ship.lines[dispatchId]) || [])
+    .concat(S.ship.dispatchId === dispatchId ? S.ship.lines : []);
+}
+
+/**
+ * Edit what a lorry is carrying.
+ *
+ * A table rather than a form: a lorry holds five to twenty rows, and a form per
+ * row is how a feature like this stops being used. Rows can be added, removed and
+ * the footer counts the pieces the way the challan's own footer does.
+ */
+function shipEditModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const start = shipLinesOf(dispatchId).map((l) => ({ ...l }));
+  const rows = start.length ? start : [{ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' }];
+  // A lorry is almost always one finish - everything on it went through the same
+  // bath. New rows inherit it so twelve parts do not mean twelve selections.
+  shipFinish = (start.find((l) => l.finish) || {}).finish || '';
+  shipRows = rows;
+  modal({
+    title: `What is on ${dispatchId}?`,
+    sub: 'One row per part, the way the challan writes it. The total is what the customer counts at the gate.',
+    wide: true,
+    body: `<div class="ship-edit" data-ship-edit>
+      ${shipEditRowsHtml()}
+    </div>
+    <div class="inline" style="margin-top:10px">
+      <button type="button" class="btn ghost small" data-act="ship-add">+ Add a row</button>
+      <button type="button" class="btn ghost small" data-act="ship-from-bom" data-id="${esc(dispatchId)}"
+        title="Start from the order's sheet, with what is still to go">Fill from the BOM balance</button>
+      <span class="hint" data-ship-total>${shipEditTotal()}</span>
+    </div>`,
+    submit: 'Save the pieces',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const lines = readShipRows();
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/lines`, 'PUT', { lines })
+        .then((res) => {
+          S.ship = { dispatchId: null, lines: [], loading: false, saving: false };
+          toast(`${lines.length} line${lines.length === 1 ? '' : 's'} on the lorry`, 'ok', 'Packing list');
+          return res;
+        });
+    },
+  });
+}
+
+let shipRows = [];
+/** The finish a newly added row starts with, taken from what is already on the lorry. */
+let shipFinish = '';
+
+/**
+ * The finishes the shop actually sends steel out in.
+ *
+ * Free text would be more flexible and less useful: "HDG", "hdg" and "Hot dip"
+ * are three keys for one thing, and the challan is read by a customer who
+ * compares it against what arrived. A short fixed list with a blank for the
+ * uncoated case, and a finish that is not on it is written in the remark.
+ */
+const SHIP_FINISHES = ['HDG', 'Powder', 'Mild steel', 'Painted'];
+
+/**
+ * One row per part, with everything the challan prints.
+ *
+ * `part_code`, `finish` and `remark` were missing from this form for a season
+ * while the table, the API and the printed challan all carried them - so a yard
+ * that put "SB-4471, Powder" on a paper slip could not put it on the sheet the
+ * customer signs. The columns were already there; only the boxes were not.
+ *
+ * Six inputs on one line is a table, not a form: this is read left to right the
+ * way the challan reads, and a part is added by pressing + and typing.
+ */
+function shipEditRowsHtml() {
+  return `<div class="se-head">
+    <span>Part code</span><span>Part</span><span>Section</span>
+    <span class="num">L (m)</span><span class="num">Qty</span><span>Unit</span>
+    <span>Finish</span><span>Remark</span><span></span></div>
+  ${shipRows.map((r, i) => {
+    const finish = String(r.finish || '');
+    // A stored finish that is not on the list still has to survive an edit, so it
+    // is offered as its own option rather than silently dropped on save.
+    const extra = finish && !SHIP_FINISHES.includes(finish);
+    return `<div class="se-row" data-row="${i}">
+    <input data-se="part_code" value="${esc(r.part_code || '')}" placeholder="2PX3-01" aria-label="Part code" class="mono" />
+    <input data-se="component" value="${esc(r.component || '')}" placeholder="Column 100x50x15" aria-label="Part" />
+    <input data-se="section" value="${esc(r.section || '')}" placeholder="CLS 100X50X15" aria-label="Section" />
+    <input data-se="length_m" value="${r.length_m ?? ''}" type="number" step="0.001" placeholder="1.600" aria-label="Length in metres" />
+    <input data-se="qty" value="${r.qty ?? 0}" type="number" step="1" min="0" aria-label="Quantity" />
+    <select data-se="unit" aria-label="Unit">
+      ${['Nos', 'Mtr', 'Kg', 'Set'].map((u) => `<option value="${u}"${(r.unit || 'Nos') === u ? ' selected' : ''}>${u}</option>`).join('')}
+    </select>
+    <select data-se="finish" aria-label="Finish">
+      <option value=""${finish ? '' : ' selected'}>-</option>
+      ${SHIP_FINISHES.map((f) => `<option value="${esc(f)}"${finish === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+      ${extra ? `<option value="${esc(finish)}" selected>${esc(finish)}</option>` : ''}
+    </select>
+    <input data-se="remark" value="${esc(r.remark || '')}" placeholder="site B, fragile" aria-label="Remark" />
+    <button type="button" class="icon-btn" data-act="ship-del" data-row="${i}" title="Remove this row">×</button>
+  </div>`;
+  }).join('')}`;
+}
+
+function readShipRows() {
+  const host = document.querySelector('[data-ship-edit]');
+  if (!host) return [];
+  return [...host.querySelectorAll('.se-row')].map((row) => {
+    const get = (k) => row.querySelector(`[data-se="${k}"]`)?.value || '';
+    return {
+      part_code: get('part_code').trim() || null,
+      component: get('component').trim(),
+      section: get('section').trim() || null,
+      finish: get('finish').trim() || null,
+      length_m: get('length_m') ? Number(get('length_m')) : null,
+      qty: Number(get('qty')) || 0,
+      unit: get('unit') || 'Nos',
+      remark: get('remark').trim() || null,
+    };
+  }).filter((r) => r.component);
+}
+
+function shipEditTotal() {
+  const rows = readShipRows();
+  const pieces = rows.filter((r) => (r.unit || 'Nos') === 'Nos').reduce((n, r) => n + r.qty, 0);
+  return `${rows.length} row${rows.length === 1 ? '' : 's'} · ${pieces} Nos`;
+}
+
+/**
+ * The signature.
+ *
+ * Three fields, because that is what a POD is: a number, a name, a date. The date
+ * defaults to today when a name is given, because the person typing it is holding
+ * the paper and today is nearly always right.
+ */
+function podModal(dispatchId) {
+  const d = (S.d.dispatches || []).find((x) => x.id === dispatchId) || {};
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: 'Proof of delivery',
+    sub: 'What the customer signed. This is what makes the load delivered rather than in transit.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Signed by</span>
+        <input data-pod="by" value="${esc(d.pod_by || '')}" placeholder="R. Jadhav, site engineer" /></label>
+      <label class="field"><span>On</span>
+        <input data-pod="date" type="date" value="${esc(d.pod_date || today)}" /></label>
+      <label class="field"><span>POD / LR number</span>
+        <input data-pod="no" value="${esc(d.pod_no || '')}" placeholder="Optional" /></label>
+      ${d.pod_date ? `<button type="button" class="btn ghost small" data-act="pod-clear" data-id="${esc(dispatchId)}">Remove the signature</button>` : ''}
+    </div>`,
+    submit: 'Record delivery',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pod="${k}"]`)?.value || '';
+      await apiWithDelta(`/api/dispatches/${encodeURIComponent(dispatchId)}/pod`, 'POST', {
+        pod_by: get('by').trim(),
+        pod_date: get('date'),
+        pod_no: get('no').trim(),
+      }).then((res) => {
+        toast('Delivery recorded', 'ok', 'Proof of delivery');
+        return res;
+      });
+    },
+  });
+}
+
+/* ── when the money comes in ──────────────────────────────────
+ *
+ * The order has carried a value since it was priced. This is when that value is
+ * payable, and what has actually arrived against it.
+ *
+ * The arithmetic below is the same arithmetic as src/pay.ts, mirrored for the
+ * same reason orderValue() is mirrored from money.ts: the card must move on the
+ * press, and a round trip to divide a number by a hundred is not a feature. The
+ * Worker's copy is the one that decides an invoice; this one decides a colour.
+ */
+const PAY_META = [
+  { kind: 'advance', label: 'Advance with the order', short: 'Advance', when: 'buys the steel' },
+  { kind: 'before_dispatch', label: 'Before dispatch', short: 'Before dispatch', when: 'lets the lorry out' },
+  { kind: 'after_delivery', label: 'After delivery', short: 'After delivery', when: 'follows the signature' },
+];
+
+/** The terms on this order, read the way the Worker reads them. */
+function payTerms(o) {
+  const one = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+  };
+  return {
+    advance: one(o && o.pay_advance),
+    before_dispatch: one(o && o.pay_before_dispatch),
+    after_delivery: one(o && o.pay_after_delivery),
+  };
+}
+
+/** Every payment recorded against this order, from the snapshot. */
+function payRowsOf(orderId) {
+  return ((S.d.payments && S.d.payments[orderId]) || []);
+}
+
+/**
+ * The whole picture: agreed, worth, received.
+ *
+ * Mirrors `payPlan` in src/pay.ts. Amounts are rounded to the paisa, and a
+ * milestone agreed at zero keeps a null amount only when the order is unpriced -
+ * a zero-per-cent tranche on a priced order is worth nothing, which is a fact.
+ */
+function payState(o) {
+  const terms = payTerms(o);
+  const pct = Math.round((terms.advance + terms.before_dispatch + terms.after_delivery) * 100) / 100;
+  const v = orderValue(o);
+  const basic = v.rate === null ? null : v.basic;
+  const gst = v.gst;
+  const contract = basic === null ? null
+    : Math.round((basic + (gst === null ? 0 : (basic * gst) / 100)) * 100) / 100;
+  const rows = payRowsOf(o.id);
+  const received = Math.round(rows.reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+  const milestones = PAY_META.map((m) => {
+    const share = terms[m.kind] || 0;
+    const amount = contract === null ? null : Math.round(((contract * share) / 100) * 100) / 100;
+    const got = Math.round(rows.filter((r) => String(r.kind) === m.kind)
+      .reduce((n, r) => n + (Number(r.amount) || 0), 0) * 100) / 100;
+    let state = 'open';
+    if (amount === null) state = 'unknown';
+    else if (amount <= 0) state = 'open';
+    else if (got >= amount - 0.005) state = 'paid';
+    else if (got > 0) state = 'part';
+    return { ...m, pct: share, amount, received: got, remaining: amount === null ? null : Math.round((amount - got) * 100) / 100, state };
+  });
+  const remaining = contract === null ? null : Math.round((contract - received) * 100) / 100;
+  let state;
+  if (contract === null) state = 'unpriced';
+  else if (pct <= 0) state = 'unset';
+  else if (Math.abs(pct - 100) >= 0.005) state = 'short';
+  else if (received >= contract - 0.005) state = 'paid';
+  else if (received > 0) state = 'part';
+  else state = 'due';
+  return { terms, pct, whole: Math.abs(pct - 100) < 0.005, basic, gst, contract, milestones, received, remaining, state };
+}
+
+/** A share as a person writes it: 10, 12.5, never 10.00. */
+function pctLabel(n) {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : String(v);
+}
+
+/**
+ * The next thing to ask for, in one sentence.
+ *
+ * Three milestones in a table are decoration. The reason to put terms on the
+ * order at all is that somebody can look at it and know what to chase - and a
+ * milestone the order has not physically reached is not chased yet.
+ */
+function payChaseOf(o, p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset' || p.state === 'paid') return null;
+  const open = p.milestones.filter((m) => (m.state === 'part' || m.state === 'open')
+    && m.remaining !== null && m.remaining > 0);
+  if (!open.length) return null;
+  const dispatched = (o.live && Number(o.live.dispatchedMt) > 0)
+    || (S.d.dispatches || []).some((d) => d.order_id === o.id && d.adate);
+  const delivered = (S.d.dispatches || []).some((d) => d.order_id === o.id && d.pod_date);
+  const pick = open.find((m) => m.state === 'part')
+    || open.find((m) => m.kind === 'advance')
+    || (dispatched ? open.find((m) => m.kind === 'before_dispatch') : null)
+    || (delivered ? open.find((m) => m.kind === 'after_delivery') : null);
+  return pick || null;
+}
+
+/**
+ * Whether the lorry may leave.
+ *
+ * The advance counts towards the same gate, so a customer who paid 60% up front
+ * has nothing left to pay before dispatch. Read as a fact, not a rule: the shop
+ * can always send a lorry when a director says so on the phone, so this draws a
+ * warning and never a disabled button.
+ */
+function payGateCleared(p) {
+  if (!p || p.state === 'unpriced' || p.state === 'unset') return true;
+  const gate = p.milestones.find((m) => m.kind === 'before_dispatch');
+  if (!gate || !gate.amount || gate.amount <= 0) return true;
+  const advance = p.milestones.find((m) => m.kind === 'advance');
+  return (advance?.received || 0) + (gate.received || 0) >= (advance?.amount || 0) + gate.amount - 0.005;
+}
+
+/** The chip that says where the money stands, in one word. */
+function payChip(p) {
+  if (p.state === 'unpriced') return `<span class="pay-chip plain">${icon('rupee')}Not priced</span>`;
+  if (p.state === 'unset') return `<span class="pay-chip plain">${icon('rupee')}No terms yet</span>`;
+  if (p.state === 'short') return `<span class="pay-chip warn">${icon('warn')}Adds to ${pctLabel(p.pct)}%</span>`;
+  if (p.state === 'paid') return `<span class="pay-chip done">${icon('check')}Paid in full</span>`;
+  if (p.state === 'part') return `<span class="pay-chip part">${icon('clock')}${inr(p.received)} of ${inr(p.contract)}</span>`;
+  return `<span class="pay-chip due">${icon('clock')}${inr(p.contract)} due</span>`;
+}
+
+function payTermsButton(o) {
+  const p = payState(o);
+  if (!cap('order')) return payChip(p);
+  const labels = p.pct > 0
+    ? `${pctLabel(p.terms.advance)}/${pctLabel(p.terms.before_dispatch)}/${pctLabel(p.terms.after_delivery)}`
+    : 'Set terms';
+  return `<div class="inline">${payChip(p)}<button class="btn ghost small" data-act="pay-terms" data-id="${esc(o.id)}"
+    title="How this customer pays - a share of the contract at each milestone">${icon('pencil')}<span>${esc(labels)}</span></button></div>`;
+}
+
+/**
+ * The card.
+ *
+ * One chip, one sentence saying what is next, and then the three tranches. The
+ * sentence is the point: a shop reads it and rings somebody. The table is what
+ * they check it against.
+ */
+function payHtml(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const can = cap('order');
+
+  if (p.state === 'unpriced') {
+    return `<div class="pay-empty">
+      <span>This order has no rate yet, so there is nothing to invoice against it.</span>
+      ${can ? `<button class="btn small ghost" data-act="edit-order" data-id="${esc(orderId)}" style="margin-top:10px">${icon('pencil')} Price the order</button>` : ''}
+    </div>`;
+  }
+
+  const chase = payChaseOf(o, p);
+  const gate = payGateCleared(p);
+  const rows = payRowsOf(orderId);
+  const bar = p.contract && p.contract > 0
+    ? Math.min(100, Math.round((p.received / p.contract) * 100))
+    : 0;
+
+  return `
+  <div class="pay-top">
+    <div class="pay-figs">
+      <div><span>Contract</span><b>${inr(p.contract)}</b><small>${inr(p.basic)} + ${p.gst === null ? 'no GST' : pctLabel(p.gst) + '% GST'}</small></div>
+      <div><span>Received</span><b>${inr(p.received)}</b><small>${rows.length} payment${rows.length === 1 ? '' : 's'} recorded</small></div>
+      <div><span>${p.remaining < 0 ? 'Overpaid by' : 'Outstanding'}</span>
+        <b class="${p.remaining < 0 ? 'good' : p.remaining > 0 ? 'owed' : ''}">${inr(Math.abs(p.remaining))}</b>
+        <small>${p.remaining < 0 ? 'check the payments below' : 'still to come'}</small></div>
+    </div>
+    <div class="pay-bar" title="${esc(inr(p.received))} of ${esc(inr(p.contract))}">
+      <i style="width:${bar}%"></i>
+    </div>
+  </div>
+
+  ${chase ? `<div class="pay-chase">
+      <span class="pay-chase-ico">${icon('clock')}</span>
+      <span><b>${esc(chase.short)}</b> - ${inr(chase.remaining)} ${chase.state === 'part' ? 'still outstanding' : 'due'}${chase.kind === 'before_dispatch' ? ', and it is what holds the lorry' : chase.kind === 'after_delivery' ? ', against the signed POD' : ', before steel is bought'}.</span>
+    </div>`
+    : p.state === 'paid' ? `<div class="pay-chase done"><span class="pay-chase-ico">${icon('check')}</span><span>Paid in full - nothing left to ask for.</span></div>`
+    : ''}
+
+  ${!gate ? `<div class="pay-gate">${icon('warn')}<span>Before-dispatch money is not in yet. The lorry can still go - that is the shop's call - but the card will say so until it lands.</span></div>` : ''}
+
+  <div class="pay-miles">
+    ${p.milestones.map((m) => {
+      const share = m.amount === null ? '-' : inr(m.amount);
+      const canAdd = can && m.amount !== null && m.remaining !== null && m.remaining > 0;
+      return `<div class="pay-mile ${m.state}">
+        <div class="pm-head"><b>${esc(m.short)}</b><span class="pm-pct">${pctLabel(m.pct)}%</span></div>
+        <div class="pm-bar"><i style="width:${m.amount && m.amount > 0 ? Math.min(100, Math.round((m.received / m.amount) * 100)) : 0}%"></i></div>
+        <div class="pm-foot">
+          <span>${m.received > 0 ? inr(m.received) : 'nothing'} of ${share}</span>
+          ${m.state === 'paid' ? `<span class="pm-state done">${icon('check')}paid</span>`
+            : m.remaining !== null && m.remaining > 0 ? `<span class="pm-state">${inr(m.remaining)} left</span>` : ''}
+        </div>
+        ${canAdd ? `<button class="btn ghost small pm-add" data-act="pay-add" data-id="${esc(orderId)}" data-kind="${esc(m.kind)}"
+          title="Record money received against this tranche">+ Record</button>` : ''}
+      </div>`;
+    }).join('')}
+  </div>
+
+  ${rows.length ? `<div class="pay-rows">
+    <div class="pr-head"><span>Received</span><span>Tranche</span><span>Reference</span><span class="num">Amount</span><span></span></div>
+    ${rows.map((r) => `<div class="pr-row">
+      <span>${r.paid_on ? fmt(r.paid_on) : '-'}</span>
+      <span class="dim">${esc((PAY_META.find((m) => m.kind === r.kind) || {}).short || r.kind)}</span>
+      <span class="dim">${esc(r.ref || '-')}</span>
+      <span class="num">${inr(r.amount)}</span>
+      ${cap('order') ? `<button class="icon-btn" data-act="pay-del" data-id="${esc(orderId)}" data-pay="${esc(r.id)}" title="Remove this payment">×</button>` : '<span></span>'}
+    </div>`).join('')}
+  </div>` : ''}`;
+}
+
+/** The three shares, as three numbers. */
+function payTermsModal(orderId) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const t = payTerms(o);
+  const any = t.advance + t.before_dispatch + t.after_delivery > 0;
+  const start = any ? t : { advance: 10, before_dispatch: 50, after_delivery: 40 };
+  const field = (k, label, hint, val) => `<label class="field">
+    <span>${label}</span>
+    <div class="pct-in"><input data-terms="${k}" type="number" min="0" max="100" step="0.5" value="${val}" /> <i>%</i></div>
+    <small class="hint">${hint}</small></label>`;
+  modal({
+    title: 'How does this customer pay?',
+    sub: 'A share of the contract at each milestone. The three have to add up to a hundred - anything else is a term that cannot be invoiced against.',
+    body: `<div class="terms-form">
+      ${field('advance', 'Advance with the order', 'Buys the steel.', start.advance)}
+      ${field('before_dispatch', 'Before dispatch', 'What lets the lorry out of the yard.', start.before_dispatch)}
+      ${field('after_delivery', 'After delivery', 'Against the signed POD.', start.after_delivery)}
+      <div class="terms-sum" data-terms-sum></div>
+      <div class="inline" style="margin-top:2px">
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="10,50,40">10 / 50 / 40</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="30,60,10">30 / 60 / 10</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="50,50,0">50 / 50 / 0</button>
+        <button type="button" class="btn ghost small" data-act="pay-preset" data-v="0,0,100">On delivery</button>
+      </div>
+    </div>`,
+    submit: 'Save terms',
+    submitClass: 'primary',
+    onSubmit: async (_data, form) => {
+      const get = (k) => Number((form || document).querySelector(`[data-terms="${k}"]`)?.value) || 0;
+      const terms = { advance: get('advance'), before_dispatch: get('before_dispatch'), after_delivery: get('after_delivery') };
+      // A term that does not add up is saved anyway - it is the shop's commercial
+      // record, and the card reports it as short rather than refusing the write.
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/pay/terms`, 'PUT', { terms })
+        .then((res) => {
+          previewPatch(o, { pay_advance: terms.advance, pay_before_dispatch: terms.before_dispatch, pay_after_delivery: terms.after_delivery });
+          toast('Terms saved', 'ok', 'Payment');
+          return res;
+        });
+    },
+  });
+  // The sum follows the typing, so a term that does not add up is seen before it
+  // is saved rather than after.
+  const paintSum = () => {
+    const host = document.querySelector('[data-terms-sum]');
+    if (!host) return;
+    const get = (k) => Number(document.querySelector(`[data-terms="${k}"]`)?.value) || 0;
+    const total = Math.round((get('advance') + get('before_dispatch') + get('after_delivery')) * 100) / 100;
+    const whole = Math.abs(total - 100) < 0.005;
+    host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+    host.innerHTML = whole
+      ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+      : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+  };
+  requestAnimationFrame(paintSum);
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.terms-form')) paintSum();
+  }, { once: true });
+}
+
+/** Record one transfer. */
+function payAddModal(orderId, kind) {
+  const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
+  const p = payState(o);
+  const m = p.milestones.find((x) => x.kind === kind) || p.milestones[0];
+  const today = (S.d && S.d.today) || '';
+  modal({
+    title: `Money received - ${m.short}`,
+    sub: m.remaining !== null && m.remaining > 0
+      ? `${inr(m.remaining)} is still outstanding on this tranche.`
+      : 'This tranche is settled; anything recorded here is extra.',
+    body: `<div class="pod-form">
+      <label class="field"><span>Amount received</span>
+        <input data-pay-field="amount" type="number" min="0" step="0.01"
+          value="${m.remaining !== null && m.remaining > 0 ? m.remaining : ''}" placeholder="0.00" /></label>
+      <label class="field"><span>Tranche</span>
+        <select data-pay-field="kind">${PAY_META.map((x) =>
+          `<option value="${x.kind}"${x.kind === kind ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>On</span>
+        <input data-pay-field="paid_on" type="date" value="${esc(today)}" /></label>
+      <label class="field"><span>Reference</span>
+        <input data-pay-field="ref" placeholder="NEFT / UTR / cheque number" /></label>
+    </div>`,
+    submit: 'Record the payment',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-pay-field="${k}"]`)?.value || '';
+      const amount = Number(get('amount')) || 0;
+      if (!(amount > 0)) { toast('An amount above zero, please', 'err', 'Payment'); return; }
+      await apiWithDelta(`/api/orders/${encodeURIComponent(orderId)}/payments`, 'POST', {
+        kind: get('kind'), amount, paid_on: get('paid_on'), ref: get('ref').trim(),
+      }).then((res) => {
+        toast(`${inr(amount)} recorded`, 'ok', 'Payment');
+        return res;
+      });
+    },
+  });
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   QUOTATIONS - the paper before the order
+   ══════════════════════════════════════════════════════════════════
+   The workspace began at a confirmed order, so everything upstream of it
+   lived in WhatsApp and somebody's head. That works until a customer says
+   "we agreed a different rate in March".
+
+   The arithmetic here mirrors src/quote.ts for the same reason the payment
+   card mirrors pay.ts: the sheet must total as the person types. The Worker's
+   copy is the one that decides an invoice.
+*/
+const QUOTE_STATES = {
+  draft: { label: 'Draft', tone: 'plain' },
+  sent: { label: 'Sent', tone: 'part' },
+  accepted: { label: 'Accepted', tone: 'done' },
+  po_received: { label: 'PO received', tone: 'done' },
+  converted: { label: 'Entered as order', tone: 'done' },
+  expired: { label: 'Expired', tone: 'warn' },
+  lost: { label: 'Lost', tone: 'bad' },
+};
+
+/** A quote line's worth, exactly as the engine does it. */
+function qLineAmount(l) {
+  const qty = Number(l && l.qty);
+  const rate = Number(l && l.rate);
+  if (!Number.isFinite(qty) || !Number.isFinite(rate) || qty <= 0 || rate <= 0) return 0;
+  return Math.round(qty * rate * 100) / 100;
+}
+
+/** Overhead before GST, rounded once per step - the same order src/quote.ts uses. */
+function qTotals(lines, ohpPct, gstPct) {
+  const ohp = Math.min(100, Math.max(0, Number(ohpPct) || 0));
+  const gst = gstPct === null || gstPct === undefined || gstPct === ''
+    ? 18 : Math.min(50, Math.max(0, Number(gstPct) || 0));
+  const basic = Math.round((lines || []).reduce((s, l) => s + qLineAmount(l), 0) * 100) / 100;
+  const ohpAmt = Math.round((basic * ohp) / 100 * 100) / 100;
+  const taxable = Math.round((basic + ohpAmt) * 100) / 100;
+  const gstAmt = Math.round((taxable * gst) / 100 * 100) / 100;
+  return { basic, ohpPct: ohp, ohp: ohpAmt, taxable, gstPct: gst, gst: gstAmt, total: Math.round((taxable + gstAmt) * 100) / 100 };
+}
+
+/** The date an offer stops being real. Null when it never went out. */
+function qExpiry(sentOn, days) {
+  const sent = String(sentOn || '').slice(0, 10);
+  const n = Number(days);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sent) || !Number.isFinite(n) || n <= 0) return null;
+  const at = Date.parse(`${sent}T00:00:00Z`);
+  if (!Number.isFinite(at)) return null;
+  return new Date(at + Math.min(365, Math.floor(n)) * 86400000).toISOString().slice(0, 10);
+}
+
+/** What this quote is today. Expiry is a fact of the calendar, not a status. */
+function qState(q, today) {
+  const status = String((q && q.status) || 'draft');
+  if (status === 'converted') return 'converted';
+  if (['lost', 'accepted', 'po_received', 'draft'].includes(status)) return status;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  if (until && today && today > until) return 'expired';
+  return 'sent';
+}
+
+/** The one sentence that says what to do next. */
+function qNext(q, today) {
+  const state = qState(q, today);
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const left = until && today ? Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
+  switch (state) {
+    case 'draft': return { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+    case 'sent':
+      if (left === null) return { text: 'Sent with no validity written on it. Add one so it can expire.', tone: 'warn' };
+      if (left < 0) return { text: 'Ran out of validity. Reissue before quoting this price again.', tone: 'bad' };
+      if (left === 0) return { text: 'Last day of validity. Chase them today.', tone: 'warn' };
+      if (left <= 3) return { text: `Valid ${left} more day${left === 1 ? '' : 's'}. Chase them.`, tone: 'warn' };
+      return { text: `Valid for ${left} more days. Chase when it gets close.`, tone: 'neutral' };
+    case 'expired': return { text: "The offer has lapsed. Reissue at today's rate before it is quoted again.", tone: 'bad' };
+    case 'accepted': return { text: 'Accepted. Get the PO number and enter the order from here.', tone: 'good' };
+    case 'po_received': return { text: 'PO in hand. Enter the order from here, and check the PO value first.', tone: 'good' };
+    case 'converted': return { text: 'Entered as an order. Nothing more to do on this sheet.', tone: 'good' };
+    case 'lost': return { text: 'Lost. Kept so the same price is not quoted again by mistake.', tone: 'bad' };
+    default: return { text: '', tone: 'neutral' };
+  }
+}
+
+/** Does the PO answer the quotation? A rupee of rounding is not a disagreement. */
+function qPoCheck(q) {
+  const poValue = q.po_value === null || q.po_value === undefined || q.po_value === '' ? null : Math.round(Number(q.po_value) * 100) / 100;
+  const quoteValue = q.total === null || q.total === undefined ? null : Math.round(Number(q.total) * 100) / 100;
+  if (poValue === null || !(poValue > 0)) return { state: 'none', poValue: null, quoteValue, delta: null };
+  if (quoteValue === null) return { state: 'ok', poValue, quoteValue: null, delta: null };
+  const delta = Math.round((poValue - quoteValue) * 100) / 100;
+  return { state: Math.abs(delta) <= 1 ? 'ok' : 'differs', poValue, quoteValue, delta };
+}
+
+function qChip(q, today) {
+  const state = qState(q, today);
+  const meta = QUOTE_STATES[state] || QUOTE_STATES.draft;
+  return `<span class="q-chip ${meta.tone}">${esc(meta.label)}</span>`;
+}
+
+/** Read the list once. */
+async function loadQuotes(force) {
+  const Q = S.quotes;
+  if (Q.loading || (Q.fresh && !force)) return;
+  S.quotes = { ...Q, loading: true, error: '' };
+  if (S.view === 'quotes') render();
+  try {
+    const res = await api('/api/quotes');
+    S.quotes = { rows: res.quotes || [], fresh: true, loading: false, failed: false, error: '' };
+  } catch (e) {
+    S.quotes = { rows: [], fresh: false, loading: false, failed: true, error: e.message };
+  }
+  if (S.view === 'quotes') render();
+}
+
+/** The band across the top: what is live, what is running out, what is in hand. */
+function quotesBand(rows, today) {
+  const live = rows.filter((q) => qState(q, today) === 'sent');
+  const soon = live.filter((q) => {
+    const until = qExpiry(q.sent_on, q.valid_days);
+    if (!until || !today) return false;
+    const left = Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+    return left >= 0 && left <= 3;
+  });
+  const inHand = rows.filter((q) => ['po_received', 'accepted'].includes(qState(q, today)));
+  const openValue = live.concat(inHand).reduce((s, q) => s + (Number(q.total) || 0), 0);
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('Open offers', live.length, 'sent and still valid', 'accent')}
+    ${kpiTile('Runs out soon', soon.length, 'three days or less', soon.length ? 'amber' : 'green')}
+    ${kpiTile('Waiting on a PO', inHand.length, 'accepted, or PO noted', inHand.length ? 'blue' : 'green')}
+    ${kpiTile('On the table', inr(openValue), 'offered, not yet an order', 'blue')}
+  </div>`;
+}
+
+/** One row. The action it offers is the next thing to do, not a menu. */
+function quoteRowHtml(q, today) {
+  const state = qState(q, today);
+  const next = qNext(q, today);
+  const po = qPoCheck(q);
+  const can = cap('quote_write');
+  const tone = next.tone === 'bad' ? 'bad' : next.tone === 'warn' ? 'warn' : next.tone === 'good' ? 'good' : '';
+  return `<div class="q-row ${state}">
+    <div class="q-main">
+      <div class="q-top">
+        <span class="q-no mono">${esc(q.no)}</span>
+        ${qChip(q, today)}
+        ${po.state === 'differs' ? `<span class="q-chip warn" title="The PO is ${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'} than the quotation">${icon('warn')}PO differs</span>` : ''}
+      </div>
+      <div class="q-cust">${esc(q.customer)}${q.project ? `<span class="dim"> · ${esc(q.project)}</span>` : ''}</div>
+      <div class="q-meta">
+        ${q.mt ? `<span>${n1(q.mt)} MT</span>` : ''}
+        ${q.kwp ? `<span>${n1(q.kwp)} kWp</span>` : ''}
+        <span>${(q.lines || 0)} line${q.lines === 1 ? '' : 's'}</span>
+        ${q.po_no ? `<span>PO ${esc(q.po_no)}</span>` : ''}
+      </div>
+      <div class="q-next ${tone}">${esc(next.text)}</div>
+    </div>
+    <div class="q-money">
+      <b>${inr(q.total)}</b>
+      <small>${q.sent_on ? 'sent ' + fmt(q.sent_on) : 'not sent'}</small>
+    </div>
+    <div class="q-acts">
+      ${state === 'converted'
+        ? `<a class="btn ghost small" href="#/orders" title="Order ${esc(q.order_id || '')}">${icon('box')}<span>Order</span></a>`
+        : `<button class="btn ghost small" data-act="quote-open" data-id="${esc(q.id)}">${icon('pencil')}<span>${can ? 'Edit' : 'View'}</span></button>`}
+      <a class="btn ghost small" href="#/report/quote/${encodeURIComponent(q.id)}" title="The PDF the customer receives">${icon('file')}<span>Sheet</span></a>
+      ${can && cap('order') && state !== 'converted' && state !== 'lost'
+        ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(q.id)}" title="Enter the order from this sheet">${icon('check')}<span>Enter order</span></button>` : ''}
+      ${can && state !== 'converted' ? `<button class="icon-btn" data-act="quote-del" data-id="${esc(q.id)}" title="Delete this quotation">×</button>` : ''}
+    </div>
+  </div>`;
+}
+
+
+/* ── the sales desk ──────────────────────────────────────────
+ * The enquiry, before there is a customer.
+ *
+ * Two ideas decide the shape of this screen:
+ *
+ *  1. **The day comes first.** A board that opens on a funnel chart is a board
+ *     somebody looks at in a review. A board that opens on "these four people
+ *     are overdue a call" is a board somebody uses at nine in the morning. So
+ *     the first tab is the call list, and it is the default.
+ *
+ *  2. **A number is never shown without its source.** Three different kinds of
+ *     guess can put a rupee figure on a lead - a quotation that went out, an
+ *     amount a rep typed, and the shop's rate per kWp applied to an unpriced
+ *     size - and a total that mixes them is only honest if each row says which
+ *     it is. `value_source` travels with every row for exactly that reason.
+ */
+
+async function loadSales(force) {
+  const D = S.sales;
+  if (D.loading || (D.fresh && !force)) return;
+  S.sales = { ...D, loading: true, error: '' };
+  if (S.view === 'sales') render();
+  try {
+    const res = await api('/api/leads');
+    S.sales = {
+      ...D,
+      rows: res.leads || [],
+      stages: res.stages || [],
+      sources: res.sources || [],
+      lostReasons: res.lostReasons || [],
+      funnel: res.funnel || null,
+      lost: res.lost || null,
+      reps: res.reps || [],
+      targets: res.targets || null,
+      rate: Number(res.ratePerKwp) || 0,
+      today: res.today || '',
+      fresh: true, loading: false, failed: false, error: '',
+    };
+  } catch (e) {
+    S.sales = { ...D, rows: [], fresh: false, loading: false, failed: true, error: e.message };
+  }
+  if (S.view === 'sales') render();
+}
+
+async function loadLead(id) {
+  S.lead = { ...S.lead, id, loading: true, error: '', row: null, touches: [] };
+  if (S.view === 'sales') render();
+  try {
+    const res = await api('/api/leads/' + encodeURIComponent(id));
+    S.lead = { id, row: res.lead, touches: res.touches || [], loading: false, error: '', form: null };
+  } catch (e) {
+    S.lead = { id, row: null, touches: [], loading: false, error: e.message, form: null };
+  }
+  if (S.view === 'sales') render();
+}
+
+/** How a lead's money is described, in the shop's words rather than in code. */
+const VALUE_SOURCE = {
+  quoted: 'quoted',
+  estimate: 'estimate',
+  kwp: 'at your rate',
+  none: 'not valued',
+};
+
+/** Rupees, short enough for a tile: 12.4 L, 1.2 Cr. */
+function inrShort(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v) >= 1e7) return '₹' + (v / 1e7).toFixed(v % 1e7 === 0 ? 0 : 2) + ' Cr';
+  if (Math.abs(v) >= 1e5) return '₹' + (v / 1e5).toFixed(v % 1e5 === 0 ? 0 : 2) + ' L';
+  if (Math.abs(v) >= 1e3) return '₹' + Math.round(v / 1e3) + 'k';
+  return '₹' + Math.round(v);
+}
+
+/** The dates a shop actually types, as buttons: today, tomorrow, next week. */
+function quickDateButtons(id) {
+  const today = (S.sales && S.sales.today) || todayLocal();
+  const add = (iso, d) => {
+    const t = Date.parse(iso + 'T00:00:00Z');
+    return new Date(t + d * 86400000).toISOString().slice(0, 10);
+  };
+  return `
+    <span class="inline" style="gap:6px">
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="1">Tomorrow</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="3">In 3 days</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="7">Next week</button>
+      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="0" title="${esc(add(today, 0))}">Today</button>
+    </span>`;
+}
+
+/** The whole desk. */
+function viewSales() {
+  const D = S.sales;
+  if (!D.fresh && !D.loading && !D.failed) loadSales();
+  // An open lead is a drawer over the board, not a separate page: a rep works
+  // down a call list and opens four in a row, and losing the list between them
+  // is the difference between a tool and a form.
+  if (S.lead.id === '__new__') {
+    // A sheet nobody may save is a form that lies. The button is hidden without
+    // `lead`, and this is the second half of that: reaching it by any other way
+    // gets a sentence rather than a save that fails.
+    if (!cap('lead')) {
+      return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
+        An admin can give it in Access control, under Sales & CRM.</div></div>`;
+    }
+    // Draw the list behind the sheet. The sheet itself is mounted at body level
+    // so an animated page cannot become the containing block for a fixed overlay.
+  }
+  if (S.lead.id && S.lead.id !== '__new__') return leadDrawerHtml();
+
+  if (!D.fresh) {
+    return `<div class="card">${D.failed
+      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span>
+           <div>The sales desk could not be read.</div>
+           <small class="hint">${esc(D.error || '')}</small>
+           <button class="btn small ghost" data-act="sales-reload" style="margin-top:10px">Try again</button></div>`
+      : `<div class="empty"><span>Loading enquiries…</span></div>`}</div>`;
+  }
+
+  const today = D.today || todayLocal();
+  const rows = (D.rows || []).filter((l) => {
+    if (D.owner && String(l.owner_name || '') !== D.owner) return false;
+    const q = String(D.q || '').trim().toLowerCase();
+    if (!q) return true;
+    return [l.no, l.prospect, l.project, l.site, l.phone, l.contact, l.owner_name]
+      .filter(Boolean).join(' ').toLowerCase().includes(q);
+  });
+
+  const tabs = [
+    { key: 'today', label: 'Today', count: rows.filter((l) => l.chase === 'chase' || l.chase === 'today').length },
+    { key: 'open', label: 'Open', count: rows.filter((l) => l.open).length },
+    // "No date" left the reader asking *date of what*. Every tab here is a state
+    // of the follow-up, so the label says so.
+    { key: 'undated', label: 'Date pending', count: rows.filter((l) => l.chase === 'undated').length },
+    { key: 'won', label: 'Won', count: rows.filter((l) => l.stage === 'won').length },
+    { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
+    { key: 'all', label: 'All enquiries', count: rows.length },
+  ];
+  const tab = tabs.find((t) => t.key === D.filter) ? D.filter
+    : (tabs.find((t) => t.count > 0) || tabs[0]).key;
+  const shown = salesFiltered(rows, tab, today);
+
+  const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
+
+  // Four facts about the month, and the foot of each says what the number means
+  // rather than what it is worth. Two rules, and they are the same rule twice:
+  //
+  //  - the foot never repeats the figure above it. "0" over "₹0 open value" is
+  //    one fact printed twice, and on a quiet Monday the whole row read as four
+  //    zeroes arguing with each other.
+  //  - the foot never tells the rep off. "Nobody is going to ring them" was a
+  //    reproach dressed as a caption, and an untrue one: a rep may have rung the
+  //    customer this morning and simply not written the next date down. An empty
+  //    foot says what is true of it instead - "all enquiries have a set date".
+  const calls = (fn.overdue || 0) + (fn.dueToday || 0);
+  return `
+  <div class="grid cols-4">
+    ${kpiTile('Open enquiries', fn.inPlay,
+      !fn.inPlay ? 'no open enquiries at present'
+        // A value of zero on work that exists is not "worth nothing": nobody has
+        // priced it yet. Saying so is the difference between a quiet month and a
+        // pipeline nobody has quoted.
+        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value` : 'value not quoted yet'),
+      'accent')}
+    ${kpiTile('Converted', fn.won,
+      fn.won ? `${inrShort(fn.wonAmount)} won` : 'no enquiries converted yet', 'green')}
+    ${kpiTile('Follow-ups due', calls,
+      fn.overdue ? `${fn.overdue} overdue, ${fn.dueToday || 0} due today` : (calls ? 'all due today' : 'nothing due today'),
+      fn.overdue ? 'amber' : 'blue')}
+    ${kpiTile('Win rate', fn.winRate === null || fn.winRate === undefined ? '-' : `${fn.winRate}%`,
+      fn.decided ? `from ${fn.decided} closed enquir${fn.decided === 1 ? 'y' : 'ies'}` : 'no enquiry closed yet',
+      fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'))}
+  </div>
+
+  ${salesTargetBand(D, today)}
+
+  <div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead">
+        <span class="head-ico grey">${icon('rupee')}</span>
+        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} lead${shown.length === 1 ? '' : 's'}</h3></div>
+      </div>
+      <div class="inline">
+        <label class="search-wrap">${icon('search')}
+          <input class="search" id="salesQ" placeholder="Search name, site, phone, rep…" value="${esc(D.q || '')}" />
+        </label>
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
+      </div>
+    </div>
+    <div class="sales-tabs">
+      ${tabs.map((t) => `<button class="sales-tab${t.key === tab ? ' on' : ''}" data-act="sales-tab" data-tab="${t.key}">
+        ${esc(t.label)}<b>${t.count}</b></button>`).join('')}
+      ${D.reps.length > 1 ? `<label class="sales-owner">
+        <span class="hint">Rep</span>
+        <select data-act="sales-owner">
+          <option value="">Everybody</option>
+          ${D.reps.map((r) => `<option value="${esc(r.name)}"${D.owner === r.name ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}
+        </select></label>` : ''}
+    </div>
+    ${shown.length ? `<div class="sales-list">${shown.map((l) => salesRowHtml(l, today)).join('')}</div>`
+      : `<div class="empty"><span class="empty-ico">${icon('rupee')}</span>
+           <div>${rows.length ? 'Nothing in this tab.' : 'No enquiry is recorded yet.'}</div>
+           <small class="hint">${rows.length ? 'Try another tab, or clear the search.'
+             : 'Every order starts as a phone call. Record it here and it will not be forgotten.'}</small>
+           ${rows.length ? '' : (cap('lead') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
+         </div>`}
+  </div>
+
+  ${salesFunnelCard(D, fn)}
+  ${salesLostCard(D)}
+  ${D.reps.length ? salesRepCard(D) : ''}`;
+}
+
+/* ===========================================================================
+   The sales dashboard
+   ===========================================================================
+
+   Three tabs over one page: the board (what the shop sold), the team (who sold
+   it) and the board of enquiries that was already there. They are one page
+   because they are the same question asked at three distances, and a person
+   checking a number wants to move between them without losing the period they
+   picked.
+
+   The charts are inline SVG built here, by hand. Not for purity - because the
+   repo ships no runtime dependency in `public/`, the app has to work on a phone
+   in a showroom with two bars of signal, and a chart library is 60kB to draw
+   thirteen rectangles. The geometry is the part that can be wrong, so it is
+   arithmetic with named terms rather than numbers buried in a template string.
+*/
+
+// Each response belongs to the selection that started it. A slower previous
+// request must never replace the numbers for the user's most recent choice.
+let dashRequestSeq = 0;
+async function loadDash(force) {
+  const D = S.dash;
+  if (D.loading && !force) return;
+  if (D.data && !force) return;
+  const seq = ++dashRequestSeq;
+  const qs = new URLSearchParams({ period: D.period, measure: D.measure });
+  if (D.period === 'custom') {
+    if (D.from) qs.set('from', D.from);
+    if (D.to) qs.set('to', D.to);
+  }
+  S.dash = { ...D, loading: true, data: null, error: '', customPending: false };
+  if (S.view === 'sales') render();
+  try {
+    const res = await api('/api/sales/board?' + qs.toString());
+    if (seq !== dashRequestSeq) return;
+    S.dash = { ...S.dash, data: res, loading: false, error: '' };
+  } catch (e) {
+    if (seq !== dashRequestSeq) return;
+    S.dash = { ...S.dash, data: null, loading: false, error: e.message };
+  }
+  if (S.view === 'sales') render();
+}
+
+/** Rupees as the axis wants them: short, and never wider than three characters. */
+function axisMoney(v) {
+  const n = Math.abs(Number(v) || 0);
+  if (n >= 1e7) return String(Math.round((Number(v) || 0) / 1e6) / 10).replace(/\.0$/, '') + 'Cr';
+  if (n >= 1e5) return String(Math.round((Number(v) || 0) / 1e4) / 10).replace(/\.0$/, '') + 'L';
+  if (n >= 1e3) return Math.round((Number(v) || 0) / 1e3) + 'k';
+  return String(Math.round(Number(v) || 0));
+}
+
+/** A measure's value in the unit the label promises. */
+function measureText(v, measure) {
+  const n = Number(v) || 0;
+  if (measure === 'value') return inrShort(n);
+  if (measure === 'tons') return n1(n) + ' MT';
+  if (measure === 'kwp') return n1(n) + ' kWp';
+  return String(Math.round(n));
+}
+
+/** The measure total of one bucket or one owner, by the same rule the server used. */
+function measureOf(row, measure) {
+  if (!row) return 0;
+  if (measure === 'value') return Number(row.value) || 0;
+  if (measure === 'tons') return Number(row.tons) || 0;
+  if (measure === 'kwp') return Number(row.kwp) || 0;
+  // The board calls the counting measure "orders"; anything else falls through
+  // to it, because a row always has a count and never has an unknown unit.
+  return Number(row.count) || 0;
+}
+
+/** An owner's colour: the palette ink, or the muted grey for unattributed work. */
+function ownerColour(line) {
+  if (!line || line.colour === null || line.colour === undefined || line.colour < 0) return 'var(--text-3)';
+  const palette = (S.dash.data && S.dash.data.colours) || [];
+  const c = palette[line.colour % palette.length];
+  return c ? c.ink : 'var(--text-3)';
+}
+
+function dashControls(D) {
+  const d = D.data || {};
+  const custom = D.period === 'custom';
+  const now = !D.loading && !D.customPending && (d.period || {}).key === D.period
+    ? ((d.period || {}).label || (d.period || {}).range || '') : '';
+  return `<div class="sc-periods">
+    <div class="sc-picker">
+      <span class="sc-picker-label">Showing</span>
+      <select class="sc-select" data-act="dash-period-pick" aria-label="Which period">
+        ${PERIOD_CHOICES.map((p) => `<option value="${p.key}"${D.period === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+      </select>
+      ${custom ? `<span class="sc-range">
+        <label>From <input type="date" id="dashFrom" value="${esc(D.from || '')}" /></label>
+        <label>To <input type="date" id="dashTo" value="${esc(D.to || '')}" /></label>
+        <button class="sc-btn" data-act="dash-apply">Apply</button>
+      </span>` : ''}
+    </div>
+    ${now ? `<span class="sc-when">${esc(now)}</span>` : ''}
+  </div>`;
+}
+
+function dashPendingView(D) {
+  const message = D.customPending ? 'Choose both dates and press Apply.'
+    : D.error ? `The sales data could not be read: ${esc(D.error)}` : 'Loading sales data...';
+  return `<div class="sc-page">${dashControls(D)}<div class="sc-card"><p class="sc-empty">${message}</p>
+    ${D.error ? '<button class="sc-btn" data-act="dash-reload">Try again</button>' : ''}</div></div>`;
+}
+
+
+/** The measure's own name, so a heading never says "value". */
+function measureLabel(measure) {
+  const found = (S.dash.data && S.dash.data.measures || []).find((m) => m.key === measure);
+  return found ? String(found.label || found.short || measure) : 'Value';
+}
+
+
+// An unresolved owner is not a salesperson. Keep those orders visible beside
+// the member totals, with a route back to each order for a human to check.
+function dashUnassigned(d) {
+  const list = d.unassignedOrders || [];
+  if (!list.length) return '';
+  return `<details class="sc-unassigned"><summary><b>${list.length} order${list.length === 1 ? '' : 's'} without a matched sales owner</b><span>Review orders</span></summary>
+    <p>No owner was guessed. Check the sales owner on these orders.</p>
+    <div>${list.map((o) => `<button type="button" data-act="open-order" data-id="${esc(o.id)}"><b>${esc(o.id)}</b><span>${esc(o.customer || 'Customer')}${o.owner_name ? ` · ${esc(o.owner_name)}` : ''}</span></button>`).join('')}</div>
+  </details>`;
+}
+function dashCountNote(d) {
+  if (d.bookCount === undefined) return '';
+  return `${Number(d.total?.count) || 0} orders in this period · ${Number(d.bookCount) || 0} in the order book${d.outsidePeriod ? ` · ${Number(d.outsidePeriod)} outside this period` : ''}`;
+}
+
+/**
+ * The people, one row each.
+ *
+ * A row, not a card: five cards in a row was a wall of equal boxes where nobody
+ * could see whose bar was longer. A row lines the numbers up in a column, so the
+ * eye compares them without being told to.
+ */
+function dashPeople(D) {
+  const d = D.data;
+  const measure = d.measure || 'value';
+  const people = d.teams || [];
+  if (!people.length && !(d.unassignedOrders || []).length) {
+    return `<div class="sc-card">
+      <div class="sc-card-head"><div><h2>Who is on it</h2><p>Nobody is in the Sales department yet.</p></div></div>
+      <p class="sc-empty">Set a person's department to Sales and they appear here.</p>
+    </div>`;
+  }
+  const total = measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure);
+  const peak = Math.max(1, ...people.map((p) => measureOf(p, measure)));
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div><h2>Who is on it</h2><p>${esc(dashCountNote(d) || `${measureLabel(measure)}, this period`)}</p></div>
+      <span class="sc-card-total">${esc(measureText(total, measure))}</span>
+    </div>
+    <div class="sc-people">
+      ${people.map((p) => {
+        const line = (d.owners || []).find((o) => o.sub === p.sub);
+        const ink = line ? ownerColour(line) : 'var(--text-3)';
+        const mine = measureOf({ value: p.value, tons: p.tons, kwp: p.kwp, count: p.count }, measure);
+        return `<button class="sc-person" data-act="dash-member" data-sub="${esc(p.sub)}">
+          <i class="sc-person-dot" style="background:${ink}"></i>
+          <b class="sc-person-name">${esc(p.name || 'Unnamed')}</b>
+          <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
+          <span class="sc-person-num">${esc(measureText(mine, measure))}</span>
+          <span class="sc-person-sub">${p.count} order${p.count === 1 ? '' : 's'}${p.byDept === false ? ' \u00b7 from another floor' : ''}</span>
+        </button>`;
+      }).join('')}
+    </div>
+    ${dashUnassigned(d)}
+  </div>`;
+}
+
+
+/** A person, opened: their numbers, their trend, their orders and enquiries. */
+function dashMember(D) {
+  const d = D.data;
+  const sub = S.dash.member;
+  if (!d || !sub) return '';
+  const chart = d.membersChart || {};
+  const file = (d.members || []).find((m) => m.sub === sub) || null;
+  const line = (d.owners || []).find((o) => o.sub === sub);
+  const team = (d.teams || []).find((t) => t.sub === sub) || {};
+  const ink = (line && line.colour) || team.colour || 'var(--accent)';
+  const name = (file && file.name) || (line && line.name) || team.name || 'This member';
+  const leads = (file && file.leads) || [];
+  const orders = (file && file.recent) || [];
+  const open = leads.filter((l) => !l.closed_at && l.stage !== 'won' && l.stage !== 'lost');
+  const won = leads.filter((l) => l.stage === 'won');
+  const lost = leads.filter((l) => l.stage === 'lost');
+  const openValue = open.reduce((n, l) => n + (Number(l.value) || 0), 0);
+  const wonValue = won.reduce((n, l) => n + (Number(l.value) || 0), 0);
+  const orderValue = Number((file && file.ordersValue) || 0);
+  const decided = won.length + lost.length;
+  const winRate = decided ? Math.round((won.length / decided) * 100) : null;
+  const months = chart[sub] || [];
+  const monthPeak = Math.max(1, ...months.map((m) => Number(m.value) || 0));
+  // The kundali: the month they actually had, then the two halves of their
+  // work - the book still open, and what closed. A "Members" page that is a row
+  // of names is a directory; this is the file somebody reads before a review.
+  const stageRows = [
+    { key: 'new', label: 'New' },
+    { key: 'contacted', label: 'Contacted' },
+    { key: 'measured', label: 'Measured' },
+    { key: 'quoted', label: 'Quoted' },
+  ].map((r) => {
+    const here = open.filter((l) => l.stage === r.key);
+    return { ...r, count: here.length, value: here.reduce((n, l) => n + (Number(l.value) || 0), 0) };
+  });
+  const stagePeak = Math.max(1, ...stageRows.map((r) => r.count));
+  return `<div class="sc-card sc-file" style="--member:${ink}">
+    <div class="sc-file-head">
+      <span class="sc-file-avatar" style="background:${ink}">${esc(initialsOf(name))}</span>
+      <div class="sc-file-who">
+        <h2>${esc(name)}</h2>
+        <p>${esc(team.dept || 'Sales')} · ${Number((file && file.orders) || 0)} orders all time · ${open.length} open · ${winRate === null ? 'nothing decided' : winRate + '% won'}</p>
+      </div>
+      <button class="sc-btn ghost" data-act="dash-member" data-sub="">Close</button>
+    </div>
+
+    <div class="sc-file-kpis">
+      <div><span>Booked · all time</span><b>${esc(inrShort(orderValue))}</b><em>${Number((file && file.orders) || 0)} orders</em></div>
+      <div><span>Open</span><b>${esc(inrShort(openValue))}</b><em>${open.length} enquiries</em></div>
+      <div><span>Won</span><b>${won.length}</b><em>${esc(inrShort(wonValue))}</em></div>
+      <div><span>Win rate</span><b>${winRate === null ? '-' : winRate + '%'}</b><em>${decided} decided</em></div>
+    </div>
+
+    ${months.length ? `<div class="sc-file-year">
+      <div class="sc-file-year-head"><span>Twelve months</span><b>${esc(inrShort(months.reduce((n, m) => n + (Number(m.value) || 0), 0)))}</b></div>
+      <div class="sc-file-months">
+        ${months.map((m) => `<i title="${esc(m.month)} · ${esc(inrShort(m.value))}${m.count ? ` · ${m.count}` : ''}"
+          style="height:${m.value ? Math.max(12, Math.round((m.value / monthPeak) * 100)) : 4}%;background:${ink}"></i>`).join('')}
+      </div>
+      <div class="sc-file-year-foot"><span>${esc((months[0] || {}).month || '')}</span><span>${esc((months[months.length - 1] || {}).month || '')}</span></div>
+    </div>` : ''}
+
+    <div class="sc-file-cols">
+      <div class="sc-file-col">
+        <p class="sc-file-label">What they are carrying</p>
+        ${open.length ? stageRows.map((r) => `<div class="sc-file-stage${r.count ? '' : ' none'}">
+          <span>${esc(r.label)}</span>
+          <span class="sc-file-track"><i style="width:${Math.round((r.count / stagePeak) * 100)}%"></i></span>
+          <b>${r.count}</b>
+          <em>${r.value ? esc(inrShort(r.value)) : '-'}</em>
+        </div>`).join('') : '<p class="sc-empty">Nothing open on their book.</p>'}
+        ${open.length ? `<div class="sc-file-open">
+          ${open.slice(0, 5).map((l) => `<button class="sc-day-row" data-act="dash-lead" data-id="${esc(l.id)}">
+            <i class="sc-day-dot"></i>
+            <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+            <span class="sc-day-meta">${esc(l.follow_up_on || 'no date')}</span>
+            <b>${esc(inrShort(l.value))}</b>
+          </button>`).join('')}
+        </div>` : ''}
+        ${lost.length ? `<p class="sc-file-label sc-file-label-gap">Lost</p>
+          <div class="sc-file-closed">
+            ${lost.slice(0, 3).map((l) => `<span class="sc-file-pill lost">Lost</span>
+              <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+              <b>${esc(inrShort(l.value))}</b>`).join('')}
+          </div>` : ''}
+      </div>
+      <div class="sc-file-col">
+        <p class="sc-file-label">What they booked</p>
+        ${orders.length ? `<div class="sc-file-orders">
+          ${orders.map((o) => `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
+            <i class="sc-day-dot won"></i>
+            <span class="sc-day-name">${esc(o.customer || o.no || '-')}</span>
+            <span class="sc-day-meta">${esc(fmt(o.date))}</span>
+            <b>${esc(inrShort(o.value))}</b>
+          </button>`).join('')}
+        </div>` : '<p class="sc-empty">No order yet. The first one is the hard one.</p>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+/** The last day of a month that has something booked, so a new month opens on
+ *  its own news rather than on a blank first page. */
+function lastBookedDay(calendars, month) {
+  const days = (calendars[month] || []).flat().filter(Boolean).filter((x) => Number(x.count) > 0);
+  if (!days.length) return '';
+  return days[days.length - 1].date;
+}
+
+/** Two letters for the avatar, taken from the name rather than invented. */
+function initialsOf(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '-';
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+/**
+ * The Members tab.
+ *
+ * "Who is on the desk" is a different question from "how is the month going", so
+ * it is its own tab - the one the shop asked for. It is the same list as the
+ * dashboard's strip, built by the same function, because two lists of the same
+ * people is two lists that disagree by the third release.
+ *
+ * A click opens the person's file: their numbers, their open / won / lost, their
+ * trend, and everything they are working on right now.
+ */
+function dashMembersPage(D) {
+  const d = D.data;
+  if (!d || D.customPending) return dashPendingView(D);
+  const people = d.teams || [];
+  const measure = d.measure || 'value';
+  if (!people.length && !(d.unassignedOrders || []).length) {
+    return `<div class="sc-page">
+      ${dashControls(D)}
+      <div class="sc-card">
+        <div class="sc-card-head"><div><h2>Nobody on the desk</h2>
+          <p>Set a person's department to Sales and they appear here.</p></div></div>
+        <p class="sc-empty">Access control decides what a person may do; the department decides whether they are on this desk.</p>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${S.dash.member ? dashMember(D) : ''}
+    <div class="sc-card">
+      <div class="sc-card-head">
+        <div><h2>Members</h2><p>${esc(dashCountNote(d) || `${people.length} members`)}. Open a member for their file.</p></div>
+        <span class="sc-card-total">${esc(measureText(measureOf({ value: d.total.value, tons: d.total.tons, kwp: d.total.kwp, count: d.total.count }, measure), measure))}</span>
+      </div>
+      <div class="sc-people">
+        ${people.map((p) => {
+          const line = (d.owners || []).find((o) => o.sub === p.sub);
+          const ink = line ? ownerColour(line) : 'var(--text-3)';
+          const mine = measureOf({ value: p.value, tons: p.tons, kwp: p.kwp, count: p.count }, measure);
+          const file = (d.members || []).find((m) => m.sub === p.sub) || null;
+          const peak = Math.max(1, ...people.map((x) => measureOf(x, measure)));
+          // The same five columns as the dashboard strip: dot, name, bar,
+          // number, and the line under the number. A person who has enquiries
+          // but no order still gets a row, and the row says what they have.
+          return `<button class="sc-person${S.dash.member === p.sub ? ' on' : ''}" data-act="dash-member" data-sub="${esc(p.sub)}">
+            <i class="sc-person-dot" style="background:${ink}"></i>
+            <span class="sc-person-name">${esc(p.name)}</span>
+            <span class="sc-person-bar"><i style="width:${Math.round((mine / peak) * 100)}%;background:${ink}"></i></span>
+            <b class="sc-person-num">${esc(measureText(mine, measure))}</b>
+            <span class="sc-person-sub">${p.count} ${p.count === 1 ? 'order' : 'orders'}${file && file.open ? ` · ${file.open} open` : ''}</span>
+          </button>`;
+        }).join('')}
+      </div>
+      ${dashUnassigned(d)}
+    </div>
+  </div>`;
+}
+
+/** The dashboard: five blocks, in the order the questions are asked. */
+/**
+ * The dashboard: four coloured figures, the year, the targets, the calendar and
+ * the people - in the order the questions are asked.
+ *
+ * The layout is the one a CRM screen should have: a row of four equal tiles at
+ * the top, each with its own colour and its own one-line note so the eye can
+ * find "the one that is wrong" without reading all four; then the chart and the
+ * targets side by side; then the calendar and the people. Each card is one
+ * subject and none of them is a paragraph.
+ */
+function dashBoard() {
+  const D = S.dash;
+  const d = D.data;
+  if (!d || D.customPending) return dashPendingView(D);
+  // One screen, read top to bottom: the four numbers somebody is judged on,
+  // then the month's own days with that day's bookings beside them, then the
+  // people. The monthly chart is gone on purpose - it was the largest thing on
+  // the page and it answered a question ("how did last March go") that nobody
+  // opens a CRM in the morning to ask.
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${dashTiles(D)}
+    <div class="sc-two">
+      ${dashTrend(D)}
+      ${dashRing(D)}
+    </div>
+    ${dashMonth(D)}
+    <div class="sc-two sc-two-even">
+      ${dashStar(D)}
+      ${dashPeople(D)}
+    </div>
+    ${S.dash.member ? dashMember(D) : ''}
+  </div>`;
+}
+
+/**
+ * Four figures, each its own colour.
+ *
+ * A colour per tile rather than one accent for all four, because on a dashboard
+ * the colour is the fastest index: "the amber one" is how somebody tells another
+ * person which number they mean. The icon is a second index, and it is drawn in
+ * the tile's own tint rather than a picture of its own.
+ */
+function dashTiles(D) {
+  const d = D.data;
+  const t = d.total || { value: 0, tons: 0, kwp: 0, count: 0 };
+  const dlt = d.delta || {};
+  const fn = d.funnel || null;
+  const measure = d.measure || 'value';
+  const deal = (n) => `${n} ${n === 1 ? 'enquiry' : 'enquiries'}`;
+  // The first tile follows the measure chips, because it is the same number as
+  // the chart underneath it: switching the chart to kWp and leaving "Booked"
+  // in rupees above it is a page that disagrees with itself. The other three
+  // keep their own unit, and their note names it.
+  const booked = measureOf(t, measure);
+  const bookedLabel = measure === 'value' ? 'Booked'
+    : (measure === 'orders' ? 'Orders booked' : `${measureLabel(measure)} booked`);
+  const bookedNote = measure === 'value'
+    ? `${t.count} order${t.count === 1 ? '' : 's'} in ${esc((d.period || {}).label || 'this period')}`
+    : `${t.count} order${t.count === 1 ? '' : 's'} · ${inrShort(t.value)}`;
+  const bookedDelta = dlt[measure] || (measure === 'value' ? dlt.value : null);
+  return `<div class="sc-tiles">
+    ${dashTile({
+      key: 'booked', icon: 'trend', tone: 'gold', label: bookedLabel,
+      value: measureText(booked, measure),
+      note: bookedNote,
+      foot: bookedDelta && bookedDelta.pct !== null
+        ? `${bookedDelta.pct > 0 ? '+' : ''}${bookedDelta.pct}% against before` : 'no earlier period',
+      delta: bookedDelta,
+    })}
+    ${dashTile({
+      key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Enquiries in play',
+      value: String(fn ? fn.openCount : 0),
+      note: fn ? `${inrShort(fn.openValue)} open pipeline` : 'nothing open',
+      foot: fn && fn.decided ? `${fn.decided} decided so far` : 'nothing closed yet',
+    })}
+    ${dashTile({
+      key: 'win', icon: 'target', tone: 'violet', label: 'Win rate',
+      value: fn && fn.winRate !== null ? fn.winRate + '%' : '-',
+      note: fn ? `${fn.decided} enquiries decided` : 'nothing decided yet',
+      foot: fn && fn.lost ? `${fn.lost} lost · ${inrShort(fn.lostAmount)}` : 'nothing lost yet',
+    })}
+    ${dashTile({
+      key: 'orders', icon: 'check', tone: 'green', label: 'Orders won',
+      value: String(t.count),
+      note: `${n1(t.tons)} MT · ${n1(t.kwp)} kWp`,
+      foot: `avg ${inrShort(d.average || 0)} an order`,
+    })}
+  </div>`;
+}
+
+/** One tile. The tone names a colour role; the stylesheet holds the values. */
+function dashTile(o) {
+  const dir = o.delta && o.delta.pct !== null ? (o.delta.pct > 0 ? 'up' : (o.delta.pct < 0 ? 'down' : 'flat')) : 'none';
+  return `<div class="sc-tile ${esc(o.tone)}" data-tile="${esc(o.key)}">
+    <div class="sc-tile-top">
+      <span class="sc-tile-label">${esc(o.label)}</span>
+      <span class="sc-tile-ico">${icon(o.icon)}</span>
+    </div>
+    <b class="sc-tile-value">${esc(o.value)}</b>
+    <p class="sc-tile-note">${o.note}</p>
+    <div class="sc-tile-foot">
+      <span class="sc-tile-delta ${dir}">${esc(o.foot)}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The periods the chart offers, in the order a person thinks in.
+ *
+ * A select rather than a row of chips: the row was tried and it was the widest
+ * thing on the page. The grain follows the pick - a month is days, a year is
+ * months - so one control answers "how is it going" at every size.
+ */
+const PERIOD_CHOICES = [
+  { key: 'all', label: 'All' },
+  { key: 'month', label: 'This month' },
+  { key: 'last', label: 'Last month' },
+  { key: '6m', label: 'Last 6 months' },
+  { key: 'year', label: 'This year' },
+  { key: 'custom', label: 'Custom dates' },
+];
+
+/**
+ * The trend: what came in, what was booked, what was said no to - side by side.
+ *
+ * Three bars per column, because the question is a comparison and a single bar
+ * cannot make one. The grain follows the period control: "this month" is days,
+ * "this year" is months. Hovering a column names the day and its numbers in the
+ * tooltip; the tallest bar sets the scale, and a line across the top is the
+ * target, because a bar chart with no line cannot tell you if the month was good.
+ */
+function dashTrend(D) {
+  const d = D.data;
+  const t = d.trend || { grain: 'month', bars: [] };
+  const bars = t.bars || [];
+  const grain = t.grain === 'day' ? 'day' : 'month';
+  if (!bars.length) {
+    return `<div class="sc-card"><div class="sc-card-head"><div><h2>Trend</h2><p>Nothing to plot yet.</p></div></div>
+      <p class="sc-empty">Add an enquiry and the bars appear.</p></div>`;
+  }
+  // The ceiling is the tallest of everything drawn, so a bar never overflows the
+  // card and the target line never sits above the plot by accident.
+  const peak = Math.max(1, ...bars.map((b) => Math.max(Number(b.won) || 0, Number(b.open) || 0)));
+  const targets = (d.targetLine || []).map((x) => Number(x) || 0);
+  const line = grain === 'month' ? (targets.length === bars.length ? targets : []) : [];
+  const ceiling = Math.max(peak, ...line, 1);
+  // Only the ends and the middle are labelled: a day number on every column of
+  // a month is a wall of digits, and the tooltip carries the rest.
+  const dense = bars.length > 16;
+  const chosen = S.dash.chartBar || '';
+  return `<div class="sc-card sc-trend">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('chart')}</span>
+        <div><p class="sc-eyebrow">${esc((d.period || {}).label || 'This period')}</p>
+          <h2>Enquiries, orders and losses</h2></div></div>
+      <select class="tr-pick" data-act="dash-period-pick" aria-label="Which period">
+        ${PERIOD_CHOICES.map((x) => `<option value="${esc(x.key)}"${(d.period || {}).key === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}
+      </select>
+      <div class="tr-legend">
+        <span><i class="won"></i>Booked</span>
+        <span><i class="open"></i>Came in</span>
+        ${line.length ? '<span><i class="target"></i>Target</span>' : ''}
+      </div>
+    </div>
+    <div class="tr-plot">
+      <div class="tr-axis">
+        <span>${esc(axisMoney(ceiling))}</span>
+        <span>${esc(axisMoney(ceiling / 2))}</span>
+        <span>0</span>
+      </div>
+      <div class="tr-bars" style="--n:${bars.length}">
+        <i class="tr-grid g1"></i><i class="tr-grid g2"></i><i class="tr-grid g0"></i>
+        ${line.length ? `<div class="tr-line">${line.map((v) => `<b style="height:${Math.round((v / ceiling) * 100)}%"></b>`).join('')}</div>` : ''}
+        ${bars.map((b) => {
+          const w = Math.round(((Number(b.won) || 0) / ceiling) * 100);
+          const o = Math.round(((Number(b.open) || 0) / ceiling) * 100);
+          const tip = grain === 'day'
+            ? `${repDate(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`
+            : `${fmtMonth(b.key)} · ${inrShort(Number(b.won) || 0)} booked · ${inrShort(Number(b.open) || 0)} enquired`;
+          return `<button class="tr-col${dense ? ' dense' : ''}${chosen === b.key ? ' on' : ''}" data-act="dash-trend-bar"
+            data-key="${esc(b.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">
+            <span class="tr-pair">
+              <i class="tr-ghost" style="height:${Math.max(w, o)}%"></i>
+              <i class="tr-bar won" style="height:${Math.max(w, 0)}%"></i>
+              <i class="tr-bar open" style="height:${Math.max(o, 0)}%"></i>
+            </span>
+            <em>${esc(String(b.label))}</em>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="tr-foot">
+      <span class="tr-total"><b>${esc(inrShort(bars.reduce((n, b) => n + (Number(b.won) || 0), 0)))}</b> booked in ${esc(grain === 'day' ? 'this month' : 'these months')}</span>
+      <span class="tr-total"><b>${bars.reduce((n, b) => n + (Number(b.orders) || 0), 0)}</b> orders</span>
+      <span class="tr-hint">${grain === 'day' ? 'One column per day' : 'One column per month'}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The ring: where every enquiry stands, and how much of the number is covered.
+ *
+ * Won, in play and lost are a partition - each enquiry is in exactly one - so
+ * the ring is the whole board and not a decoration. The centre carries what the
+ * eye looks for first, and the target beside it is a figure rather than a slice,
+ * because "covered 76%" is a fraction and a slice would make the target look
+ * like a fourth stage.
+ */
+function dashRing(D) {
+  const d = D.data;
+  const r = d.targetRing || null;
+  if (!r) return '';
+  // The ring is the month's money: what is booked, what the pipeline is worth
+  // at the shop's own odds, and what is still to find. A donut of three stages
+  // was the other candidate and it answered "how many enquiries", which the
+  // team strip underneath already answers.
+  const segs = (r.segments || []).filter((x) => Number(x.share) > 0);
+  const inks = ['var(--ok)', 'var(--t-blue)', 'var(--surface-3)'];
+  const R = 46;
+  const C = 2 * Math.PI * R;
+  let at = 0;
+  const arcs = segs.length
+    ? segs.map((seg) => {
+      const len = Math.max(0, seg.share * C - 2.5);
+      const dash = `${len} ${C - len}`;
+      const offset = -at;
+      at += seg.share * C;
+      const ink = seg.key === 'gap' ? 'var(--accent-3)' : (inks[seg.colour] || 'var(--accent)');
+      return `<circle class="rg-arc ${esc(seg.key)}" cx="60" cy="60" r="${R}" stroke="${ink}"
+        stroke-dasharray="${dash}" stroke-dashoffset="${offset}" />`;
+    }).join('')
+    : `<circle class="rg-arc" cx="60" cy="60" r="${R}" stroke="var(--surface-3)" stroke-dasharray="${C} 0" />`;
+  const covered = r.covered;
+  // The number is the sales team's own. It used to say an admin sets it in
+  // Settings, which sent a rep to a screen they cannot open to do their job.
+  const role = String(((S.d || {}).me || {}).role || '');
+  // Anybody who can open this page works the number, so anybody who can open it
+  // may set it. A person's own target is still a manager's call, which is why
+  // the sheet only writes the shop's.
+  const setsTarget = cap('page_sales') || cap('ovr') || cap('lead') || role === 'owner' || role === 'admin';
+  const big = covered === null ? esc(inrShort(r.booked || 0)) : `${covered}%`;
+  const small = covered === null ? 'booked' : 'of target';
+  return `<div class="sc-card sc-ring">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('target')}</span>
+        <div><p class="sc-eyebrow">${esc(fmtMonth(r.month))}</p><h2>Target and cover</h2></div></div>
+      ${setsTarget ? `<button class="rg-set" data-act="dash-target">${icon('target')}<span>${r.target > 0 ? 'Change' : 'Set target'}</span></button>`
+        : `<span class="rg-chip${covered !== null && covered >= 100 ? ' done' : ''}">${r.target > 0
+          ? (covered !== null && covered >= 100 ? 'target met' : esc(inrShort(r.target)) + ' set')
+          : 'no target'}</span>`}
+    </div>
+    <div class="rg-body">
+      <div class="rg-dial">
+        <svg viewBox="0 0 120 120" role="img" aria-label="${covered === null ? 'No target set' : `${covered}% of the month's target`}">
+          <circle class="rg-track" cx="60" cy="60" r="${R}" />
+          ${arcs}
+        </svg>
+        <div class="rg-mid">
+          <b>${big}</b>
+          <span>${esc(small)}</span>
+        </div>
+      </div>
+      <div class="rg-side">
+        ${r.target > 0 ? `
+          <div class="rg-money"><b>${esc(inrShort(r.booked))}</b><span>booked</span></div>
+          <div class="rg-cover"><i style="width:${Math.min(100, covered || 0)}%"></i></div>
+          <p class="rg-left">${r.left > 0 ? `${esc(inrShort(r.left))} still to go` : 'Target met for this month'}</p>`
+        : `<p class="rg-none">No target for ${esc(fmtMonth(r.month))} yet. Set it here and this ring fills from what you have already booked.</p>`}
+        <div class="rg-legend">
+          ${(r.segments || []).map((seg, i) => `<span class="${esc(seg.key)}">
+            <i style="background:${seg.key === 'gap' ? 'var(--accent-3)' : (inks[i] || 'var(--accent)')}"></i>
+            ${esc(seg.label)}<b>${esc(inrShort(seg.value))}</b></span>`).join('')}
+        </div>
+        <div class="rg-stages">
+          ${(r.slices || []).filter((sl) => Number(sl.count) > 0).map((sl) => `<span class="${esc(sl.key)}"><b>${sl.count}</b>${esc(sl.label)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * One person, named: who moved the most on the day the page opened.
+ *
+ * The team strip says who exists. This says who did something, which is the
+ * question a manager asks across the desk in the morning, and it is the only
+ * place on the page that congratulates anybody.
+ */
+function dashStar(D) {
+  const d = D.data;
+  const star = d.dayStar;
+  const tl = d.dayTimeline || { day: '', items: [] };
+  const today = (d.today || '').slice(0, 10);
+  const when = tl.day === today ? 'today' : repDate(tl.day || today);
+  if (!star) {
+    return `<div class="sc-card sc-star quiet">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Nothing booked yet</h2></div></div></div>
+      <div class="star-body">
+        <p class="star-quiet">The first order of the day lands here with the person who brought it.</p>
+        <button class="sc-btn" data-act="lead-new">${icon('plus')} Add an enquiry</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-card sc-star">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('flame')}</span>
+        <div><p class="sc-eyebrow">${esc(when)}</p><h2>Most on it</h2></div></div>
+      <span class="star-badge">${star.count} order${star.count === 1 ? '' : 's'}</span>
+    </div>
+    <div class="star-body">
+      <button class="star-person" data-act="dash-member" data-sub="${esc(star.sub)}">
+        <span class="star-ava">${esc(initials(star.name, ''))}</span>
+        <span class="star-who"><b>${esc(star.name || 'Unnamed')}</b><em>${esc(inrShort(star.value))} booked</em></span>
+        <span class="star-go">${icon('trend')}</span>
+      </button>
+      <div class="star-day">
+        ${(tl.items || []).slice(0, 4).map((it) => `<span class="star-item ${esc(it.what || it.kind)}">
+          <i></i>${esc(it.title)}${it.value ? `<b>${esc(inrShort(it.value))}</b>` : ''}
+        </span>`).join('') || '<span class="star-item"><i></i>No activity logged yet today.</span>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+/**
+ * The month, small, with the days that have work on them marked.
+ *
+ * A calendar on a dashboard is not a diary - it is the answer to "which days
+ * were busy", so the only thing it encodes is how much was booked on a day. A
+ * day with work is filled; the busiest is filled darkest. Clicking one opens that
+ * day's orders, because a mark that cannot be opened is a decoration.
+ */
+function dashMonth(D) {
+  const d = D.data;
+  const today = (d.today || '').slice(0, 10);
+  // The month being looked at, chosen inside the card. The server sends a year
+  // of grids, so stepping back a month is a redraw and not a request.
+  const month = S.dash.calMonth || today.slice(0, 7);
+  const weeks = (d.calendars && d.calendars[month]) || (month === today.slice(0, 7) ? d.calendar : null) || [];
+  const days = weeks.flat().filter(Boolean);
+  const chosen = S.dash.day || today;
+  if (!days.length) {
+    return `<div class="sc-card sc-cal-card">
+      <div class="sc-card-head"><div><h2>${esc(fmtMonth(month))}</h2><p>No month to show.</p></div></div>
+    </div>`;
+  }
+  const peak = Math.max(1, ...days.map((x) => Number(x.value) || 0));
+  const busy = days.filter((x) => Number(x.count) > 0).length;
+  const dow = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  // A year of month names to step through, newest first, and the years that the
+  // year-of-grids actually covers.
+  const months = Object.keys(d.calendars || { [today.slice(0, 7)]: [] }).sort().reverse();
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))];
+  const year = month.slice(0, 4);
+  return `<div class="sc-month">
+    <div class="sc-card sc-cal-card">
+      <div class="sc-cal-head">
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="-1" aria-label="Previous month">${icon('back')}</button>
+        <select class="sc-cal-sel" data-act="dash-cal-month" aria-label="Which month">
+          ${months.filter((m) => m.slice(0, 4) === year).map((m) => `<option value="${esc(m)}"${m === month ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+        </select>
+        <select class="sc-cal-sel sc-cal-sel-year" data-act="dash-cal-year" aria-label="Which year">
+          ${years.map((y) => `<option value="${esc(y)}"${y === year ? ' selected' : ''}>${esc(y)}</option>`).join('')}
+        </select>
+        <button class="sc-cal-nav" data-act="dash-cal-step" data-step="1" aria-label="Next month">${icon('next')}</button>
+        <div class="sc-cal-right">
+          <span class="sc-cal-count">${busy} day${busy === 1 ? '' : 's'} booked</span>
+          <button class="sc-cal-today" data-act="dash-cal-today">Today</button>
+        </div>
+      </div>
+      <div class="sc-cal">
+        <div class="sc-cal-dow">${dow.map((x) => `<span>${x}</span>`).join('')}</div>
+        <div class="sc-cal-grid">
+          ${weeks.flatMap((w) => w.map((cell) => {
+            if (!cell) return '<span class="sc-cal-blank"></span>';
+            const n = Number(cell.value) || 0;
+            const level = n ? Math.max(1, Math.round((n / peak) * 4)) : 0;
+            const cls = [
+              'sc-cal-day',
+              level ? 'has l' + level : 'empty',
+              cell.date === today ? 'today' : '',
+              chosen === cell.date ? 'on' : '',
+            ].filter(Boolean).join(' ');
+            const tip = n ? `${cell.date} · ${inrShort(n)} · ${cell.count}` : `${cell.date} · nothing booked`;
+            // A dot under the number says what the day was: an order booked, an
+            // enquiry that arrived, something closed. The fill behind the number
+            // is how much it was worth, so the two read together.
+            const mark = cell.mark ? `<i class="sc-cal-mark ${esc(cell.mark)}"></i>` : '';
+            return `<button class="${cls}" data-act="dash-day" data-day="${esc(cell.date)}"
+              title="${esc(tip)}" aria-label="${esc(tip)}">${Number(cell.date.slice(8, 10))}${mark}</button>`;
+          }).join('')).join('')}
+        </div>
+      </div>
+      <div class="sc-cal-legend">
+        <span><i class="mark-won"></i>order booked</span>
+        <span><i class="mark-lead"></i>enquiry in</span>
+        <span><i class="mark-close"></i>closed</span>
+        <span><i class="d2"></i>some</span>
+        <span><i class="d4"></i>most</span>
+      </div>
+    </div>
+    ${dashDay(d, chosen, month)}
+  </div>`;
+}
+
+/**
+ * What happened on one day, beside the calendar rather than under it.
+ *
+ * The calendar is small on purpose: the question it answers is "which day",
+ * and that is a glance. What happened on the day is the part that gets read,
+ * so it gets the width and the rows.
+ */
+function dashDay(d, date, month) {
+  const grid = (d.calendars && d.calendars[String(date || '').slice(0, 7)])
+    || (month && d.calendars && d.calendars[month]) || d.calendar || [];
+  const cell = grid.flat().find((x) => x && x.date === date);
+  const rows = (cell && cell.rows) || [];
+  const events = ((d.dayEvents || {})[date] || []).slice(0, 14);
+  const leads = (d.pipeline ? (d.pipeline.cards || []) : [])
+    .filter((x) => String(x.follow_up_on || '').slice(0, 10) === date);
+  const booked = rows.reduce((n, r) => n + (Number(r.value) || 0), 0);
+  const isToday = date === (d.today || '').slice(0, 10);
+  const items = events.length + leads.length;
+  // The date is the card's title, in the shape the reference uses: one line,
+  // then a count of what is on it. "What happened" is a timeline, not a table -
+  // the time sits on the left and the event on the right, in the order it
+  // happened, because that is the order somebody reads a day in.
+  const pretty = date
+    ? new Date(date + 'T00:00:00Z').toLocaleString('en-GB',
+      { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : 'Pick a day';
+  const kindInk = { order: 'won', won: 'won', lost: 'lost', lead: 'lead', touch: 'touch' };
+  const body = [
+    events.length ? `<div class="sc-tl">
+      ${events.map((it) => `<div class="sc-tl-row ${esc(it.what || it.kind)}">
+        <span class="sc-tl-time">${esc(it.time || '')}</span>
+        <span class="sc-tl-dot ${esc(kindInk[it.what || it.kind] || 'lead')}"></span>
+        <span class="sc-tl-body">
+          <b>${esc(it.title)}</b>
+          ${it.detail ? `<em>${esc(it.detail)}</em>` : ''}
+        </span>
+        ${it.value ? `<span class="sc-tl-val">${esc(inrShort(it.value))}</span>` : ''}
+      </div>`).join('')}
+    </div>` : '',
+    leads.length ? `<div class="sc-day-list">
+      <p class="sc-day-label">To chase</p>
+      ${leads.map((l) => `<button class="sc-day-row" data-act="dash-lead" data-id="${esc(l.id)}">
+        <i class="sc-day-dot chase"></i>
+        <span class="sc-day-name">${esc(l.prospect || l.no || '-')}</span>
+        <span class="sc-day-meta">${esc(l.owner_name || '')}</span>
+        <b>${esc(inrShort(l.value))}</b>
+      </button>`).join('')}
+    </div>` : '',
+  ].filter(Boolean).join('');
+  return `<div class="sc-card sc-day">
+    <div class="sc-day-head">
+      <div class="sc-day-title">
+        <h2>${esc(pretty)}${isToday ? ' <span class="sc-today-tag">today</span>' : ''}</h2>
+        <p>${items
+          ? `${items} ${items === 1 ? 'item' : 'items'}${booked ? ` · ${esc(inrShort(booked))} booked` : ''}`
+          : 'nothing booked, nothing due'}</p>
+      </div>
+      <span class="sc-day-badge">${items} ${items === 1 ? 'item' : 'items'}</span>
+    </div>
+    <div class="sc-day-body">
+      ${body || `<div class="sc-day-quiet"><span>${icon('clock')}</span><p>A quiet day. Nothing booked, no call logged, nothing due.</p></div>`}
+    </div>
+    <div class="sc-day-foot">
+      <span class="sc-day-foot-time">All times in India time</span>
+      ${cap('lead') ? `<button class="sc-day-add" data-act="lead-new">${icon('plus')} Add for this day</button>` : ''}
+    </div>
+  </div>`;
+}
+
+/**
+ * Targets, and how far the month has got.
+ *
+ * A bar, not a dial: the question is "how much of the number is done", and a bar
+ * answers a fraction better than an arc does - it has a length you can compare
+ * with the one under it. The figure is printed to the right so the bar does not
+ * have to be read precisely.
+ */
+function dashTargets(D) {
+  const d = D.data;
+  const line = d.targetLine || [];
+  const buckets = d.buckets || [];
+  const monthKey = (d.today || '').slice(0, 7);
+  const thisMonth = buckets.find((b) => String(b.month) === monthKey);
+  const target = (() => {
+    const idx = buckets.findIndex((b) => String(b.month) === monthKey);
+    return idx >= 0 ? Number(line[idx]) || 0 : 0;
+  })();
+  const booked = thisMonth ? Number(thisMonth.value) || 0 : 0;
+  const pct = target > 0 ? Math.min(999, Math.round((booked / target) * 100)) : 0;
+  const t = d.total || { kwp: 0, tons: 0 };
+  // Only a row with something to be measured against gets a bar. The pipeline
+  // is not a slice of the month's target - it is work for later - so it is
+  // shown as its own number rather than drawn as 300% of a bar that means
+  // something else.
+  const openValue = Number((d.funnel || {}).openValue) || 0;
+  const rows = [
+    { label: 'Booked this month', value: booked, of: target, money: true },
+    { label: 'Open pipeline', value: openValue, of: 0, money: true, note: 'not part of the target' },
+    { label: 'Capacity booked', value: t.kwp || 0, of: 0, money: false, unit: 'kWp', note: 'on the floor' },
+  ];
+  return `<div class="sc-card sc-goals">
+    <div class="sc-card-head">
+      <div><h2>Targets</h2><p>${target > 0 ? `${esc(inrShort(target))} set for ${esc(fmtMonth(monthKey))}` : 'No target set for this month'}</p></div>
+      ${target > 0 ? `<span class="sc-goal-pct${pct >= 100 ? ' done' : ''}">${pct}%</span>` : ''}
+    </div>
+    <div class="sc-goals-body">
+      ${rows.map((r) => {
+        const have = r.of > 0 ? Math.min(100, Math.round((r.value / r.of) * 100)) : 0;
+        const say = r.money ? inrShort(r.value) : `${n1(r.value)} ${r.unit}`;
+        const of = r.of > 0 ? (r.money ? ` of ${esc(inrShort(r.of))}` : ` of ${n1(r.of)}`) : '';
+        return `<div class="sc-goal">
+          <div class="sc-goal-line">
+            <span>${esc(r.label)}${r.note ? `<em>${esc(r.note)}</em>` : ''}</span>
+            <b>${esc(say)}<small>${of}</small></b>
+          </div>
+          ${r.of > 0 ? `<span class="sc-goal-bar"><i style="width:${Math.max(have > 0 ? 2 : 0, have)}%"></i></span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    ${target > 0 ? '' : `<p class="sc-goal-hint">An admin can set this month's number in Settings -> Planning, and it appears here with the line on the chart.</p>`}
+  </div>`;
+}
+
+/** "December 2026" from "2026-12", and "" from anything else. */
+function fmtMonth(key) {
+  if (!/^\d{4}-\d{2}$/.test(String(key || ''))) return '';
+  return new Date(key + '-01T00:00:00Z')
+    .toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * The pipeline, on its own page.
+ *
+ * A board needs width and the dashboard needs air, so they are two places. The
+ * forecast sits on top because it is the number the pipeline exists to produce.
+ */
+function dashPipelinePage() {
+  const D = S.dash;
+  const d = D.data;
+  if (!d || D.customPending) return dashPendingView(D);
+  const p = d.pipeline || null;
+  const fn = d.funnel || null;
+  return `<div class="sc-page">
+    ${dashControls(D)}
+    ${dashForecast(D)}
+    ${dashFunnel(fn)}
+    ${dashPipeline(D)}
+    ${dashQuality(D)}
+  </div>`;
+}
+
+function dashFunnel(fn) {
+  if (!fn || !(fn.steps || []).length) return '';
+  const steps = fn.steps;
+  const top = Math.max(1, ...steps.map((f) => f.reached));
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('funnel')}</span>
+        <div><p class="sc-eyebrow">Pipeline</p><h3>Where enquiries stop</h3></div></div>
+      <small class="sc-hint">${fn.openCount} open · ${esc(inrShort(fn.openValue))}</small>
+    </div>
+    <div class="funnel-rows">
+      ${steps.map((f, i) => `<button class="funnel-row" data-act="dash-funnel-tab" data-tab="open">
+        <span class="funnel-name">${esc(f.label)}</span>
+        <span class="funnel-track"><i style="width:${Math.max(6, Math.round((f.reached / top) * 100))}%"></i></span>
+        <span class="funnel-num">${f.reached}</span>
+        <span class="funnel-rate">${i === 0 ? '' : (f.rate === null ? '-' : f.rate + '%')}</span>
+      </button>`).join('')}
+    </div>
+    <div class="funnel-foot">
+      <span><b>${fn.decided}</b> decided</span>
+      <span><b>${fn.winRate === null ? '-' : fn.winRate + '%'}</b> win rate</span>
+      <span><b>${fn.lost}</b> lost · ${esc(inrShort(fn.lostAmount))}</span>
+    </div>
+  </div>`;
+}
+
+/**
+ * The pipeline, as a board.
+ *
+ * Four columns, one card per open enquiry, and each card says the thing that
+ * makes it worth opening: what it is worth, and whether anybody has touched it.
+ * The order inside a column is the order to work them in, so the leftmost card
+ * in "New" is the one that has gone quiet longest.
+ *
+ * Cards are buttons, not drag handles. Dragging is a mouse gesture that cannot be
+ * done from a phone and cannot be done with a keyboard, and the desk already has
+ * a drawer with the stage buttons in it. Opening the card is the same click on
+ * every device.
+ */
+
+function dashPipeline(D) {
+  const d = D.data;
+  const p = d && d.pipeline;
+  if (!p) return '';
+  const cols = p.columns || [];
+  if (!cols.length) return '';
+  const worker = (c) => {
+    const ink = c.owner_sub
+      ? ownerColour({ sub: c.owner_sub, colour: (d.owners || []).findIndex((o) => o.sub === c.owner_sub) })
+      : 'var(--text-3)';
+    return `<button class="pipe-card${c.idle ? ' idle' : ''}${c.chase === 'undated' ? ' undated' : ''}"
+      data-act="dash-lead" data-id="${esc(c.id)}">
+      <span class="pipe-top">
+        <span class="pipe-name">${esc(c.prospect)}</span>
+        <span class="pipe-dot" style="background:${ink}" title="${esc(c.owner_name || 'Nobody')}"></span>
+      </span>
+      <span class="pipe-mid">
+        <b>${esc(inrShort(c.value))}</b>
+        <small>${c.kwp ? esc(n1(c.kwp)) + ' kWp' : 'no size'}</small>
+      </span>
+      <span class="pipe-next">${esc(c.next)}</span>
+      <span class="pipe-foot">
+        <span>${esc(c.owner_name || 'Nobody')}</span>
+        <span>${c.daysIdle === null ? '' : esc(String(c.daysIdle)) + 'd'}</span>
+      </span>
+    </button>`;
+  };
+  return `<div class="sc-card sc-pipe">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('funnel')}</span>
+        <div><p class="sc-eyebrow">The work</p><h3>Pipeline</h3></div></div>
+      <div class="inline pipe-flags">
+        ${p.undated ? `<span class="pipe-flag warn">${p.undated} with no date</span>` : ''}
+        ${p.late ? `<span class="pipe-flag bad">${p.late} late</span>` : ''}
+        ${p.idle ? `<span class="pipe-flag">${p.idle} quiet 7+ days</span>` : ''}
+      </div>
+    </div>
+    <div class="pipe-board">
+      ${cols.map((col) => `<div class="pipe-col" data-stage="${esc(col.key)}">
+        <div class="pipe-col-head">
+          <span class="pipe-col-name">${esc(col.label)}</span>
+          <span class="pipe-col-num">${col.count}</span>
+          <span class="pipe-col-val">${esc(inrShort(col.value))}</span>
+        </div>
+        <div class="pipe-cards">
+          ${col.cards.length ? col.cards.map(worker).join('') : '<p class="pipe-empty">Nothing here.</p>'}
+        </div>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+
+/** What the pipeline is worth if the shop's own conversion rates hold. */
+
+function dashForecast(D) {
+  const d = D.data;
+  const p = d && d.pipeline;
+  if (!p) return '';
+  const booked = (d.total || {}).value || 0;
+  const total = booked + p.weighted;
+  const thin = (p.odds || []).filter((o) => o.assumed && o.key !== 'won').length;
+  return `<div class="sc-card">
+    <div class="sc-card-head">
+      <div class="sc-card-lead"><span class="sc-head-ico">${icon('chart')}</span>
+        <div><p class="sc-eyebrow">Likely</p><h3>What this period will close at</h3></div></div>
+      <small class="sc-hint">${thin ? 'Weighted by this shop\'s own rates where there is enough history' : 'Weighted by this shop\'s own conversion rates'}</small>
+    </div>
+    <div class="fc-row">
+      <div class="fc-fig"><b>${esc(inrShort(booked))}</b><span>booked</span></div>
+      <div class="fc-op">+</div>
+      <div class="fc-fig"><b>${esc(inrShort(p.weighted))}</b><span>pipeline, weighted</span></div>
+      <div class="fc-op">=</div>
+      <div class="fc-fig strong"><b>${esc(inrShort(total))}</b><span>expected</span></div>
+    </div>
+    <div class="fc-odds">
+      ${(p.odds || []).filter((o) => o.key !== 'won').map((o) => `<span class="${o.assumed ? 'thin' : ''}">
+        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Contacted' : (o.key === 'measured' ? 'Measured' : 'Quoted')))}
+        <b>${o.rate}%</b>${o.assumed ? '<i>assumed</i>' : ''}</span>`).join('')}
+    </div>
+  </div>`;
+}
+
+/** The whole board tab. */
+
+function dashQuality(D) {
+  const d = D.data;
+  if (!d) return '';
+  const losses = d.losses || [];
+  const sources = d.sourceQuality || [];
+  if (!losses.length && !sources.length) return '';
+  return `<div class="sc-split">
+    <div class="card">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('warn')}</span>
+        <div><p class="sc-eyebrow">Losses</p><h3>Why enquiries were lost</h3></div></div>
+        <small class="sc-hint">${losses.reduce((s2, l) => s2 + l.count, 0)} lost</small></div>
+      <div class="quality-rows">
+        ${losses.length ? losses.map((l) => `<div class="quality-row">
+          <span class="q-name">${esc(l.label)}</span>
+          <span class="q-bar"><i style="width:${Math.round((l.count / losses[0].count) * 100)}%"></i></span>
+          <span class="q-num">${l.count}</span>
+          <span class="q-val">${esc(inrShort(l.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
+      </div>
+    </div>
+    <div class="card">
+      <div class="sc-card-head"><div class="sc-card-lead"><span class="sc-head-ico">${icon('tag')}</span>
+        <div><p class="sc-eyebrow">Channels</p><h3>Which source pays</h3></div></div>
+        <small class="sc-hint">won, of everything that arrived</small></div>
+      <div class="quality-rows">
+        ${sources.length ? sources.slice(0, 6).map((q) => `<div class="quality-row">
+          <span class="q-name">${esc(q.label)}</span>
+          <span class="q-bar"><i style="width:${q.rate === null ? 0 : q.rate}%"></i></span>
+          <span class="q-num">${q.won}/${q.leads}</span>
+          <span class="q-val">${esc(inrShort(q.value))}</span>
+        </div>`).join('') : '<p class="pipe-empty">No enquiries with a source yet.</p>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+/** The two rings: who, and from where. */
+
+
+function viewSalesDash() {
+  const D = S.dash;
+  if (!D.data && !D.loading && !D.error && !D.customPending) loadDash();
+  // Four places, because the desk has four jobs: look at the month, read every
+  // enquiry in it, work the board, and read a person. The list is the second of
+  // them - it is what the desk opens after the shape of the month - so it is a
+  // tab beside them and not a shortcut in the corner.
+  // Enquiries is a tab, not a button in the head.
+  //
+  // It was reachable only through "All enquiries" in the corner, which is where
+  // a page puts a shortcut to something else - so the one list the desk works
+  // all day read as a side door. It is the second thing anybody opens: the
+  // month's shape, then every enquiry in it.
+  const tabs = [
+    { key: 'board', label: 'Overview' },
+    { key: 'desk', label: 'Enquiries' },
+    { key: 'pipeline', label: 'Pipeline' },
+    { key: 'members', label: 'Members' },
+  ];
+  // 'desk' is also still a place a link can land on - a funnel row opens the
+  // list filtered to its stage - so it is a valid state even though the tab bar
+  // now names it outright.
+  const tab = tabs.some((t) => t.key === D.tab) || D.tab === 'desk' ? D.tab : 'board';
+  return `<div class="dash-bar">
+    <div class="dash-tabs">
+      ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
+        data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
+    </div>
+    <div class="dash-bar-tools">
+      ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
+    </div>
+  </div>
+  <div class="dash-body">
+    ${tab === 'desk' ? viewSales()
+      : tab === 'pipeline' ? dashPipelinePage()
+        : tab === 'members' ? dashMembersPage(D)
+          : dashBoard()}
+  </div>`;
+}
+
+/** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
+function salesFiltered(rows, tab, today) {
+  const list = [...rows];
+  if (tab === 'today') {
+    return list.filter((l) => l.chase === 'chase' || l.chase === 'today')
+      .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  }
+  if (tab === 'open') {
+    return list.filter((l) => l.open)
+      .sort((a, b) => (a.chase === 'undated' ? 1 : 0) - (b.chase === 'undated' ? 1 : 0)
+        || String(a.follow_up_on || '9999').localeCompare(String(b.follow_up_on || '9999')));
+  }
+  if (tab === 'undated') return list.filter((l) => l.chase === 'undated');
+  if (tab === 'won') return list.filter((l) => l.stage === 'won');
+  if (tab === 'lost') return list.filter((l) => l.stage === 'lost');
+  void today;
+  return list;
+}
+
+/** One lead, as a line on the board. */
+function salesRowHtml(l, today) {
+  const late = l.chase === 'chase';
+  const tone = late ? 'late' : (l.chase === 'today' ? 'today' : (l.chase === 'undated' ? 'undated' : ''));
+  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+    <div class="sales-who">
+      <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
+        : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
+      <small class="sub-line">
+        ${l.channel ? `<span class="src-chip" title="Arrived by itself from ${esc(l.channel_label)}">${esc(l.channel_label)}</span>` : ''}
+        ${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}
+      </small>
+    </div>
+    <div class="sales-stage">
+      <span class="sales-chip">${esc(l.stage_label || l.stage)}</span>
+      <div class="sales-bar"><i style="width:${Number(l.progress) || 0}%"></i></div>
+    </div>
+    <div class="sales-money">
+      <b>${inrShort(l.value_calc)}</b>
+      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kWp' : ''}</small>
+    </div>
+    <div class="sales-when">
+      ${l.open
+        ? (late ? `<span class="sales-due late">${l.overdue}d late</span>`
+          : (l.chase === 'today' ? `<span class="sales-due today">today</span>`
+            : (l.chase === 'undated' ? `<span class="sales-due undated">no date</span>`
+              : `<span class="sales-due">${fmt(String(l.follow_up_on || ''))}</span>`)))
+        : `<span class="sales-due">${l.closed_at ? fmt(String(l.closed_at)) : ''}</span>`}
+      <small class="sub-line">${esc(l.owner_name || 'unassigned')}</small>
+    </div>
+  </div>`;
+}
+
+/** The funnel, drawn as a row of counters rather than a chart nobody reads. */
+function salesFunnelCard(D, fn) {
+  const stages = (D.stages || []).filter((s) => s.key !== 'lost');
+  const total = Math.max(1, ...stages.map((s) => (fn.by[s.key] || {}).count || 0));
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
+        <div><p class="h-eyebrow">The funnel</p><h3>Where the enquiries are</h3></div></div>
+      <small class="hint">${fn.decided ? `win rate ${fn.winRate}% over ${fn.decided} decided` : 'nothing decided yet'}</small>
+    </div>
+    <div class="sales-funnel">
+      ${stages.map((s) => {
+        const c = fn.by[s.key] || { count: 0, amount: 0 };
+        return `<div class="sales-step">
+          <div class="sales-step-label">${esc(s.label)}</div>
+          <div class="sales-step-bar"><i style="width:${Math.round((c.count / total) * 100)}%"></i></div>
+          <div class="sales-step-num"><b>${c.count}</b><small>${inrShort(c.amount)}</small></div>
+        </div>`;
+      }).join('')}
+    </div>
+    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided dealt${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
+  </div>`;
+}
+
+/** Why the deals that died, died. The useful part of a lost lead. */
+function salesLostCard(D) {
+  const lost = D.lost || {};
+  const reasons = (D.lostReasons || []);
+  const total = reasons.reduce((s, r) => s + (lost[r.key] || 0), 0);
+  if (!total) return '';
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('withdraw')}</span>
+        <div><p class="h-eyebrow">What went wrong</p><h3>${total} lost, by reason</h3></div></div>
+    </div>
+    <div class="sales-lost">
+      ${reasons.filter((r) => lost[r.key]).map((r) => `<div class="sales-lost-row">
+        <span>${esc(r.label)}</span>
+        <div class="sales-lost-bar"><i style="width:${Math.round(((lost[r.key] || 0) / total) * 100)}%"></i></div>
+        <b>${lost[r.key]}</b>
+        <small class="hint">${esc(r.fixes)}</small>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+
+/** Who is doing the work, busiest first. */
+function salesRepCard(D) {
+  return `<div class="card flush" style="margin-top:14px">
+    <div class="card-head">
+      <div class="lead"><span class="head-ico grey">${icon('users')}</span>
+        <div><p class="h-eyebrow">The desk</p><h3>Who is working what</h3></div></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Rep</th><th class="num">Leads</th><th class="num">Open</th>
+        <th class="num">Quoted</th><th class="num">Won</th><th class="num">Lost</th>
+        <th class="num">Won value</th><th class="num">Win rate</th></tr></thead>
+      <tbody>${D.reps.map((r) => `<tr>
+        <td><span class="cust">${esc(r.name)}</span></td>
+        <td class="num">${r.leads}</td>
+        <td class="num">${r.open}${r.inPlayAmount ? `<small class="sub-line">${inrShort(r.inPlayAmount)}</small>` : ''}</td>
+        <td class="num">${r.quoted}</td>
+        <td class="num">${r.won}</td>
+        <td class="num">${r.lost}</td>
+        <td class="num">${inrShort(r.wonAmount)}</td>
+        <td class="num">${r.winRate === null ? '<span class="hint">-</span>' : r.winRate + '%'}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+  </div>`;
+}
+
+/** Target against what has actually been booked. */
+function salesTargetBand(D, today) {
+  const T = (D.targets || {}).shop;
+  const month = (D.targets || {}).month || today.slice(0, 7);
+  const monthLabel = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  if (!T || !T.target) {
+    return `<div class="card" style="margin-top:14px">
+      <div class="note"><strong>No target for ${esc(monthLabel)}.</strong>
+        A target is what turns "we booked twelve" into "we are behind".
+        ${cap('ovr') ? `<div style="flex:1"></div><button class="btn small" data-act="sales-target">Set the month's target</button>` : ''}</div>
+    </div>`;
+  }
+  const ahead = Number(T.ahead) >= 0;
+  return `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
+        <div><p class="h-eyebrow">Target</p><h3>${esc(monthLabel)}</h3></div></div>
+      <div class="inline">
+        <span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${ahead ? '+' : ''}${inrShort(T.ahead)} ${ahead ? 'ahead of pace' : 'behind pace'}</span>
+        ${cap('ovr') ? `<button class="btn ghost small" data-act="sales-target">Change</button>` : ''}
+      </div>
+    </div>
+    <div class="sales-target-bar">
+      <div class="sales-target-fill" style="width:${Math.min(100, Number(T.pct) || 0)}%"></div>
+      <div class="sales-target-pace" style="left:${Math.min(100, Math.round((T.expected / (T.target || 1)) * 100))}%" title="where the month should be by today"></div>
+    </div>
+    <div class="sales-target-legend">
+      <span><b>${inrShort(T.booked)}</b> booked of ${inrShort(T.target)}</span>
+      <span class="hint">${T.pct}% · day ${T.elapsed} of ${T.days} · ${inrShort(T.left)} to go</span>
+    </div>
+  </div>`;
+}
+
+/** One lead open: what is known, what happened, and what to do next. */
+function leadDrawerHtml() {
+  const L = S.lead;
+  if (L.loading || !L.row) {
+    return `<div class="card">
+      <div class="drawer-sec-head">
+        <div class="lead">
+          <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
+            ${icon('back')}<span>Back</span></button>
+          <span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div>
+        </div>
+        <button class="btn ghost small" data-act="lead-close">Close</button>
+      </div>
+      <div class="empty">${L.error ? esc(L.error) : 'Reading the lead…'}</div>
+    </div>`;
+  }
+  const l = L.row;
+  const form = L.form || {};
+  // Read-only here is "holds none of the desk's three acts", not "cannot raise an
+  // order". A telecaller has `lead` and not `order`, and the drawer used to hide
+  // every control from them - a screen where the person doing the work saw no
+  // way to do it.
+  const readOnly = !(cap('lead') || cap('lfup') || cap('lwon'));
+  const v = (k, d) => (k in form ? form[k] : (l[k] === null || l[k] === undefined ? (d === undefined ? '' : d) : l[k]));
+  const stages = (S.sales.stages || []);
+  const open = l.open;
+  const nextStage = stages.filter((s) => s.key !== l.stage && (s.key !== 'won' || l.stage !== 'lost'));
+
+  return `
+  <div class="card flush lead-drawer">
+    <div class="card-head">
+      <div class="lead">
+        <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
+          ${icon('back')}<span>Back</span></button>
+        <span class="head-ico grey">${icon('rupee')}</span>
+        <div>
+          <p class="h-eyebrow">${esc(l.no)} · ${esc(l.stage_label)}</p>
+          <h3>${esc(l.prospect)}</h3>
+          <small class="sub-line">${esc(l.next || '')}</small>
+        </div>
+      </div>
+      <div class="inline">
+        ${open && l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')} Call</a>` : ''}
+        ${open && cap('send') && l.phone ? `<a class="btn ghost small" href="https://wa.me/91${esc(String(l.phone).replace(/\\D/g, '').slice(-10))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        <button class="btn ghost small" data-act="lead-close">Close</button>
+      </div>
+    </div>
+
+    <div class="lead-facts">
+      <div><span class="hint">Value</span><b>${inrShort(l.value_calc)}</b>
+        <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}</small></div>
+      <div><span class="hint">Size</span><b>${l.kwp ? n1(l.kwp) + ' kWp' : '-'}</b></div>
+      <div><span class="hint">Rep</span><b>${esc(l.owner_name || '-')}</b></div>
+      <div><span class="hint">Source</span><b>${esc(l.source_label || '-')}</b></div>
+      <div><span class="hint">Next call</span><b>${l.follow_up_on ? fmt(String(l.follow_up_on)) : 'not set'}</b>
+        ${l.overdue ? `<small class="sub-line">${l.overdue}d late</small>` : ''}</div>
+    </div>
+
+    ${open && !readOnly && (cap('lead') || cap('lfup')) ? `<div class="lead-followup">
+      <strong>${cap('lfup') ? 'Log a call and set the next one.' : 'Log a call.'}</strong>
+      <div class="inline" style="margin-top:8px">
+        <input class="input" id="leadNote" placeholder="They said…" value="${esc(v('note') || '')}" style="flex:1" />
+        ${cap('lfup') ? `<input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />` : ''}
+        ${cap('lead') ? `<button class="btn primary small" data-act="lead-touch">Log it</button>` : ''}
+      </div>
+      ${cap('lfup') ? `<div style="margin-top:8px">${quickDateButtons(l.id)}</div>`
+        : `<p class="hint" style="margin-top:6px">Logging the call is yours. Setting the next date belongs to somebody with Follow-up.</p>`}
+    </div>` : ''}
+
+    ${open && !readOnly && (cap('lfup') || cap('lwon')) ? `<div class="lead-move">
+      <strong>Move it</strong>
+      <div class="inline" style="margin-top:8px;flex-wrap:wrap">
+        ${nextStage.map((s) => {
+          // Moving a deal along is Follow-up work; ending it - won, or lost with
+          // a reason - is the tick that moves the numbers a review is held on.
+          const needs = (s.key === 'won' || s.key === 'lost') ? 'lwon' : 'lfup';
+          if (!cap(needs)) return '';
+          return `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
+          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
+
+    ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
+      <strong>Won - but no order yet.</strong>
+      <small class="hint">That is the next form. Raise the order on the order book, then point this lead at it.</small>
+      <div class="inline" style="margin-top:8px">
+        <input class="input" id="leadOrder" placeholder="Order id, e.g. ARS-2627-004" />
+        <button class="btn primary small" data-act="lead-convert" data-id="${esc(l.id)}">Link the order</button>
+      </div>
+    </div>` : (l.order_id ? `<div class="note" style="margin:0 16px 14px">
+      <strong>Became order ${esc(l.order_id)}.</strong> The order book is where the work lives now.</div>` : '')}
+
+    ${l.stage === 'lost' ? `<div class="note" style="margin:0 16px 14px">
+      <strong>Closed: ${esc(l.lost_label || 'lost')}.</strong> ${esc(l.lost_note || '')}</div>` : ''}
+
+    ${open && readOnly ? `<div class="note" style="margin:0 16px 14px">
+      <strong>A read-only seat on the desk.</strong> You can see every enquiry, its stage and its history. Recording an enquiry, setting a follow-up and closing a deal are three separate ticks - ask an admin for the ones your work needs.</div>` : ''}
+
+    <div class="drawer-sec-head" style="padding:0 16px">
+      <div class="lead"><div><p class="h-eyebrow">History</p><h3>${L.touches.length} entries</h3></div></div>
+    </div>
+    <div class="lead-history">
+      ${L.touches.length ? L.touches.map((t) => `<div class="lead-touch">
+        <span class="lead-touch-at">${esc(fmt(String(t.at || '').slice(0, 10)))}</span>
+        <span class="lead-touch-kind">${esc(t.kind)}</span>
+        <span class="lead-touch-note">${esc(t.note || '')}</span>
+        <small class="hint">${esc(t.by_name || '')}${t.next_on ? ' · next ' + esc(String(t.next_on)) : ''}</small>
+      </div>`).join('') : `<div class="empty"><span>Nothing recorded yet.</span></div>`}
+    </div>
+
+    ${!readOnly && cap('lead') ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
+      <div class="lead"><div><p class="h-eyebrow">The record</p><h3>Edit the enquiry</h3></div></div>
+    </div>
+    <div class="lead-edit">
+      ${leadField('prospect', 'Name', v('prospect'), 'text', 'Company, or the person who rang')}
+      ${leadField('project', 'Project', v('project'), 'text', 'What are they building')}
+      ${leadField('site', 'Site', v('site'), 'text', 'Where it goes')}
+      ${leadField('contact', 'Contact person', v('contact'), 'text')}
+      ${leadField('phone', 'Phone', v('phone'), 'tel')}
+      ${leadField('email', 'Email', v('email'), 'email')}
+      ${leadPhoneField('whatsapp', 'WhatsApp number', v('whatsapp'))}
+      ${leadField('city', 'City / area', v('city'), 'text')}
+      ${leadField('campaign', 'Marketing campaign', v('campaign'), 'text')}
+      ${leadField('segment', 'Segment / category', v('segment'), 'text')}
+      ${leadField('priority', 'Priority', v('priority'), 'text')}
+      ${leadField('monthly_bill', 'Avg monthly bill (₹)', v('monthly_bill'), 'number')}
+      ${leadField('follow_up_time', 'Follow-up time', v('follow_up_time'), 'time')}
+      ${leadField('kwp', 'Size (kWp)', v('kwp'), 'number')}
+      ${leadField('value', 'Value (₹)', v('value'), 'number', 'Leave empty and the shop rate is used')}
+      ${leadField('follow_up_on', 'Next follow-up', v('follow_up_on'), 'date')}
+      ${leadSelect('source', 'Came from', v('source'), [{ key: '', label: 'Not recorded' }, ...(S.sales.sources || [])])}
+      ${leadSelect('owner_sub', 'Sales owner', v('owner_sub'), [{ key: '', label: 'Unassigned' },
+        ...((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false)
+          .map((u) => ({ key: u.sub, label: u.name }))])}
+      <label class="field span2"><span>Notes</span>
+        <textarea class="input" id="leadNotesField" rows="3">${esc(v('notes') || '')}</textarea></label>
+      <div class="span2 inline" style="justify-content:flex-end">
+        ${cap('delete') && l.stage !== 'won' && !l.order_id ? `<button class="btn ghost small" data-act="lead-del" data-id="${esc(l.id)}" data-name="${esc(l.prospect)}">Delete</button>` : ''}
+        <button class="btn primary small" data-act="lead-save" data-id="${esc(l.id)}">Save</button>
+      </div>
+    </div>` : ''}
+  </div>`;
+}
+
+function leadField(name, label, value, type, hint) {
+  return `<label class="field"><span>${esc(label)}</span>
+    <input class="input" data-lead-field="${esc(name)}" type="${esc(type || 'text')}"
+      value="${esc(value === null || value === undefined ? '' : value)}"${hint ? ` title="${esc(hint)}"` : ''} />
+    ${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</label>`;
+}
+
+/**
+ * One row of the sheet, four fields across.
+ *
+ * The form used to be one `auto-fit` grid of eight boxes, so the row breaks fell
+ * wherever the window happened to be wide and the second row sat a few pixels
+ * lower than the first - the fields looked like they were drifting. Four named
+ * columns and a row per line means the alignment is the layout's job, not the
+ * viewport's. `.lead-row` carries the columns (see styles.css), and a field with
+ * a hint keeps its box the same height as its neighbours because the hint is
+ * drawn under every box whether it has one or not.
+ */
+function leadRow(fields) {
+  return `<div class="lead-row">${fields.join('')}</div>`;
+}
+
+/**
+ * The phone box, with the country code written on it.
+ *
+ * The digits are stored as they were typed - `phoneKey()` on the server folds
+ * `+91`, a leading `0` and the bare ten digits onto one number for matching, so
+ * what goes in the record does not have to be what the rep sees. `+91` is a
+ * prefix on the field rather than text inside it, so nobody has to delete it
+ * before typing ten digits, and a number pasted with the code already on it is
+ * stripped of the duplicate before it is saved.
+ */
+function leadPhoneField(name, label, value) {
+  const digits = String(value === null || value === undefined ? '' : value).replace(/[^\d]/g, '');
+  const local = digits.replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '').slice(0, 10);
+  return `<label class="field"><span>${esc(label)}</span>
+    <span class="phone-box">
+      <span class="phone-code" aria-hidden="true">+91</span>
+      <input class="input" data-lead-field="${esc(name)}" type="tel" inputmode="numeric"
+        autocomplete="tel-national" maxlength="14" placeholder="98200 11111"
+        value="${esc(local)}" title="Ten digits. +91 is added for you." />
+    </span>
+    <small class="hint">Ten digits, or paste with +91</small></label>`;
+}
+
+function leadSelect(name, label, value, opts) {
+  return `<label class="field"><span>${esc(label)}</span>
+    <select class="input" data-lead-field="${esc(name)}">
+      ${opts.map((o) => `<option value="${esc(o.key)}"${String(value || '') === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+    </select></label>`;
+}
+
+/** Keep the fixed sheet outside animated page containers and their stacking contexts. */
+function syncEnquiryDialog() {
+  let host = document.getElementById('enquiry-portal');
+  if (!(S.view === 'sales' && S.dash.tab === 'desk' && S.lead.id === '__new__' && cap('lead'))) {
+    if (host) host.remove();
+    return;
+  }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'enquiry-portal';
+    document.body.appendChild(host);
+  }
+  // Patch instead of replacing on each refresh, preserving typed input and scroll.
+  patchHtml(host, leadNewHtml());
+}
+
+/** The new-enquiry sheet for the Enquiries tab. */
+function leadNewHtml() {
+  const sources = S.sales.sources || [];
+  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
+  const options = (items) => [{ key: '', label: 'Select' }, ...items.map((label) => ({ key: label, label }))];
+  return `<div class="enquiry-overlay"><section class="card lead-drawer enquiry-dialog" role="dialog" aria-modal="true" aria-labelledby="enquiry-title">
+    <div class="card-head enquiry-head">
+      <div class="lead">
+        <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">${icon('back')}<span>Back</span></button>
+        <div><p class="h-eyebrow">Sales &amp; CRM</p><h3 id="enquiry-title">Add new solar enquiry</h3>
+          <p class="hint">Capture the customer, site, solar requirement and follow-up.</p></div>
+      </div>
+      <button class="btn ghost small" data-act="lead-close" aria-label="Close enquiry form">Close</button>
+    </div>
+    <div class="lead-edit enquiry-form">
+      ${leadRow([
+        leadField('contact', 'Contact person', '', 'text'),
+        leadField('prospect', 'Customer / society / company *', '', 'text'),
+      ])}
+      ${leadRow([
+        leadPhoneField('phone', 'Phone / mobile', ''),
+        leadPhoneField('whatsapp', 'WhatsApp number', ''),
+      ])}
+      ${leadRow([
+        leadField('email', 'Email', '', 'email'),
+        leadField('city', 'City / area', '', 'text'),
+      ])}
+      <div class="field-wide">${leadField('site', 'Site address', '', 'text')}</div>
+      ${leadRow([
+        leadSelect('source', 'Lead source / channel', '', [{ key: '', label: 'Select source' }, ...sources]),
+        leadField('campaign', 'Marketing campaign', '', 'text'),
+      ])}
+      ${leadRow([
+        leadSelect('segment', 'Segment / category', '', options(['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Other'])),
+        leadSelect('priority', 'Priority', '', options(['Hot', 'Warm', 'Cold'])),
+      ])}
+      ${leadRow([
+        leadField('kwp', 'Est. solar capacity (kWp)', '', 'number'),
+        leadField('monthly_bill', 'Avg monthly bill (₹)', '', 'number'),
+      ])}
+      ${leadRow([
+        leadField('value', 'Est. deal value (₹)', '', 'number', 'Leave empty to use the configured shop rate'),
+        leadSelect('stage', 'Pipeline stage', 'new', [{ key: 'new', label: 'New' }, ...(cap('lfup') ? (S.sales.stages || []).filter((st) => ['contacted', 'measured', 'quoted'].includes(st.key)) : [])]),
+      ])}
+      ${leadRow([
+        leadSelect('owner_sub', 'Assign sales owner', '', [{ key: '', label: 'Me' }, ...users.filter((u) => u.sub !== S.d.me.sub).map((u) => ({ key: u.sub, label: u.name }))]),
+        leadField('follow_up_on', 'Next follow-up date', '', 'date'),
+      ])}
+      ${leadRow([
+        leadField('follow_up_time', 'Follow-up time (optional)', '', 'time'),
+        leadField('project', 'Project', '', 'text'),
+      ])}
+      <div class="field-wide"><label class="field"><span>Next action / requirement note</span>
+        <textarea class="input" id="leadNotesField" rows="2"></textarea></label></div>
+      <div class="field-wide lead-act">
+        <span class="hint">Only customer / society / company is required.</span>
+        <button class="btn ghost small" data-act="lead-close">Cancel</button>
+        <button class="btn primary small" data-act="lead-create">${icon('plus')} Save enquiry</button>
+      </div>
+    </div>
+  </section></div>`;
+}
+
+function quickDateLabel(today) {
+  return 'It will be yours, and it will be at the top of your call list until somebody gives it a date.';
+}
+
+
+/* ── the sales desk's two small forms ─────────────────────────
+ * Both are `modal()`, because both are one decision each: why this deal died,
+ * and what this month is worth. Anything longer belongs on the page.
+ */
+
+/**
+ * Why a deal was lost.
+ *
+ * Eight reasons and a box for the one that is not among them, because the tally
+ * is the whole point - a "lost" with no reason is a row that teaches the shop
+ * nothing, and it is refused on the server too rather than only here.
+ */
+function leadLostModal(id) {
+  const reasons = S.sales.lostReasons || [];
+  modal({
+    title: 'Why was it lost?',
+    sub: 'The reason is the useful part. It is what next quarter\'s rate is decided on.',
+    body: `<div class="pod-form">
+      <label class="field"><span>What happened</span>
+        <select data-lost="reason">${reasons.map((r) =>
+          `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>In your words</span>
+        <textarea data-lost="note" rows="3" placeholder="They went with a cheaper fabricator in Bhosari."></textarea></label>
+      <label class="field"><span>Anything to do about it later?</span>
+        <input data-lost="later" placeholder="Optional - a note for whoever rings them next" /></label>
+    </div>`,
+    submit: 'Close it as lost',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-lost="${k}"]`)?.value || '';
+      const reason = get('reason');
+      const note = get('note');
+      if (reason === 'other' && !note.trim()) {
+        toast('Choose "Other" and then say what happened', 'err', 'Sales');
+        return;
+      }
+      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', {
+        stage: 'lost', lost_reason: reason, lost_note: note,
+      });
+      toast('Closed as lost', 'warn', 'Sales');
+      closeModal();
+      await loadLead(id);
+      await loadSales(true);
+      render();
+    },
+  });
+}
+
+/**
+ * This month's number.
+ *
+ * One box and who it is for, because a target is a single figure - the shop's,
+ * or one person's. There is no "edit the whole plan" screen here on purpose: the
+ * number that gets missed is the one nobody agreed to out loud.
+ */
+function salesTargetModal() {
+  const D = S.sales;
+  const month = (D.targets || {}).month || (D.today || '').slice(0, 7);
+  const shop = (D.targets || {}).shop || {};
+  const reps = D.reps || [];
+  modal({
+    title: 'A target for the month',
+    sub: `What ${month} is supposed to be worth. A target is what turns a count into a pace.`,
+    body: `<div class="pod-form">
+      <label class="field"><span>For</span>
+        <select data-target="sub">
+          <option value="">The whole shop</option>
+          ${reps.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join('')}
+        </select></label>
+      <label class="field"><span>Month</span>
+        <input data-target="month" type="month" value="${esc(month)}" /></label>
+      <label class="field"><span>Amount (₹)</span>
+        <input data-target="amount" type="number" min="0" step="1000"
+          value="${Number(shop.target) || ''}" placeholder="e.g. 25000000" /></label>
+    </div>
+    <p class="hint">The bar on the desk fills from what has actually been won this month, against this number.</p>`,
+    submit: 'Save the target',
+    submitClass: 'primary',
+    onSubmit: async () => {
+      const get = (k) => document.querySelector(`[data-target="${k}"]`)?.value || '';
+      const amount = Number(get('amount')) || 0;
+      const m = get('month');
+      if (!/^\d{4}-\d{2}$/.test(m)) { toast('Which month?', 'err', 'Sales'); return; }
+      await apiWithDelta('/api/sales/target', 'POST', { sub: get('sub'), month: m, amount });
+      toast('Target saved', 'ok', 'Sales');
+      closeModal();
+      await loadSales(true);
+      render();
+    },
+  });
+}
+
+/** Everything typed into the lead form, as the API wants it. */
+function readLeadForm() {
+  const out = {};
+  document.querySelectorAll('[data-lead-field]').forEach((el) => {
+    const key = el.dataset.leadField;
+    const raw = el.value === undefined ? '' : el.value;
+    if (key === 'kwp' || key === 'value' || key === 'monthly_bill') out[key] = raw === '' ? null : Number(raw);
+    else if (key === 'phone' || key === 'whatsapp') {
+      // Ten digits, whatever form they arrived in. A number typed as
+      // `+91 98200 11111` or `098200 11111` is stored as `9820011111` - the
+      // server can match either, but one shape in the column is one shape to
+      // read, export and dial.
+      const ten = String(raw || '').replace(/[^\d]/g, '')
+        .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+      out[key] = ten ? ten.slice(-10) : '';
+    } else out[key] = raw;
+  });
+  const notes = document.getElementById('leadNotesField');
+  if (notes) out.notes = notes.value || '';
+  if (out.owner_sub) {
+    const person = ((S.d && S.d.users) || []).find((u) => u.sub === out.owner_sub);
+    if (person) out.owner_name = person.name;
+  }
+  return out;
+}
+
+function viewQuotes() {
+  const Q = S.quotes;
+  if (!Q.fresh && !Q.loading && !Q.failed) loadQuotes();
+  const today = (S.d && S.d.today) || todayLocal();
+  // An open sheet is the editor; the list is what is behind it.
+  if (S.qedit.id) return quoteEditorHtml();
+  if (!Q.fresh && !Q.loading) {
+    return `<div class="card">${Q.failed
+      ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span><div>Quotations could not be read.</div>
+           <small class="hint">${esc(Q.error || '')}</small>
+           <button class="btn small ghost" data-act="quote-reload" style="margin-top:10px">Try again</button></div>`
+      : `<div class="empty"><span>Loading quotations…</span></div>`}</div>`;
+  }
+  if (!Q.fresh) return `<div class="card"><div class="empty"><span>Loading quotations…</span></div></div>`;
+
+  const rows = Q.rows || [];
+  const open = rows.filter((q) => !['converted', 'lost'].includes(qState(q, today)));
+  const closed = rows.filter((q) => ['converted', 'lost'].includes(qState(q, today)));
+
+  return `
+  ${quotesBand(rows, today)}
+  ${rows.length ? '' : `<div class="card" style="margin-top:14px">
+    <div class="empty"><span class="empty-ico">${icon('rupee')}</span>
+      <div>No quotation has been written yet.</div>
+      <small class="hint">A quotation is what goes to a customer before the PO. It keeps the rate you offered and the date it stops being real.</small>
+      ${cap('quote_write') ? `<button class="btn primary small" data-act="quote-new" style="margin-top:12px">${icon('plus')} New quotation</button>` : ''}
+    </div></div>`}
+
+  ${open.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('rupee')}</span>
+        <div><p class="h-eyebrow">On the table</p><h3>Open quotations</h3></div></div>
+      <div class="inline"><span class="count-pill">${open.length}</span>
+        ${cap('quote_write') ? `<button class="btn primary small" data-act="quote-new">${icon('plus')} New quotation</button>` : ''}</div>
+    </div>
+    <div class="q-list">${open.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}
+
+  ${closed.length ? `<div class="card" style="margin-top:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+        <div><p class="h-eyebrow">History</p><h3>Entered and lost</h3></div></div>
+      <span class="hint">${closed.length}</span>
+    </div>
+    <div class="q-list quiet">${closed.map((q) => quoteRowHtml(q, today)).join('')}</div>
+  </div>` : ''}`;
+}
+
+/**
+ * The editor.
+ *
+ * A sheet, not a form: the lines are typed straight into rows, and the total
+ * moves as they are typed. Nothing here waits for a round trip - the arithmetic
+ * is local, and saving is one press.
+ */
+function quoteEditorHtml() {
+  const E = S.qedit;
+  const q = E.quote || {};
+  const today = E.today || (S.d && S.d.today) || '';
+  const totals = qTotals(E.lines, q.ohp_pct, q.gst_pct);
+  const state = E.quote ? qState(E.quote, today) : 'draft';
+  const next = E.quote ? qNext(E.quote, today) : { text: 'Not sent yet. Nothing here is promised to anybody.', tone: 'neutral' };
+  const po = qPoCheck(q);
+  const can = cap('quote_write') && state !== 'converted';
+  const isNew = !E.id;
+
+  return `
+  <div class="q-editor">
+    <div class="q-ed-head">
+      <div>
+        <p class="h-eyebrow">${isNew ? 'New' : esc(q.no || '')}</p>
+        <h2>${isNew ? 'A new quotation' : esc(q.customer || '')}</h2>
+        <div class="inline" style="margin-top:6px">
+          ${isNew ? '' : qChip(q, today)}
+          <span class="q-next inline-next ${next.tone}">${esc(next.text)}</span>
+        </div>
+      </div>
+      <div class="inline">
+        <button class="btn ghost" data-act="quote-back">Close</button>
+        ${isNew ? '' : `<a class="btn" href="#/report/quote/${encodeURIComponent(E.id)}">${icon('file')}<span>Sheet</span></a>`}
+        ${can && state !== 'converted' ? `<button class="btn primary" data-act="quote-save" data-id="${esc(E.id || '')}">${icon('check')}<span>${isNew ? 'Save the sheet' : 'Save changes'}</span></button>` : ''}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="q-fields">
+        <label class="field"><span>Customer</span>
+          <input ${can ? '' : 'disabled'} data-qf="customer" value="${esc(q.customer || '')}" placeholder="Kirloskar Oil Engines Ltd" /></label>
+        <label class="field"><span>Project</span>
+          <input ${can ? '' : 'disabled'} data-qf="project" value="${esc(q.project || '')}" placeholder="Pune rooftop" /></label>
+        <label class="field"><span>Structure</span>
+          <input ${can ? '' : 'disabled'} data-qf="structure_type" value="${esc(q.structure_type || '')}" placeholder="2PX4 15°" /></label>
+        <label class="field"><span>Capacity (kWp)</span>
+          <input ${can ? '' : 'disabled'} data-qf="kwp" type="number" step="0.01" value="${q.kwp ?? ''}" placeholder="3.3" /></label>
+        <label class="field"><span>Quantity (MT)</span>
+          <input ${can ? '' : 'disabled'} data-qf="mt" type="number" step="0.01" value="${q.mt ?? ''}" placeholder="4.2" /></label>
+        <label class="field"><span>Tables</span>
+          <input ${can ? '' : 'disabled'} data-qf="tables" type="number" step="1" min="1" value="${q.tables ?? 1}" /></label>
+        <label class="field"><span>Overhead &amp; profit %</span>
+          <input ${can ? '' : 'disabled'} data-qf="ohp_pct" type="number" step="0.5" min="0" value="${q.ohp_pct ?? 0}" /></label>
+        <label class="field"><span>GST %</span>
+          <input ${can ? '' : 'disabled'} data-qf="gst_pct" type="number" step="0.5" min="0" max="50" value="${q.gst_pct ?? 18}" /></label>
+        <label class="field"><span>Valid for (days)</span>
+          <input ${can ? '' : 'disabled'} data-qf="valid_days" type="number" step="1" min="0" max="365" value="${q.valid_days ?? 30}" /></label>
+        <label class="field"><span>Sent on</span>
+          <input ${can ? '' : 'disabled'} data-qf="sent_on" type="date" value="${esc(q.sent_on || '')}" /></label>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+          <div><p class="h-eyebrow">What is offered</p><h3>Lines</h3></div></div>
+        ${can ? '<button class="btn ghost small" data-act="quote-line-add">+ Add a line</button>' : ''}
+      </div>
+      <div class="q-lines" data-q-lines>${quoteLinesHtml()}</div>
+      <div class="q-total" data-q-total>${quoteTotalsHtml(totals)}</div>
+    </div>
+
+    ${E.id ? `<div class="card" style="margin-bottom:14px">
+      <div class="drawer-sec-head">
+        <div class="lead"><span class="head-ico grey">${icon('check')}</span>
+          <div><p class="h-eyebrow">The customer's answer</p><h3>Purchase order</h3></div></div>
+        ${po.state === 'ok' ? `<span class="q-chip done">${icon('check')}Matches the quotation</span>` : ''}
+        ${po.state === 'differs' ? `<span class="q-chip warn">${icon('warn')}${inr(Math.abs(po.delta))} ${po.delta > 0 ? 'more' : 'less'}</span>` : ''}
+      </div>
+      <div class="q-po">
+        <label class="field"><span>PO number</span>
+          <input ${can ? '' : 'disabled'} data-qp="po_no" value="${esc(q.po_no || '')}" placeholder="KO/PO/8891" /></label>
+        <label class="field"><span>PO date</span>
+          <input ${can ? '' : 'disabled'} data-qp="po_date" type="date" value="${esc(q.po_date || '')}" /></label>
+        <label class="field"><span>PO value (tax included)</span>
+          <input ${can ? '' : 'disabled'} data-qp="po_value" type="number" step="0.01" value="${q.po_value ?? ''}" placeholder="${q.total ?? ''}" /></label>
+        ${can ? `<button class="btn ghost small" data-act="quote-po-save" data-id="${esc(E.id)}">${icon('check')}<span>Record the PO</span></button>` : ''}
+      </div>
+      ${po.state === 'differs' ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and the quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Entering the order at the PO's figure is a different sale; the screen will ask before it does.</span></div>` : ''}
+    </div>` : ''}
+
+    ${can && E.id && state !== 'converted' ? `<div class="q-foot-acts">
+      ${state === 'draft' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="sent">${icon('send')}<span>Mark sent - starts the clock</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost" data-act="quote-status" data-id="${esc(E.id)}" data-s="accepted">${icon('check')}<span>The customer accepted</span></button>` : ''}
+      ${state === 'sent' || state === 'expired' ? `<button class="btn ghost danger" data-act="quote-status" data-id="${esc(E.id)}" data-s="lost">Lost it</button>` : ''}
+      ${cap('order') && ['accepted', 'po_received', 'sent', 'expired'].includes(state)
+        ? `<button class="btn primary" data-act="quote-enter" data-id="${esc(E.id)}">${icon('box')}<span>Enter the order</span></button>` : ''}
+    </div>` : ''}
+    ${state === 'converted' ? `<div class="q-converted">${icon('check')}
+      <span>This quotation is order <b>${esc(q.order_id || '')}</b>. It is kept as the record of what was offered, and it does not change any more.</span></div>` : ''}
+  </div>`;
+}
+
+function quoteLinesHtml() {
+  const lines = S.qedit.lines || [];
+  const can = cap('quote_write') && (S.qedit.quote || {}).status !== 'converted';
+  return `<div class="ql-head">
+      <span>#</span><span>Description</span><span>HSN</span><span class="num">Qty</span>
+      <span>Unit</span><span class="num">Rate</span><span class="num">Amount</span><span></span>
+    </div>
+    ${lines.map((l, i) => `<div class="ql-row" data-line="${i}">
+      <span class="mono dim">${i + 1}</span>
+      <input ${can ? '' : 'disabled'} data-ql="description" value="${esc(l.description || '')}" placeholder="Structural steel, 2PX4 15°" aria-label="Description" />
+      <input ${can ? '' : 'disabled'} data-ql="hsn" value="${esc(l.hsn || '')}" placeholder="7308" aria-label="HSN" />
+      <input ${can ? '' : 'disabled'} data-ql="qty" type="number" step="0.01" min="0" value="${l.qty ?? 1}" class="num" aria-label="Quantity" />
+      <input ${can ? '' : 'disabled'} data-ql="unit" value="${esc(l.unit || '')}" placeholder="MT" aria-label="Unit" />
+      <input ${can ? '' : 'disabled'} data-ql="rate" type="number" step="0.01" min="0" value="${l.rate ?? ''}" class="num" aria-label="Rate" />
+      <span class="num ql-amt">${inr(qLineAmount(l))}</span>
+      ${can ? `<button type="button" class="icon-btn" data-act="quote-line-del" data-row="${i}" title="Remove this line">×</button>` : "<span></span>"}
+    </div>`).join('')}
+    ${lines.length ? '' : `<div class="q-empty-lines"><span>No lines yet.</span>
+      ${can ? '<button class="btn ghost small" data-act="quote-line-add">+ Add the first line</button>' : ''}</div>`}`;
+}
+
+function quoteTotalsHtml(t) {
+  return `<div class="qt-rows">
+    <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+    <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+    <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+    <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+    <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+  </div>`;
+}
+
+/** Read the typed sheet back out of the DOM. */
+function readQuoteForm() {
+  const get = (k) => {
+    const el = document.querySelector(`[data-qf="${k}"]`);
+    return el ? el.value : '';
+  };
+  const poGet = (k) => {
+    const el = document.querySelector(`[data-qp="${k}"]`);
+    return el ? el.value : '';
+  };
+  const host = document.querySelector('[data-q-lines]');
+  const lines = host ? [...host.querySelectorAll('.ql-row')].map((row) => ({
+    description: (row.querySelector('[data-ql="description"]')?.value || '').trim(),
+    hsn: (row.querySelector('[data-ql="hsn"]')?.value || '').trim(),
+    qty: Number(row.querySelector('[data-ql="qty"]')?.value) || 0,
+    unit: (row.querySelector('[data-ql="unit"]')?.value || '').trim(),
+    rate: Number(row.querySelector('[data-ql="rate"]')?.value) || 0,
+  })) : [];
+  const num = (k) => {
+    const v = get(k);
+    return v === '' ? null : Number(v);
+  };
+  return {
+    form: {
+      customer: get('customer').trim(),
+      project: get('project').trim(),
+      structure_type: get('structure_type').trim(),
+      kwp: num('kwp'), mt: num('mt'),
+      tables: Number(get('tables')) || 1,
+      ohp_pct: Number(get('ohp_pct')) || 0,
+      gst_pct: Number(get('gst_pct')) || 0,
+      valid_days: Number(get('valid_days')) || 0,
+      sent_on: get('sent_on') || '',
+    },
+    po: { po_no: poGet('po_no').trim(), po_date: poGet('po_date'), po_value: poGet('po_value') === '' ? null : Number(poGet('po_value')) },
+    lines,
+  };
+}
+
+/** Repaint the line table and the total from what is typed, without a round trip. */
+function repaintQuoteTotals() {
+  const { form, lines } = readQuoteForm();
+  const host = document.querySelector('[data-q-lines]');
+  const totalHost = document.querySelector('[data-q-total]');
+  if (host) {
+    // Only the amount column changes as a rate is typed; rebuilding the rows
+    // would take the cursor out of the box the person is typing in.
+    const rows = host.querySelectorAll('.ql-row');
+    rows.forEach((row, i) => {
+      const amt = row.querySelector('.ql-amt');
+      if (amt) amt.textContent = inr(qLineAmount(lines[i]));
+    });
+  }
+  if (totalHost) totalHost.innerHTML = quoteTotalsHtml(qTotals(lines, form.ohp_pct, form.gst_pct));
+}
+
+function openQuoteEditor(id) {
+  if (!id) {
+    S.qedit = {
+      id: null,
+      quote: { ohp_pct: 0, gst_pct: 18, valid_days: 30, tables: 1 },
+      lines: [{ description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }],
+      totals: null, today: (S.d && S.d.today) || '', po: null, state: 'draft', next: null,
+    };
+    S.view = 'quotes';
+    if (location.hash !== '#/quotes') history.replaceState(null, '', '#/quotes');
+    render();
+    return;
+  }
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id));
+  if (!row) { toast('That quotation is not in the list - refresh and try again', 'err'); return; }
+  S.qedit = {
+    id: row.id,
+    quote: { ...row, lines: undefined },
+    lines: (row.lineRows || qLinesFromList(row)),
+    totals: null,
+    today: (S.d && S.d.today) || '',
+    po: qPoCheck(row),
+    state: qState(row, (S.d && S.d.today) || ''),
+    next: qNext(row, (S.d && S.d.today) || ''),
+  };
+  // The list does not carry the lines (one request for the whole list is the
+  // point), so the sheet is read when one is opened.
+  loadQuoteSheet(id);
+  render();
+}
+
+let QLINE_CACHE = {};
+function qLinesFromList(row) { return QLINE_CACHE[row.id] || []; }
+
+async function loadQuoteSheet(id) {
+  try {
+    const res = await api(`/api/quotes/${encodeURIComponent(id)}`);
+    if (String(S.qedit.id) !== String(id)) return;
+    QLINE_CACHE[id] = res.lines || [];
+    S.qedit = { ...S.qedit, quote: { ...res.quote }, lines: res.lines || [], totals: res.totals, today: res.today, po: res.po, state: res.state, next: res.next };
+    if (S.view === 'quotes') render();
+  } catch (e) {
+    toast(e.message, 'err', 'Quotation');
+  }
+}
+
+/**
+ * Enter the order from a quotation.
+ *
+ * The one write in this feature that matters. It sends to the Worker, which
+ * creates the order through the same path a typed order takes - so the sales
+ * handover, the stage plan and the design assignment all happen. A PO that
+ * disagrees with the sheet is refused once, by name, and only goes ahead when
+ * somebody confirms the PO's figure is the one to use.
+ */
+function quoteEnterModal(id) {
+  const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || (S.qedit.quote || {});
+  const po = qPoCheck(row);
+  const differs = po.state === 'differs';
+  modal({
+    title: `Enter the order from ${row.no || 'this quotation'}`,
+    sub: 'The order is created here, with the sales handover and the stage plan, exactly as a typed order would be. The quotation then becomes history.',
+    body: `<div class="quote-enter">
+      <div class="qe-facts">
+        <div><span>Customer</span><b>${esc(row.customer || '-')}</b></div>
+        <div><span>Project</span><b>${esc(row.project || '-')}</b></div>
+        <div><span>Quantity</span><b>${row.mt ? n1(row.mt) + ' MT' : '-'}</b></div>
+        <div><span>Order value</span><b>${inr(differs ? po.poValue : row.total)}</b></div>
+      </div>
+      ${differs ? `<div class="q-warn">${icon('warn')}
+        <span>The PO says <b>${inr(po.poValue)}</b> and this quotation says <b>${inr(po.quoteValue)}</b> - <b>${inr(Math.abs(po.delta))}</b> ${po.delta > 0 ? 'more on the PO' : 'less on the PO'}.
+        Tick below only if the PO's figure is the agreed one.</span></div>
+        <label class="field qe-accept"><span>
+          <input type="checkbox" data-qe-accept /> Enter the order at the PO's value, not the quotation's
+        </span></label>` : ''}
+      <p class="hint">The rate is derived from the total so that the first invoice reproduces what the customer agreed to. Nothing here changes the quotation itself.</p>
+    </div>`,
+    submit: 'Enter the order',
+    submitClass: 'primary',
+    onSubmit: async (_data, form) => {
+      const accept = !!(form || document).querySelector('[data-qe-accept]')?.checked;
+      await apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/convert`, 'POST', { accept_po_value: accept })
+        .then((res) => {
+          S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+          S.quotes = { ...S.quotes, fresh: false };
+          toast(`Order ${res.orderId} entered`, 'ok', 'From the quotation');
+          setTimeout(() => { location.hash = '#/orders'; }, 400);
+          return res;
+        });
+    },
+  });
 }
 
 function viewCustomers() {
@@ -7206,6 +11261,7 @@ function viewAnalytics() {
  * nothing reads is worse than no dropdown: it teaches the operator that the
  * screen lies, and they stop trusting the parts that work.
  */
+
 function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const dis = canEdit ? '' : 'disabled';
   // The master switch owns the three below it. While it is off they are shown
@@ -7270,7 +11326,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
   const routeRows = [
     routeRow('briefing', 'Morning briefing', 'to everyone, every working morning'),
     routeRow('alert', 'Stage alerts', 'when a step is late or due today'),
-    routeRow('admin', 'Admin report', 'the system mail, to the admin - not the owner'),
+    routeRow('admin', 'Office report', 'the system mail, to the office - not the owner'),
     routeRow('accounts', 'Accounts mail', 'invoices and challans sent to a customer'),
   ].join('');
 
@@ -7293,7 +11349,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
     </div>`;
   const noticeRows = notices.length
     ? notices.map(noticeRow).join('')
-    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved yet. Type a line, tick the days it should ride on, then press <b>Add line</b> - it appears at the foot of that morning's briefing, never as a separate mail.</p>`;
+    : `<p class="sub-line" style="margin:0 0 4px">Nothing saved. A line rides at the foot of that morning's briefing, never as a second mail.</p>`;
 
   return `
   <div class="card mail-card" style="margin-top:14px">
@@ -7302,10 +11358,10 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         <span class="mail-ico">${icon('send')}</span>
         <div>
           <div class="inline" style="gap:8px">
-            <h3 style="margin:0">Email &amp; AI Dispatch</h3>
-            <span class="pill-amber">Admin Only</span>
+            <h3 class="set-h" style="margin:0">Email</h3>
+            <span class="pill-amber">Office only</span>
           </div>
-          <p class="sub-line" style="margin-top:3px">Automated morning briefings &amp; smart AI delay alerts</p>
+          <p class="set-line">The morning briefing, the alerts, and who gets them.</p>
         </div>
       </div>
       <div class="inline" style="gap:10px">
@@ -7359,8 +11415,9 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       </section>
 
       <section class="mail-sect">
-        <div class="mail-sect-head"><b>What goes out</b><span class="hint">each switch is one kind of mail</span></div>
+        <div class="mail-sect-head"><b>What goes out</b><span class="hint">one switch per kind of mail</span></div>
         <div class="mail-features">
+          <div class="mail-feat-head"><b>Every morning</b><span>One mail, at the dispatch time above</span></div>
           <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="digest" ${mailOn && nfy.digest ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
@@ -7370,6 +11427,18 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             </div>
             <span class="pill-time${mailOn ? '' : ' is-off'}" data-digest-time>${esc(timeValue)}</span>
           </div>
+
+          <div class="mail-feature">
+            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
+              <span class="switch-track"><span class="switch-dot"></span></span></label>
+            <div class="feature-main">
+              <b>Skip people who have nothing to read</b>
+              <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
+            </div>
+            <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
+          </div>
+
+          <div class="mail-feat-head"><b>The moment it happens</b><span>Straight away, whatever the schedule says</span></div>
 
           <div class="mail-feature">
             <label class="switch small"><input type="checkbox" data-notify="urgent" ${mailOn && nfy.urgent ? 'checked' : ''} ${kidsDis} />
@@ -7385,25 +11454,10 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
             <label class="switch small"><input type="checkbox" data-notify="adminReport" ${mailOn && nfy.adminReport ? 'checked' : ''} ${kidsDis} />
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
-              <b>Admin Report</b>
-              <p>Sign-ins, access requests, refused mail, late steps and gaps - to the admin, not the owner.</p>
+              <b>Office report</b>
+              <p>Sign-ins, access requests, refused mail, late steps and gaps - to the office, not the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminReport ? '' : ' is-off'}">${esc(adminAt)}</span>
-          </div>
-
-          <div class="mail-feature">
-            <label class="switch small"><input type="checkbox" data-notify="digestOnlyWithWork" ${mailOn && nfy.digestOnlyWithWork !== false ? 'checked' : ''} ${kidsDis} />
-              <span class="switch-track"><span class="switch-dot"></span></span></label>
-            <div class="feature-main">
-              <b>Skip people who have nothing to read</b>
-              <p>Nothing of their own and nothing waiting in their department - no mail that morning.</p>
-            </div>
-            <span class="pill-time${mailOn ? '' : ' is-off'}">${mailOn && nfy.digestOnlyWithWork !== false ? 'Quiet' : 'Everyone'}</span>
-          </div>
-
-          <div class="mail-feat-head">
-            <b>Event mail</b>
-            <span>The facts that cannot wait for tomorrow</span>
           </div>
 
           <div class="mail-feature">
@@ -7411,7 +11465,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
               <span class="switch-track"><span class="switch-dot"></span></span></label>
             <div class="feature-main">
               <b>Security &amp; user incidents</b>
-              <p>An account created, a role or password changed, repeated wrong passwords - to the admin, the moment it happens. Never the owner.</p>
+              <p>An account created, a role or password changed, repeated wrong passwords - to the office, the moment it happens. Never the owner.</p>
             </div>
             <span class="pill-time${mailOn && nfy.adminInstant !== false ? '' : ' is-off'}">Instant</span>
           </div>
@@ -7463,11 +11517,31 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
         : `<div class="mail-people-list">
             ${[...byDept.entries()].map(([dept, people]) => {
               const on = people.filter((u) => !mute.has(String(u.sub))).length;
+              // The department's own answer, in one picker: everyone on the
+              // floor, or only one role on it. It is read off the switches
+              // below, so the picker can never say something the row does not -
+              // and it is a shortcut, not a second copy of the truth.
+              const roles = [...new Set(people.map((u) => String(u.role || 'viewer')))];
+              const muted = people.filter((u) => mute.has(String(u.sub)));
+              const unmuted = people.filter((u) => !mute.has(String(u.sub)));
+              let deptRole = '';
+              if (muted.length && unmuted.length) {
+                const only = [...new Set(unmuted.map((u) => String(u.role || 'viewer')))];
+                if (only.length === 1) deptRole = only[0];
+              } else if (muted.length && !unmuted.length) {
+                deptRole = ''; // everyone off is not a role
+              }
               return `
               <div class="mail-dept">
                 <div class="mail-dept-head">
                   <span class="mail-dept-name">${esc(dept)}</span>
                   <span class="mail-dept-count">${mailOn ? on : 0}/${people.length}</span>
+                  <label class="mail-dept-pick" title="Mail everyone on this floor, or only one role">
+                    <select data-dept-role="${esc(dept)}" ${kidsDis} aria-label="Who on ${esc(dept)} gets mail">
+                      <option value=""${deptRole === '' ? ' selected' : ''}>Everyone</option>
+                      ${roles.map((r) => `<option value="${esc(r)}"${deptRole === r ? ' selected' : ''}>${esc(roleLabel(r))} only</option>`).join('')}
+                    </select>
+                  </label>
                   <button type="button" class="link-btn small" data-act="mail-dept-all" data-dept="${esc(dept)}" ${kidsDis}>
                     All on
                   </button>
@@ -7487,7 +11561,8 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
                       <span class="mail-person-role">${esc(roleLabel(u.role))}</span>
                     </span>
                     <span class="mail-person-mail">${esc(u.email)}${mailTodayChip(u.sub)}</span>
-                    <input type="checkbox" data-mail-person="${esc(u.sub)}" ${off ? '' : 'checked'} ${kidsDis}
+                    <input type="checkbox" data-mail-person="${esc(u.sub)}" data-role="${esc(u.role || 'viewer')}"
+                           ${off ? '' : 'checked'} ${kidsDis}
                            aria-label="${esc(u.name || u.email)} gets mail" />
                     <span class="switch-track"><span class="switch-dot"></span></span>
                   </label>`;
@@ -7597,11 +11672,11 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <div>
             <b>Message everyone</b>
             <p class="sub-line" style="margin-top:3px">
-              One mail from the admin address to the team, or to one department. Somebody who switched
+              One mail from the office address to the team, or to one department. Somebody who switched
               mail off does not get it.
             </p>
           </div>
-          <span class="pill-time">Admin</span>
+          <span class="pill-time">Office</span>
         </summary>
         <div class="mail-people-body">
           <div class="inline" style="gap:8px;margin-bottom:8px">
@@ -7626,12 +11701,9 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
           <span class="summary-chev" aria-hidden="true">${icon('chevron')}</span>
           <div>
             <b>Welcome mail</b>
-            <p class="sub-line" style="margin-top:3px">
-              One mail per person in the approved letterhead: their login, their password, the four things
-              the software does, and one button into it. The office inbox gets a copy.
-            </p>
+            <p class="sub-line" style="margin-top:3px">One mail each: their login, their password, one button in. The office inbox gets a copy.</p>
           </div>
-          <span class="pill-time">Admin</span>
+          <span class="pill-time">Office</span>
         </summary>
         <div class="mail-people-body">
           <div class="mail-feature">
@@ -7698,7 +11770,7 @@ function mailDispatchCard(s, nfy, canEdit, tzNow, channels) {
       <div class="inline" style="gap:8px">
         <button type="button" class="btn ghost small" data-act="mail-preview">Preview Mail</button>
         <button type="button" class="btn ghost small" data-act="mail-test" ${dis}>Send Test</button>
-        <button type="button" class="btn primary small" data-act="mail-save" ${dis}>Save Settings</button>
+
       </div>
     </div>
   </div>`;
@@ -7747,6 +11819,27 @@ function toggleDept(dept, on) {
   if (touched) toast(`${dept}: ${on ? 'all on' : 'all off'} - press Save Settings to keep it`, 'ok');
 }
 
+// One role, one floor: the shortcut behind the department's picker. It moves the
+// same checkboxes All on / All off move - so a person can still be switched
+// individually afterwards, and nothing is saved until Save.
+function deptRole(select) {
+  const block = select.closest('.mail-dept');
+  if (!block) return;
+  const want = String(select.value || '');
+  let touched = 0;
+  for (const box of block.querySelectorAll('[data-mail-person]')) {
+    const on = want === '' || String(box.getAttribute('data-role') || '') === want;
+    if (box.checked !== on) { box.checked = on; touched++; }
+  }
+  refreshMailPeopleCount();
+  const dept = select.getAttribute('data-dept-role') || 'This floor';
+  if (!touched) return;
+  const label = want ? select.options[select.selectedIndex].textContent.trim() : 'Everyone';
+  const mute = Array.from(document.querySelectorAll('[data-mail-person]'))
+    .filter((b) => !b.checked).map((b) => b.getAttribute('data-mail-person'));
+  saveNotifyExtra({ mailMute: mute }, `${dept}: ${label}`);
+}
+
 /* ── access control, one person at a time ─────────────────────── */
 
 /**
@@ -7755,12 +11848,23 @@ function toggleDept(dept, on) {
  * Delete is last on purpose - everything an admin invents is added under it.
  */
 const ACCESS_BASE = [
-  ['order', 'New order'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
+  ['order', 'New order'], ['quote_read', 'Read quotations'], ['quote_write', 'Create and edit quotations'], ['sal', 'Sales handover'], ['des', 'Design'], ['apr', 'Design approval'],
   ['das', 'Design reassign'],
   ['mat', 'Material'], ['ps', 'Prod start'], ['pf', 'Prod done'], ['qc', 'QC'],
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
+  ['assign_purchase', 'Assign purchase work'], ['assign_production', 'Assign production work'],
+  ['assign_qc', 'Assign QC work'], ['assign_dispatch', 'Assign dispatch work'],
   ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
+  // The sales desk's three acts, in the order a lead travels: record it, give it
+  // a next date, end it. Split from the screen for the reason spelled out in
+  // `plan.ts`: reading the board and deciding a deal is dead are different
+  // amounts of trust.
+  ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+  // Settings is two ticks because it is two jobs: the shop's numbers, and the
+  // channels that let the outside world write into the desk. `ovr` follows
+  // `settings` in the same tab, so it is listed once, above, where it was.
+  ['conn', 'Connections'],
 ];
 const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
 
@@ -7772,23 +11876,14 @@ const ACCESS_POWER = ['users', 'settings', 'delete', 'approve'];
  * them is reading over a shoulder. Grouped the way the sidebar groups them, so
  * the box and the menu say the same words.
  */
-const ACCESS_PAGES = [
-  ['page_dashboard', 'Dashboard', 'Work pages'],
-  ['page_orders', 'Orders', 'Work pages'],
-  ['page_design', 'Design desk', 'Work pages'],
-  ['page_dispatch', 'Dispatch log', 'Work pages'],
-  ['page_reports', 'Reports', 'Work pages'],
-  ['page_customers', 'Customers', 'Work pages'],
-  ['page_capacity', 'Capacity plan', 'Work pages'],
-  ['page_analytics', 'Analytics', 'Work pages'],
-  ['page_users', 'Users & roles', 'Administration'],
-  ['page_settings', 'Settings', 'Administration'],
-  ['page_activity', 'Activity', 'Administration'],
-  ['page_sessions', 'Sessions & devices', 'Administration'],
-];
 const PAGE_OF_VIEW = {
   dashboard: 'page_dashboard', orders: 'page_orders', design: 'page_design', dispatch: 'page_dispatch',
+  purchase: 'page_purchase', production: 'page_production', qc: 'page_qc', dispatchdesk: 'page_dispatchdesk',
   reports: 'page_reports', report: 'page_reports', customers: 'page_customers',
+  quotes: 'page_quotations',
+  // Its own tick, not the order book: see page_sales in plan.ts for why the two
+  // audiences are different.
+  sales: 'page_sales',
   capacity: 'page_capacity', analytics: 'page_analytics', users: 'page_users',
   settings: 'page_settings', activity: 'page_activity', sessions: 'page_sessions',
   kit: 'page_dispatch',
@@ -7796,7 +11891,8 @@ const PAGE_OF_VIEW = {
 const isPageKey = (key) => String(key).startsWith('page_');
 /** May this account open that screen? The Worker answered it for everybody. */
 function canPage(view) {
-  const key = PAGE_OF_VIEW[view];
+  const key = view === 'report' && S.report && S.report.kind === 'quote'
+    ? 'page_quotations' : PAGE_OF_VIEW[view];
   if (!key) return true;          // the order drawer, a document: not screens
   const caps = (S.d && S.d.capabilities) || {};
   // A build of the Worker that has never heard of page ticks sends no such key,
@@ -7804,6 +11900,11 @@ function canPage(view) {
   // while the deploy lands: a key that is absent means "no opinion, show it".
   // An explicit false - the server's own answer - is what hides a page.
   if (!(key in caps)) return true;
+  // Settings is one screen holding two ticks, so the door opens for either of
+  // them and the tab bar inside decides which rooms are there. Holding
+  // Connections without the planning numbers must open Settings on Connections,
+  // not a tab whose only content refuses to save.
+  if (key === 'page_settings' && (caps.conn || caps.settings || canEditAccess(S.d && S.d.me))) return true;
   if (!caps[key]) return false;
   // The Design desk is one floor's desk, so the tick is not the whole answer: a
   // Sales editor holding it would open a screen where every button refuses them.
@@ -7822,16 +11923,6 @@ function canPage(view) {
  * The five steps that are somebody's day job, in pipeline order. Approval and QC
  * are not here on purpose: a pool is what they are.
  */
-const ASSIGN_STAGE_ROWS = [
-  { key: 'des' }, { key: 'mat' }, { key: 'ps' }, { key: 'pf' }, { key: 'dsp' },
-];
-const ASSIGN_MODES = [
-  { id: 'off', label: 'Off - nobody is put on it' },
-  { id: 'pool', label: 'Pool - whoever accepts' },
-  { id: 'busy', label: 'Least busy on the floor' },
-  { id: 'named', label: 'A named person' },
-];
-
 const ACCESS_PRESET_ROLES = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
 /** Everything tickable: the built-ins, then whatever the admin invented. */
@@ -7863,9 +11954,28 @@ function accessCatalogue() {
   return [...ACCESS_BASE, ...defs.map((d) => [d.key, d.label])];
 }
 
-/** Every key the card can save: the actions, then the screens. */
+/**
+ * Every key the card can save: the actions, then the screens.
+ *
+ * The screens come from the same catalogue the rail is drawn from, so a screen
+ * the Worker knows about is a screen this card can save - the two lists used to
+ * be written separately, and the day a desk was added the access card quietly
+ * stopped being able to give it.
+ */
 function accessKeys() {
-  return [...accessCatalogue().map(([k]) => k), ...ACCESS_PAGES.map(([k]) => k)];
+  return [...accessCatalogue().map(([k]) => k), ...accessPages().flatMap(pagePoints)];
+}
+
+/**
+ * The points one page holds: its door (when it is a screen) then its acts.
+ *
+ * Workspace is not a screen - nothing opens into it - so it has no door. It used
+ * to draw one, and the Worker dropped the tick on every save: an "Open
+ * Workspace" box that came back unticked the next morning.
+ */
+function pagePoints(p) {
+  const acts = Array.isArray(p.controls) ? p.controls : [];
+  return p.key === 'page_workspace' ? acts.slice() : [p.key, ...acts];
 }
 
 function accessRoles() {
@@ -7943,6 +12053,13 @@ function accessDepts() {
 function accessUi() {
   if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
   const ui = S.accessUI;
+  // "All departments" is a subject, not a department: it must not be folded onto
+  // a real one, and it has no members.
+  if (ui.dept === ACCESS_ALL_DEPTS) {
+    ui.sub = '';
+    ui.scope = '';
+    return ui;
+  }
   const depts = accessDepts();
   const shown = foldDeptUi(ui.dept);
   const hit = depts.find((d) => d.toLowerCase() === String(shown).toLowerCase());
@@ -7981,6 +12098,45 @@ function accessPeopleInDept(dept) {
   const want = String(dept || '').toLowerCase();
   return (S.d.users || []).filter((p) => p.active !== 0
     && deptListOf(p).some((d) => String(d).toLowerCase() === want));
+}
+
+/**
+ * "All departments" is a subject like any other: something to do for the whole
+ * shop at once. It is written as one rule per floor, so a floor keeps the points
+ * nobody else needed - ticking here adds to everyone, unticking takes away from
+ * everyone, and nothing else moves.
+ */
+const ACCESS_ALL_DEPTS = '__all__';
+
+/** One person, one permission list across all their Management departments. */
+function accessUnified(person) {
+  return !!person && deptListOf(person).length > 1
+    && deptListOf(person).some((d) => foldDeptUi(d).toLowerCase() === 'management');
+}
+
+/** The floors that exist in practice: people on them, or a rule already written. */
+function accessLiveDepts() {
+  const rules = (S.d && S.d.settings && S.d.settings.accessDept) || {};
+  return accessDepts().filter((d) => accessPeopleInDept(d).length
+    || Object.keys(rules).some((k) => foldDeptUi(k).toLowerCase() === d.toLowerCase()));
+}
+
+/** What one floor's rule says - else what its people's roles say. */
+function accessDeptKeys(dept) {
+  const s = (S.d && S.d.settings) || {};
+  const cat = accessKeys();
+  const rules = s.accessDept || {};
+  const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(dept).toLowerCase());
+  const list = key && Array.isArray(rules[key]) ? rules[key] : accessRolePreview(dept);
+  return list.filter((k) => cat.includes(k));
+}
+
+/** The points every floor holds: what "everyone" means on this screen. */
+function accessEveryoneKeys() {
+  const depts = accessLiveDepts();
+  if (!depts.length) return [];
+  const lists = depts.map(accessDeptKeys);
+  return lists[0].filter((k) => lists.every((l) => l.includes(k)));
 }
 
 /** The role list a department's people follow, unioned - only as a preview. */
@@ -8026,11 +12182,138 @@ function accessSelKey(ui) {
   return 'sub:' + ui.sub + (ui.scope ? '|' + foldDeptUi(ui.scope) : '');
 }
 
-function accessTicked(ui) {
+/* ── One Save, and nothing before it ────────────────────────────────
+ * The card is an editor, not a switchboard. A click moves the screen; the
+ * record moves when Save is pressed, and not one moment before. The working
+ * copy is S.d.settings itself - so a tick, a department, a new access and the
+ * page it lives on are all read from one place while somebody works - and
+ * `staged.before` is the copy put back if they press Discard or the save fails.
+ *
+ * It used to be a draft over the ticks only, wiped the moment somebody changed
+ * department. Ten ticks into a floor-wide list, one glance at a person threw
+ * them away silently, and the Save that followed wrote whatever was left.
+ */
+const ACCESS_STAGED_GROUPS = ['access', 'accessPeople', 'accessDept', 'accessGrants', 'accessCustom', 'profileDepts'];
+const accessClone = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+
+/** The working copy, when there is one. */
+function accessStaged() {
+  return (S.accessUI && S.accessUI.staged) || null;
+}
+
+/** A cached server baseline cannot describe other unsaved matrix changes. */
+function accessBaselineReady(sub) {
+  if (!Array.isArray((S.d.accessPersonCaps || {})[sub])) return false;
+  const st = accessStaged();
+  if (!st) return true;
+  const current = S.d.settings || {};
+  return ['access', 'accessDept', 'accessGrants', 'accessCustom'].every((k) =>
+    JSON.stringify(current[k] ?? null) === JSON.stringify(st.before[k] ?? null))
+    && !st.users[sub];
+}
+
+/** The first click opens the working copy; every click after it adds a line. */
+function accessStageBegin(note) {
+  const ui = accessUi();
+  if (!ui.staged) {
+    const s = S.d.settings || {};
+    const before = {};
+    for (const k of ACCESS_STAGED_GROUPS) before[k] = accessClone(s[k]);
+    ui.staged = { before, notes: [], users: {} };
+  }
+  if (note) accessStageNote(note);
+  return ui.staged;
+}
+
+/** One line for the bar: what is waiting to be saved, in the shop's words. */
+function accessStageNote(text) {
+  const st = S.accessUI && S.accessUI.staged;
+  if (!st || !text) return;
+  if (!st.notes.includes(text)) st.notes.push(text);
+}
+
+/** An account whose departments move with these ticks, remembered for the save. */
+function accessStageUserBefore(sub) {
+  const st = accessStageBegin();
+  if (st.users[sub]) return;
+  const u = (S.d.users || []).find((x) => String(x.sub) === String(sub)) || {};
+  st.users[sub] = { dept: u.dept || null, depts: accessClone(deptListOf(u)) };
+}
+
+/** Put everything back the way it was, exactly. */
+function accessDiscardStaged(silent) {
+  const st = accessStaged();
+  if (!st) return;
+  const s = (S.d.settings = S.d.settings || {});
+  for (const k of ACCESS_STAGED_GROUPS) {
+    if (st.before[k] === null) delete s[k];
+    else s[k] = accessClone(st.before[k]);
+  }
+  for (const [sub, was] of Object.entries(st.users || {})) {
+    S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub)
+      ? { ...u, dept: was.dept, depts: JSON.stringify(was.depts || []) } : u));
+  }
+  const ui = accessUi();
+  ui.staged = null;
+  ui.diff = '';
+  refreshAccessCard();
+  if (!silent) toast('Changes discarded', 'ok');
+}
+
+/** The ticks, written to the working copy - never to a draft that can vanish. */
+function stageAccessKeys(keys) {
+  const ui = accessUi();
+  const cat = new Set(accessKeys());
+  const out = [];
+  for (const k of keys) if (cat.has(k) && !out.includes(k)) out.push(k);
+  const s = (S.d.settings = S.d.settings || {});
+  accessStageBegin();
+  const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+  if (ui.sub && ui.scope && !accessUnified(person)) {
+    const grants = { ...(s.accessGrants || {}) };
+    grants[ui.sub] = { ...(grants[ui.sub] || {}), [ui.scope]: out };
+    s.accessGrants = grants;
+  } else if (ui.sub) {
+    s.accessPeople = { ...(s.accessPeople || {}), [ui.sub]: out };
+  } else if (ui.dept === ACCESS_ALL_DEPTS) {
+    // Everyone together: the change lands on every floor, and the points only
+    // some floors needed stay exactly where they are.
+    const prev = accessEveryoneKeys();
+    const added = out.filter((k) => !prev.includes(k));
+    const removed = prev.filter((k) => !out.includes(k));
+    const dept = { ...(s.accessDept || {}) };
+    for (const name of accessLiveDepts()) {
+      const cur = accessDeptKeys(name);
+      for (const old of Object.keys(dept)) {
+        if (foldDeptUi(old).toLowerCase() === name.toLowerCase()) delete dept[old];
+      }
+      // A floor that already has a point keeps it once: adding a point for
+      // everybody must not write the same key twice into a rule.
+      dept[name] = [...cur.filter((k) => !removed.includes(k)), ...added.filter((k) => !cur.includes(k))];
+    }
+    s.accessDept = dept;
+  } else {
+    const dept = { ...(s.accessDept || {}) };
+    for (const name of Object.keys(dept)) {
+      if (foldDeptUi(name).toLowerCase() === String(ui.dept).toLowerCase()) delete dept[name];
+    }
+    dept[ui.dept] = out;
+    s.accessDept = dept;
+  }
+  return out;
+}
+
+/**
+ * What this subject may do today, straight from the saved lists.
+ *
+ * The screen keeps a working copy while somebody is editing (a page tab is a
+ * repaint, and a repaint must not throw away a tick), so `accessTicked` reads the
+ * working copy and this reads the truth underneath it.
+ */
+function accessEffective(ui) {
   const s = (S.d && S.d.settings) || {};
   const cat = accessKeys();
-  const sel = accessSelKey(ui);
-  if (S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel) return S.accessUI.draft.keys.slice();
+  if (!ui.sub && ui.dept === ACCESS_ALL_DEPTS) return accessEveryoneKeys();
   if (!ui.sub) {
     // "All" edits the department's own rule. With no rule yet, the screen shows
     // what those people can do today (their roles) so nothing looks empty that
@@ -8039,6 +12322,13 @@ function accessTicked(ui) {
     const key = Object.keys(rules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
     if (key && Array.isArray(rules[key])) return rules[key].filter((k) => cat.includes(k));
     return accessRolePreview(ui.dept).filter((k) => cat.includes(k));
+  }
+  const personForUnified = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
+  if (accessUnified(personForUnified)) {
+    const own = (s.accessPeople || {})[ui.sub];
+    if (Array.isArray(own)) return own.filter((k) => cat.includes(k));
+    const effective = (S.d.accessPersonCaps || {})[ui.sub];
+    return Array.isArray(effective) ? effective.filter((k) => cat.includes(k)) : [];
   }
   // A department this person was given in Access control: what was ticked for
   // them there *is* the floor's rule, so the panel shows it instead of the
@@ -8068,19 +12358,81 @@ function accessTicked(ui) {
   return (((s.access || {})[person ? person.role : 'editor'] || []).slice());
 }
 
-/** Remember the ticks on screen, so a repaint mid-edit cannot lose them. */
-function rememberAccessTicks() {
+
+/** What the card is holding for this subject: the working copy, never a draft. */
+function accessTicked(ui) {
+  return accessEffective(ui);
+}
+
+/** The page a control belongs to - one page owns a control, always. */
+function pageOwning(key) {
+  return accessPages().find((p) => (p.controls || []).includes(key)) || null;
+}
+
+/** One control ticked or unticked, and the page it lives on follows it. */
+function applyTick(key, on) {
   const ui = accessUi();
-  const keys = Array.from(document.querySelectorAll('[data-access-tick]'))
-    .filter((b) => b.checked)
-    .map((b) => b.dataset.accessTick);
-  S.accessUI.draft = { sel: accessSelKey(ui), keys };
+  const list = accessTicked(ui);
+  const owner = pageOwning(key);
+  const rest = list.filter((k) => k !== key && !(key === 'quote_read' && !on && k === 'quote_write'));
+  const label = POINT_LABEL[key] || key;
+  accessStageBegin();
+  if (!on) {
+    accessStageNote(`${owner ? owner.label + ': ' : ''}\u2212 ${label}`);
+    return stageAccessKeys(rest);
+  }
+  const next = [...rest, key];
+  // A control without its page is a permission nobody can use - the screen it
+  // acts on would be hidden. Ticking one opens its page; unticking them all
+  // leaves the page itself, because "view only" is a real answer.
+  if (owner && !next.includes(owner.key)) next.push(owner.key);
+  if (key === 'quote_write' && !next.includes('quote_read')) next.push('quote_read');
+  accessStageNote(`${owner ? owner.label + ': ' : ''}+ ${label}`);
+  return stageAccessKeys(next);
+}
+
+/**
+ * What changed, point by point.
+ *
+ * On this screen the difference *is* the decision: "Orders: + Hold an order" is a
+ * sentence somebody can check against the meeting, and "Full" is not.
+ */
+function accessDiffText(before, after) {
+  const nameOf = (k) => {
+    const p = accessPages().find((x) => x.key === k);
+    if (p) return `Open ${p.label}`;
+    const custom = accessCatalogue().find(([key]) => key === k);
+    return POINT_LABEL[k] || (custom ? custom[1] : k);
+  };
+  const added = after.filter((k) => !before.includes(k)).map(nameOf);
+  const gone = before.filter((k) => !after.includes(k)).map(nameOf);
+  const parts = [];
+  if (added.length) parts.push(`+ ${added.join(', ')}`);
+  if (gone.length) parts.push(`- ${gone.join(', ')}`);
+  return parts.join(' · ');
+}
+
+/**
+ * The door to a page, opened or closed.
+ *
+ * Closing it takes the page's own points with it: a permission nobody can reach
+ * is a tick that lies, and an admin who closes Orders should not have to hunt for
+ * the five boxes underneath it.
+ */
+function applyPageTick(key, on) {
+  const page = accessPages().find((p) => p.key === key);
+  if (!page) return;
+  const owned = new Set([page.key, ...(page.controls || [])]);
+  const rest = accessTicked(accessUi()).filter((k) => !owned.has(k));
+  accessStageBegin();
+  accessStageNote(on ? `${page.label}: opened` : `${page.label}: closed, with its points`);
+  return stageAccessKeys(on ? [...rest, page.key, ...(page.key === 'page_quotations' ? ['quote_read'] : [])] : rest);
 }
 
 function refreshAccessCard() {
   const host = document.querySelector('[data-access-card]');
   if (!host) return;
-  host.innerHTML = accessCardHtml(cap('settings'), cap('users'));
+  host.innerHTML = accessCardHtml(canEditAccess(S.d && S.d.me), cap('users'));
 }
 
 /**
@@ -8090,12 +12442,134 @@ function refreshAccessCard() {
  * department's own rule, which every account in that department follows; a person
  * overrides it for themselves. The screen says which of the two is in force.
  */
+/* ── The pages, as the Access screen shows them ────────────────────
+ * The Worker sends the catalogue (`meta.pages`), so a page that exists is a tab
+ * here and a control that exists is under it. This table is only the fallback
+ * for a client that met a Worker too old to send it: the same twelve screens,
+ * in the same order, with the controls each one draws.
+ */
+const ACCESS_PAGE_FALLBACK = [
+  { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
+  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
+  { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
+  // Its own screen, and its own controls: an enquiry is worked (logged, moved,
+  // closed) but a lead never becomes an order from here - that act stays under
+  // Orders, because putting work on the plant is a different promise.
+  { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
+  { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
+  { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
+  { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf', 'assign_production'] },
+  { key: 'page_qc', label: 'QC desk', group: 'Work', controls: ['qc', 'assign_qc'] },
+  { key: 'page_dispatchdesk', label: 'Dispatch desk', group: 'Work', controls: ['dsp', 'assign_dispatch'] },
+  { key: 'page_dispatch', label: 'Dispatch log', group: 'Work', controls: ['disp', 'send'] },
+  { key: 'page_reports', label: 'Reports', group: 'Work', controls: [] },
+  { key: 'page_customers', label: 'Customers', group: 'Work', controls: [] },
+  { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
+  { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
+  { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'conn', 'ovr'] },
+  { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
+  { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
+];
+const WORKSPACE_PAGE = { key: 'page_workspace', label: 'Workspace', group: 'Work', controls: [] };
+
+/** Every page, in the order the sidebar shows them, plus Workspace at the end. */
+function accessPages() {
+  const sent = S.d && S.d.meta && Array.isArray(S.d.meta.pages) ? S.d.meta.pages : null;
+  const list = (sent && sent.length ? sent : ACCESS_PAGE_FALLBACK)
+    .filter((p) => p && p.key)
+    .map((p) => ({ ...p, controls: Array.isArray(p.controls) ? p.controls : [] }));
+  // An access the office invented belongs to the page it was added on, and the
+  // ones added before pages were recorded - signing in above all - live in
+  // Workspace, the page that is not a screen.
+  const claimed = new Set(list.flatMap((p) => p.controls || []));
+  const perPage = new Map();
+  const loose = [];
+  for (const d of ((S.d && S.d.settings && S.d.settings.accessCustom) || [])) {
+    const key = d && d.key;
+    if (!key || claimed.has(key) || key === 'login') continue;
+    const page = list.some((p) => p.key === d.page) ? d.page : '';
+    if (page) {
+      if (!perPage.has(page)) perPage.set(page, []);
+      perPage.get(page).push(key);
+    } else {
+      loose.push(key);
+    }
+  }
+  const hasLogin = accessCatalogue().some(([k]) => k === 'login');
+  const extra = [...(hasLogin ? ['login'] : []), ...loose];
+  const out = list.map((p) => ({ ...p, controls: [...(p.controls || []), ...(perPage.get(p.key) || [])] }));
+  out.push({ ...WORKSPACE_PAGE, controls: extra });
+  return out;
+}
+
+/**
+ * Every permission, in the words the work uses for the act.
+ *
+ * The screen used to offer three answers over a list of keys - "Everything" on
+ * Orders - and nobody can check a word like that, so each key is a sentence. The office asks narrower
+ * questions: may this person add an order? hold one? delete one? So each key has
+ * its own sentence, and the panel is a list of those sentences.
+ */
+const POINT_LABEL = {
+  order: 'Add an order',
+  quote_read: 'Read quotations',
+  quote_write: 'Create and edit quotations',
+  sal: 'Confirm the sale',
+  hold: 'Hold an order',
+  approve: 'Approve the final date',
+  delete: 'Delete an order',
+  des: 'Work the design',
+  apr: 'Approve the drawing',
+  das: 'Reassign the design',
+  mat: 'Book material',
+  ps: 'Start production',
+  pf: 'Finish production',
+  qc: 'Record QC',
+  dsp: 'Mark ready to dispatch',
+  disp: 'Log a dispatch',
+  send: 'Send documents to a customer',
+  // The Sales & CRM board's three acts: an enquiry, its follow-up, and the
+  // judgement that a deal is won or lost. Without these, Save would name the
+  // keys (`lead`, `lfup`, `lwon`) to the person reading it.
+  lead: 'Record an enquiry',
+  lfup: 'Set a follow-up',
+  lwon: 'Close a deal won or lost',
+  users: 'Add people and change access',
+  settings: 'Change the planning numbers',
+  ovr: 'Override a step',
+  login: 'Sign in',
+};
+
+/** The page the panel is showing - the last one looked at, or the first. */
+function accessPageNow(pages) {
+  if (!S.accessUI) S.accessUI = { dept: '', sub: '', scope: '', draft: null };
+  const key = S.accessUI.page;
+  // Open on a page that has something to decide. A card that opens on Dashboard
+  // - three ways to say "yes" about a screen with no controls - teaches nothing
+  // about what this screen does.
+  return pages.find((p) => p.key === key)
+    || pages.find((p) => (p.controls || []).length)
+    || pages[0];
+}
+
+/**
+ * The access card: the pages down the left, the chosen page's controls on the
+ * right.
+ *
+ * The question the screen answers is "what may this person do on this screen?",
+ * so it is asked that way - a page at a time, with the controls that page
+ * actually draws. Each control is one point, named the way the shop names the
+ * act - "Add an order", "Hold an order" - because a tick beside a sentence can
+ * be checked and a word like "Everything" cannot.
+ */
 function accessCardHtml(canEdit, canPower) {
   const s = (S.d && S.d.settings) || {};
   const peopleAccess = s.accessPeople || {};
   const deptRules = s.accessDept || {};
   const ui = accessUi();
-  const cat = accessCatalogue();
+  if (ui.saving) canEdit = false;
+  const catalog = new Map(accessCatalogue());
   const body = accessTicked(ui);
   const people = accessPeopleInDept(ui.dept);
   const person = ui.sub ? people.find((p) => p.sub === ui.sub) : null;
@@ -8103,79 +12577,64 @@ function accessCardHtml(canEdit, canPower) {
   const ownList = !!(person && Array.isArray(peopleAccess[person.sub]));
   const ruleKey = Object.keys(deptRules).find((d) => foldDeptUi(d).toLowerCase() === String(ui.dept).toLowerCase());
   const deptRule = ruleKey ? deptRules[ruleKey] : null;
-  // Owner is full by definition, and nobody may edit their own ticks - the one
-  // account you can lock out of the access screen is your own.
-  // An Owner is full access by role, so their list of ticks means nothing - with
-  // one exception, and it is the reason this screen exists: the Users tick is what
-  // lets that owner open this screen. That one box stays live for an admin to set.
   const ownerSel = !!(person && person.role === 'owner');
-  const locked = !canEdit || (isMe && !ui.scope);
+  const unified = accessUnified(person);
+  const otherDept = unified && foldDeptUi(ui.dept).toLowerCase() !== 'management';
+  const baselineMissing = unified && !ownList && !accessBaselineReady(person.sub);
+  const locked = !canEdit || (isMe && (!ui.scope || unified)) || otherDept || baselineMissing;
   const roleLocked = !canPower && (!!person && (person.role === 'admin' || person.role === 'manager'));
   const customKeys = new Set(((s.accessCustom) || []).map((d) => d.key));
 
-  // Whatever is on screen stays in the list - including a department typed here a
-  // moment ago, which has no account and no rule of its own yet.
+  const everyone = !ui.sub && ui.dept === ACCESS_ALL_DEPTS;
   const deptList = accessDepts();
-  if (!deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
-  const deptOptions = deptList.map((d) => ({ value: d, label: d }));
-  // Custom is the last thing in the list, the way it reads in every other
-  // picker here - not a button off to the side.
+  if (!everyone && !deptList.some((d) => d.toLowerCase() === String(ui.dept).toLowerCase())) deptList.push(ui.dept);
+  // First in the list, where it is found without scrolling: one job for the whole
+  // shop at once, written onto every floor's rule.
+  const deptOptions = [{ value: ACCESS_ALL_DEPTS, label: 'All departments (everyone)' },
+    ...deptList.map((d) => ({ value: d, label: d }))];
   if (canEdit) deptOptions.push({ value: '__custom__', label: '+ Custom department…' });
-  // What the ticks under this line are about to change, in five words. Which
-  // person and which departments, nothing else - no explanation of the model on
-  // the screen that edits it.
-  const personDepts = person ? deptListOf(person) : [];
+
   const whoName = person ? (person.name || person.email || 'This person') : '';
-  // The departments this person has, as chips: their own is where they sit, the
-  // rest were given to them here. Picking one decides which floor the ticks below
-  // belong to, which is the whole point of one person covering two departments.
   const ownDept = person ? (foldDeptUi(person.dept) || ui.dept) : '';
   const grantedDepts = person ? grantDeptsOf(person) : [];
   const scope = person ? (ui.scope || '') : '';
-  // The menu offers every department; the ones this person already has are shown
-  // and disabled, so a department cannot be added twice and the list never looks
-  // as if a name disappeared.
   const heldDepts = person ? deptListOf(person) : [];
   const deptMenu = accessDepts().map((d) => {
     const has = heldDepts.some((x) => foldDeptUi(x).toLowerCase() === d.toLowerCase());
     return { value: has ? '' : d, label: has ? d + ' - added' : d, disabled: has };
   });
-  // One pill per department. The name is the department whose ticks are below;
-  // the little circle on its left is the card - filled, that department shows on
-  // this person's profile, and more than one can be filled.
   const shownNow = person ? profileDeptsOf(person) : [];
   const shownOn = (d) => shownNow.some((x) => foldDeptUi(x).toLowerCase() === foldDeptUi(d).toLowerCase());
   const pill = (label, value, on, dept, removable) => `<span class="dept-pill${on ? ' is-on' : ''}">
       ${dept ? `<button type="button" class="pill-dot${shownOn(dept) ? ' is-on' : ''}"
-        data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit ? '' : 'disabled'}
+        data-act="access-card-dept" data-dept="${esc(dept)}" ${canEdit && !otherDept ? '' : 'disabled'}
         aria-pressed="${shownOn(dept) ? 'true' : 'false'}"
         aria-label="Show ${esc(dept)} on this person's card"
         title="${shownOn(dept) ? 'On the profile card' : 'Add to the profile card'}"></button>` : ''}
       <button type="button" class="pill-name" data-act="access-scope" data-dept="${esc(value)}"
         ${canEdit ? '' : 'disabled'} aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>
       ${removable ? `<button type="button" class="pill-x" data-act="access-grant-off" data-dept="${esc(dept)}"
-        ${canEdit ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
+        ${canEdit && !otherDept ? '' : 'disabled'} aria-label="Take ${esc(dept)} away from this person"
         title="Take ${esc(dept)} away">&times;</button>` : ''}
     </span>`;
-  // One list: the departments this person holds, each with its circle for the
-  // profile card, and the add picker beside them. No second row saying the same
-  // thing in words.
   const grantRow = person ? `<div class="grant-row">
       <span class="grant-label">Departments</span>
       <span class="grant-chips">
         ${pill(ownDept || 'No department', '', !scope, ownDept, false)}
         ${grantedDepts.map((d) => pill(d, d, foldDeptUi(scope).toLowerCase() === foldDeptUi(d).toLowerCase(), d, true)).join('')}
       </span>
-      ${canEdit ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
+      ${canEdit && !otherDept ? accessPickHtml('data-grant-pick', 'access-grant-add', '',
         [{ value: '', label: '+ Department' }, ...deptMenu],
         { title: 'Give this person another department' }) : ''}
     </div>` : '';
 
-  const scopeLine = person
+  const scopeLine = person && unified
+    ? `<p class="sub-line access-scope">${esc(whoName)} has one access list for all departments. ${otherDept ? 'View only here; edit under Management.' : 'Changes apply to every department.'}</p>`
+    : person
     ? (scope
-      ? `<p class="sub-line access-scope">${esc(whoName)} gets these ticks in ${esc(scope)}.</p>`
-      : `<p class="sub-line access-scope">${esc(whoName)} gets these ticks.</p>`)
-    : `<p class="sub-line access-scope">Everyone in ${esc(ui.dept)} gets these ticks.</p>`;
+      ? `<p class="sub-line access-scope">${esc(whoName)} gets these in ${esc(scope)}.</p>`
+      : `<p class="sub-line access-scope">${esc(whoName)} gets these.</p>`)
+    : `<p class="sub-line access-scope">${everyone ? 'Everyone in the shop gets these.' : `Everyone in ${esc(ui.dept)} gets these.`}</p>`;
   const personOptions = [
     { value: '', label: 'All (Everyone in this department)' },
     ...people.map((p) => ({ value: p.sub, label: `${p.name || p.email || 'Unnamed'} · ${roleLabel(p.role)}` })),
@@ -8184,40 +12643,153 @@ function accessCardHtml(canEdit, canPower) {
   const who = person
     ? `<span class="access-who"><span class="team-ava">${esc(initials(person.name, person.email))}</span>
         <span><b>${esc(person.name || person.email || 'Unnamed')}</b>${isMe ? ' <span class="badge blue">you</span>' : ''}
-        <small class="sub-line">${esc(roleLabel(person.role))}${person.role === 'owner' ? ' · full access by role' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
-    : `<span class="access-who"><span class="team-ava">${esc(initials(ui.dept, ''))}</span>
-        <span><b>All of ${esc(ui.dept)}</b>
-        <small class="sub-line">${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}</small></span></span>`;
+        <small class="sub-line">${esc(roleLabel(person.role))}${unified ? ' · one list for all departments' : (ownList ? ' · own list' : (deptRule ? ' · follows the department' : ' · follows the role'))}</small></span></span>`
+    : `<span class="access-who"><span class="team-ava">${esc(initials(everyone ? 'All' : ui.dept, ''))}</span>
+        <span><b>${everyone ? 'All departments' : `All of ${esc(ui.dept)}`}</b>
+        <small class="sub-line">${everyone
+    ? `${accessLiveDepts().length} ${accessLiveDepts().length === 1 ? 'department' : 'departments'} · everyone together`
+    : `${people.length} active ${people.length === 1 ? 'person' : 'people'}${deptRule ? ' · department rule' : ' · no department rule yet - everyone here follows their role'}`}</small></span></span>`;
 
-  const tickBox = (key, label) => {
-    // For an owner, the Users box shows the truth about this screen rather than
-    // the role's preset - otherwise it would read "ticked" for every owner while
-    // none of them could open it.
-    const on = ownerSel && key === 'users' ? matrixGrantedFor(person, 'users') : body.includes(key);
-    // What an owner may *do* is full by role, so those boxes stay locked. Which
-    // screens it may *open* is exactly what an admin decides here, so the page
-    // boxes - and the Users box, which is this screen - stay live.
-    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key))
-      || (ownerSel && key !== 'users' && !isPageKey(key));
+  const pages = accessPages();
+  const page = accessPageNow(pages);
+  const isScreen = page.key !== 'page_workspace';
+  const points = pagePoints(page);
+  const held = points.filter((k) => body.includes(k)).length;
+
+  // The rail: the page, and how many of its points this person holds. "3 / 6" is
+  // a fact somebody can check against the boxes below; "Full" was a word that
+  // sounded like a decision and told nobody what was inside it.
+  const railRow = (p) => {
+    const pts = pagePoints(p);
+    const n = pts.filter((k) => body.includes(k)).length;
+    const on = p.key === page.key;
+    return `<button type="button" class="acc-page${on ? ' is-on' : ''}" data-act="access-page"
+      data-page="${esc(p.key)}" aria-pressed="${on ? 'true' : 'false'}">
+      <span class="acc-page-name">${esc(p.label)}</span>
+      <span class="acc-state${n ? ' has' : ''}">${n ? `${n} / ${pts.length}` : 'Off'}</span>
+    </button>`;
+  };
+  const work = pages.filter((p) => p.group === 'Work' && p.key !== 'page_workspace');
+  const rest = pages.filter((p) => p.key === 'page_workspace');
+  const admin = pages.filter((p) => p.group === 'Administration');
+  const rail = `
+    <div class="acc-rail" role="tablist" aria-label="Pages">
+      <p class="acc-group">Work</p>
+      ${work.map(railRow).join('')}
+      <p class="acc-group">Administration <span class="acc-lock" title="Given only by an Administration account">&#128274;</span></p>
+      ${admin.map(railRow).join('')}
+      ${rest.map(railRow).join('')}
+    </div>`;
+
+  // One point, in the words the work uses - "Add an order", not "order".
+  // A label says the act; a detail line, where one is needed, says the reach of
+  // it. Only the keys whose reach is wider than their name carry one.
+  const POINT_DETAIL = {
+    settings: 'Also the holidays, chase timings, the notices and who owns a step.',
+    conn: 'The six channels, their keys, and what each one last brought. A key lets whoever holds it write enquiries into the desk.',
+  };
+  const tickBox = (key, label, detail) => {
+    // An owner's Users box shows the matrix, which is the one thing that decides
+    // whether they open this screen - and the working list, so a tick made a
+    // moment ago survives the repaint that follows it.
+    const on = ownerSel && key === 'users'
+      ? (ownList ? body.includes('users') : matrixGrantedFor(person, 'users'))
+      : body.includes(key);
+    const off = locked || roleLocked || (!canPower && ACCESS_POWER.includes(key));
     const custom = customKeys.has(key);
     return `<label class="access-tick${on ? ' on' : ''}${custom ? ' custom' : ''}">
       <input type="checkbox" data-access-tick="${esc(key)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''} />
-      <span>${esc(label)}</span>
+      <span>${esc(label)}${detail ? ` <i class="access-detail">${esc(detail)}</i>` : ''}</span>
       ${custom && canEdit ? `<button type="button" class="access-x" data-act="del-access-key" data-key="${esc(key)}" title="Remove this access control">×</button>` : ''}
     </label>`;
   };
-  const ticks = cat.map(([key, label]) => tickBox(key, label)).join('');
-  const pageGroup = (group) => ACCESS_PAGES.filter((p) => p[2] === group)
-    .map(([key, label]) => tickBox(key, label)).join('');
+
+  const openOn = body.includes(page.key);
+  const openOff = locked || roleLocked || (!canPower && page.group === 'Administration');
+  // The door first, then what they may do once inside. Closing the door takes its
+  // points with it: a permission nobody can reach is a tick that lies. A page
+  // that is not a screen has no door at all - Workspace is where invented
+  // accesses live, and "open the workspace" was a box nothing could open.
+  const pageTick = isScreen ? `<label class="access-tick acc-door${openOn ? ' on' : ''}">
+      <input type="checkbox" data-access-page="${esc(page.key)}" ${openOn ? 'checked' : ''} ${openOff ? 'disabled' : ''} />
+      <span>Open ${esc(page.label)}</span>
+    </label>` : '';
+  // The order is the page's own order - the way the work happens - not the
+  // catalogue's. An admin reading the Settings points sees "the planning numbers"
+  // before "an override", because that is the order of the two jobs.
+  const catalogue = new Map(accessCatalogue());
+  const drawControls = (page.controls || []).map((k) => [k, catalogue.get(k) || k]);
+  const ticks = drawControls.map(([k, fallback]) => tickBox(k, POINT_LABEL[k] || fallback, POINT_DETAIL[k]));
+
+  // A department is many people, and a sentence that says "this person" over a
+  // floor is the screen forgetting who it is talking about.
+  const whose = person ? 'this person' : (everyone ? 'everyone' : `everyone in ${esc(ui.dept)}`);
+  const subtitle = page.key === 'page_workspace'
+    ? 'Not a screen. Sign in is the door to the whole app; anything else here is an access the office invented for itself.'
+    : (drawControls.length
+      ? `Tick what ${whose} may do here.${isScreen ? ' Opening the page is the first point.' : ''}`
+      : (isScreen ? 'There is nothing to do on this page beyond opening it.' : `Nothing is ticked for ${whose} here yet.`));
+
+  // Every page can grow a point of its own: the office invents an access, names
+  // it, and it belongs to the page it was added on. Workspace keeps the ones that
+  // belong to no screen - signing in above all.
+  const addAccess = `<div class="access-add">
+        <input class="role-input" data-access-new maxlength="40" autocomplete="off"
+          placeholder="${isScreen ? `New access on ${esc(page.label)}, e.g. Store entry` : 'New access, e.g. Login'}" ${canEdit ? '' : 'disabled'} />
+        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
+      </div>`;
+
+  const diffLine = S.accessUI && S.accessUI.diff
+    ? `<p class="acc-diff" data-access-diff>${esc(S.accessUI.diff)}</p>` : '';
+
+  // The card is an editor: everything below is held until Save. The bar is the
+  // one place that says so, and the one place that can throw it all away.
+  const st = accessStaged();
+  const notes = st ? st.notes.slice() : [];
+  const pendingBar = st ? `<div class="access-pending" data-access-pending>
+      <span class="access-pending-mark" aria-hidden="true"></span>
+      <span class="access-pending-text"><b>Not saved yet</b> - ${esc(notes[notes.length - 1] || 'changes waiting')}${notes.length > 1 ? ` and ${notes.length - 1} more` : ''}. Nothing has reached the record.</span>
+      ${canEdit ? '<button type="button" class="link-btn" data-act="discard-access">Discard changes</button>' : ''}
+    </div>` : '';
+
+  // Why a box will not move. A disabled tick with no sentence is the screen
+  // saying no without saying why, and the next click is a guess.
+  const reasons = [];
+  if (otherDept) {
+    reasons.push('This person has one access list. Open Management to change it.');
+  } else if (baselineMissing) {
+    reasons.push('Save or discard other access changes first, or refresh to load the current list.');
+  } else if (locked) {
+    reasons.push(canEdit
+      ? 'You can see this, not change it: give the change to another account with the Users tick.'
+      : 'You can see this, not change it: giving access is the Administration account\u2019s job.');
+  } else if (roleLocked) {
+    reasons.push(`An ${accessDefaultLabel(person.role)} may change what a person sees here, not what they may do.`);
+  }
+  if (canEdit && !canPower) {
+    const powers = (page.controls || []).filter((k) => ACCESS_POWER.includes(k));
+    if (powers.length) {
+      const names = powers.map((k) => POINT_LABEL[k] || k);
+      reasons.push(`${names.join(' and ')} ${names.length === 1 ? 'comes' : 'come'} with the Users tick, not with this page.`);
+    }
+  }
+  // A desk that opens on the work floor, not on the door: the tick is the outer
+  // gate, but the screen also asks whether they do that work at all.
+  const draws = ['des', 'apr', 'das'].some((k) => body.includes(k));
+  if (person && page.key === 'page_design' && !draws && !FULL_ROLES.includes(person.role)) {
+    reasons.push('Only the people who draw, approve or hand out drawings open this desk - the tick alone will not show it to them.');
+  }
+  const reasonLines = reasons.map((r) => `<p class="sub-line access-why">${esc(r)}</p>`).join('');
 
   return `
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('gear')}</span>
-        <div><p class="h-eyebrow">By department</p><h3>Access control</h3></div>
+        <div><h3 class="set-h">Access</h3>
+          <p class="set-line">Pick a department, then a page, then tick exactly what may be done on it. Nothing is saved until you press Save.</p></div>
       </div>
       <div class="inline">
-        ${canEdit ? `<button class="btn primary small" data-act="save-access">Save access</button>` : ''}
+        ${canEdit ? `<button class="btn primary small" data-act="save-access"${st ? '' : ' disabled'} title="${st ? 'Write these changes' : 'Nothing changed yet'}">Save access</button>` : ''}
       </div>
     </div>
     <div class="access-top">
@@ -8229,25 +12801,37 @@ function accessCardHtml(canEdit, canPower) {
         ${accessPickHtml('data-access-person-pick', 'access-person-set', ui.sub, personOptions,
           { title: 'Members', disabled: !canEdit })}
       </div>
-      ${!person && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
-      ${person && ownList && !isMe && canEdit ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
+      ${!person && !everyone && deptRule && canEdit ? `<button class="link-btn access-default" data-act="reset-dept-access" data-dept="${esc(ui.dept)}" aria-label="Let ${esc(ui.dept)} follow their roles">Follow roles instead</button>` : ''}
+      ${person && ownList && !isMe && canEdit && !unified ? `<button class="link-btn access-default" data-act="reset-person-access" data-sub="${esc(person.sub)}" data-role="${esc(accessDefaultLabel(person.role))}" aria-label="Use ${esc(accessDefaultLabel(person.role))} role default">Default-${esc(accessDefaultLabel(person.role))}</button>` : ''}
     </div>
     <div class="access-person">${who}</div>
     ${grantRow}
     ${scopeLine}
-    ${ownerSel ? `<p class="sub-line access-owner-note" style="margin:2px 0 0">An Owner has full access by role, so the other boxes change nothing for them. <b>Users</b> is the one that does: ticked, that owner opens this screen for themselves; unticked, this screen belongs to the Admin login alone.</p>` : ''}
-    <div class="access-ticks">${ticks}
-      <div class="access-add">
-        <input class="role-input" data-access-new maxlength="40" autocomplete="off" placeholder="New access, e.g. Login" ${canEdit ? '' : 'disabled'} />
-        <button class="btn ghost small" data-act="add-access-key" ${canEdit ? '' : 'disabled'}>+ Add access</button>
+    ${pendingBar}
+    ${diffLine}
+    ${ownerSel ? `<p class="sub-line access-owner-note">An Owner's page and action ticks control their access. An Admin can restore access when needed.</p>` : ''}
+    <div class="acc-split">
+      ${rail}
+      <div class="acc-detail" role="tabpanel">
+        <div class="acc-detail-top">
+          <div><h4 class="acc-detail-h">${esc(page.label)}</h4>
+            <p class="set-line">${esc(subtitle)}</p>
+</div>
+          <div class="acc-detail-side">
+            ${addAccess}
+            ${page.group === 'Administration' ? `<span class="acc-lock-chip" title="Only an Administration account can give this">&#128274; Administration</span>` : ''}
+          </div>
+        </div>
+        <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
+        ${customKeys.has('login') && page.key === 'page_workspace'
+          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+        ${page.key === 'page_workspace'
+          ? `<p class="sub-line" style="margin:2px 0 0">A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
+        ${isScreen && (page.controls || []).some((k) => customKeys.has(k))
+          ? '<p class="sub-line" style="margin:2px 0 0">The dashed points are access this office invented. Each one is saved against the person; <b>Sign in</b> is the one the app itself enforces at the door.</p>' : ''}
+        ${reasonLines}
+        <p class="acc-count">${held} of ${points.length} ${points.length === 1 ? 'point' : 'points'} given ${everyone ? 'to everyone' : 'on this page'}</p>
       </div>
-    </div>
-    ${customKeys.has('login') ? `<p class="sub-line access-login-note" style="margin:2px 0 0">Login is the door, not a task: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and the sessions they already have are closed when you save. A new access control arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
-    <div class="access-pages">
-      <p class="access-group">Work pages <span>what they see on the sidebar</span></p>
-      <div class="access-ticks">${pageGroup('Work pages')}</div>
-      <p class="access-group">Administration <span>your backend - given only when you tick it</span></p>
-      <div class="access-ticks">${pageGroup('Administration')}</div>
     </div>`;
 }
 
@@ -8385,7 +12969,7 @@ async function saveMailPerson(sub, on) {
   const notify = mailNotifyFromDom();
   S.d.settings.notify = { ...before, mailMute: notify.mailMute };
   try {
-    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    const res = await apiWithDelta('/api/settings', 'PUT', { notify });
     apply(res);
     render();
     toast(on ? 'They will get the briefing.' : 'They will get no mail at all.', on ? 'ok' : 'warn');
@@ -8487,7 +13071,7 @@ async function saveNotifyExtra(patch, message = 'Saved') {
   if (!S.d || !S.d.settings) return;
   const notify = { ...mailNotifyFromDom(), ...patch };
   try {
-    const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+    const res = await apiWithDelta('/api/settings', 'PUT', { notify });
     apply(res);
     render();
     if (message) toast(message, 'ok');
@@ -8601,67 +13185,7 @@ function myMailState() {
   };
 }
 
-/** The one row in the account card. */
-function myMailRow() {
-  const m = myMailState();
-  const when = m.since ? fmt(String(m.since).slice(0, 10)) : '';
-  const askedOn = m.pending && m.pending.created_at ? fmt(String(m.pending.created_at).slice(0, 10)) : '';
-  const tail = m.adminMuted
-    ? `<small class="me-mail-why">Switched off by an admin${m.pending ? ` · asked for it back on ${esc(askedOn)}` : ' · switch it on to ask for it back'}</small>`
-    : m.off
-      ? `<small class="me-mail-why">Off${when ? ' since ' + esc(when) : ''}${m.note ? ' · ' + esc(m.note) : ''}${
-          m.pending ? ' · an admin has been told' : m.last && m.last.status === 'approved' ? ' · an admin agreed' : ''
-        }</small>`
-      : (m.last && m.last.status === 'denied' && m.last.kind === 'mail')
-          || (m.last && m.last.status === 'approved' && m.last.kind === 'mail-on')
-        ? `<small class="me-mail-why">An admin switched it back on${m.last.decision_note ? ' - ' + esc(m.last.decision_note) : ''}</small>`
-        : '';
-  const title = m.off
-    ? (m.adminMuted ? 'Ask an admin to switch it back on' : 'Turn email back on')
-    : 'Turn email off - an admin is told';
-  const mode = String((S.d.me && S.d.me.mail_mode) || 'all') === 'digest' ? 'digest' : 'all';
-  return `
-        <div class="me-mail${m.off ? ' is-off' : ''}">
-          <div class="me-mail-row me-mail-mode">
-            <div class="me-mail-txt">
-              <b class="me-mail-label">Delivery frequency: <span>${mode === 'digest' ? 'Daily morning mail' : 'All mails'}</span></b>
-            </div>
-            <span class="me-mail-pick">
-              <select data-mail-mode aria-label="Delivery frequency" ${m.off ? 'disabled' : ''}>
-                <option value="all"${mode === 'all' ? ' selected' : ''}>All mails</option>
-                <option value="digest"${mode === 'digest' ? ' selected' : ''}>Daily morning mail</option>
-              </select>
-            </span>
-          </div>
-          <div class="me-mail-row me-mail-offrow">
-            <div class="me-mail-txt">
-              <b class="me-mail-title"><span class="me-mail-ico">${icon('mail')}</span>Incoming mails</b>
-              <small>${mode === 'digest'
-                ? 'The morning briefing and slip alerts. Nothing during the day.'
-                : 'The daily briefing, tasks assigned to you and slip alerts.'}${m.off ? ' Password-reset codes still arrive - those are security mail.' : ''}</small>
-              ${tail}
-            </div>
-            <label class="switch small" title="${title}">
-              <input type="checkbox" data-mail-self aria-label="Incoming mails" ${m.off ? '' : 'checked'} />
-              <span class="switch-track"><span class="switch-dot"></span></span>
-            </label>
-          </div>
-        </div>`;
-}
 
-/**
- * Your own mail switch, in Settings.
- *
- * It used to sit on the account card, between the avatar and the buttons, where
- * it read as a profile field. It is not one: it is a delivery preference, and
- * delivery lives in Settings - beside the switches for everyone else.
- */
-function mailPrefCard() {
-  return `<div class="card tight"><div class="card-head">
-      <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-        <div><p class="h-eyebrow">Mail</p><h3>Your briefings</h3></div></div>
-    </div>${myMailRow()}</div>`;
-}
 
 /**
  * Turning it off.
@@ -8674,12 +13198,12 @@ function mailPrefCard() {
 function mailOffModal() {
   modal({
     title: 'Stop getting work email?',
-    sub: 'An admin is told, so this is not silent. You can switch it back on here whenever you like.',
-    body: `<label class="field"><span>Why? (optional - the admin sees this)</span>
+    sub: 'The office is told, so this is not silent. You can switch it back on here whenever you like.',
+    body: `<label class="field"><span>Why? (optional - the office sees this)</span>
         <textarea name="note" rows="2" maxlength="300" placeholder="e.g. I work off the dashboard, the mailbox fills up"></textarea></label>
       <p class="sub-line">What stops: the daily briefing, tasks assigned to you, slip and escalation alerts.
       What still arrives: a password-reset code if you ask for one - that is security mail, not work mail.
-      If you lose your password with mail off, ask an admin to reset it.</p>`,
+      If you lose your password with mail off, ask the office to reset it.</p>`,
     submit: 'Turn email off',
     async onSubmit(data) {
       await saveMyMail(false, String(data.note || '').trim());
@@ -8696,8 +13220,8 @@ async function saveMyMail(on, note) {
   apply(res);
   saveCache();
   render();
-  if (!on) toast('Work email off - an admin has been told.', 'warn');
-  else if (wasAdminMuted) toast('Asked an admin to switch it back on.', 'ok');
+  if (!on) toast('Work email off - the office has been told.', 'warn');
+  else if (wasAdminMuted) toast('Asked the office to switch it back on.', 'ok');
   else toast('Work email is back on.', 'ok');
 }
 
@@ -8719,15 +13243,15 @@ function twoStepCard() {
   if (codes.length) {
     // Shown once, on the frame the codes are minted. Nothing here can show them
     // again, because the server only ever kept their hashes.
-    parts.push('<p class="sub-line" style="margin-top:10px"><b>Recovery codes</b> - write these down now, they are never shown again:</p>');
+    parts.push('<p class="sub-line" style="margin-top:10px"><b>Recovery codes</b> - write them down now, they are shown once:</p>');
     parts.push(`<p class="mono" data-2fa-recovery style="line-height:1.9">${codes.map((c) => esc(c)).join(' &nbsp; ')}</p>`);
   }
 
   if (on) {
     const left = Number(st.recovery_left) || 0;
-    parts.push(`<p class="sub-line">A code from your authenticator app is asked for after the password. ${left
-      ? `${left} recovery code(s) left.`
-      : '<b>No recovery codes left</b> - switch it off and on again for a new set.'}</p>`);
+    parts.push(`<p class="sub-line">Asked for after the password. ${left
+      ? `${left} recovery code${left === 1 ? '' : 's'} left.`
+      : '<b>No recovery codes left</b> - switch it off and on to get a new set.'}</p>`);
     if (S.twoStepOff) {
       parts.push(`<div class="inline" style="margin-top:10px">
         <input class="input" data-2fa-off-code inputmode="numeric" maxlength="12" placeholder="123456" style="max-width:160px" />
@@ -8739,7 +13263,7 @@ function twoStepCard() {
     }
   } else if (st && st.secret) {
     const grouped = String(st.secret).replace(/(.{4})/g, '$1 ').trim();
-    parts.push('<p class="sub-line">Add this key to your authenticator app (Google Authenticator, Authy, Microsoft Authenticator), then type the six digits it shows.</p>');
+    parts.push('<p class="sub-line">Add this key to your authenticator app, then type the six digits it shows.</p>');
     parts.push(`<p class="mono" data-2fa-secret style="letter-spacing:2px;font-size:15px;margin:8px 0">${esc(grouped)}</p>`);
     parts.push(`<p class="sub-line">Or open <a href="${esc(st.otpauth || '#')}" rel="noopener">this link</a> on the phone that has the app.</p>`);
     parts.push(`<div class="inline" style="margin-top:10px">
@@ -8749,7 +13273,7 @@ function twoStepCard() {
     </div>`);
   } else {
     const admin = ['admin', 'owner'].includes(String((S.d.me && S.d.me.role) || ''));
-    parts.push(`<p class="sub-line">A code from an app on your phone, after the password. It is the difference between somebody guessing a password and somebody getting into the workspace.${admin ? ' <b>Recommended for an admin account.</b>' : ''}</p>`);
+    parts.push(`<p class="sub-line">A code from an app on your phone, after the password.${admin ? ' <b>Recommended for an admin.</b>' : ''}</p>`);
     parts.push('<div class="inline" style="margin-top:10px"><button class="btn small" data-act="2fa-start">Set up two-step sign-in</button></div>');
   }
 
@@ -8757,7 +13281,8 @@ function twoStepCard() {
     <div class="card-head">
       <div class="lead">
         <span class="head-ico grey">${icon('lock')}</span>
-        <div><p class="h-eyebrow">Security</p><h3>Two-step sign-in</h3></div>
+        <div><h3 class="set-h">Two-step sign-in</h3>
+          <p class="set-line">A second code after the password, from an app on your phone.</p></div>
       </div>
       <span class="badge ${on ? 'green' : 'grey'}">${on ? 'On for this account' : 'Off'}</span>
     </div>
@@ -8766,6 +13291,24 @@ function twoStepCard() {
 }
 
 /** Reads the account's own two-step state, once per visit to the card. */
+/**
+ * The channels, read once and repainted from the server after every save.
+ *
+ * `S.conn` holds the last answer rather than the switch positions: the server
+ * generates a key on the first save and returns it exactly once, so the screen
+ * has no business guessing what a channel now looks like.
+ */
+function loadConnections(force) {
+  if (S.conn && !force) return;
+  api('/api/sales/connections').then((res) => {
+    S.conn = res;
+    if (S.view === 'settings') render();
+  }).catch((e) => {
+    S.conn = { error: e.message, channels: [] };
+    if (S.view === 'settings') render();
+  });
+}
+
 function loadTwoStep(force) {
   if (S.twoStep && !force) return;
   api('/api/account/2fa').then((res) => {
@@ -8774,37 +13317,6 @@ function loadTwoStep(force) {
   }).catch(() => { S.twoStep = { on: false, recovery_left: 0, has_secret: false }; });
 }
 
-function accountCard() {
-  const me = S.d.me || {};
-  const full = FULL_ROLES.includes(me.role);
-  return `
-      <div class="card me-card">
-        <div class="me-top">
-          ${avatarFor(me, 'avatar lg')}
-          <div class="me-id">
-            <h3>${esc(me.name || me.email || 'Signed in')}</h3>
-            <p class="sub-line">${esc(me.email || '')}</p>
-          </div>
-          <span class="badge blue role-pill"><i aria-hidden="true"></i>${esc(roleLabel(me.role))}</span>
-        </div>
-        <div class="me-facts">
-          <div><span>Department</span><b>${esc(deptLineOf(me) || 'not set')}</b></div>
-          <div><span>First signed in</span><b>${me.first_login_at ? esc(stampLong(me.first_login_at)) : '-'}</b></div>
-        </div>
-        ${myMailRow()}
-        <div class="me-actions">
-          <button class="btn small" data-act="edit-profile">Edit profile</button>
-          <button class="btn ghost small" data-act="change-my-password">Change password</button>
-          ${canPage('sessions') ? '<a class="btn ghost small" href="#/sessions">My devices</a>' : ''}
-          ${full ? '' : '<button class="btn ghost small" data-act="request-access">Request more access</button>'}
-        </div>
-        <p class="sub-line" style="margin-top:12px">${full
-          ? (canPage('users')
-            ? 'Full control · roles and departments are set from <a href="#/users">Users &amp; roles</a>.'
-            : 'Full control.' )
-          : 'Your role and department are an admin&rsquo;s call - ask for what you need, and it lands with them.'}</p>
-      </div>`;
-}
 
 /**
  * What you may do, and what you have asked for.
@@ -8843,7 +13355,8 @@ function myAccessCard() {
         <div class="card-head">
           <div class="lead">
             <span class="head-ico grey">${icon('shield')}</span>
-            <div><p class="h-eyebrow">Access</p><h3>What you can do</h3></div>
+            <div><h3 class="set-h">What you can do</h3>
+              <p class="set-line">Your powers, and anything you have asked an admin for.</p></div>
           </div>
           ${pending.length ? `<span class="badge amber">${pending.length} waiting</span>` : ''}
         </div>
@@ -8861,46 +13374,65 @@ function sopCard(draft) {
   // `draft` is what is in the inputs right now. Reading the saved settings here
   // meant the reference column sat one save behind the form beside it: change 7
   // to 4 and the card still said 7. The form is the truth until Save.
-  const saved = S.d.settings;
-  const s = {
-    ...saved,
-    dur: { ...saved.dur, ...(draft && draft.dur ? draft.dur : {}) },
-    cap: draft && draft.cap !== undefined ? draft.cap : saved.cap,
-  };
+  const saved = (S.d && S.d.settings) || {};
+  const d = { ...(saved.dur || {}), ...((draft && draft.dur) || {}) };
+  const capVal = Number(draft && draft.cap !== undefined ? draft.cap : saved.cap) || 0;
+  const qcDays = Number(d.qc) || 0;
+  const dspDays = Number(d.dsp) || 0;
+  const desDays = Number(d.des) || 0;
+  const aprDays = Number(d.apr) || 0;
+  const proDays = Number(d.pro) || 0;
+  // The chain: design runs, then approval and procurement run side by side, and
+  // the later of the two is what production waits for. Production is not a
+  // number of days - it is the tonnage over the plant's capacity - so the card
+  // shows it as a rate and a worked example.
+  const parallel = Math.max(aprDays, proDays);
+  const base = desDays + parallel + qcDays + dspDays;
+  const sampleMt = 5;
+  const prodDays = capVal > 0 ? Math.max(1, Math.ceil(sampleMt / capVal)) : 0;
+  const today = String((S.d && S.d.today) || todayLocal()).slice(0, 10);
+  const leave = addWorkingDays(today, Math.max(1, base + prodDays));
+  // The plant capacity is a planning number like the rest: drawn for everybody,
+  // movable only by the account that may save this tab.
+  const dis = cap('settings') ? '' : 'disabled';
+  const word = (n) => `${n} working ${n === 1 ? 'day' : 'days'}`;
   return `
-    <div class="card">
-      <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('gear')}</span><div><p class="h-eyebrow">Reference</p><h3>The SOP</h3></div></div></div>
-      <div class="stage-list sop-list">
-        <div class="stage-row"><div class="stage-no">1</div><div><div class="stage-name">Design &amp; BOM</div><div class="stage-meta">${s.dur.des} working days after confirmation</div></div></div>
-        <div class="stage-row"><div class="stage-no">2</div><div><div class="stage-name">Drawing approval + procurement</div><div class="stage-meta">parallel - approval ${s.dur.apr}d, materials ${s.dur.pro}d</div></div></div>
-        <div class="stage-row on"><div class="stage-no">3</div><div><div class="stage-name">Production</div><div class="stage-meta">starts next working day - ${n1(s.cap)} MT/day</div></div></div>
-        <div class="stage-row"><div class="stage-no">4</div><div><div class="stage-name">QC inspection</div><div class="stage-meta">${s.dur.qc} working day</div></div></div>
-        <div class="stage-row"><div class="stage-no">5</div><div><div class="stage-name">Packing &amp; dispatch</div><div class="stage-meta">${s.dur.dsp} working day</div></div></div>
+    <div class="card set-card sop-card">
+      <div class="set-card-top">
+        <div><h3 class="set-h">The SOP</h3>
+          <p class="set-line">How a date on an order is worked out, in one place.</p></div>
       </div>
-      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${s.dur.des + Math.max(s.dur.apr, s.dur.pro) + s.dur.qc + s.dur.dsp} working days + Production</p>
-      <p class="sub-line" style="margin-top:12px">Forecast dispatch = latest of approval/material + production days + QC + dispatch. Buffer compares it with the customer due date.</p>
+      <div class="stage-list sop-list">
+        <div class="stage-row"><div class="stage-no">1</div><div>
+          <div class="stage-name">Order confirmed</div>
+          <div class="stage-meta">Confirmation date entered by Sales</div></div></div>
+        <div class="stage-row"><div class="stage-no">2</div><div>
+          <div class="stage-name">Design &amp; BOM</div>
+          <div class="stage-meta">${word(desDays)} after confirmation</div></div></div>
+        <div class="stage-row"><div class="stage-no">3</div><div>
+          <div class="stage-name">Drawing approval + procurement</div>
+          <div class="stage-meta">Approval ${aprDays}d · procurement ${proDays}d, in parallel</div></div></div>
+        <div class="stage-row on"><div class="stage-no">4</div><div>
+          <div class="stage-name">Production</div>
+          <div class="stage-meta">Starts next working day · ${n1(capVal)} MT/day</div></div></div>
+        <div class="stage-row"><div class="stage-no">5</div><div>
+          <div class="stage-name">QC inspection</div>
+          <div class="stage-meta">${word(qcDays)}</div></div></div>
+        <div class="stage-row"><div class="stage-no">6</div><div>
+          <div class="stage-name">Packing &amp; dispatch</div>
+          <div class="stage-meta">${word(dspDays)}</div></div></div>
+      </div>
+      <p class="sop-base"><span>${icon('clock')}</span>Base lead time: ${word(base)} + Production</p>
+      <div class="sop-plant">
+        <label class="ps-num"><input type="number" min="0.1" max="200" step="0.1" data-set="cap"
+          value="${esc(capVal)}" ${dis} /><i>MT / day</i></label>
+        <span class="set-line" style="margin:0">Plant capacity. A ${sampleMt} MT order is ${word(prodDays)} on the plant.</span>
+      </div>
+      <p class="sop-leave">Confirmed today, ${sampleMt} MT: <b>dispatch ${leave ? fmt(leave) : '-'}</b></p>
+      <p class="set-line" style="margin:6px 0 0">Forecast dispatch = latest of approval/material + production days + QC + dispatch. The buffer compares it with the customer's date.</p>
     </div>`;
 }
 
-/**
- * Settings for someone with no workspace powers at all.
- *
- * This is the page an Editor or a Viewer gets: their own account, what they may
- * ask for, and the SOP. No planning inputs they cannot move, no mail server, no
- * backup button - those used to appear disabled, which reads as "not allowed"
- * on a screen they had no reason to be on.
- */
-function mySettingsPage() {
-  return `
-  <div class="split">
-    <div style="display:grid;gap:14px">
-      ${accountCard()}
-      ${mailPrefCard()}
-      ${myAccessCard()}
-    </div>
-    <div data-sop-ref>${sopCard()}</div>
-  </div>`;
-}
 
 /**
  * The picture, shrunk in the browser.
@@ -9536,19 +14068,13 @@ function teamSummaryCard(roster) {
           placeholder: 'Search the team - name, department, role…',
           label: 'Search the team',
         })}
-      <div class="card">
-        <div class="card-head">
-          <div class="lead">
-            <span class="head-ico grey">${icon('users')}</span>
-            <div>
-              <p class="h-eyebrow">Team</p>
-              <h3>${people} ${people === 1 ? 'person' : 'people'} in ${deptsWithPeople.size} ${deptsWithPeople.size === 1 ? 'department' : 'departments'}</h3>
-            </div>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">People</h3>
+            <p class="set-line">${people} ${people === 1 ? 'person' : 'people'} in ${deptsWithPeople.size} ${deptsWithPeople.size === 1 ? 'department' : 'departments'} · ${accounts} with an account${contacts ? `, ${contacts} contact${contacts === 1 ? '' : 's'}` : ''}</p>
           </div>
-          <div class="inline">
-            <span class="hint">${accounts} with an account${contacts ? ` · ${contacts} contact${contacts === 1 ? '' : 's'} without one` : ''}</span>
-            <a class="btn small" href="#/users">Users &amp; roles</a>
-          </div>
+          <a class="btn small" href="#/users">Users &amp; roles</a>
         </div>
         <div class="team-groups">
           ${groups.map((g) => `
@@ -9562,10 +14088,7 @@ function teamSummaryCard(roster) {
         </div>
         ${empty.length ? `<p class="team-empty">No one yet: ${empty.map((d) => esc(d)).join(' · ')}</p>` : ''}
         <p class="team-empty is-hidden" data-search-empty>Nobody matches that search.</p>
-        <p class="sub-line" style="margin:12px 18px 16px">
-          Open anyone to see their details. Roles, departments and passwords are set in
-          <a href="#/users">Users &amp; roles</a>.
-        </p>
+        <p class="set-line" style="margin:12px 18px 16px">Open anyone for their details. Roles and passwords are set in <a href="#/users">Users &amp; roles</a>.</p>
       </div>
       </div>`;
 }
@@ -9591,13 +14114,10 @@ function documentsPanel(canEdit) {
   const ro = canEdit ? '' : 'disabled';
   const states = IN_STATES.includes(c.state) || !c.state ? IN_STATES : [c.state, ...IN_STATES];
   return `<div class="split">
-    <div style="display:grid;gap:14px">
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('file')}</span>
-            <div><p class="h-eyebrow">Letterhead</p><h3>ARS Solartech, as printed</h3></div></div>
-          <span class="hint">every invoice and challan reads this</span>
-        </div>
+    <div class="set-col">
+      <div class="card set-card">
+        <h3 class="set-h">Letterhead</h3>
+        <p class="set-line">Every invoice and challan prints this.</p>
         <div class="form-grid">
           ${field('Firm name', 'co_name', c.name, 'text', `maxlength="120" ${ro}`)}
           ${field('GSTIN', 'co_gstin', c.gstin, 'text', `maxlength="15" spellcheck="false" placeholder="27ABCDE1234F1Z5" ${ro}`)}
@@ -9608,31 +14128,18 @@ function documentsPanel(canEdit) {
             <select name="co_state" ${ro}>
               ${opt('', 'Not set', c.state)}
               ${states.map((x) => opt(x, x, c.state)).join('')}
-            </select></label>
+            </select>
+            <small class="set-line">Same state as the customer: CGST + SGST. Different: IGST.</small></label>
           ${field('PIN', 'co_pincode', c.pincode, 'text', `maxlength="6" inputmode="numeric" ${ro}`)}
         </div>
         <label class="field" style="margin-top:10px"><span>Address</span>
           <textarea name="co_address" rows="3" ${ro} placeholder="Plot / gat no, street, area">${esc(c.address || '')}</textarea></label>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save letterhead</button>
-          <span class="hint">A GSTIN must be 15 characters; anything else is left blank rather than printed.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">A GSTIN must be 15 characters; anything else is left blank rather than printed.</p>
       </div>
 
-      <div class="card tight">
-        <p class="sub-line" style="margin:0">
-          <b>Why the state matters.</b> When the firm's state and the customer's state differ, the invoice
-          charges IGST; when they match, it splits the same amount into CGST and SGST. If either state is
-          missing, the invoice prints one GST line instead of guessing a place of supply.
-        </p>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('building')}</span>
-            <div><p class="h-eyebrow">Bank &amp; terms</p><h3>What every invoice carries below the items</h3></div></div>
-          <span class="hint">printed when filled</span>
-        </div>
+      <div class="card set-card">
+        <h3 class="set-h">Bank &amp; terms</h3>
+        <p class="set-line">What every invoice carries under the items. Printed when filled.</p>
         <div class="form-grid">
           ${field('Bank', 'co_bank_name', (c.bank || {}).name, 'text', ro)}
           ${field('Account number', 'co_bank_account', (c.bank || {}).account, 'text', ro)}
@@ -9644,28 +14151,31 @@ function documentsPanel(canEdit) {
           <textarea name="co_terms" rows="3" ${ro} placeholder="One term per line">${esc(c.terms || '')}</textarea></label>
         <label class="field" style="margin-top:10px"><span>Declaration</span>
           <textarea name="co_declaration" rows="2" ${ro} placeholder="Printed above the signature on a tax invoice">${esc(c.declaration || '')}</textarea></label>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save bank &amp; terms</button>
-          <span class="hint">A single document can override any of these lines without changing the standing ones.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">One document can override any of these lines without changing the standing ones.</p>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-            <div><p class="h-eyebrow">Sending</p><h3>How customer mail appears</h3></div></div>
-          <span class="hint">${mailsReady ? 'mail is configured' : 'no mail key on the server yet'}</span>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Sending</h3>
+            <p class="set-line">How a customer's copy of an invoice appears in their inbox.</p>
+          </div>
+          <span class="badge ${mailsReady ? 'green' : 'grey'}">${mailsReady ? 'Mail ready' : 'No mail key yet'}</span>
         </div>
         <div class="form-grid">
           ${field('Sender name', 'co_from_name', c.sendFromName, 'text', `placeholder="${esc(c.name || 'ARS Solartech')}" ${ro}`)}
           ${field('Sender address', 'co_from_email', c.sendFromEmail, 'email', `placeholder="accounts@yourdomain" ${ro}`)}
           ${field('Reply-to', 'co_reply_to', c.sendReplyTo, 'email', `placeholder="where a reply should land" ${ro}`)}
         </div>
-        <div class="inline" style="margin-top:12px">
-          <button class="btn primary small" data-act="save-company" ${canEdit ? '' : 'disabled'}>Save sending</button>
-          <span class="hint">The sending address must be on a domain verified with the mail provider; until it is, mail is sent from the alerts address.</span>
-        </div>
+        <p class="set-line" style="margin-top:10px">The sending address must sit on a domain the mail provider has verified; until then mail goes from the alerts address.</p>
       </div>
+    </div>
+  </div>
+  <div class="set-savebar">
+    <span class="set-savebar-note">One save: the letterhead, the bank lines and the sending address.</span>
+    <div class="inline">
+      ${canEdit ? '<button class="btn primary" data-act="save-company">Save documents</button>'
+        : '<span class="sub-line">Read-only: an admin holds this tab.</span>'}
     </div>
   </div>`;
 }
@@ -9686,302 +14196,868 @@ function noticeDaySummary(days) {
   return set.map((d) => names[d]).join(', ');
 }
 
-function viewSettings() {
-  // The two-step card needs one read of its own; it is a fact about this
-  // account, not part of the workspace snapshot.
-  loadTwoStep();
-  const s = S.d.settings;
-  const canEdit = cap('settings');
-  // Access control belongs to the Admin login, and to the one person or one
-  // department an admin has ticked the Users power for. Not to Owners, and not
-  // to a department name: the Worker applies the same rule (`canEditAccess`),
-  // which is the only way the card can be trusted. Planning, calendar, teams and
-  // alerts stay open to everyone with the Settings power.
-  const canAccess = canEditAccess(S.d && S.d.me);
-  const canPower = cap('users');
-  // The access card reads the same lists through accessCatalogue().
-  const roster = S.d.deptPeople || [];
-  const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
-  const DIGEST_ROLES = ['owner', 'admin', 'manager'];
-  const leadRoles = Array.isArray(nfy.leadership) && nfy.leadership.length ? nfy.leadership : DIGEST_ROLES;
-  const tzList = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'America/New_York', 'UTC'];
-  const tzNow = tzList.includes(nfy.tz) ? nfy.tz : 'Asia/Kolkata';
-  const channels = (S.d.meta && S.d.meta.channels) || {};
-  const outbox = S.d.notifications || [];
+/* ── the settings page ─────────────────────────────────────── */
+/**
+ * Settings: one profile card, then one tab per subject.
+ *
+ * The page it replaces was nineteen cards and a hundred and thirty-seven
+ * controls on one screen, and the first thing anybody did with it was scroll
+ * past it looking for the one number they came for. A settings page is read,
+ * not studied, so it is now a strip of subjects - Planning, Mail, Team,
+ * Activity - with the workspace tools behind two more that only a few accounts
+ * can open at all.
+ *
+ * Two rules hold the whole page together and both are drawn here:
+ *
+ * 1. Read-only is drawn as a disabled field with a lock beside the section. No
+ *    sentence explains who holds it, because a page that keeps saying "an admin
+ *    holds this" reads like an argument with the person looking at it. The word
+ *    "Administration" appears only where it is a real place in the app.
+ * 2. A save sends only the keys its own tab owns. Planning saves the calendar,
+ *    Mail saves the mail, and neither can put back a number the other one just
+ *    changed - the Worker holds the same rule for every absent key.
+ */
 
-  // No workspace powers at all: there is nothing on the long page they could
-  // change, so they get their own account and the SOP instead of a wall of
-  // disabled inputs.
-  if (!canEdit && !canAccess && !canPower) return mySettingsPage();
-
-  // Three tabs, in the order a shop uses them: the plan it runs on, the people
-  // it runs with, and the one mail it sends to all of them. Nothing else belongs
-  // on a shopkeeper's screen - the mail server, the roster buttons and the
-  // backup are the Admin login's, and they are not here to be looked at and not
-  // touched.
-  //
-  // The letterhead (Documents) is the one exception: it prints on every invoice,
-  // so the account that runs the documents keeps it - that is the Admin, or
-  // whoever an admin has ticked Access control for.
-  //
-  // A workspace with no Admin yet has nobody else to finish the setup, so the
-  // owner keeps Documents until one exists. The Worker applies the same rule to
-  // the API, so a hidden tab is a closed door and not just a hidden tab.
-  const hasAdmin = (S.d.users || []).some((x) => x.active && String(x.role || '') === 'admin');
-  const backOffice = canAccess || !hasAdmin;
-  const ALL_TABS = [
-    { id: 'planning', label: 'Planning', icon: 'chart' },
-    { id: 'team', label: 'Team', icon: 'users' },
-    { id: 'mail', label: 'Mail', icon: 'send' },
-    // The firm's own letterhead: what every invoice and challan prints at the
-    // top. It lives in Settings because it changes once and then applies to
-    // every document, not per order.
-    { id: 'documents', label: 'Documents', icon: 'file' },
-  ];
-  const TABS = ALL_TABS.filter((t) => {
-    if (t.id === 'documents') return backOffice;
-    // Mail to the whole team is the Settings power, which is what sends it.
-    if (t.id === 'mail') return canEdit;
-    return true;
-  });
-  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'planning';
-  const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
-
-  const mailFull = `
-  ${mailPrefCard()}
-    ${mailDispatchCard(s, nfy, canEdit, tzNow, channels)}
-  <div class="card" style="margin-top:14px">
-    <div class="card-head">
-      <div class="lead">
-        <span class="head-ico grey">${icon('phone')}</span>
-        <div><p class="h-eyebrow">Delivery</p><h3>WhatsApp, webhook &amp; escalation</h3></div>
+/** The one card every account gets, on the top of every tab. */
+function settingsProfileCard() {
+  const me = S.d.me || {};
+  const st = S.twoStep || {};
+  const two = !!st.on;
+  const facts = [roleLabel(me.role), deptLineOf(me)].filter(Boolean).join(' · ');
+  return `<div class="card me-card set-me">
+    <div class="me-top">
+      ${avatarFor(me, 'avatar lg')}
+      <div class="me-id">
+        <h3 class="set-h">${esc(me.name || me.email || 'Signed in')}</h3>
+        <p class="set-line">${esc(facts)}${me.email ? ` · ${esc(me.email)}` : ''}</p>
       </div>
-      <span class="badge ${channels.email || channels.whatsapp || channels.webhook ? 'green' : 'grey'}">${channels.email || channels.whatsapp || channels.webhook ? 'Channel ready' : 'In-app only'}</span>
+      <button type="button" class="sec-chip${two ? ' is-on' : ''}" data-act="${two ? '2fa-off' : '2fa-start'}"
+        title="${two ? 'Two-step is on for this account' : 'Add a six-digit code at sign-in'}">
+        ${icon('lock')}<span>Two-step${two ? ' on' : ''}</span></button>
     </div>
-    <div class="del-grid">
-      <label class="del-box">
-        <span class="del-box-txt"><b>WhatsApp to account mobile</b><small>Send alerts to your phone</small></span>
-        <span class="switch"><input type="checkbox" data-notify="whatsapp" ${nfy.whatsapp ? 'checked' : ''} ${canEdit ? '' : 'disabled'} /><span class="switch-track"><span class="switch-dot"></span></span></span>
-      </label>
-      <label class="field"><span>Automation webhook (optional)</span>
-        <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://api.yourdomain.com/webhook..." ${canEdit ? '' : 'disabled'} />
-      </label>
-      <label class="field"><span>Escalate after</span>
-        <span class="set-unitbox"><input type="number" min="1" max="60" step="1" data-notify="escalate" value="${esc(nfy.escalate || 2)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></span>
-      </label>
+    <div class="me-actions">
+      <button class="btn small" data-act="my-profile">View profile</button>
+      <button class="btn ghost small" data-act="edit-profile">Edit profile</button>
+      <button class="btn ghost small" data-act="change-my-password">Change password</button>
+      ${canPage('sessions') ? '<a class="btn ghost small" href="#/sessions">My devices</a>' : ''}
     </div>
-    <div class="del-foot">
-      <p class="sub-line">Missing API keys are logged as failed sends. The bell in the app always works.</p>
-      <div class="inline">
-        ${canEdit ? '<button class="btn ghost small" data-act="test-alert">Send test alert</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>' : ''}
-        ${canEdit ? '<button class="btn ghost small" data-act="run-escalations">Run escalation</button>' : ''}
-        ${canEdit ? '<button class="btn primary" data-act="save-alerts">Save delivery settings</button>' : ''}
+  </div>`;
+}
+
+/** The setup or shut-down steps, drawn only when there is something to do. */
+function twoStepOpen() {
+  const st = S.twoStep || {};
+  return !!((st.has_secret && !st.on) || S.twoStepOff || (S.twoStepRecovery || []).length);
+}
+
+/** The one mark that means "not yours to move". Nothing else is written. */
+function lockChip() {
+  return `<button type="button" class="lock-chip" data-act="locked" title="Administration locked">
+    ${icon('lock')}<span>Administration</span></button>`;
+}
+
+/* The card asks one question - how often is the floor chased - and the honest
+ * answers are five, not a number box in hours. `auto` is the app's own ladder:
+ * daily on the first day late, twice a day from the second, every six hours
+ * from the fifth. `never` means no chase mail at all, and the dashboard still
+ * shows the step red. */
+const CHASE_MODES = [
+  ['auto', 'Auto'],
+  ['never', 'Never'],
+  ['daily', 'Once a day'],
+  ['twice', 'Twice a day'],
+  ['custom', 'Custom'],
+];
+const CHASE_HOURS = { auto: 24, never: 0, daily: 24, twice: 12 };
+
+function chaseOf(row) {
+  const c = String((row || {}).chase || '');
+  if (CHASE_MODES.some(([id]) => id === c)) return c;
+  // A row saved before this card asked the question is read from the cadence
+  // it already carries, so an upgrade never changes how a floor is chased.
+  const h = Number((row || {}).mailEvery) || 24;
+  if (h === 12) return 'twice';
+  if (h >= 24) return 'daily';
+  return 'custom';
+}
+
+function chasePick(key, row, dis) {
+  const mode = chaseOf(row);
+  const cells = CHASE_MODES.map(([id, label]) =>
+    `<option value="${id}"${id === mode ? ' selected' : ''}>${label}</option>`).join('');
+  const days = Number(row && row.days) || 0;
+  const hours = Number(row && row.mailEvery) || 24;
+  return `<span class="ps-remind">
+    <select class="ps-sel" data-chase="${esc(key)}" ${dis} aria-label="How often this step is chased">
+      ${cells}
+    </select>
+    <span class="ps-custom"${mode === 'custom' ? '' : ' hidden'}>
+      <input type="number" min="0" max="60" step="1" data-sla="${esc(key)}:days" value="${esc(days)}" ${dis} aria-label="Days late before the chase starts" />
+      <i>days late,</i>
+      <i>every</i>
+      <input type="number" min="1" max="168" step="1" data-sla="${esc(key)}:hours" value="${esc(hours)}" ${dis} aria-label="Hours between chases" />
+      <i>hours</i>
+    </span>
+  </span>`;
+}
+
+/**
+ * Planning: the numbers on the left, the chain they produce on the right.
+ *
+ * One row per step. `Days` is the lead time - how long that step takes - and
+ * the two production steps have none of their own: they are MT divided by the
+ * plant's capacity, which is why capacity sits in the right-hand card as one
+ * line rather than as a card of its own. `Reminder` is the five-answer card.
+ *
+ * There is no "late after" column any more: a step is late the moment its date
+ * is behind us, which is what the shop means by late. A custom chase can still
+ * ask for a grace, and that is the only place the number appears.
+ */
+const PLAN_DUR = {
+  des: ['dur_des', 'Design & BOM', 'Design'],
+  apr: ['dur_apr', 'Drawing approval', 'Design'],
+  mat: ['dur_pro', 'Material procurement', 'Purchase'],
+  qc: ['dur_qc', 'QC inspection', 'QA / QC'],
+  dsp: ['dur_dsp', 'Packing & dispatch', 'Dispatch'],
+};
+
+function planningPane(s, canEdit, canPlumb) {
+  const dis = canEdit ? '' : 'disabled';
+  const sla = s.stageSla || {};
+  const dur = s.dur || {};
+  const stages = [...((S.d.meta && S.d.meta.stages) || [])];
+  // Sales is step 0 and it is on this table: its date is the confirmation date
+  // typed on the order, so it has no lead time of its own - only a chase.
+  const rows = [{ key: 'sal', label: 'Sales handover', dept: 'Sales' },
+    ...stages.filter((st) => st.key !== 'sal')];
+  const body = rows.map((st) => {
+    const row = sla[st.key] || {};
+    const lead = PLAN_DUR[st.key];
+    const isSales = st.key === 'sal';
+    const daysCell = lead
+      ? `<label class="ps-num"><input type="number" min="0" max="60" step="1"
+           data-set="${lead[0]}" value="${esc(Number(dur[lead[0].slice(4)]) || 0)}" ${dis} /><i>${Number(dur[lead[0].slice(4)]) === 1 ? 'day' : 'days'}</i></label>`
+      : `<span class="ps-derived">${isSales ? 'from the order' : 'MT ÷ capacity'}</span>`;
+    return `<div class="ps-row">
+      <span class="ps-name">${esc(st.label)}<small>${esc(st.dept || '')}</small></span>
+      ${daysCell}
+      ${chasePick(st.key, row, dis)}
+    </div>`;
+  }).join('');
+  const off = s.off || [];
+  return `
+  <div class="set-plan2">
+    <div class="set-col">
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Step timings</h3>
+            <p class="set-line">How long each step takes, and how often the floor is reminded.</p>
+          </div>
+          ${canEdit ? '' : lockChip()}
+        </div>
+        <div class="ps-table">
+          <div class="ps-head"><span>Step</span><span>Days</span><span>Reminder</span></div>
+          ${body}
+        </div>
+        <p class="ps-note">Auto chases by the app's own ladder: one mail from the first day late,
+          two a day from day two, and every six hours from day five, when the owner is told too.
+          Never means no chase mail at all; the step still shows red.</p>
+        <div class="ps-foot">
+          <label class="ps-num"><input type="number" min="1" max="60" step="1" data-notify="escalate"
+            value="${esc(Number((s.notify || {}).escalate) || 2)}" ${canPlumb ? '' : 'disabled'} /><i>days late</i></label>
+          <span class="set-line" style="margin:0">Escalate to the owner after this many days late.</span>
+        </div>
       </div>
+
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">The working week</h3>
+            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
+          </div>
+          <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
+        </div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${off.includes(i) ? 'checked' : ''} ${dis} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+        <div class="ps-hol">
+          <div class="ps-hol-row">
+            <div class="inline">
+              <input type="date" id="holidayDate" ${dis} />
+              <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
+            </div>
+            <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
+              <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
+          </div>
+          <div class="holiday-tags" id="holidayTags">
+            ${(s.holidays || []).length
+              ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
+              : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+          </div>
+        </div>
+      </div>
+
+      ${canEdit ? `<div class="set-savebar">
+        <span class="set-savebar-note">The step timings, the chase answers, the week and the plant.</span>
+        <div class="inline">
+          <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
+          <button class="btn primary" data-act="save-settings">Save planning</button>
+        </div>
+      </div>` : ''}
+    </div>
+
+    <div class="set-col sop-col" data-sop-ref>${sopCard()}</div>
+  </div>`;
+}
+
+/**
+ * Team: everybody, by the floor they stand on.
+ *
+ * No controls at all for most accounts - a directory is read. Adding a person
+ * and naming a role are the two things that need a power, so they sit on the
+ * header rather than as two more boxes in the grid.
+ */
+function teamPane(canEdit) {
+  const users = S.d.users || [];
+  const live = users.filter((u) => u && u.active);
+  const contacts = (S.d.deptPeople || []).filter((p) => p && !p.account);
+  const me = S.d.me || {};
+  const buckets = new Map();
+  const push = (dept, person, isContact) => {
+    const key = String(dept || '').trim() || 'No department';
+    const fold = key.toLowerCase();
+    if (!buckets.has(fold)) buckets.set(fold, { name: key, people: [] });
+    const list = buckets.get(fold).people;
+    if (list.some((x) => x.sub && person.sub && x.sub === person.sub)) return;
+    list.push({ ...person, isContact });
+  };
+  // A person is filed once, on the floor they sit on. A second department rides
+  // on their card as a chip: "who is in Design?" has one answer per person, and
+  // the same name in two blocks reads like two people.
+  for (const u of peopleSorted(users)) {
+    const depts = deptListOf(u);
+    push(depts[0] || u.dept || '', u, false);
+  }
+  for (const c of contacts) {
+    const depts = deptListOf(c);
+    push(depts[0] || c.dept || '', c, true);
+  }
+
+  const card = (p) => {
+    const others = deptListOf(p).slice(1);
+    return `<button type="button" class="person-tile${p.isContact ? ' is-contact' : ''}${p.active === 0 || p.active === false ? ' is-off' : ''}"
+      data-search="${esc([p.name, p.email, p.isContact ? 'contact' : roleLabel(p.role), ...deptListOf(p)].filter(Boolean).join(' ').toLowerCase())}"
+      data-act="${p.isContact ? 'view-contact' : 'view-person'}"
+      ${p.isContact ? `data-id="${esc(p.id || '')}"` : `data-sub="${esc(p.sub || '')}"`}
+      aria-label="View ${esc(p.name || p.email || 'this person')}">
+      <span class="person-tile-ava">${p.isContact ? avatarOf(p.sub, p.name, p.email, 'avatar') : avatarFor(p, 'avatar')}</span>
+      <span class="person-tile-main">
+        <b>${esc(p.name || 'Unnamed')}${!p.isContact && String(p.sub) === String(me.sub) ? ' <span class="badge blue">you</span>' : ''}</b>
+        <small>${p.isContact ? 'Contact' : esc(roleLabel(p.role))}${others.map((d) => `<span class="dept-chip">${esc(d)}</span>`).join('')}</small>
+      </span>
+      <span class="person-tile-eye" aria-hidden="true">${icon('eye')}</span>
+    </button>`;
+  };
+
+  // A floor with nobody on it is a fact about the shop, not an empty box: it is
+  // named once, with the one way to fix it beside it.
+  const empty = (S.d.meta && S.d.meta.depts ? S.d.meta.depts : [])
+    .filter((d) => d && !buckets.has(String(d).trim().toLowerCase()));
+
+  const blocks = [...buckets.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((b) => `<div class="team-block" data-team-dept="${esc(b.name)}" data-search-group>
+      <p class="team-dept">${esc(b.name)}<span>${b.people.length}</span></p>
+      <div class="team-grid">${b.people.map(card).join('')}</div>
+    </div>`).join('');
+  const emptyRows = empty.length ? `<div class="team-empty">
+      ${empty.map((d) => `<div class="team-empty-row">
+        <span>${esc(d)}<small>nobody yet</small></span>
+        ${canEdit ? `<button type="button" class="link-btn" data-act="add-user">Add person</button>` : ''}
+      </div>`).join('')}
+    </div>` : '';
+
+  const accounts = live.filter((u) => u.email).length;
+  const contactCount = contacts.length;
+  const people = users.length + contactCount;
+  return `
+  <div class="people-search" data-search-scope>
+    ${searchBarHtml({ key: 'teamQ', placeholder: 'Search the team', label: 'Search the team' })}
+  <div class="card set-card" data-team-card>
+    <div class="set-card-top">
+      <div>
+        <h3 class="set-h">Team</h3>
+        <p class="set-line">${people} ${people === 1 ? 'person' : 'people'} in ${buckets.size} ${buckets.size === 1 ? 'department' : 'departments'}
+          · ${accounts} with an account, ${contactCount} ${contactCount === 1 ? 'contact' : 'contacts'}.</p>
+      </div>
+      ${canEdit ? `<div class="inline">
+        <button class="btn small" data-act="add-user">+ Add person</button>
+        <button class="btn ghost small" data-act="custom-role">Roles</button>
+      </div>` : ''}
+    </div>
+    ${blocks || '<div class="empty">No accounts on this workspace yet.</div>'}
+    ${emptyRows}
+    <p class="set-line is-hidden" data-search-empty>No one matches that name.</p>
+  </div>
+  </div>`;
+}
+
+/**
+ * Mail, for the person reading it: three real answers, then their own log.
+ *
+ * "How much mail do I get" is the only question this card asks, and it has
+ * three honest answers - the morning briefing, everything as it happens, or
+ * nothing at all. Everything else about mail is the workspace's, and it is
+ * behind Administration.
+ */
+function myMailPane() {
+  const m = myMailState();
+  const mode = String((S.d.me && S.d.me.mail_mode) || 'all') === 'digest' ? 'digest' : 'all';
+  const pick = (id, title, sub) => {
+    const on = m.off ? false : mode === id;
+    return `<label class="mm-opt${on ? ' on' : ''}">
+      <input type="radio" name="mm" data-mail-choice="${id}" ${on ? 'checked' : ''} />
+      <span class="mm-txt"><b>${title}</b><small>${sub}</small></span>
+    </label>`;
+  };
+  const me = S.d.me || {};
+  const mine = (S.d.notifications || [])
+    .filter((n) => String(n.channel || '') === 'email'
+      && (String(n.target || '').toLowerCase() === String(me.email || '').toLowerCase()))
+    .slice(0, 6);
+  const log = mine.length ? `<div class="mm-log">${mine.map((n) => `<div class="mm-log-row">
+      <span class="mm-log-when">${esc(String(n.at || '').slice(0, 16).replace('T', ' '))}</span>
+      <span class="mm-log-what">${esc(n.title || 'Mail')}</span>
+      <span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}">${esc(n.status || '')}</span>
+    </div>`).join('')}</div>`
+    : '<p class="set-line" style="margin:0">No mail sent to this address yet.</p>';
+
+  return `
+  <div class="card set-card">
+    <h3 class="set-h">My mail</h3>
+    <p class="set-line">Which mail reaches this address.</p>
+    <div class="mm-opts">
+      ${pick('digest', 'Daily briefing', 'One mail each morning: what is late, what is due.')}
+      ${pick('all', 'Briefing and alerts', 'The briefing, plus a mail the moment a step is assigned or slips.')}
+      <label class="mm-opt${m.off ? ' on' : ''}">
+        <input type="radio" name="mm" data-mail-choice="off" ${m.off ? 'checked' : ''} />
+        <span class="mm-txt"><b>Off</b><small>${m.off
+          ? (m.adminMuted ? 'Switched off on this workspace. Switch another option on to ask for it back.' : 'Off. Password-reset codes still arrive.')
+          : 'Nothing except password-reset codes. Asks the office first.'}</small></span>
+      </label>
     </div>
   </div>
 
-  <div class="card" style="margin-top:14px">
-    <div class="card-head">
-      <div class="lead">
-        <span class="head-ico grey">${icon('clock')}</span>
-        <div><p class="h-eyebrow">Logs</p><h3>Recent alert logs</h3></div>
+  <div class="card set-card">
+    <div class="set-card-top">
+      <div>
+        <h3 class="set-h">Mail log</h3>
+        <p class="set-line">The last few mails sent to this address, and whether they arrived.</p>
       </div>
+    </div>
+    ${log}
+  </div>`;
+}
+
+/** The workspace's mail, for the accounts that run it. Folded, so it is a
+ *  decision to open it rather than the first thing on the tab. */
+function mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox) {
+  // Two powers, drawn as one door: the mail server and the senders are the
+  // plumbing (`canPlumb`), and one mail to everybody is the Settings power. A
+  // card the server would silently discard is a card that teaches the operator
+  // the screen lies, so a control nobody can save is not drawn at all.
+  if (!canEdit && !canPlumb) {
+    return `<div class="card set-card">
+      <div class="set-card-top">
+        <div><h3 class="set-h">Team mail</h3>
+          <p class="set-line">The senders, the schedule, the team list and the log.</p></div>
+        ${lockChip()}
+      </div>
+      <p class="set-line" style="margin:0">${(S.d.users || []).filter((u) => u.active && u.email).length} accounts have mail on.</p>
+    </div>`;
+  }
+  const body = `${canPlumb ? mailDispatchCard(s, nfy, true, tzNow, channels) + whatsappCard(nfy, true, channels) + alertLogCard(outbox, true) : ''}${canEdit ? broadcastCard(true) : ''}`;
+  return `<details class="set-door" ${S.doors && S.doors['mail-admin'] ? 'open' : ''} data-drawer="mail-admin">
+    <summary>${icon('gear')}<span>Administration</span>
+      <small>${canPlumb ? 'senders, schedule, the team list, the log' : 'a message to everybody'}</small></summary>
+    <div class="door-body">${body}
+      ${canPlumb ? `<div class="set-savebar">
+        <span class="set-savebar-note">One save: the schedule, the switches, who gets it and the addresses.</span>
+        <div class="inline">
+          <button class="btn ghost small" data-act="mail-preview">Preview</button>
+          <button class="btn primary" data-act="mail-save">Save mail settings</button>
+        </div>
+      </div>` : ''}
+    </div>
+  </details>`;
+}
+
+/** WhatsApp, the webhook, and the failing-send log: the second channel and its
+ *  receipts. Drawn inside Administration, never on the open tab. */
+function whatsappCard(nfy, canEdit, channels) {
+  const dis = canEdit ? '' : 'disabled';
+  return `<div class="card set-card">
+    <h3 class="set-h">WhatsApp &amp; webhook</h3>
+    <p class="set-line">A second channel beside mail. The bell in the app always works.</p>
+    <div class="del-grid" style="margin-top:12px">
+      <label class="del-box">
+        <span class="del-box-txt"><b>WhatsApp to account mobile</b><small>Send alerts to your phone</small></span>
+        <span class="switch"><input type="checkbox" data-notify="whatsapp" ${nfy.whatsapp ? 'checked' : ''} ${dis} /><span class="switch-track"><span class="switch-dot"></span></span></span>
+      </label>
+      <label class="field"><span>Automation webhook</span>
+        <input type="url" data-notify="webhook" value="${esc(nfy.webhook || '')}" placeholder="https://api.yourdomain.com/webhook" ${dis} />
+      </label>
+    </div>
+    ${canEdit ? `<div class="inline" style="margin-top:12px">
+      <button class="btn ghost small" data-act="test-alert">Send test alert</button>
+      <button class="btn ghost small" data-act="run-sweep">Run daily sweep</button>
+      <button class="btn ghost small" data-act="run-escalations">Run escalation</button>
+    </div>` : ''}
+  </div>`;
+}
+
+function alertLogCard(outbox, canEdit) {
+  const failed = (outbox || []).filter((n) => n.status === 'failed').length;
+  return `<div class="card set-card">
+    <div class="set-card-top">
+      <div><h3 class="set-h">Sent log</h3>
+        <p class="set-line">What went out, and what the provider refused.</p></div>
       <div class="inline">
-        <span class="badge grey">All channels · ${outbox.length} sent</span>
-        ${canEdit && (outbox || []).some((n) => n.status === 'failed') ? '<button class="btn ghost small" data-act="retry-alerts">Retry failed</button>' : ''}
+        <span class="badge grey">${(outbox || []).length} sent</span>
+        ${canEdit && failed ? `<button class="btn ghost small" data-act="retry-alerts">Retry ${failed} failed</button>` : ''}
       </div>
     </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>When</th><th>Channel</th><th>To</th><th>Alert</th><th>Status</th></tr></thead>
         <tbody>
-          ${outbox.length ? outbox.slice(0, 12).map((n) => `<tr>
+          ${(outbox || []).length ? outbox.slice(0, 12).map((n) => `<tr>
             <td class="mono">${esc(String(n.at).slice(0, 16).replace('T', ' '))}</td>
             <td><span class="chan-tag">${esc(n.channel)}</span></td>
             <td>${esc(n.target || '-')}</td>
-            <td>${esc(n.title || '')}<small class="sub-line">${esc(n.body || '')}</small></td>
-            <td>
-              <span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span>
-              ${n.wa_status ? `<small class="sub-line" title="What WhatsApp reported afterwards">${esc(n.wa_status === 'read' ? 'read on the phone' : n.wa_status === 'delivered' ? 'delivered' : 'accepted')}</small>` : ''}
-              ${n.status === 'failed' && n.channel === 'whatsapp'
-                ? `<button class="btn ghost small" data-act="resend-email" data-id="${esc(n.id)}"
-                     title="Send these words by email instead - WhatsApp is for messages, mail is for records">Send by email</button>` : ''}
-            </td>
-          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No alerts sent yet. Assign a stage or run an escalation.</div></td></tr>'}
+            <td>${esc(n.title || '')}</td>
+            <td><span class="badge ${n.status === 'sent' ? 'green' : n.status === 'failed' ? 'red' : 'grey'}" title="${esc(n.error || '')}">${esc(n.status)}</span></td>
+          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">Nothing sent yet.</div></td></tr>'}
         </tbody>
       </table>
     </div>
-  </div>
-`;
+  </div>`;
+}
 
-  const broadcastCard = `
-      <div class="card">
-        <div class="card-head">
-          <div class="lead"><span class="head-ico grey">${icon('send')}</span>
-            <div><p class="h-eyebrow">Mail</p><h3>Mail everyone</h3></div></div>
-          <span class="badge grey">${(S.d.users || []).filter((u) => u.active && u.email).length} on the list</span>
+function broadcastCard(canEdit) {
+  const dis = canEdit ? '' : 'disabled';
+  return `<div class="card set-card">
+    <div class="set-card-top">
+      <div><h3 class="set-h">Message everyone</h3>
+        <p class="set-line">One mail, once, to every active account with an address.</p></div>
+      <span class="badge grey">${(S.d.users || []).filter((u) => u.active && u.email).length} on the list</span>
+    </div>
+    <label class="field"><span>Subject</span>
+      <input data-bc2-subject maxlength="110" placeholder="A message from the office" ${dis} /></label>
+    <label class="field" style="margin-top:10px"><span>Message</span>
+      <textarea data-bc2-message rows="4" maxlength="1500" ${dis} placeholder="One or two sentences is usually enough."></textarea></label>
+    ${canEdit ? `<div class="inline" style="margin-top:12px">
+      <button type="button" class="btn primary" data-act="broadcast-all">Send to everyone</button>
+    </div>` : ''}
+  </div>`;
+}
+
+/** What you asked for, and what you changed: the two halves of "activity" that
+ *  belong to one person rather than to the workspace's audit trail. */
+function activityPane() {
+  const me = S.d.me || {};
+  const mine = (S.d.accessRequests || []).filter((r) => String(r.sub) === String(me.sub));
+  const pending = mine.filter((r) => r.status === 'pending');
+  const decided = mine.filter((r) => r.status !== 'pending').slice(0, 4);
+  const KIND = { mail: 'Work email off', 'mail-on': 'Mail back on', access: 'More access', page: 'A page' };
+  const row = (r) => `<div class="act-row">
+      <span class="act-what">${esc(KIND[r.kind] || r.kind || 'Request')}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span>
+      <span class="act-when">${esc(String(r.created_at || '').slice(0, 10))}</span>
+      <span class="badge ${r.status === 'pending' ? 'grey' : r.status === 'approved' ? 'green' : 'red'}">${r.status === 'pending' ? 'Waiting' : r.status === 'approved' ? 'Approved' : 'Declined'}</span>
+    </div>`;
+  const requests = pending.length || decided.length
+    ? `${pending.map(row).join('')}${decided.map(row).join('')}${pending.length ? '<p class="set-line" style="margin:8px 0 0">The office has been told, and it waits for their answer.</p>' : ''}`
+    : '<p class="set-line" style="margin:0">Nothing asked for.</p>';
+
+  if (canSeeActivity() && !S.myActivity && !S.myActivityLoading) loadMyActivity();
+  const changes = (S.myActivity || []).slice(0, 8);
+  return `
+  <div class="card set-card">
+    <div class="set-card-top">
+      <div><h3 class="set-h">My requests</h3>
+        <p class="set-line">What you have asked the office for, and where it stands.</p></div>
+      ${FULL_ROLES.includes(me.role) ? '' : '<button class="btn ghost small" data-act="request-access">Ask for more</button>'}
+    </div>
+    ${requests}
+  </div>
+
+  <div class="card set-card">
+    <div class="set-card-top">
+      <div><h3 class="set-h">My changes</h3>
+        <p class="set-line">The last few things you changed yourself.</p></div>
+      ${canSeeActivity() ? '<button class="btn ghost small" data-act="my-activity-refresh">Read again</button>' : ''}
+    </div>
+    ${canSeeActivity()
+      ? (changes.length
+        ? `<div class="act-list">${changes.map((e) => `<div class="act-row">
+            <span class="act-what">${esc(eventText(e, 'changed something'))}${e.entity_id ? ` <span class="mono">${esc(e.entity_id)}</span>` : ''}</span>
+            <span class="act-when" title="${esc(stampLong(e.at))}">${esc(relTime(e.at))}</span>
+          </div>`).join('')}</div>`
+        : `<p class="set-line" style="margin:0">${S.myActivity ? 'Nothing yet.' : 'Reading…'}</p>`)
+      : '<p class="set-line" style="margin:0">This workspace keeps the trail for the office.</p>'}
+  </div>`;
+}
+
+async function loadMyActivity(force) {
+  const me = S.d.me || {};
+  if (!canSeeActivity() || !me.sub) return;
+  if (S.myActivity && !force) return;
+  if (S.myActivityLoading) return;
+  S.myActivityLoading = true;
+  try {
+    const qs = new URLSearchParams({ limit: '10', actor: String(me.sub) });
+    const res = await api('/api/activity?' + qs.toString());
+    S.myActivity = res.activity || [];
+  } catch (e) {
+    S.myActivity = [];
+  } finally {
+    S.myActivityLoading = false;
+  }
+  if (S.view === 'settings') render();
+}
+
+/** Backup, export, import: four buttons and the truth about what they do. */
+function dataPane() {
+  return `<div class="card set-card">
+    <h3 class="set-h">Backup &amp; import</h3>
+    <p class="set-line">Every table as a zip, with a CSV of each list. Export before an import.</p>
+    <div class="inline" style="margin-top:12px">
+      <a class="btn small" href="/api/backup" download>Download full backup</a>
+      <button class="btn ghost small" data-act="backup-verify" title="Compare a backup's manifest with this workspace">Check a backup</button>
+      <input type="file" data-backup-manifest accept=".json,application/json" hidden />
+      <button class="btn ghost small" data-act="export">Export orders CSV</button>
+      <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
+    </div>
+    <p class="set-line" style="margin-top:10px">Passwords and photos stay on the server. Imports only create orders.</p>
+  </div>`;
+}
+
+/**
+ * Who gets the work: one switch, and the system does the choosing.
+ *
+ * The old card asked the shop to write a rule per step - Off, Pool, least busy,
+ * a named person - which is four answers to a question nobody asked. What the
+ * office actually wants is "hand it to whoever is free", and that is a decision
+ * the app can make better than a table can: it can see how much work is already
+ * on every desk, and how big that work is.
+ *
+ * So: one switch, and the picture behind it. On the right of each floor is the
+ * same ranking the Worker uses - steel first, steps as the tie-break - drawn from
+ * the snapshot this screen already holds, so the person switching it on can see
+ * who would get the next job before they switch it on.
+ */
+const AUTO_STAGE_KEYS = ['des', 'mat', 'ps', 'pf', 'dsp'];
+
+/** The ceiling the Worker enforces, so the two screens cannot say different numbers. */
+const AUTO_ASSIGN_CAP = 6;
+
+/** The floors that auto-assign can hand work to, in the order the app lists them. */
+function autoFloors() {
+  const out = [];
+  for (const m of (S.d.meta.stages || [])) {
+    if (!AUTO_STAGE_KEYS.includes(m.key)) continue;
+    if (!m.dept || out.some((f) => f.dept === m.dept)) continue;
+    out.push({ dept: m.dept, label: m.label });
+  }
+  return out;
+}
+
+/**
+ * Who is carrying what on one floor, by the same score the Worker picks with.
+ *
+ * Steel first (the MT of the orders whose open steps are theirs), then the count
+ * of open steps, then the name. Reading the snapshot means this can never
+ * disagree with the assignment it is describing for long: both sides count the
+ * same rows.
+ */
+function autoLoads(dept) {
+  const people = (S.d.users || []).filter((u) => u.active
+    && !['owner', 'admin'].includes(String(u.role || '').toLowerCase())
+    && deptListOf(u).some((d) => foldDeptUi(d) === foldDeptUi(dept)));
+  const acc = new Map(people.map((u) => [u.sub, { sub: u.sub, name: u.name || u.email || '-', open: 0, mt: 0 }]));
+  for (const o of (S.d.orders || [])) {
+    if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) continue;
+    const mt = Number(o.mt) || 0;
+    for (const key of AUTO_STAGE_KEYS) {
+      const who = (o.asg || {})[key];
+      const sub = who && who.sub;
+      if (!sub || (o.a || {})[key] || !acc.has(sub)) continue;
+      const row = acc.get(sub);
+      row.open += 1;
+      row.mt = Math.round((row.mt + mt) * 10) / 10;
+    }
+  }
+  return [...acc.values()].sort((x, y) => (x.mt - y.mt) || (x.open - y.open) || x.name.localeCompare(y.name));
+}
+
+/** One floor, and who would get the next step on it. */
+function autoFloorLine(f) {
+  const loads = autoLoads(f.dept);
+  if (!loads.length) {
+    return `<div class="auto-floor"><span class="auto-floor-h">${esc(f.dept)}</span>
+      <span class="auto-floor-empty">Nobody on this floor yet - add them in Team.</span></div>`;
+  }
+  const shown = loads.slice(0, 4).map((p) => `<span class="auto-who${p === loads[0] ? ' next' : ''}">
+      ${esc(p.name)} <i>${p.open} step${p.open === 1 ? '' : 's'} · ${p.mt} MT</i></span>`).join('');
+  const full = loads.every((p) => p.open >= AUTO_ASSIGN_CAP);
+  return `<div class="auto-floor"><span class="auto-floor-h">${esc(f.dept)}</span>
+    <span class="auto-floor-list">${shown}</span>
+    ${full ? `<span class="auto-floor-full">Every desk is at ${AUTO_ASSIGN_CAP} - the next step waits in the pool.</span>` : ''}</div>`;
+}
+
+function assignPane(s, canEdit) {
+  const on = s.autoAssign === true;
+  const floors = autoFloors();
+  return `<details class="set-door" ${S.doors && S.doors['assign'] ? 'open' : ''} data-drawer="assign">
+    <summary>${icon('users')}<span>Administration</span><small>who gets the work, and the SOP</small></summary>
+    <div class="door-body">
+      <div class="card set-card" data-assign-card>
+        <div class="set-card-top">
+          <div><h3 class="set-h">Auto-assign work</h3>
+            <p class="set-line">When a step goes live and nobody holds it, it goes to the person on that floor with the least work.</p></div>
+          <label class="switch auto-switch" title="${on ? 'On: the system picks the person' : 'Off: the step waits in the pool'}">
+            <input type="checkbox" data-auto-assign ${on ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
+            <span class="switch-track"><span class="switch-dot"></span></span>
+            <b>${on ? 'On' : 'Off'}</b>
+          </label>
         </div>
-        <label class="field"><span>Subject</span>
-          <input data-bc2-subject maxlength="110" placeholder="A message from the office" ${canEdit ? '' : 'disabled'} /></label>
-        <label class="field" style="margin-top:10px"><span>Message</span>
-          <textarea data-bc2-message rows="5" maxlength="1500" ${canEdit ? '' : 'disabled'}
-            placeholder="What do you want the team to know? One or two sentences is usually enough."
-            style="width:100%;resize:vertical"></textarea></label>
-        <div class="inline" style="margin-top:12px">
-          ${canEdit ? '<button type="button" class="btn primary" data-act="broadcast-all">Send to everyone</button>' : ''}
-          <span class="hint">One mail, once, to every active account with an address. Somebody who switched mail off is skipped.</span>
+        <div class="auto-floors">${floors.map(autoFloorLine).join('')}</div>
+        <p class="sub-line auto-note">Work is weighed by order size, then by steps. Nobody passes <b>${AUTO_ASSIGN_CAP}</b> open steps.</p>
+        <p class="sub-line auto-note">A full floor leaves the step in the pool, and a step already accepted stays put.</p>
+        ${canEdit ? '' : `<p class="sub-line">${lockChip()} Only an account that may change the plan can switch this on.</p>`}
+      </div>
+    </div>
+  </details>`;
+}
+
+/* ── the page ──────────────────────────────────────────────── */
+/**
+ * Connections: where enquiries come from.
+ *
+ * One card per channel, and each card answers the same four questions in the
+ * same place - is it on, is it keyed, what address does the sender post to, and
+ * what did it last bring. That is the whole page: a hub of equal cards reads as
+ * a list to scan, where a page of forms reads as a page to work through.
+ *
+ * The address is the load-bearing element, so it is the widest thing on the
+ * card and it copies with one click. Everything needed to finish the job beside
+ * it is a second line, not a paragraph.
+ */
+function connectionsPane() {
+  const C = S.conn || {};
+  // The people a feed can be handed to. A machine that delivers every day must
+  // deliver to somebody: an ownerless lead appears on every desk and is rung by
+  // none. The list is the shop's own people, not only Sales - an office manager
+  // may well be the one who rings the IndiaMART queue.
+  const OWNERS = (C.owners || []).length
+    ? C.owners
+    : (S.d.users || []).filter((u) => u.active).map((u) => ({ sub: u.sub, name: u.name, email: u.email, dept: u.dept }));
+  const canEdit = C.canEdit !== false && cap('conn');
+  if (C.error) {
+    return `<div class="card conn-card"><div class="conn-empty">
+      <p>The connections could not be read.</p>
+      <p class="muted">${esc(C.error)}</p>
+      <button class="sc-btn" data-act="conn-reload">Try again</button>
+    </div></div>`;
+  }
+  if (!C.channels) {
+    return `<div class="card conn-card"><div class="conn-empty"><p>Reading the connections...</p></div></div>`;
+  }
+  const live = C.channels.filter((ch) => ch.enabled).length;
+  const recent = C.recent || [];
+  const when = (iso) => {
+    if (!iso) return 'never';
+    const days = Math.round((Date.now() - new Date(iso).getTime()) / 86400000);
+    if (days <= 0) return 'today';
+    if (days === 1) return 'yesterday';
+    if (days < 30) return `${days} days ago`;
+    return fmt(String(iso).slice(0, 10));
+  };
+  const card = (ch) => {
+    const level = !ch.enabled ? 'off' : (ch.needsSecret && !ch.hasSecret ? 'warn' : 'on');
+    const word = level === 'on' ? 'On' : (level === 'warn' ? 'Needs a key' : 'Off');
+    return `<div class="conn-service${ch.enabled ? ' is-on' : ''}" data-conn="${esc(ch.key)}">
+      <div class="conn-top">
+        <div>
+          <h3>${esc(ch.label)}</h3>
+          <p>${esc(ch.note)}</p>
         </div>
-      </div>`;
+        <span class="conn-state ${level}">${word}</span>
+      </div>
+
+      <label class="conn-url">
+        <span>Posts to</span>
+        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
+        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
+      </label>
+
+      ${ch.fields && ch.fields.length ? `<div class="conn-fields">
+        ${ch.fields.map((f) => `<label class="conn-field">
+          <span>${esc(f.label)}${f.secret && f.set ? ' · set' : ''}</span>
+          <input type="${f.secret ? 'password' : 'text'}" data-conn-field="${esc(f.key)}"
+            data-channel="${esc(ch.key)}" placeholder="${esc(f.hint || '')}"
+            value="${f.secret ? '' : esc(f.value || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} />
+        </label>`).join('')}
+      </div>` : ''}
+
+      ${ch.needsSecret ? `<label class="conn-field conn-key">
+        <span>Key${ch.hasSecret ? ' · one is set' : ''}</span>
+        <input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
+          placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
+          ${canEdit ? '' : 'disabled'} />
+      </label>` : ''}
+
+      <label class="conn-owner">
+        <span>Own what arrives</span>
+        <select data-conn-owner="${esc(ch.key)}" ${canEdit ? '' : 'disabled'}>
+          <option value="">Nobody: everybody sees it, nobody owns it</option>
+          ${OWNERS.map((p) => `<option value="${esc(p.sub)}"${ch.ownerSub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}${p.dept ? ' \u00b7 ' + esc(p.dept) : ''}</option>`).join('')}
+        </select>
+        <small>${ch.ownerSub ? 'Every enquiry from this feed lands on them.' : 'An enquiry with no owner is the one nobody rings.'}</small>
+      </label>
+
+      <div class="conn-foot">
+        <span class="conn-last${ch.lastOk === false ? ' bad' : ''}">
+          Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
+        </span>
+        <div class="conn-actions">
+          <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
+          <button class="sc-btn${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
+            data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
+            ${ch.enabled ? 'Switch off' : 'Switch on'}
+          </button>
+        </div>
+      </div>
+      ${S.connHelp === ch.key ? `<p class="conn-setup">${esc(ch.setup)}</p>` : ''}
+      ${S.conn && S.conn.secretOnce && S.conn.secretOnce.key === ch.key ? `<div class="conn-once">
+        <p>Paste this into ${esc(ch.label)} now - it is shown once and cannot be read back.</p>
+        <code>${esc(S.conn.secretOnce.value)}</code>
+      </div>` : ''}
+    </div>`;
+  };
+
+  return `<div class="conn-page">
+    <div class="conn-head">
+      <div>
+        <h2>Connections</h2>
+        <p>${live ? `${live} of ${C.channels.length} switched on.` : 'Nothing is switched on yet.'} Leads from these land in Enquiries, with the phone number as the key so the same person does not arrive twice.</p>
+      </div>
+      <button class="sc-btn ghost" data-act="conn-reload">Refresh</button>
+    </div>
+
+    <div class="conn-grid">${C.channels.map(card).join('')}</div>
+
+    <div class="card conn-log">
+      <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>
+      ${recent.length ? `<table class="sc-table">
+        <thead><tr><th>When</th><th>Channel</th><th>What happened</th><th>Enquiry</th></tr></thead>
+        <tbody>${recent.map((r) => `<tr>
+          <td>${esc(fmt(String(r.at || '').slice(0, 10)))}</td>
+          <td>${esc((CHANNEL_LABELS[r.channel] || r.channel))}</td>
+          <td>${esc(r.note || r.outcome)}</td>
+          <td>${r.lead_id ? `<button class="sc-link" data-act="dash-lead" data-id="${esc(r.lead_id)}">Open</button>` : '<span class="muted">-</span>'}</td>
+        </tr>`).join('')}</tbody>
+      </table>` : `<p class="sc-empty">Nothing yet. The first message a channel delivers appears here, including the ones it could not read.</p>`}
+    </div>
+  </div>`;
+}
+
+const CHANNEL_LABELS = {
+  indiamart: 'IndiaMART', website: 'Website form', email: 'Email',
+  whatsapp: 'WhatsApp', phone: 'Phone', instagram: 'Instagram',
+};
+
+function viewSettings() {
+  loadTwoStep();
+  loadConnections();
+  const me = S.d.me || {};
+  const s = S.d.settings || {};
+  const users = S.d.users || [];
+  // Two different keys, because they answer two different questions. `settings`
+  // is "may this account move the plan and the mail"; access control is the
+  // matrix itself, and it belongs to the login an admin ticked for it.
+  const canEdit = cap('settings');
+  const canAccess = canEditAccess(S.d && S.d.me);
+  const canPower = cap('users');
+  const hasAdmin = users.some((x) => x.active && String(x.role || '') === 'admin');
+  // A workspace with no Admin yet has nobody else to finish the setup, so the
+  // owner keeps the letterhead until one exists. A viewer does not: the tab is
+  // a form they cannot move, and a form that is all locks is not a tab.
+  const backOffice = canAccess || (!hasAdmin && FULL_ROLES.includes(me.role));
+  // The mail server, the senders and the escalation day are plumbing: the
+  // Worker refuses them from anybody else, so the page does not offer them.
+  const canPlumb = canEdit && (canAccess || !hasAdmin);
+  const nfy = s.notify || { email: false, whatsapp: false, webhook: '', escalate: 2 };
+  const tzList = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'America/New_York', 'UTC'];
+  const tzNow = tzList.includes(nfy.tz) ? nfy.tz : 'Asia/Kolkata';
+  const channels = (S.d.meta && S.d.meta.channels) || {};
+  const outbox = S.d.notifications || [];
+
+  // Planning, Mail and Team are the `settings` tick. Connections is `conn`, and
+  // it is the last tab. The two are separate so an admin can hand out the
+  // channels without handing out the shop's planning numbers.
+  // Planning, Mail and Team are the `settings` tick; Connections is `conn`, and it
+  // is the last tab. The two are separate so an admin can hand out the channels
+  // without handing out the shop's own planning numbers.
+  //
+  // Both sets are always drawn, and closed rather than hidden: the fields show
+  // greyed with a lock, which is the difference between "you cannot change this"
+  // and "this does not exist". Only Connections - which is nothing but a form of
+  // keys - is absent entirely for somebody who was never given it.
+  const TABS = [
+    { id: 'planning', label: 'Planning', icon: 'chart' },
+    { id: 'mail', label: 'Mail', icon: 'send' },
+    { id: 'team', label: 'Team', icon: 'users' },
+    { id: 'activity', label: 'Activity', icon: 'clock' },
+  ];
+  if (canAccess) TABS.push({ id: 'access', label: 'Access', icon: 'lock' });
+  if (backOffice) TABS.push({ id: 'documents', label: 'Documents', icon: 'file' });
+  if (canAccess) TABS.push({ id: 'data', label: 'Data', icon: 'gear' });
+  // Last, and only for the people ticked for it. Connections is its own point in
+  // Access control: it hands out webhook keys, which is a different thing to
+  // trust somebody with than the planning numbers.
+  if (cap('conn')) TABS.push({ id: 'connections', label: 'Connections', icon: 'link' });
+
+  // Opens on the first tab this account actually has: somebody ticked only for
+  // Connections would otherwise land on an empty Planning panel.
+  // Opens where the work is, not where the tab bar starts. Activity is a log, so
+  // an account holding only `conn` would otherwise land there; the first tab the
+  // person can actually change is the one they came for.
+  const firstEdit = ['planning', 'connections'].find((id) => TABS.some((t) => t.id === id));
+  const tab = TABS.some((t) => t.id === S.settingsTab) ? S.settingsTab : (firstEdit || TABS[0].id);
+  const panel = (id, html) => `<div class="set-panel" data-set-panel="${id}"${tab === id ? '' : ' hidden'}>${html}</div>`;
 
   return `
+  ${settingsProfileCard()}
+  ${twoStepOpen() ? twoStepCard() : ''}
+
   <div class="set-tabs" role="tablist" aria-label="Settings">
     ${TABS.map((t) => `<button type="button" role="tab" aria-selected="${tab === t.id}"
       class="set-tab${tab === t.id ? ' on' : ''}" data-act="set-tab" data-tab="${t.id}">
       ${icon(t.icon)}<span>${esc(t.label)}</span></button>`).join('')}
   </div>
 
-  ${panel('planning', `
-  <div class="split set-plan">
-    <div class="set-col">
-      <div class="card set-card">
-        <p class="set-eyebrow">Stage rules</p>
-        <h3 class="set-h">Lead Times &amp; Plant Capacity</h3>
-        <div class="set-grid">
-          ${unitField('Design &amp; BOM', 'dur_des', s.dur.des, 'days', canEdit)}
-          ${unitField('Drawing approval', 'dur_apr', s.dur.apr, 'days', canEdit)}
-          ${unitField('Material procurement', 'dur_pro', s.dur.pro, 'days', canEdit)}
-          ${unitField('QC inspection', 'dur_qc', s.dur.qc, 'day', canEdit)}
-          ${unitField('Packing &amp; dispatch', 'dur_dsp', s.dur.dsp, 'day', canEdit)}
-          ${unitField('Plant capacity (MT / working day)', 'cap', s.cap, 'MT / day', canEdit, 0.1, true)}
-          ${unitField('Tight buffer alert (days)', 'tight', s.tight, 'days', canEdit)}
-          <p class="set-note">Production days are calculated as ROUNDUP(MT ÷ capacity) unless an order overrides them.</p>
-        </div>
-      </div>
-
-      <div class="card set-card">
-        <p class="set-eyebrow">Chase</p>
-        <h3 class="set-h">How long a stage may sit</h3>
-        <p class="set-sub">Days past its date before it counts as late, and how often the people on
-          it are mailed while it sits. A drawing and a QC check are not the same wait.</p>
-        <div class="sla-rows">
-          ${(S.d.meta.stages || []).map((st) => {
-            const row = (s.stageSla || {})[st.key] || { days: 1, mailEvery: 4 };
-            return `<div class="sla-row">
-              <span class="sla-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
-              <label class="sla-field"><input type="number" min="0" max="60" step="1"
-                data-sla="${esc(st.key)}:days" value="${esc(row.days)}" ${canEdit ? '' : 'disabled'} /><i>days late</i></label>
-              <label class="sla-field"><input type="number" min="1" max="168" step="1"
-                data-sla="${esc(st.key)}:hours" value="${esc(row.mailEvery)}" ${canEdit ? '' : 'disabled'} /><i>mail every h</i></label>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-
-      <div class="card set-card" data-assign-card>
-        <p class="set-eyebrow">Assignment</p>
-        <h3 class="set-h">Who gets the work</h3>
-        <p class="set-sub">A step that is nobody's sits until somebody takes it. Say who should get
-          it the moment it becomes live: the least busy person on that floor, one named person, or
-          leave it in the pool for whoever accepts. Approval and QC are always a pool - they are a
-          signature, not a queue of one.</p>
-        <div class="asg-rows">
-          ${ASSIGN_STAGE_ROWS.map((row) => {
-            const st = (S.d.meta.stages || []).find((m) => m.key === row.key) || { label: row.key, dept: '' };
-            const rule = (s.assign || {})[row.key] || { mode: 'off' };
-            const mode = ASSIGN_MODES.some((m) => m.id === rule.mode) ? rule.mode : 'off';
-            const team = (S.d.deptPeople || []).filter((p) => p.sub && p.dept === st.dept);
-            const who = team.find((p) => p.sub === rule.sub);
-            return `<div class="asg-row">
-              <span class="asg-name">${esc(st.label)}<small>${esc(st.dept)}</small></span>
-              <label class="asg-field">
-                <select data-assign="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
-                  ${ASSIGN_MODES.map((m) => `<option value="${m.id}"${m.id === mode ? ' selected' : ''}>${m.label}</option>`).join('')}
-                </select>
-              </label>
-              <label class="asg-field asg-who"${mode === 'named' ? '' : ' hidden'}>
-                <select data-assign-sub="${esc(row.key)}" ${canEdit ? '' : 'disabled'}>
-                  <option value="">Pick a person</option>
-                  ${team.map((p) => `<option value="${esc(p.sub)}"${who && who.sub === p.sub ? ' selected' : ''}>${esc(p.name || p.email)}</option>`).join('')}
-                </select>
-              </label>
-            </div>`;
-          }).join('')}
-        </div>
-        <p class="set-note">A step somebody has already accepted is never reassigned. A named person
-          who is switched off falls back to the least busy on that floor.</p>
-      </div>
-
-      <div class="card set-card">
-        <div class="set-card-top">
-          <div>
-            <p class="set-eyebrow">Calendar / Working days</p>
-            <h3 class="set-h">Working Days</h3>
-          </div>
-          <div class="set-card-tags">
-            <span class="set-pill" data-workweek>${DAYS.length - s.off.length} working days / week</span>
-            <span class="set-hint">Unchecked days are treated as weekly off</span>
-          </div>
-        </div>
-        <div class="set-days">
-          ${DAYS.map((d, i) => `<label class="set-day${s.off.includes(i) ? '' : ' on'}">
-            <input type="checkbox" data-off="${i}" ${s.off.includes(i) ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
-            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
-        </div>
-        <p class="set-eyebrow set-eyebrow-gap">Holidays</p>
-        <div class="inline">
-          <input type="date" id="holidayDate" ${canEdit ? '' : 'disabled'} />
-          <button class="btn small ghost" data-act="add-holiday" ${canEdit ? '' : 'disabled'}>+ Add holiday</button>
-        </div>
-        <div class="holiday-tags" id="holidayTags" style="margin-top:10px">
-          ${s.holidays.length ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}">×</button></span>`).join('') : '<span class="sub-line">No holidays added.</span>'}
-        </div>
-      </div>
-    </div>
-
-    <div data-sop-ref>${sopCard()}</div>
-  </div>
-
-  <div class="set-savebar">
-    <button class="btn ghost" data-act="reset-planning" ${canEdit ? '' : 'disabled'}>Reset defaults</button>
-    ${canEdit ? '<button class="btn primary" data-act="save-settings">Save planning settings</button>'
-      : '<span class="sub-line">Read-only: an admin holds this form.</span>'}
-  </div>
-  `)}
-
-  ${panel('team', `
-  <div style="display:grid;gap:14px">
-      ${accountCard()}
-      ${twoStepCard()}
-      ${teamSummaryCard(roster)}
-      ${canAccess ? `<div class="card">
-        <div class="card-head"><div class="lead"><span class="head-ico grey">${icon('box')}</span><div><p class="h-eyebrow">Data</p><h3>Backup &amp; import</h3></div></div></div>
-        <div class="inline">
-          <a class="btn small" href="/api/backup" download>Download full backup</a>
-          <button class="btn ghost small" data-act="backup-verify"
-            title="Compare a backup's manifest with this workspace">Check a backup</button>
-          <input type="file" data-backup-manifest accept=".json,application/json" hidden />
-          <button class="btn ghost small" data-act="export">Export orders CSV</button>
-          <button class="btn ghost small" data-act="import" ${cap('order') ? '' : 'disabled'}>Import orders</button>
-        </div>
-        <p class="sub-line" style="margin-top:10px">The backup is every table in the workspace as a zip - the order book, the notes, the invoices and who did what - with an Excel copy of each list. Passwords and photographs stay on the server. Export before a bulk import: imports always create new orders.</p>
-      </div>` : ''}
-      ${myAccessCard()}
-  </div>
-  ${canAccess ? `<div class="card flush access-card" style="margin-top:14px" data-access-card>
-    ${accessCardHtml(canEdit, canPower)}
-  </div>` : `<p class="sub-line access-note" style="margin-top:14px">
-    <b>Access control</b> - who may do what, department by department - is edited by the Admin login.
-    An owner can be given it from there, one person at a time, by ticking <b>Users</b> for them.
-    ${hasAdmin ? '' : 'This workspace has no Admin account yet: add one from Users (Add user, role Admin), and that login holds Access control.'}
-  </p>`}
-  `)}
-
-  ${panel('documents', documentsPanel(canEdit))}
-
-  ${panel('mail', `${broadcastCard}${canAccess ? mailFull : ''}`)}
-
-  `;
+  ${cap('conn') ? panel('connections', connectionsPane()) : ''}
+  ${panel('planning', planningPane(s, canEdit, canPlumb))}
+  ${panel('mail', `${myMailPane()}${mailAdminPane(s, nfy, canEdit, canPlumb, tzNow, channels, outbox)}`)}
+  ${panel('team', `${teamPane(canEdit)}${canEdit || canAccess ? assignPane(s, canEdit) : ''}`)}
+  ${panel('activity', activityPane())}
+  ${canAccess ? panel('access', `<div class="card flush access-card" data-access-card>${accessCardHtml(canAccess, canPower)}</div>`) : ''}
+  ${backOffice ? panel('documents', documentsPanel(canEdit)) : ''}
+  ${canAccess ? panel('data', dataPane()) : ''}`;
 }
 
 /* A number and its unit in one box: the unit is part of the question ("days",
@@ -10095,7 +15171,7 @@ function viewActivity() {
     if (A.rows === null) return `<div class="empty">Loading activity…</div>`;
   }
   const rows = A.rows || [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   return `<div class="card flush">
     <div class="card-head">
       <div class="lead">
@@ -10189,15 +15265,45 @@ document.addEventListener('input', (ev) => {
   if (box) S.noticeDraft = String(box.value || '');
   // The project list filters under the cursor: only the list is rewritten, so
   // the box keeps focus and the page does not move while somebody types.
+  // The sales desk's search filters as it is typed, without a round trip: the
+  // whole board is already in the browser.
+  const salesQ = ev.target && ev.target.closest ? ev.target.closest('#salesQ') : null;
+  if (salesQ) {
+    S.sales = { ...S.sales, q: String(salesQ.value || '') };
+    const host = $('#view');
+    if (host) {
+      const live = $('#salesQ');
+      const keep = live ? live.value : '';
+      const pos = live && live.selectionStart !== undefined ? live.selectionStart : null;
+      render();
+      const again = $('#salesQ');
+      if (again) { again.value = keep; if (pos !== null) { try { again.setSelectionRange(pos, pos); } catch (_) { /* not a text input */ } } }
+    }
+    return;
+  }
   const search = ev.target && ev.target.closest ? ev.target.closest('[data-rep-search]') : null;
   if (search) {
     S.repPick = String(search.value || '');
     const host = $('#repPickList');
     if (host) host.innerHTML = repPickRows();
   }
+  // A quotation totals as it is typed. Only the amount column and the figures
+  // under it are rewritten, so the cursor stays in the box being typed in.
+  if (ev.target && ev.target.closest && ev.target.closest('.q-editor')) repaintQuoteTotals();
 });
 
 document.addEventListener('change', (ev) => {
+  const owner = ev.target && ev.target.closest ? ev.target.closest('[data-act="sales-owner"]') : null;
+  if (owner) {
+    S.sales = { ...S.sales, owner: owner.value || '' };
+    render();
+    return;
+  }
+  // A feed's owner is a <select>, and a select fires change, not click. Doing it
+  // in the click delegate is the shape of bug that leaves a dropdown looking
+  // saved and saving nothing.
+  const feedOwner = ev.target && ev.target.closest ? ev.target.closest('[data-conn-owner]') : null;
+  if (feedOwner) { ACTIONS['conn-owner'](feedOwner); return; }
   const status = ev.target && ev.target.closest ? ev.target.closest('[data-rep-status]') : null;
   if (status) {
     S.repStatus = status.value || '';
@@ -10266,7 +15372,7 @@ function paletteItems(query) {
   const orderItem = (o) => ({
     kind: 'Order',
     label: `${o.id} · ${o.customer || 'No customer'}`,
-    hint: `${o.live.stage} · ${n1(o.mt)} MT · ${o.live.rag}`,
+    hint: `${o.live.stage} · ${orderMt(o.mt)} MT · ${o.live.rag}`,
     run: () => { location.hash = '#/orders'; openDrawer(o.id); },
   });
   const custItem = (c) => ({
@@ -10644,6 +15750,49 @@ function salesOwnerField(id, value) {
   </label>`;
 }
 
+// Order quantities are stored and planned in metric tonnes. The unit picker is
+// an input convenience, not a second quantity: prices remain rupees per MT.
+function orderQtyMt(raw, unit) {
+  const text = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+  const n = Number(text);
+  if (!Number.isFinite(n) || (unit !== 'MT' && unit !== 'kg')) return null;
+  return unit === 'kg' ? n / 1000 : n;
+}
+
+function orderQtyField(name, unitName, value, unit = 'MT', attrs = '') {
+  return `<div class="order-qty" data-order-qty>
+    <label class="field"><span>Quantity${name === 'mt' ? ' *' : ''}</span><input name="${esc(name)}" type="number" step="any" min="0" inputmode="decimal" value="${esc(value ?? '')}" ${attrs} data-order-qty-value /></label>
+    <label class="field"><span>Unit</span><select name="${esc(unitName)}" data-order-qty-unit aria-label="Quantity unit">
+      ${unit === '' ? '<option value="" selected>Choose unit</option>' : ''}
+      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>MT (tonne)</option>
+      <option value="kg" ${unit === 'kg' ? 'selected' : ''}>kg</option>
+    </select></label>
+    <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
+  </div>`;
+}
+
+function paintOrderQty(root) {
+  if (!root) return;
+  const input = root.querySelector('[data-order-qty-value]');
+  const unit = root.querySelector('[data-order-qty-unit]');
+  const hint = root.querySelector('[data-order-qty-hint]');
+  if (!input || !unit || !hint) return;
+  const mt = orderQtyMt(input.value, unit.value);
+  hint.textContent = mt !== null && unit.value === 'kg'
+    ? `${mt} MT · rate is per MT`
+    : '1 MT = 1,000 kg · rate is per MT';
+}
+
+document.addEventListener('input', (ev) => {
+  const root = ev.target.closest && ev.target.closest('[data-order-qty]');
+  if (root) paintOrderQty(root);
+});
+document.addEventListener('change', (ev) => {
+  const root = ev.target.closest && ev.target.closest('[data-order-qty]');
+  if (root) paintOrderQty(root);
+});
+
 function selectField(label, name, value, options) {
   return `<label class="field"><span>${esc(label)}</span>
     <select name="${name}">${options.map(([v, l]) => opt(v, l, value)).join('')}</select></label>`;
@@ -10658,7 +15807,8 @@ function orderModal(existing) {
     ${field('OC / PO number', 'ref', o.ref, 'text', 'placeholder="OC/26-27/231"')}
     ${field('Structure type', 'structure_type', o.structure_type)}
     ${field('kWp', 'kwp', o.kwp, 'number', 'step="0.01" min="0"')}
-    ${field('Quantity (MT) *', 'mt', o.mt, 'number', 'step="0.001" min="0"')}
+    ${orderQtyField('mt', 'mt_unit', o.mt)}
+    ${field('How many tables', 'tables', o.tables || 1, 'number', 'step="1" min="1" placeholder="1"')}
     ${designReadyField(o.design_ready)}
     ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
@@ -10682,7 +15832,10 @@ function orderModal(existing) {
     wide: true,
     async onSubmit(data, form) {
       if (!data.customer || !data.customer.trim()) throw new Error('Customer is required');
-      if (!data.mt || Number(data.mt) <= 0) throw new Error('Quantity (MT) must be greater than zero');
+      const quantityMt = orderQtyMt(data.mt, data.mt_unit);
+      if (quantityMt === null || quantityMt <= 0) throw new Error('Quantity must be a number greater than zero; select MT or kg');
+      data.mt = quantityMt;
+      delete data.mt_unit;
       // Blank is "not priced yet" and is allowed. A number that is not a price
       // is refused here rather than stored and printed on an invoice later.
       if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
@@ -10726,7 +15879,7 @@ function orderModal(existing) {
 function dispatchModal(orderId) {
   const open = S.d.orders.filter((o) => o.live.rag !== 'CLOSED' || o.status === 'open');
   const body = `<div class="form-grid">
-    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${n1(o.mt)} MT)`]))}
+    ${selectField('Order *', 'order_id', orderId || '', open.map((o) => [o.id, `${o.id} - ${o.customer || ''} (${orderMt(o.mt)} MT)`]))}
     ${field('Batch / lot', 'batch', '')}
     ${field('Quantity MT *', 'qty', '', 'number', 'step="0.001" min="0"')}
     ${field('Planned date', 'pdate', S.d.today, 'date')}
@@ -11050,7 +16203,7 @@ function addUserModal() {
 
   modal({
     title: 'Add user',
-    sub: 'Only an admin can create accounts.',
+    sub: 'Accounts are created in Administration.',
     body,
     submit: 'Create account',
     wide: true,
@@ -11399,7 +16552,7 @@ function requestAccessModal() {
       apply(res);
       closeModal();
       render();
-      toast('Request sent to the admins', 'ok');
+      toast('Request sent to the office', 'ok');
     },
   });
 }
@@ -12621,9 +17774,10 @@ function mapHeaderRow(row, aliases) {
   const cells = row.map((c) => norm(c));
   const idx = {};
   for (const [field, list] of Object.entries(aliases)) {
-    let at = cells.findIndex((c) => c && list.includes(c));
+    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c));
+    let at = cells.findIndex((c) => c && allowed(c) && list.includes(c));
     if (at < 0) {
-      at = cells.findIndex((c) => c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
+      at = cells.findIndex((c) => allowed(c) && c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
     }
     if (at >= 0) idx[field] = at;
   }
@@ -12663,6 +17817,32 @@ function designReadyValue(raw) {
   return '';
 }
 
+function parsedWeightUnit(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[.\s_-]+/g, '');
+  if (/^(kg|kgs|kilogram|kilograms)$/.test(s)) return 'kg';
+  if (/^(mt|mton|metricton|metrictons|metrictonne|metrictonnes|ton|tons|tonne|tonnes|t)$/.test(s)) return 'MT';
+  return '';
+}
+
+// Keep the number and its source unit until review; `mt` is already normalized
+// for the rest of the importer. Unknown/conflicting units must be chosen, not guessed.
+function importWeight(raw, column, unitCell) {
+  const text = String(raw || '').trim();
+  if (!text) return { input: '', unit: 'MT', mt: null };
+  const match = /^\s*([+-]?(?:[\d,]+(?:\.\d*)?|\.\d+))\s*([A-Za-z .-]*)\s*$/.exec(text);
+  if (!match) return { input: text, unit: '', mt: null };
+  const header = String(column || '').toLowerCase();
+  const headerUnit = /(?:\bkg\b|\bkgs\b|kilograms?|(?:qty|quantity|weight)\s*\(?\s*kgs?\s*\)?)/.test(header) ? 'kg'
+    : /(?:\bmt\b|tonnes?|tons?)/.test(header) ? 'MT' : '';
+  const suffix = String(match[2] || '').trim();
+  const unitText = String(unitCell || '').trim();
+  const listed = [headerUnit, suffix ? parsedWeightUnit(suffix) : '', unitText ? parsedWeightUnit(unitText) : ''].filter(Boolean);
+  const bad = (suffix && !parsedWeightUnit(suffix)) || (unitText && !parsedWeightUnit(unitText)) || new Set(listed).size > 1;
+  const unit = bad ? '' : (listed[0] || 'MT');
+  const input = match[1].replace(/,/g, '');
+  return { input, unit, mt: orderQtyMt(input, unit) };
+}
+
 function ordersFromGrid(grid) {
   const found = findHeaderRow(grid, COLUMN_ALIASES, 2);
   if (found.at >= 0 && !headerLooksLikeOrders(found.idx)) {
@@ -12691,12 +17871,15 @@ function ordersFromGrid(grid) {
       return Number.isFinite(n) ? n : null;
     };
     const rawStructure = get(row, 'structure_type');
+    const weight = importWeight(get(row, 'mt'), grid[found.at][idx.mt], get(row, 'quantity_unit'));
     rows.push({
       customer,
       project: get(row, 'project'),
       structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
-      mt: num('mt'),
+      mt: weight.mt,
+      _quantityInput: weight.input,
+      _quantityUnit: weight.unit,
       po_date: parseDate(get(row, 'po_date')),
       conf_date: parseDate(get(row, 'conf_date')),
       due_date: parseDate(get(row, 'due_date')),
@@ -13188,7 +18371,7 @@ const IMPORT_PARAMS = [
   { key: 'customer', label: 'Customer', type: 'text', hint: 'The name this order is filed under', ask: ['customer'] },
   { key: 'project', label: 'Project', type: 'text', hint: 'Site or job name', ask: ['project'] },
   { key: 'structure_type', label: 'Structure type', type: 'text', hint: 'MMS, RCC or rooftop', ask: ['structure_type'] },
-  { key: 'capacity', label: 'Quantity (MT)', type: 'capacity', ask: ['kwp', 'mt'] },
+  { key: 'capacity', label: 'Capacity & weight', type: 'capacity', ask: ['kwp', 'mt'] },
   { key: 'po_date', label: 'PO date', type: 'date', ask: ['po_date'] },
   { key: 'conf_date', label: 'Confirmation date', type: 'date', ask: ['conf_date'] },
   { key: 'due_date', label: 'Customer due date', type: 'date', hint: 'The date we promised the customer', ask: ['due_date'] },
@@ -13305,14 +18488,21 @@ function askInputHtml(key, type, value, hint) {
  * sits waiting for a value they do not have. */
 function askFieldsHtml(suggest, which, mode) {
   const params = IMPORT_PARAMS.filter((param) => which.includes(param.key));
-  if (!params.length) return '';
+  if (!params.length) return importDesignCard();
+  const salesPos = IMPORT_PARAMS.findIndex((param) => param.key === 'sales_owner');
+  let designPlaced = false;
   const rows = params.map((param) => {
     const value = paramValue(suggest, param);
     let body = '';
     if (param.type === 'capacity') {
-      body = `<div class="imp-miss-two">
+      body = `<div class="imp-capacity" data-order-qty>
         <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
-        <label><span>MT</span>${askInputHtml('mt', 'number', suggest && suggest.mt, 'e.g. 12.5')}</label>
+        <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
+          value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
+        <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
+          <option value="kg">kg</option><option value="MT" selected>MT / tonne</option>
+        </select></label>
+        <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -13347,14 +18537,16 @@ function askFieldsHtml(suggest, which, mode) {
     } else {
       body = askInputHtml(param.ask[0], param.type, value, param.hint);
     }
-    return `<div class="imp-miss-row" data-param="${param.key}">
+    const before = !designPlaced && IMPORT_PARAMS.indexOf(param) > salesPos ? (designPlaced = true, importDesignCard()) : '';
+    const after = param.key === 'sales_owner' ? (designPlaced = true, importDesignCard()) : '';
+    return `${before}<div class="imp-miss-row" data-param="${param.key}">
       <div class="imp-miss-head">
         <span>${esc(param.label)}${value ? ' <i class="imp-sug">from the file</i>' : ''}</span>
         <button type="button" class="imp-skip" data-imp-skip>Skip</button>
       </div>
       ${body}
-    </div>`;
-  }).join('');
+    </div>${after}`;
+  }).join('') + (designPlaced ? '' : importDesignCard());
   return `<div class="imp-panel warn">
     <p class="imp-panel-cap">${mode === 'manual'
       ? 'Order details - fill or skip'
@@ -13419,7 +18611,7 @@ function blankOrder(fill) {
  * ever asked for.
  */
 
-const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton|ton|kg|nos?|no\\.';
+const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.';
 const qtyPattern = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${QTY_UNITS})\\b`, 'i');
 
 function numberFrom(text) {
@@ -13439,7 +18631,7 @@ function itemLines(clean) {
     if (!hit) continue;
     const qty = numberFrom(hit[1]);
     if (qty === null) continue;
-    const unit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
     if (unit.startsWith('no')) continue;             // a count, not a size
     let desc = '';
     for (const cell of row) {
@@ -13512,8 +18704,8 @@ function extractDocumentOrder(grid, fileName) {
   let mt = null;
   for (const line of lines) {
     if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty) * 100) / 100;
-    else if (line.unit === 'kg') mt = Math.round(((mt || 0) + line.qty / 1000) * 1000) / 1000;
-    else mt = Math.round(((mt || 0) + line.qty) * 1000) / 1000;
+    else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
+    else mt = (mt || 0) + line.qty;
   }
   const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
   const project = descriptions.length
@@ -13541,8 +18733,27 @@ function extractDocumentOrder(grid, fileName) {
     rate: rate === null ? undefined : rate,
     taxable: guess.taxable,
   });
+  const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
+  if (weightLines.length === 1) {
+    order._quantityInput = weightLines[0].qty;
+    order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
+  }
+  if (weightLines.length > 1) { order._quantityInput = mt; order._quantityUnit = 'MT'; }
+  if (rate !== null) order._rateFromTaxable = true;
   const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
+}
+
+// Each source row gets its own control, so mixed-unit sheets are safe to review.
+function importQuantitiesHtml(rows) {
+  const entries = rows.map((row, i) => ({ row, i })).filter(({ row }) => row._quantityInput !== undefined && String(row._quantityInput).trim() !== '');
+  if (!entries.length) return '';
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review order quantities</p>
+    <p class="sub-line">Check the number and unit for each order. Changing the unit interprets the number in that unit. 1 MT = 1,000 kg; rates stay per MT.</p>
+    ${entries.map(({ row, i }) => `<div class="imp-quantity-row" data-import-quantity="${i}">
+      <b>${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
+      ${orderQtyField(`imp_qty_${i}`, `imp_qty_unit_${i}`, row._quantityInput, row._quantityUnit)}
+    </div>`).join('')}</section>`;
 }
 
 function detectedListHtml(row) {
@@ -13588,7 +18799,121 @@ function fmtCell(v) {
   return String(v);
 }
 
+/**
+ * The Design question, on the import card.
+ *
+ * The new-order form asks it already; the import did not, so a sheet of orders
+ * arrived with nobody's name on Design and every drawing sat in the pool. The
+ * answer is the same one, in the same words:
+ *
+ *   Yes -> who made it (their names go on Design, and the order opens finished)
+ *   No  -> nobody is named, the order opens as work, and the Design floor is
+ *          mailed the list - which is also what puts it in their own tab.
+ */
+function importDesignCard() {
+  // The board may not have loaded when the review is drawn; a missing list is
+  // an empty one, never a thrown error that costs the whole import.
+  const team = (((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design' && p.sub);
+  return `<div class="imp-design" id="ordImpDesign">
+    <div class="imp-design-head">
+      <span class="imp-design-ico">${icon('pen')}</span>
+      <div>
+        <b>Design already done?</b>
+        <small>This decides whether the drawings land finished or as work.</small>
+      </div>
+    </div>
+    <div class="imp-design-row">
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="no" checked />
+        <span>No<em>A designer has to make it</em></span>
+      </label>
+      <label class="imp-design-opt">
+        <input type="radio" name="imp_design_ready" value="yes" />
+        <span>Yes<em>The drawing is ready</em></span>
+      </label>
+    </div>
+    <div class="imp-design-who" id="ordImpDesignWho" hidden>
+      ${team.length ? `<p class="imp-design-label">Who made it?</p>
+        <div class="chip-picks">${team.map((p) => `
+          <button type="button" class="chip-pick" data-act="imp-designer" data-sub="${esc(p.sub)}"
+            aria-pressed="false"><span class="avatar xs">${esc(initials(p.name, p.email))}</span>${esc(p.name || p.email)}</button>`).join('')}</div>
+        `
+      : '<p class="imp-bad">Nobody is in the Design department yet, so no designer can be named. The orders will open in the pool.</p>'}
+    </div>
+    <p class="imp-design-note" id="ordImpDesignNote">Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.</p>
+  </div>`;
+}
+
+/**
+ * The Design card listens once, on the document.
+ *
+ * The card is rebuilt on every import - a second file, a second review - and a
+ * listener bound to the markup dies with it. One delegated pair of handlers
+ * outlives every paint, and the radio needs `change` rather than the app's
+ * click delegate because a `<select>` and a radio both fire `change` first.
+ */
+let importDesignWired = false;
+function wireImportDesign() {
+  if (importDesignWired) return;
+  importDesignWired = true;
+  const sync = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return;
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const who = document.getElementById('ordImpDesignWho');
+    const note = document.getElementById('ordImpDesignNote');
+    if (who) who.hidden = !yes;
+    if (note) {
+      note.textContent = yes
+        ? 'Their names go on Design, and each order opens finished and asks the TL for approval.'
+        : 'Nobody will be named on Design. The orders open as work for the Design floor and they are mailed the list.';
+    }
+  };
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el && el.name === 'imp_design_ready') sync();
+  });
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target && ev.target.closest && ev.target.closest('[data-act="imp-designer"]');
+    if (!btn) return;
+    ev.preventDefault();
+    const on = btn.classList.toggle('on');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }, true);
+}
+
+/**
+ * Puts the card's answer on the rows, before they are posted.
+ *
+ * The server reads `design_ready` and `designers` per order - the same two
+ * fields the sheet may carry. A sheet that names its own designers keeps them;
+ * the card only fills what the file left blank, so importing a file that is
+ * already right never overrules it.
+ */
+function stampDesign(rows, answer, people) {
+  const ready = answer && answer.ready === 'yes' ? 'yes' : answer && answer.ready === 'no' ? 'no' : '';
+  if (!ready) return rows;
+  const subs = ready === 'yes' ? (answer.subs || []) : [];
+  const names = subs
+    .map((sub) => ((people || []).find((p) => p.sub === sub) || {}).name || '')
+    .filter(Boolean);
+  for (const row of rows) {
+    if (!row.design_ready) row.design_ready = ready;
+    if (ready === 'yes' && !row.designers && names.length) row.designers = names.join(', ');
+  }
+  return rows;
+}
+
+// A single original may contain several order rows. Only label it with an OC
+// when every row identifies the same reference; never guess for mixed sheets.
+function singleArchiveRef(rows) {
+  const refs = (rows || []).map((r) => String(r.ref || '').trim());
+  if (!refs.length || refs.some((ref) => !ref)) return '';
+  return refs.every((ref) => ref === refs[0]) ? refs[0] : '';
+}
+
 function importModal() {
+  wireImportDesign();
   let ready = null;
   const fields = [
     ['customer', 'Customer'], ['project', 'Project'], ['kwp', 'kWp'], ['mt', 'MT'],
@@ -13602,12 +18927,14 @@ function importModal() {
     </div>`;
 
   let importFile = null;
+  let archivedFile = null;
 
-  const archiveImportFile = async (file) => {
+  const archiveImportFile = async (file, ocRef) => {
     importFile = file;
     // Use raw fetch for FormData; the Worker's /api/import-files expects multipart/form-data.
     const fd = new FormData();
     fd.append('file', file);
+    if (ocRef) fd.append('oc_ref', ocRef);
     try {
       const res = await fetch('/api/import-files', {
         method: 'POST',
@@ -13615,9 +18942,9 @@ function importModal() {
         body: fd,
       });
       const data = await res.json();
-      return { ok: res.ok, ...data, status: res.status };
+      return { ...data, ok: res.ok && data.ok === true && data.storage === 'gdrive' && !!data.fileId, status: res.status };
     } catch (e) {
-      // Archive failure is non-fatal; caller can decide.
+      // The caller keeps the import open until the archive is confirmed.
       return { ok: false, error: e?.message || String(e) };
     }
   };
@@ -13656,9 +18983,18 @@ function importModal() {
       // Only the rows still on screen count: Skip removes a question, not a value.
       const answers = {};
       for (const input of $$('[name^="ask_"]', form)) {
+        if (input.name === 'ask_mt_unit' || input.name === 'ask_mt') continue;
         const row = input.closest('.imp-miss-row');
         if (row && (row.hidden || row.classList.contains('skipped'))) continue;
         Object.assign(answers, askValues({ [input.name]: input.value }, [input.name.slice(4)]));
+      }
+      const manualQty = form.querySelector('[name="ask_mt"]');
+      const manualRow = manualQty && manualQty.closest('.imp-miss-row');
+      if (manualQty && !(manualRow && (manualRow.hidden || manualRow.classList.contains('skipped'))) && manualQty.value.trim()) {
+        const unit = form.querySelector('[name="ask_mt_unit"]');
+        const mt = orderQtyMt(manualQty.value, unit && unit.value);
+        if (mt === null || mt <= 0) throw new Error('Enter a quantity greater than zero and select MT or kg');
+        answers.mt = mt;
       }
       let rows = ready && ready.rows && ready.rows.length ? ready.rows.map((r) => ({ ...r })) : [];
       if (!rows.length && text) {
@@ -13667,6 +19003,23 @@ function importModal() {
         } catch (err) {
           rows = [];
         }
+      }
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const control = form.querySelector(`[data-import-quantity="${i}"]`);
+        if (control) {
+          const input = control.querySelector('[data-order-qty-value]');
+          const unit = control.querySelector('[data-order-qty-unit]');
+          const mt = orderQtyMt(input.value, unit.value);
+          if (mt === null || mt <= 0) throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
+          row.mt = mt;
+          if (row._rateFromTaxable) row.rate = null;
+        } else if (row._quantityInput !== undefined && String(row._quantityInput).trim() && row.mt === null) {
+          throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
+        }
+        delete row._quantityInput;
+        delete row._quantityUnit;
+        delete row._rateFromTaxable;
       }
       if (!rows.length) {
         if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
@@ -13687,15 +19040,28 @@ function importModal() {
         }
       }
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
+      // The Design answer, once, on every row: the server reads it per order,
+      // the same way it reads the sheet's own design columns.
+      const design = designAnswers();
+      if (design.ready === 'yes' && !design.subs.length) {
+        throw new Error('Design is marked done but nobody is ticked. Pick who made the drawing, or answer No.');
+      }
+      stampDesign(rows, design, (S.d || {}).deptPeople || []);
       const nameless = rows.filter((r) => !String(r.customer || '').trim()).length;
       if (nameless) throw new Error(`${nameless} row(s) have no customer name. Fill the customer field or drop a file that names one.`);
       if (rows.length > 500) throw new Error('Import up to 500 rows at a time');
       const beforeIds = new Set(((S.d && S.d.orders) || []).map((o) => o.id));
 
-      // Upload the import file to Drive in parallel; do not fail the order if it fails.
-      let archiveRes = { ok: true };
-      if (importFile) {
-        archiveRes = await archiveImportFile(importFile);
+      // An order confirmation must not disappear after scanning. Save its
+      // original before creating orders, and keep the form open if Drive fails.
+      // Remember a successful copy across a retry so a failed order request does
+      // not upload the same file twice in this dialog.
+      if (importFile && !archivedFile) {
+        const archiveRes = await archiveImportFile(importFile, singleArchiveRef(rows));
+        if (!archiveRes.ok) {
+          throw new Error(`Could not confirm the Drive copy; no orders were imported. Check the Drive folder before retrying. ${(archiveRes && (archiveRes.message || archiveRes.error)) || ''}`.trim());
+        }
+        archivedFile = archiveRes;
       }
       const res = await apiWithDelta('/api/import', 'POST', { rows });
       apply(res);
@@ -13706,9 +19072,8 @@ function importModal() {
       const fresh = ((S.d && S.d.orders) || []).filter((o) => !beforeIds.has(o.id));
       showImportSuccess(rows, fresh, res);
 
-      // The copy on Drive is a bonus, so it is only worth a note when it failed.
-      if (!archiveRes.ok) {
-        toast(`The file could not be copied to Drive: ${(archiveRes && archiveRes.message) || 'unknown'}`, 'warn', 'Copy not saved');
+      if (archivedFile) {
+        toast('Original saved in the Drive archive.', 'ok', 'File saved');
       }
     },
   });
@@ -13739,6 +19104,7 @@ function importModal() {
     ready = null;
     clearNext();
     importFile = null; // clear stored file
+    archivedFile = null;
     if (box) box.hidden = false;
     if (scan) {
       scan.hidden = true;
@@ -13845,11 +19211,22 @@ function importModal() {
     }
   };
 
+  /** What the Design card answers, read at the moment the orders are saved. */
+  const designAnswers = () => {
+    const card = document.getElementById('ordImpDesign');
+    if (!card) return { ready: '', subs: [] };
+    const yes = (card.querySelector('input[name="imp_design_ready"]:checked') || {}).value === 'yes';
+    const subs = yes
+      ? [...card.querySelectorAll('[data-act="imp-designer"].on')].map((b) => b.dataset.sub).filter(Boolean)
+      : [];
+    return { ready: yes ? 'yes' : 'no', subs };
+  };
+
   const showReview = () => {
     // A dialog closed while the countdown ran must not keep a timer alive.
     if (!ready || !done || !done.isConnected) { clearNext(); return; }
     clearNext();
-    if (done && ready.html) done.innerHTML = ready.html;
+    if (done && ready.html) { done.innerHTML = ready.html; done.querySelectorAll('[data-order-qty]').forEach(paintOrderQty); }
     if (done) done.hidden = false;
     if (scan) scan.hidden = true;
     scanNote('ready');
@@ -13889,8 +19266,8 @@ function importModal() {
   }
 
   wireImportBox('ordImp', async (file) => {
-    importFile = file; // store for archiving on submit
     resetToScan();
+    importFile = file; // retain the selected original for archiving on submit
     scanNote('scanning');
     if (template) template.hidden = true;
     if (recognised) recognised.hidden = true;
@@ -13916,7 +19293,7 @@ function importModal() {
         // the quantities that carry a unit - and only the gaps are asked about.
         const doc = extractDocumentOrder(parsed.grid, file.name);
         if (doc.filled.includes('customer') || doc.filled.length >= 3) {
-          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : 'MT');
+          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : unit === 'kg' ? 'kg' : 'MT');
           const lines = doc.lines.length
             ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
             : '';
@@ -13934,7 +19311,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importQuantitiesHtml([doc.order]) + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -13943,7 +19320,7 @@ function importModal() {
               table: false,
               chips: false,
               note: [
-                `From ${file.name}`,
+                `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
                 lines,
                 doc.ref ? `OC ${doc.ref}` : '',
                 doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
@@ -13974,7 +19351,7 @@ function importModal() {
       // and the questions describe the rows that will actually be saved.
       for (const row of rows) {
         for (const key of ORDER_FILL_KEYS) {
-          if (!hasValue(row[key]) && hasValue(guess[key])) row[key] = guess[key];
+          if (!hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
         }
       }
       const missing = askWhich(rows);
@@ -13987,7 +19364,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -13995,7 +19372,7 @@ function importModal() {
           detected: rows.length === 1,
           table: rows.length > 1,
           chips: false,
-          note: `From ${file.name}`,
+          note: `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
           problems,
         }),
       };
@@ -14145,7 +19522,8 @@ const COLUMN_ALIASES = {
   project: ['project', 'projectname', 'site', 'sitename'],
   structure_type: ['structuretype', 'structure'],
   kwp: ['kwp', 'capacity', 'capacitykwp'],
-  mt: ['mt', 'materialmt', 'qty', 'quantity', 'tonnage'],
+  mt: ['mt', 'materialmt', 'qty', 'quantity', 'tonnage', 'qtykg', 'quantitykg', 'weightkg', 'weight', 'kg', 'kgs', 'tonnes', 'tons'],
+  quantity_unit: ['unit', 'uom', 'qtyunit', 'quantityunit', 'weightunit'],
   po_date: ['podate', 'po', 'purchaseorderdate'],
   conf_date: ['confirmationdate', 'confdate', 'confirmed', 'erpconfirmationdate', 'confirmation'],
   due_date: ['duedate', 'deliverydate', 'requireddate', 'delivery'],
@@ -14378,7 +19756,7 @@ function repTag(word, tone) {
 function repStatus(o) {
   if (o.status === 'cancelled') return repTag('Cancelled', 'grey');
   if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) return repTag('Closed', 'grey');
-  if (o.live && o.live.rag === 'RED') return repTag('Late', 'red');
+  if (o.live && o.live.rag === 'RED') return repTag('Misses date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
 }
@@ -14488,7 +19866,7 @@ function repSummarySec(no) {
     return s + (v.basic || 0);
   }, 0);
   const stats = `<div class="rep-stats">
-    ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} late`)}
+    ${stat('orders', String(orders.length), `${orders.filter((o) => o.status === 'open').length} open · ${late} past due`)}
     ${stat('MT booked', n1(mt), 'across the book')}
     ${stat('MT dispatched', n1(sent), `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`)}
     ${stat('kWp', n1(kwp), 'total capacity')}
@@ -14526,7 +19904,7 @@ function repSummarySec(no) {
     ]);
   const custTable = repTable(
     [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
-      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Late', w: 11 }],
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses date', w: 11 }],
     custRows,
     ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
     'No customers on the book yet.',
@@ -14553,7 +19931,7 @@ function repOrdersSec(no) {
   const body = rows.map((o) => [
     `<b class="mono">${esc(o.id)}</b>`,
     `<b>${esc(o.customer || '-')}</b>${o.project ? `<small>${esc(o.project)}</small>` : ''}`,
-    n1(o.mt),
+    orderMt(o.mt),
     o.kwp ? n1(o.kwp) : '-',
     esc(fmt(o.due_date)),
     esc((o.live && o.live.stage) || '-'),
@@ -14566,7 +19944,7 @@ function repOrdersSec(no) {
   const late = rows.filter((o) => o.live && o.live.rag === 'RED').length;
   const foot = [
     `<b>${rows.length} order${rows.length === 1 ? '' : 's'}</b>`,
-    `${open} open · ${late} late`, n1(mt), n1(kwp), '', '', '', '',
+    `${open} open · ${late} past due`, n1(mt), n1(kwp), '', '', '', '',
   ];
   return repSec('Order book', `${rows.length} order${rows.length === 1 ? '' : 's'} · ${n1(mt)} MT`,
     repTable(cols, body, foot, 'No orders on the book yet.'), no);
@@ -14980,7 +20358,7 @@ function viewReportCustomer(id, opts = {}) {
       ${pair('Project', esc(o.project || '-'), 'order.project')}
       ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
       ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-      ${pair('Quantity', docNum('mt', `${n1(o.mt)} MT`))}
+      ${pair('Quantity', docNum('mt', `${orderMt(o.mt)} MT`))}
       ${pair('Rate', val.rate === null ? 'not recorded' : `${inr(val.rate)} / MT`)}
       ${pair('Order value', val.basic === null ? '-' : inr(val.basic))}
       ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
@@ -15001,7 +20379,7 @@ function viewReportCustomer(id, opts = {}) {
         { h: 'Vehicle', w: 20 }, { h: 'Papers', w: 26 }],
       rows,
       [`<b>${disp.length} load${disp.length === 1 ? '' : 's'}</b>`, n1(sent), '',
-        '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
+        '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to come`],
       'Nothing has been dispatched yet.',
     )
     : `<p class="rep-note">Nothing has been dispatched yet. The first load will be listed here, with its
@@ -15079,7 +20457,7 @@ function viewReportOrder(id) {
     ${pair('Project', esc(o.project || '-'), 'order.project')}
     ${pair('Structure', esc(o.structure_type || '-'), 'order.structure')}
     ${pair('Capacity', o.kwp ? `${n1(o.kwp)} kWp` : '-', 'order.capacity')}
-    ${pair('Quantity', `${n1(o.mt)} MT`)}
+    ${pair('Quantity', `${orderMt(o.mt)} MT`)}
     ${pair('Priority', esc(o.priority || '-'), 'order.priority')}
     ${pair('PO date', esc(fmt(o.po_date)), 'order.poDate')}
     ${pair('Confirmed', esc(fmt(o.conf_date)), 'order.confDate')}
@@ -15125,7 +20503,7 @@ function viewReportOrder(id) {
     [{ h: 'Batch', w: 12 }, { h: 'Qty', w: 8, num: true }, { h: 'Planned', w: 12 }, { h: 'Actual', w: 12 },
       { h: 'Vehicle', w: 16 }, { h: 'Transporter', w: 16 }, { h: 'Papers', w: 24 }],
     dispRows,
-    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${n1(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
+    [`<b>${mine.length} load${mine.length === 1 ? '' : 's'}</b>`, n1(sent), '', '', '', '', `${orderMt(Math.max(0, (Number(o.mt) || 0) - sent))} MT to go`],
     'Nothing dispatched on this order yet.');
 
   const qcBody = repInspectionBody(o, pair);
@@ -15154,7 +20532,7 @@ function viewReportOrder(id) {
         against this rate, so the figures move together when the order is re-priced.</p>`;
 
   const sections = [
-    repSec('Particulars', `${n1(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
+    repSec('Particulars', `${orderMt(o.mt)} MT · ${o.kwp ? n1(o.kwp) + ' kWp' : 'capacity not recorded'}`, particulars),
     repSec('Value', val.rate === null ? 'not priced' : `${inr(val.rate)} per MT`, valueBody),
     repSec('Production stages', 'planned against actual', stageTable),
     repSec('Dispatches', `${mine.length} load${mine.length === 1 ? '' : 's'} · ${n1(sent)} MT sent`, dispTable),
@@ -15195,7 +20573,7 @@ function repSingleHtml(kind) {
     const late = orders.filter((o) => o.live && o.live.rag === 'RED').length;
     const invoices = disp.filter((d) => d.invoice).length;
     const figures = [
-      [String(orders.length), 'orders on the book', `${orders.filter((o) => o.status === 'open').length} open · ${late} late`],
+      [String(orders.length), 'orders on the book', `${orders.filter((o) => o.status === 'open').length} open · ${late} past due`],
       [n1(mt), 'MT booked', 'across every order'],
       [n1(sent), 'MT despatched', `${disp.length} lorry load${disp.length === 1 ? '' : 's'}`],
       [String(invoices), 'invoices raised', 'with a number on them'],
@@ -15319,7 +20697,7 @@ function repPickRows() {
       <span class="rr-id">${esc(o.id)}</span>
       <span class="rr-main">
         <b>${esc(o.customer || '-')}</b>
-        <small>${esc(o.project || 'order file')} · ${n1(o.mt)} MT</small>
+        <small>${esc(o.project || 'order file')} · ${orderMt(o.mt)} MT</small>
       </span>
       ${repSteps(o)}
       <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
@@ -15646,7 +21024,7 @@ function viewReportOrderDocs(id) {
           ${repOrderSwitch(o.id)}
           <span class="rr-status ${repStageTone(o)}">${esc((o.live && o.live.stage) || 'not started')}</span>
         </div>
-        <p class="ro-meta">${n1(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
+        <p class="ro-meta">${orderMt(o.mt)} MT booked · due ${esc(fmt(o.due_date))}${sent ? ` · ${n1(sent)} MT gone` : ''}</p>
         ${repSteps(o, true)}
 
         <p class="rep-eyebrow">Select document to generate</p>
@@ -15875,6 +21253,101 @@ function viewReports() {
   </div>`;
 }
 
+/**
+ * One quotation, as paper.
+ *
+ * The sheet is drawn here from the same figures the PDF is built from, so what
+ * the office checks on screen is what the customer receives. Download and mail
+ * both go through the Worker's PDF, because a quotation that leaves the building
+ * must be the one document, not two renderings of it.
+ */
+function viewReportQuote(id) {
+  const q = S.qedit && String(S.qedit.id) === String(id) ? S.qedit.quote
+    : (S.quotes.rows || []).find((r) => String(r.id) === String(id));
+  if (!q) {
+    // Opened from a bookmark or a mail before the list was read.
+    if (!S.quotes.fresh && !S.quotes.loading) loadQuotes();
+    return `<div class="empty" style="padding:60px 12px">
+      <span class="empty-ico">${icon('rupee')}</span>
+      <div>Reading the quotation…</div>
+      <div style="margin-top:12px"><a class="btn ghost small" href="#/quotes">Back to quotations</a></div>
+    </div>`;
+  }
+  const lines = (S.qedit && String(S.qedit.id) === String(id) && (S.qedit.lines || []).length)
+    ? S.qedit.lines
+    : (QLINE_CACHE[id] || []);
+  if (!lines.length && !S.quotes.loading) loadQuoteSheetFor(id);
+  const today = (S.d && S.d.today) || '';
+  const t = qTotals(lines, q.ohp_pct, q.gst_pct);
+  const meta = {
+    title: `Quotation ${q.no || ''}`,
+    sub: `${q.customer || 'Customer'} · ${q.project || 'offer'}`,
+    code: 'SQ',
+    docNo: q.no || `ARS/SQ/${id}`,
+    bar: '',
+    meta: [
+      ['As on', esc(repDate(today))],
+      ['Ref', esc(q.no || '')],
+    ],
+  };
+  const pair = (k, v) => `<div class="rep-pair"><i>${esc(k)}</i><b>${v}</b></div>`;
+  const particulars = `<div class="rep-grid">
+    ${pair('Structure', esc(q.structure_type || '-'))}
+    ${pair('Capacity', q.kwp ? `${n1(q.kwp)} kWp` : '-')}
+    ${pair('Quantity', q.mt ? `${n1(q.mt)} MT` : '-')}
+    ${pair('Tables', String(q.tables || 1))}
+  </div>`;
+  const until = qExpiry(q.sent_on, q.valid_days);
+  const rows = lines.map((l, i) => `<tr>
+    <td class="mono">${i + 1}</td>
+    <td>${esc(l.description || '')}${l.remark ? `<small class="rep-sub">${esc(l.remark)}</small>` : ''}</td>
+    <td class="mono">${esc(l.hsn || '-')}</td>
+    <td class="num">${n1(l.qty)}</td>
+    <td>${esc(l.unit || 'Nos')}</td>
+    <td class="num">${inr(l.rate)}</td>
+    <td class="num">${inr(qLineAmount(l))}</td>
+  </tr>`).join('');
+  const sheet = `<div class="rep-sec">
+    <h4>What is offered</h4>
+    <table class="rep-table">
+      <thead><tr><th>#</th><th>Description</th><th>HSN</th><th class="num">Qty</th><th>Unit</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="dim" style="padding:14px">No lines on this sheet yet.</td></tr>'}</tbody>
+    </table>
+    <div class="rep-totals">
+      <div><span>Basic</span><b>${inr(t.basic)}</b></div>
+      <div><span>Overhead &amp; profit (${n1(t.ohpPct)}%)</span><b>${inr(t.ohp)}</b></div>
+      <div><span>Taxable value</span><b>${inr(t.taxable)}</b></div>
+      <div><span>GST (${n1(t.gstPct)}%)</span><b>${inr(t.gst)}</b></div>
+      <div class="grand"><span>Total payable</span><b>${inr(t.total)}</b></div>
+    </div>
+  </div>
+  <div class="rep-sec rep-validity">
+    <h4>Validity</h4>
+    <p>${until ? `This offer stands until <b>${esc(fmt(until))}</b>.` : 'This offer has no stated validity. Add one before it is sent again.'}</p>
+  </div>`;
+
+  return repFrame(meta, [particulars, sheet], '', {
+    back: { href: '#/quotes', label: 'Quotations' },
+    mid: cap('quote_write') && qState(q, today) !== 'converted'
+      ? `<button class="btn ghost small" data-act="quote-open" data-id="${esc(id)}">${icon('pencil')}<span>Edit</span></button>
+         ${cap('order') ? `<button class="btn ghost small" data-act="quote-enter" data-id="${esc(id)}">${icon('box')}<span>Enter order</span></button>` : ''}`
+      : '',
+    pdf: { kind: 'quote', id },
+    sent: qState(q, today) === 'converted'
+      ? `<div class="rep-sent ok">${icon('check')} Entered as order <b>${esc(q.order_id || '')}</b>.</div>` : '',
+  });
+}
+
+function loadQuoteSheetFor(id) {
+  if (!id) return;
+  api(`/api/quotes/${encodeURIComponent(id)}`)
+    .then((res) => {
+      QLINE_CACHE[id] = res.lines || [];
+      if (S.report && String(S.report.id) === String(id)) render();
+    })
+    .catch(() => {});
+}
+
 function viewReport() {
   const r = S.report || {};
   if (r.kind === 'order') {
@@ -15885,6 +21358,9 @@ function viewReport() {
   // The customer's own document has its own address, so a printed copy is the
   // customer's copy and a bookmark reopens it.
   if (r.kind === 'customer' && r.id) return viewReportCustomerPage(r.id);
+  // A quotation is its own paper with its own number, and it exists before any
+  // order does - so it gets its own page rather than a row on the report list.
+  if (r.kind === 'quote' && r.id) return viewReportQuote(r.id);
   return repSingleHtml(r.kind || 'full');
 }
 
@@ -17104,7 +22580,7 @@ const ACTIONS = {
       (!dept || foldDeptUi(u.dept) === foldDeptUi(dept))).length;
     modal({
       title: dept ? `Send to ${dept}?` : 'Send to everyone?',
-      sub: `${people} ${people === 1 ? 'person' : 'people'} will get this from the admin address. It cannot be unsent.`,
+      sub: `${people} ${people === 1 ? 'person' : 'people'} will get this from the office address. It cannot be unsent.`,
       body: `<div class="bc-preview">
         <b>${esc(subject || 'A message from the office')}</b>
         <p>${esc(message)}</p>
@@ -17622,6 +23098,10 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'open-order': (el) => openDrawer(el.dataset.id),
+  // The attention card opens six rows by default: a dashboard is read standing
+  // up, and twelve rows push the shortcuts off the screen. Anyone who wants the
+  // rest asks for it.
+  'attn-more': () => { S.attnAll = !S.attnAll; render(); },
   'close-drawer': () => closeDrawer(),
   'new-order': () => orderModal(null),
   'edit-order': (el) => {
@@ -17715,6 +23195,14 @@ const ACTIONS = {
     S.designTab = el.dataset.tab || 'pool';
     render();
   },
+  // One handler for every floor's desk, so choosing a list behaves the same
+  // whichever department is looking. The choice is remembered per page.
+  'desk-tab': (el) => {
+    const view = S.view;
+    if (!S.deskTab) S.deskTab = {};
+    S.deskTab[view] = el.dataset.tab || 'pool';
+    render();
+  },
   // The drawing, on screen, with the decision under it.
   'look': (el) => {
     lookOpen(el.dataset.id, el.dataset.file || '');
@@ -17779,6 +23267,624 @@ const ACTIONS = {
       el.disabled = false;
       toast(e.message, 'err');
     }
+  },
+
+  /* ── the bill of material ─────────────────────────────────── */
+  // Choosing a configuration: the sheet is copied onto the order, so what the
+  // order was built from cannot change under it later.
+  'bom-pick': (el) => bomPickModal(el.dataset.id),
+  'bom-paste': (el) => bomPasteModal(el.dataset.id),
+  'bom-apply': (el) => {
+    const { id, cfg } = el.dataset;
+    // The sheet is the shop's own product list, already in the snapshot, so the
+    // rows can go on the order before the Worker has agreed to them.
+    const sheet = ((S.d.bom && S.d.bom.configs) || []).find((c) => String(c.id) === String(cfg));
+    closeModal();
+    return paintThen(
+      () => {
+        if (!sheet) return;
+        S.bom = { orderId: id, lines: (sheet.lines || []).map((l) => ({ ...l })), totals: null, loading: false, error: '' };
+        S.d.bom = S.d.bom || {};
+        S.d.bom.orders = { ...(S.d.bom.orders || {}), [id]: S.bom.lines };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'POST', { config_id: cfg }),
+      () => { loadBom(id, true); toast('Sheet put on the order', 'ok', 'Bill of material'); },
+    );
+  },
+  'bom-clear': (el) => {
+    const id = el.dataset.id;
+    return paintThen(
+      () => {
+        S.bom = { orderId: id, lines: [], totals: null, loading: false, error: '' };
+        if (S.d.bom && S.d.bom.orders) S.d.bom.orders = { ...S.d.bom.orders, [id]: [] };
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/bom`, 'DELETE'),
+      () => toast('Sheet cleared - the order still works without one', 'ok', 'Bill of material'),
+    );
+  },
+  /* ── the work that leaves the gate ────────────────────────── */
+  'jw-new': (el) => {
+    const orderId = el.dataset.order;
+    modal({
+      title: 'Send work out',
+      sub: 'Galvanising and powder coating go out on a challan, come back weighed, and are billed weeks later. Record all three here.',
+      body: outsideFormHtml({ order_id: orderId, basis: 'kg', gst_pct: 18 }),
+      submit: 'Save the job',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        if (!form.vendor || !form.process) {
+          toast('A job needs a vendor and a process', 'warn', 'Outside'); return Promise.resolve();
+        }
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...(S.outside || {}), loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, order_id: orderId }),
+          () => { toast('Job sent out', 'ok', 'Outside'); loadOutside(orderId, true); },
+        );
+      },
+    });
+  },
+  'jw-edit': (el) => {
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(el.dataset.id));
+    if (!job) { toast('That job is not loaded any more', 'warn'); return; }
+    modal({
+      title: `Edit ${job.no}`,
+      sub: 'Weights, the challan and the vendor bill all move here. A closed job does not.',
+      body: outsideFormHtml(job),
+      submit: 'Save',
+      onSubmit: () => {
+        const root = document.querySelector('.modal-body') || document;
+        const form = readOutsideForm(root);
+        closeModal();
+        return paintThen(
+          () => { S.outside = { ...S.outside, loading: true }; },
+          () => apiWithDelta('/api/outside', 'POST', { ...form, id: job.id, order_id: job.order_id }),
+          () => { toast('Job updated', 'ok', 'Outside'); loadOutside(job.order_id, true); },
+        );
+      },
+    });
+  },
+  'jw-next': (el) => {
+    const id = el.dataset.id;
+    const status = el.dataset.s;
+    const job = ((S.outside && S.outside.rows) || []).find((j) => String(j.id) === String(id));
+    const say = {
+      out: 'Sent out', back: 'Back in the shed', billed: 'Billed', closed: 'Paid',
+    }[status] || 'Moved';
+    return paintThen(
+      () => {},
+      () => apiWithDelta(`/api/outside/${encodeURIComponent(id)}/status`, 'POST', { status }),
+      () => {
+        toast(say, 'ok', 'Outside');
+        if (job) loadOutside(job.order_id, true);
+      },
+    );
+  },
+
+  /* ── the packing list, and the signature ──────────────────── */
+  /* ── when the money comes in ──────────────────────────────── */
+  'pay-terms': (el) => payTermsModal(el.dataset.id),
+  'pay-preset': (el) => {
+    const [a, b, c] = String(el.dataset.v || '').split(',').map((n) => Number(n) || 0);
+    const set = (k, v) => {
+      const box = document.querySelector(`[data-terms="${k}"]`);
+      if (box) box.value = v;
+    };
+    set('advance', a); set('before_dispatch', b); set('after_delivery', c);
+    // The sum sits below the three boxes and has to follow a preset like it
+    // follows typing.
+    const host = document.querySelector('[data-terms-sum]');
+    if (host) {
+      const total = Math.round((a + b + c) * 100) / 100;
+      const whole = Math.abs(total - 100) < 0.005;
+      host.className = 'terms-sum' + (whole ? ' ok' : ' off');
+      host.innerHTML = whole
+        ? `${icon('check')} Adds to <b>100%</b> - a whole contract.`
+        : `${icon('warn')} Adds to <b>${pctLabel(total)}%</b>${total > 100 ? ' - more than the contract' : ` - ${pctLabel(100 - total)}% short of it`}.`;
+    }
+  },
+  'pay-add': (el) => payAddModal(el.dataset.id, el.dataset.kind),
+  'pay-del': (el) => {
+    const { id, pay } = el.dataset;
+    return paintThen(
+      () => {
+        const map = { ...(S.d.payments || {}) };
+        map[id] = (map[id] || []).filter((r) => String(r.id) !== String(pay));
+        S.d.payments = map;
+      },
+      () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/payments/${encodeURIComponent(pay)}`, 'DELETE'),
+      () => toast('Payment removed', 'warn', 'Money'),
+    );
+  },
+  /* ── quotations ───────────────────────────────────────────── */
+  /* ── the sales desk ───────────────────────────────────────── */
+  'sales-reload': () => loadSales(true),
+  'sales-tab': (el) => {
+    S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
+    render();
+  },
+  // The list is its own dataset, loaded on demand: opening it is a request, not
+  // only a repaint, or the page shows an empty table that reads as a CRM with no
+  // customers in it.
+  'sales-open': () => {
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    S.sales = { ...S.sales, filter: 'open' };
+    render();
+    loadSales();
+  },
+  'dash-tab': (el) => {
+    S.dash = { ...S.dash, tab: el.dataset.tab || 'board', member: '' };
+    // An open enquiry is a panel over this page, not a page of its own. Choosing
+    // a tab is leaving the panel - without this it stayed on screen and the tab
+    // did nothing anybody could see, which is how a shop gets stuck on a form
+    // with no way back to the list.
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    render();
+    // Enquiries is a request, not only a repaint: the list is its own dataset
+    // and opening the tab without fetching it drew an empty table, which reads
+    // as a CRM with no enquiries in it. Paint first, then fetch - the tab has
+    // already changed by the time the request goes out.
+    if (S.dash.tab === 'desk' && !(S.sales && S.sales.fresh)) loadSales();
+  },
+  // A funnel step is a question about the enquiries, so it opens them - on the
+  // Enquiries tab, filtered to what is still in play, rather than a dashboard
+  // that filters itself into a shape nobody can read.
+  'dash-funnel-tab': (el) => {
+    S.dash = { ...S.dash, tab: 'desk' };
+    S.sales = { ...S.sales, filter: el.dataset.tab || 'open' };
+    render();
+  },
+  'dash-period-pick': (el) => {
+    const period = el.dataset.period || el.value || 'all';
+    if (!PERIOD_CHOICES.some((p) => p.key === period)) return;
+    if (period === 'custom') {
+      // Cancel an in-flight request while the dates are being selected.
+      dashRequestSeq += 1;
+      S.dash = { ...S.dash, period, customPending: true, loading: false, error: '', day: '', month: '', member: '' };
+      render();
+      return;
+    }
+    S.dash = { ...S.dash, period, customPending: false, day: '', month: '', member: '' };
+    loadDash(true);
+  },
+  'dash-apply': () => {
+    const from = (document.getElementById('dashFrom') || {}).value || '';
+    const to = (document.getElementById('dashTo') || {}).value || '';
+    if (!from || !to) { toast('Select both dates, then press Apply', 'err'); return; }
+    S.dash = { ...S.dash, period: 'custom', from: from <= to ? from : to, to: from <= to ? to : from,
+      customPending: false, day: '', month: '', member: '' };
+    loadDash(true);
+  },
+  'dash-measure': (el) => {
+    // Changing the measure must not re-read the book: the server sends every
+    // shape for every measure, and the switch is a redraw, not a request.
+    S.dash = { ...S.dash, measure: el.dataset.measure || 'value' };
+    render();
+  },
+  // A bar is a month: clicking it opens that month's orders in the day panel's
+  // place, because "what was October" is the same question as "what was the
+  // 5th", asked at a different size.
+  // A pipeline card opens the enquiry itself, in the same drawer the desk uses -
+  // the board is a way of choosing what to work, not a second place to edit it.
+  'dash-lead': (el) => { loadLead(el.dataset.id); },
+  'dash-month': (el) => {
+    const month = el.dataset.month || '';
+    S.dash = { ...S.dash, month: S.dash.month === month ? '' : month, day: '' };
+    render();
+  },
+  'dash-day': (el) => {
+    const day = el.dataset.day || '';
+    // A day press also moves the month being looked at, so the grid and the
+    // panel can never be showing two different months.
+    S.dash = {
+      ...S.dash,
+      day: S.dash.day === day ? '' : day,
+      calMonth: day ? day.slice(0, 7) : S.dash.calMonth,
+    };
+    render();
+  },
+  // A bar of the trend chart is a day or a month: clicking it opens that day in
+  // the panel beside the calendar, which is the same question at a fine grain.
+  'dash-trend-bar': (el) => {
+    const key = el.dataset.key || '';
+    if (!key) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, day: key, calMonth: key.slice(0, 7), chartBar: key };
+    } else if (/^\d{4}-\d{2}$/.test(key)) {
+      S.dash = { ...S.dash, chartBar: key, calMonth: key };
+    }
+    render();
+  },
+  'dash-cal-step': (el) => {
+    // One month either way, from whichever month is open. The grid for it is
+    // already on the page, so this is a redraw and not a request.
+    const step = Number(el.dataset.step) || 0;
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {}).sort();
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    const here = S.dash.calMonth || today;
+    const i = months.indexOf(here);
+    const next = months[Math.max(0, Math.min(months.length - 1, (i < 0 ? months.length - 1 : i) + step))] || here;
+    if (next === here) return;
+    S.dash = {
+      ...S.dash,
+      calMonth: next,
+      day: next === today ? String((S.dash.data && S.dash.data.today) || '').slice(0, 10)
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, next) || `${next}-01`),
+    };
+    render();
+  },
+  'dash-cal-today': () => {
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    if (!today) return;
+    S.dash = { ...S.dash, calMonth: today.slice(0, 7), day: today };
+    render();
+  },
+  'dash-cal-month': (el) => {
+    const month = el.value || '';
+    if (!month) return;
+    // The panel follows the month. Landing on a month with no chosen day and
+    // leaving the old day's rows beside it is the panel and the grid showing two
+    // different months, which is worse than an empty panel.
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
+    render();
+  },
+  'dash-cal-year': (el) => {
+    const year = el.value || '';
+    const now = String((S.dash.data && S.dash.data.today) || '').slice(0, 7);
+    if (!year) return;
+    // Keeping the month when the year changes is what makes the two selects
+    // feel like one control: step a year back, still looking at December.
+    const months = Object.keys((S.dash.data && S.dash.data.calendars) || {});
+    const sameMonth = months.find((m) => m.slice(0, 4) === year && m.slice(5) === now.slice(5));
+    const fallback = months.filter((m) => m.slice(0, 4) === year).sort().reverse()[0];
+    const month = sameMonth || fallback || now;
+    const today = String((S.dash.data && S.dash.data.today) || '').slice(0, 10);
+    S.dash = {
+      ...S.dash,
+      calMonth: month,
+      day: month === today.slice(0, 7)
+        ? today
+        : (lastBookedDay((S.dash.data && S.dash.data.calendars) || {}, month) || `${month}-01`),
+    };
+    render();
+  },
+  'dash-member': (el) => {
+    const sub = el.dataset.sub || '';
+    S.dash = { ...S.dash, member: S.dash.member === sub ? '' : sub };
+    render();
+  },
+  // The month's number, set from the ring that draws it. The board already
+  // knows every month on the chart, so the sheet offers the ones it is showing
+  // rather than a calendar picker nobody asked for.
+  'dash-target': () => {
+    const d = (S.dash.data || {});
+    const ring = d.targetRing || {};
+    const months = ((d.calendars && Object.keys(d.calendars)) || []).sort().reverse();
+    const chosen = ring.month || String(d.today || '').slice(0, 7);
+    modal({
+      title: ring.target > 0 ? 'Change the target' : 'Set a target',
+      sub: 'What this month is supposed to be worth. The ring fills from what has already been booked.',
+      body: `<div class="pod-form">
+        <label class="field"><span>Month</span>
+          <select data-target-month>
+            ${(months.length ? months : [chosen]).map((m) => `<option value="${esc(m)}"${m === chosen ? ' selected' : ''}>${esc(fmtMonth(m))}</option>`).join('')}
+          </select></label>
+        <label class="field"><span>Amount (₹)</span>
+          <input data-target-amount type="number" min="0" step="10000"
+            value="${Number(ring.target) || ''}" placeholder="e.g. 3200000" /></label>
+      </div>
+      <p class="hint">Booked so far this month: <b>${esc(inrShort(ring.booked || 0))}</b>.
+        The ring shows this number as the covered share, and the weight of the open pipeline beside it.</p>`,
+      submit: 'Save the target',
+      submitClass: 'primary',
+      onSubmit: async () => {
+        const amount = Number((document.querySelector('[data-target-amount]') || {}).value || 0);
+        const month = (document.querySelector('[data-target-month]') || {}).value || chosen;
+        if (!/^\d{4}-\d{2}$/.test(month)) { toast('Which month?', 'err', 'Sales'); return; }
+        // The sheet closes on the press, not on the answer: a save that is slow
+        // must not leave somebody pressing a button that looks dead.
+        closeModal();
+        toast(amount ? 'Saving the target...' : 'Clearing the target...', 'ok', 'Sales');
+        await apiWithDelta('/api/sales/target', 'POST', { sub: '', month, amount });
+        toast(amount ? 'Target saved' : 'Target cleared', 'ok', 'Sales');
+        await loadDash(true);
+        render();
+      },
+    });
+  },
+  'dash-reload': () => loadDash(true),
+  'lead-new': () => {
+    // The form is rendered by the Enquiries tab, including when this button is
+    // pressed from Overview, Pipeline or Members.
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: null };
+    render();
+  },
+  'lead-open': (el) => loadLead(el.dataset.id),
+  'lead-close': () => {
+    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    loadSales(true);
+    render();
+  },
+  'lead-date': (el) => {
+    // The three buttons under the follow-up box write straight into it. They do
+    // not save: the date belongs with the note that explains why, and saving a
+    // date on its own is how a call list fills with dates nobody remembers
+    // agreeing to.
+    const box = document.getElementById('leadNext');
+    if (!box) return;
+    const days = Number(el.dataset.days) || 0;
+    const today = (S.sales && S.sales.today) || todayLocal();
+    const t = Date.parse(today + 'T00:00:00Z');
+    box.value = new Date(t + days * 86400000).toISOString().slice(0, 10);
+    box.focus();
+  },
+  'lead-touch': (el) => {
+    void el;
+    const note = (document.getElementById('leadNote') || {}).value || '';
+    const next = (document.getElementById('leadNext') || {}).value || '';
+    const id = S.lead.id;
+    if (!id || id === '__new__') return;
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/touch`, 'POST', { kind: 'call', note, next_on: next }),
+      () => { toast(next ? `Follow-up logged, next on ${next}` : 'Follow-up logged', 'ok', 'Sales'); return loadLead(id); },
+    );
+  },
+  'lead-stage': (el) => {
+    const { id, stage } = el.dataset;
+    // `lost` needs a reason, so it opens a small form rather than silently
+    // recording the one thing that teaches the shop nothing.
+    if (stage === 'lost') return leadLostModal(id);
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', { stage }),
+      async (res) => {
+        toast(`${String(stage).replace(/^./, (c) => c.toUpperCase())}${res && res.note ? ' - ' + res.note : ''}`, 'ok', 'Sales');
+        return loadLead(id);
+      },
+    );
+  },
+  'lead-save': (el) => {
+    const id = el.dataset.id;
+    const body = readLeadForm();
+    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads`, 'POST', { ...body, id, stage: S.lead.row.stage }),
+      () => { toast('Enquiry saved', 'ok', 'Sales'); return loadLead(id).then(() => loadSales(true)); },
+    );
+  },
+  'lead-create': () => {
+    const body = readLeadForm();
+    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta('/api/leads', 'POST', body),
+      async (res) => {
+        toast(`${res && res.no ? res.no : 'Enquiry'} recorded`, 'ok', 'Sales');
+        S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+        await loadSales(true);
+        return render();
+      },
+    );
+  },
+  'lead-del': (el) => {
+    const { id, name } = el.dataset;
+    if (!confirm(`Delete the enquiry from ${name}? Its history goes with it.`)) return;
+    return (() =>
+      paintThen(
+        () => render(),
+        () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE'),
+        async () => {
+          toast('Enquiry deleted', 'warn', 'Sales');
+          S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+          await loadSales(true);
+          return render();
+        },
+      ))();
+  },
+  'lead-convert': () => {
+    const id = S.lead.id;
+    const orderId = ((document.getElementById('leadOrder') || {}).value || '').trim();
+    if (!orderId) return toast('Which order? Type its id.', 'warn', 'Sales');
+    return paintThen(
+      () => render(),
+      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId }),
+      () => { toast(`Linked to ${orderId}`, 'ok', 'Sales'); return loadLead(id); },
+    );
+  },
+  'sales-target': () => salesTargetModal(),
+  'quote-reload': () => loadQuotes(true),
+  'quote-new': () => openQuoteEditor(null),
+  'quote-open': (el) => openQuoteEditor(el.dataset.id),
+  'quote-back': () => {
+    S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
+    loadQuotes(true);
+    render();
+  },
+  'quote-line-add': () => {
+    S.qedit.lines = [...(S.qedit.lines || []), { description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }];
+    const host = document.querySelector('[data-q-lines]');
+    if (host) {
+      host.innerHTML = quoteLinesHtml();
+      // The new row is the one the person wants to type in.
+      const rows = host.querySelectorAll('.ql-row');
+      rows[rows.length - 1]?.querySelector('[data-ql="description"]')?.focus();
+    }
+  },
+  'quote-line-del': (el) => {
+    const at = Number(el.dataset.row);
+    S.qedit.lines = (S.qedit.lines || []).filter((_, i) => i !== at);
+    const host = document.querySelector('[data-q-lines]');
+    if (host) host.innerHTML = quoteLinesHtml();
+    repaintQuoteTotals();
+  },
+  'quote-save': (el) => {
+    const id = el.dataset.id || null;
+    const { form, lines } = readQuoteForm();
+    if (!form.customer) { toast('Which customer is this quotation for?', 'err', 'Quotation'); return; }
+    if (!lines.filter((l) => l.description || l.rate > 0).length) {
+      toast('A quotation needs at least one priced line', 'err', 'Quotation');
+      return;
+    }
+    el.disabled = true;
+    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines })
+      .then((res) => {
+        toast(`${res.no} saved - ${inr(res.total)}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        QLINE_CACHE[res.id] = lines;
+        if (!id) {
+          // A first save turns the editor into an edit of the saved sheet, so the
+          // PO block and the actions appear without leaving the page.
+          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft' } };
+          loadQuoteSheet(res.id);
+        } else {
+          S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
+          loadQuoteSheet(res.id);
+        }
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-status': (el) => {
+    const { id, s: status } = el.dataset;
+    const body = status === 'sent' ? { on: (S.d && S.d.today) || '' , valid_days: Number(document.querySelector('[data-qf="valid_days"]')?.value) || 30 } : {};
+    const path = status === 'sent' ? `/api/quotes/${encodeURIComponent(id)}/sent` : `/api/quotes/${encodeURIComponent(id)}/status`;
+    el.disabled = true;
+    return apiWithDelta(path, 'POST', status === 'sent' ? body : { status })
+      .then((res) => {
+        toast(status === 'sent'
+          ? `Marked sent - the clock is running until ${fmt(res.expires)}`
+          : `Marked ${status}`, 'ok', 'Quotation');
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-po-save': (el) => {
+    const id = el.dataset.id;
+    const { po } = readQuoteForm();
+    if (!po.po_no) { toast('A PO needs its number', 'err', 'Quotation'); return; }
+    el.disabled = true;
+    return apiWithDelta(`/api/quotes/${encodeURIComponent(id)}/po`, 'POST', po)
+      .then((res) => {
+        if (res.po && res.po.state === 'differs') {
+          toast(`PO differs from the quotation by ${inr(res.po.delta)}`, 'warn', 'Check before entering the order');
+        } else {
+          toast('PO recorded', 'ok', 'Quotation');
+        }
+        S.quotes = { ...S.quotes, fresh: false };
+        loadQuoteSheet(id);
+        loadQuotes(true);
+        return res;
+      })
+      .finally(() => { el.disabled = false; });
+  },
+  'quote-enter': (el) => quoteEnterModal(el.dataset.id),
+  'quote-del': (el) => {
+    const id = el.dataset.id;
+    const row = (S.quotes.rows || []).find((q) => String(q.id) === String(id)) || {};
+    modal({
+      title: `Delete ${row.no || 'this quotation'}?`,
+      sub: 'The sheet goes. If an order was entered from it, the quotation is kept as that order\'s record and cannot be deleted.',
+      body: '<p class="hint">This cannot be undone.</p>',
+      submit: 'Delete it',
+      submitClass: 'danger',
+      onSubmit: () => {
+        // The row leaves on the press, like every other write in the app.
+        closeModal();
+        return paintThen(
+          () => { S.quotes = { ...S.quotes, rows: (S.quotes.rows || []).filter((q) => String(q.id) !== String(id)) }; },
+          () => apiWithDelta(`/api/quotes/${encodeURIComponent(id)}`, 'DELETE'),
+          () => { toast('Quotation deleted', 'warn'); loadQuotes(true); },
+        );
+      },
+    });
+  },
+  'ship-edit': (el) => shipEditModal(el.dataset.id),
+  'pod-open': (el) => podModal(el.dataset.id),
+  'ship-add': () => {
+    // Pick up whatever the last row says before adding, so the reader is not
+    // looking at a stale list when they press + after typing.
+    const typed = readShipRows();
+    if (typed.length) shipRows = typed;
+    shipRows.push({
+      component: '', section: '', part_code: null, remark: null,
+      finish: shipFinish || (shipRows.find((r) => r.finish) || {}).finish || null,
+      length_m: null, qty: 1, unit: 'Nos',
+    });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  'ship-del': (el) => {
+    const at = Number(el.dataset.row);
+    shipRows.splice(at, 1);
+    if (!shipRows.length) shipRows.push({ component: '', section: '', length_m: null, qty: 1, unit: 'Nos' });
+    const host = document.querySelector('[data-ship-edit]');
+    if (host) host.innerHTML = shipEditRowsHtml();
+    const total = document.querySelector('[data-ship-total]');
+    if (total) total.textContent = shipEditTotal();
+  },
+  // The order's sheet, minus what has already gone: the packing list for the
+  // next lorry is the balance, and filling it by hand is how a row gets missed.
+  'ship-from-bom': async (el) => {
+    const orderId = (S.d.dispatches || []).find((x) => x.id === el.dataset.id)?.order_id;
+    if (!orderId) return;
+    el.disabled = true;
+    // Working at once: the rows cannot be known before the balance is read, so
+    // the press is answered here - the footer says it is fetching - and the job
+    // then reports how much of the order is still to go.
+    const tell = document.querySelector('[data-ship-total]');
+    if (tell) tell.textContent = 'Reading the balance\u2026';
+    try {
+      const res = await api(`/api/orders/${encodeURIComponent(orderId)}/ship`);
+      const left = (res.balance || []).filter((r) => r.balance > 0);
+      if (!left.length) {
+        if (tell) tell.textContent = shipEditTotal();
+        toast('Nothing is left to send on this order', 'warn');
+        el.disabled = false;
+        return;
+      }
+      shipRows = left.map((r) => ({
+        component: r.component, section: r.section || '', length_m: r.length_m, qty: r.balance, unit: r.unit || 'Nos',
+      }));
+      const host = document.querySelector('[data-ship-edit]');
+      if (host) host.innerHTML = shipEditRowsHtml();
+      const total = document.querySelector('[data-ship-total]');
+      if (total) total.textContent = shipEditTotal();
+      toast(`${left.length} part${left.length === 1 ? '' : 's'} still to go`, 'ok', 'From the balance');
+    } catch (e) {
+      if (tell) tell.textContent = shipEditTotal();
+      toast(e.message, 'err');
+    }
+    el.disabled = false;
+  },
+  'pod-clear': (el) => {
+    const id = el.dataset.id;
+    closeModal();
+    return paintThen(
+      () => {
+        S.d.dispatches = (S.d.dispatches || []).map((d) => (String(d.id) === String(id)
+          ? { ...d, pod_by: '', pod_date: '', pod_no: '' } : d));
+      },
+      () => apiWithDelta(`/api/dispatches/${encodeURIComponent(id)}/pod`, 'POST', { clear: true }),
+      () => toast('Signature removed', 'warn', 'Proof of delivery'),
+    );
   },
   'stage-blocked': (el) => {
     const wait = el.dataset.wait || 'the step above';
@@ -18151,20 +24257,25 @@ const ACTIONS = {
   },
 
   'mail-save': async () => {
-    // The panel's own Save is the wide door: it takes the switches, the
-    // schedule and anything typed in the address table that has not been saved
-    // by its own button yet, in one write.
+    // One button for one tab, and it sends only the one thing that tab owns:
+    // the delivery settings. Sending the whole
+    // settings object was how a save here could put back a planning number the
+    // operator had changed a minute earlier - the same value written twice, from
+    // two cards that did not know about each other.
     const typedRoutes = $$('[data-route]').length ? routesFromDom() : null;
     const notify = typedRoutes
       ? { ...mailNotifyFromDom(), routes: { ...(S.d.settings.notify.routes || {}), ...typedRoutes } }
       : mailNotifyFromDom();
+    // The chase answers moved to Planning with the rest of the step timings, so
+    // this save no longer guesses at them from inputs that are not here. It
+    // sends the mail object and nothing else, and the Worker keeps the SLA.
     const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
     try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
+      const res = await apiWithDelta('/api/settings', 'PUT', { notify });
       preview.commit();
       apply(res); render();
       const warn = (res && res.warnings) || [];
-      toast(warn.length ? warn[0] : 'Dispatch settings saved', warn.length ? 'err' : 'ok');
+      toast(warn.length ? warn[0] : 'Mail settings saved', warn.length ? 'err' : 'ok');
     } catch (e) {
       preview.rollback();
       render();
@@ -18335,38 +24446,6 @@ const ACTIONS = {
     }
   },
 
-  'save-alerts': async () => {
-    // This button saves the *delivery channel* card. The email identity, the
-    // briefing time, the limits and the senders belong to the dispatch card and
-    // are saved by its own button. Reading them here read fields that are no
-    // longer on this card - which parsed as empty and silently wiped the
-    // timezone, the From name, the From address and the test recipient every
-    // time somebody pressed Save on this card. Start from the saved settings
-    // and overwrite only what this card actually owns.
-    const base = S.d.settings.notify || {};
-    const val = (k) => (($(`[data-notify="${k}"]`) || {}).value || '').trim();
-    const notify = {
-      ...base,
-      whatsapp: !!($('[data-notify="whatsapp"]') || {}).checked,
-      webhook: val('webhook'),
-      escalate: Number(val('escalate')) || 2,
-      leadership: Array.from(document.querySelectorAll('[data-lead]'))
-        .filter((el) => el.checked).map((el) => el.getAttribute('data-lead')),
-    };
-    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, notify }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, notify });
-      preview.commit();
-      apply(res); render();
-      const warn = (res && res.warnings) || [];
-      if (warn.length) toast(`Saved, with a change: ${warn[0]}`, 'err');
-      else toast('Alert settings saved', 'ok');
-    } catch (e) {
-      preview.rollback();
-      render();
-      toast(e.message, 'err');
-    }
-  },
   'preview-digest': async () => {
     window.open('/api/digest/preview', '_blank', 'noopener');
   },
@@ -18476,6 +24555,93 @@ const ACTIONS = {
       el.disabled = false;
     }
   },
+  // ------------------------------------------------------------- connections
+  'conn-reload': () => { S.conn = null; loadConnections(true); },
+  'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
+  'conn-copy': async (el) => {
+    const input = document.querySelector(`[data-conn-url="${el.dataset.key}"]`);
+    const text = input ? input.value : '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Address copied');
+    } catch {
+      // A browser that will not give the clipboard (or a page not on https) still
+      // gets the address selected, which is one keystroke from copied.
+      if (input) { input.focus(); input.select(); }
+      toast('Select and copy the address');
+    }
+  },
+  // Handing a feed to a person is its own act, saved on the pick, because it is
+  // one decision and it is not a form: the dropdown is the form.
+  'conn-owner': async (el) => {
+    const key = el.dataset.connOwner;
+    const ownerSub = el.value;
+    // The card repaints on the pick, not on the answer. A dropdown that goes
+    // back where it was for 300ms reads as "that did not work", and the claim is
+    // the shop's own decision - only the server saying no makes it wrong.
+    const before = S.conn && S.conn.channels ? S.conn.channels.slice() : null;
+    const chosen = ((S.conn || {}).owners || (S.d.users || []))
+      .find((p) => p.sub === ownerSub) || null;
+    if (S.conn && S.conn.channels) {
+      S.conn = {
+        ...S.conn,
+        channels: S.conn.channels.map((x) => (x.key === key
+          ? { ...x, ownerSub, ownerName: ownerSub && chosen ? (chosen.name || chosen.email || '') : '' }
+          : x)),
+      };
+      render();
+      toast(ownerSub ? 'Those enquiries now land on that person' : 'Those enquiries are now everybody\'s');
+    }
+    try {
+      const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', { owner_sub: ownerSub });
+      S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
+      render();
+    } catch (e) {
+      if (before) S.conn = { ...S.conn, channels: before };
+      render();
+      toast(e.message || 'That did not save');
+    }
+  },
+  'conn-toggle': async (el) => {
+    const key = el.dataset.key;
+    const on = el.dataset.on === '1';
+    // The switch moves under the pointer before the round trip: a switch that
+    // sits still for 300ms reads as a broken switch.
+    // The card repaints on the press, not on the answer: the switch, the chip and
+    // the footer are all local facts until the server disagrees, and a switch
+    // that sits still for 300ms reads as a broken switch.
+    const before = S.conn && S.conn.channels ? S.conn.channels.slice() : null;
+    if (S.conn && S.conn.channels) {
+      S.conn = {
+        ...S.conn,
+        channels: S.conn.channels.map((x) => (x.key === key ? { ...x, enabled: on } : x)),
+      };
+      render();
+    }
+    if (el) el.disabled = true;
+    const keyField = document.querySelector(`[data-conn-key="${key}"]`);
+    const secret = keyField ? keyField.value.trim() : undefined;
+    const body = { enabled: on };
+    if (secret) body.secret = secret;
+    try {
+      const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', body);
+      S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
+      if (res.secret) {
+        // Shown once, on the save that made it. It is the only time the server
+        // will say it, so it is put in front of the person rather than filed.
+        S.conn.secretOnce = { key, value: res.secret };
+      }
+      render();
+      toast(on ? 'Channel switched on' : 'Channel switched off');
+    } catch (e) {
+      // The switch goes back where it was: a channel that reads "on" while the
+      // server refused it is a channel the shop thinks is delivering.
+      if (before) S.conn = { ...S.conn, channels: before };
+      render();
+      toast(e.message || 'That did not save');
+    }
+  },
   'set-tab': (el) => {
     const tab = el.dataset.tab;
     if (!tab || tab === S.settingsTab) return;
@@ -18507,45 +24673,55 @@ const ACTIONS = {
     document.querySelectorAll('[data-sop-ref]').forEach((el) => { el.innerHTML = sopCard({ dur, cap }); });
     toast('Defaults are back in the form - save to keep them', 'ok');
   },
+  // What a lock says when it is pressed: the name of the place, and nothing
+  // about who holds it. A page that keeps explaining itself is a page that
+  // argues with the person reading it.
+  'locked': () => toast('Administration locked', 'warn'),
+
+  'my-activity-refresh': () => { S.myActivity = null; render(); },
+
   'save-settings': async () => {
     const dur = {};
     $$('[data-set^="dur_"]').forEach((i) => { dur[i.dataset.set.slice(4)] = Number(i.value); });
+    // The step timings and the chase answers are on this tab now, so this save
+    // carries them. One row per step: the answer, and - only for Custom - the
+    // two numbers behind it. Everything else is derived from the answer, so a
+    // row can never hold a cadence its own dropdown contradicts.
+    const stageSla = { ...(S.d.settings.stageSla || {}) };
+    $$('[data-chase]').forEach((sel) => {
+      const key = sel.dataset.chase;
+      if (!key) return;
+      const mode = CHASE_MODES.some(([id]) => id === sel.value) ? sel.value : 'auto';
+      const row = { chase: mode, days: 0, mailEvery: CHASE_HOURS[mode] };
+      if (mode === 'custom') {
+        const box = sel.closest('.ps-remind') || sel.parentElement;
+        const dEl = box && box.querySelector('[data-sla$=":days"]');
+        const hEl = box && box.querySelector('[data-sla$=":hours"]');
+        row.days = Math.max(0, Math.min(60, Math.round(Number(dEl && dEl.value) || 0)));
+        row.mailEvery = Math.max(1, Math.min(168, Math.round(Number(hEl && hEl.value) || 24)));
+      }
+      stageSla[key] = row;
+    });
+    const escEl = $('[data-notify="escalate"]');
+    const notify = escEl && !escEl.disabled
+      ? { ...(S.d.settings.notify || {}), escalate: Math.max(1, Math.min(60, Number(escEl.value) || 2)) }
+      : undefined;
     const capVal = $('[data-set="cap"]');
     const tight = $('[data-set="tight"]');
     const off = $$('[data-off]').filter((i) => i.checked).map((i) => Number(i.dataset.off));
-    // Per-stage chase: the two numbers beside each stage, read off the form so a
-    // typo is refused before it reaches the cron.
-    const stageSla = { ...(S.d.settings.stageSla || {}) };
-    $$('[data-sla]').forEach((input) => {
-      const [key, which] = String(input.dataset.sla || '').split(':');
-      if (!key || !which) return;
-      const row = { ...(stageSla[key] || { days: 1, mailEvery: 4 }) };
-      row[which === 'days' ? 'days' : 'mailEvery'] = Number(input.value);
-      stageSla[key] = row;
-    });
-    // Who gets the work, read off the same card. A named rule with no person is
-    // saved as least busy: a rule that assigns to nobody is not a rule.
-    const assign = { ...(S.d.settings.assign || {}) };
-    $$('[data-assign]').forEach((sel) => {
-      const key = sel.dataset.assign;
-      const row = sel.closest('.asg-row');
-      const who = row && row.querySelector('[data-assign-sub]');
-      const asked = ['off', 'pool', 'busy', 'named'].includes(sel.value) ? sel.value : 'off';
-      const sub = who ? who.value : '';
-      const mode = asked === 'named' && !sub ? 'busy' : asked;
-      assign[key] = { mode, sub: mode === 'named' ? sub : null };
-    });
+    // Only the plan: the lead times, the calendar and the chase. The mail
+    // numbers moved to the Mail tab, the access matrix has its own card, and
+    // auto-assign has a switch that saves itself - a save that carries every key
+    // is a save that can undo somebody else's change.
     const body = {
       dur,
       cap: capVal ? Number(capVal.value) : S.d.settings.cap,
       tight: tight ? Number(tight.value) : S.d.settings.tight,
       off,
       holidays: S.d.settings.holidays,
-      access: S.d.settings.access,
-      notify: S.d.settings.notify,
       stageSla,
-      assign,
     };
+    if (notify) body.notify = notify;
     // The panel is saved on the click: every number on it is in the record
     // before the request leaves, and the request is what makes it true.
     const preview = optimistic(() => { S.d.settings = { ...S.d.settings, ...body }; });
@@ -18559,118 +24735,112 @@ const ACTIONS = {
       toast(e.message, 'err');
     }
   },
-  // Save is about the one selection on screen: the role's defaults, or this
-  // person's own list. Nothing else is touched - a role you did not open keeps
-  // exactly the ticks it already had.
-  'save-access': async () => {
-    const s0 = S.d.settings || {};
-    const ui = accessUi();
-    const sel = accessSelKey(ui);
-    const draft = S.accessUI && S.accessUI.draft && S.accessUI.draft.sel === sel ? S.accessUI.draft.keys : null;
-    const cat = accessKeys();
-    const fromDom = Array.from(document.querySelectorAll('[data-access-tick]'))
-      .filter((b) => b.checked).map((b) => b.dataset.accessTick);
-    const keys = (draft || fromDom).filter((k) => cat.includes(k));
-    const accessDept = { ...(s0.accessDept || {}) };
-    const accessPeople = { ...(s0.accessPeople || {}) };
-    // A department this person was given: the ticks are written for them and that
-    // floor, and the save also puts the department on their account - the list
-    // assignment and alerts read - so the two can never disagree.
-    if (ui.sub && ui.scope) {
-      const sub = ui.sub;
-      const scope = ui.scope;
-      const person = (S.d.users || []).find((p) => p.sub === sub) || {};
-      const had = JSON.parse(JSON.stringify((s0.accessGrants || {})[sub] || {}));
-      // The ticks are on the screen the moment Save is pressed, and the request
-      // goes out behind them: a save that waits for a round trip feels like it
-      // did not happen, and gets pressed twice.
-      const grants = accessGrantLocal(sub, scope, keys);
-      if (S.accessUI) S.accessUI.draft = null;
-      refreshAccessCard();
-      toast(`Access saved for ${person.name || 'this person'} in ${scope}`, 'ok');
-      apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
-        .then((res) => apply(res))
-        .catch((e) => {
-          S.d.settings.accessGrants = { ...(S.d.settings.accessGrants || {}), [sub]: had };
-          refreshAccessCard();
-          toast(e.message || 'That save did not go through', 'err');
-        });
-      return;
-    }
-    const beforePeople = JSON.parse(JSON.stringify(s0.accessPeople || {}));
-    const beforeDept = JSON.parse(JSON.stringify(s0.accessDept || {}));
-    if (!ui.sub) {
-      // "All": the department's own rule, which every account in it follows.
-      // Old spellings of the same department are dropped as they are replaced,
-      // so a rule cannot exist twice under two names.
-      for (const name of Object.keys(accessDept)) {
-        if (foldDeptUi(name).toLowerCase() === String(ui.dept).toLowerCase()) delete accessDept[name];
-      }
-      accessDept[ui.dept] = keys;
-    } else {
-      const person = (S.d.users || []).find((p) => p.sub === ui.sub) || {};
-      const ownRole = person.role || 'editor';
-      // What they would have without a list of their own: the department's rule
-      // when there is one, their role when there is not. Comparing against the
-      // role alone would have written a frozen copy of the department's rule the
-      // moment someone pressed Save without changing anything.
-      const personDept = foldDeptUi(person.dept) || ui.dept;
-      const ruleKey = Object.keys(s0.accessDept || {})
-        .find((k) => foldDeptUi(k).toLowerCase() === String(personDept).toLowerCase());
-      // What they would have without a list of their own, for anybody - the owner
-      // included, because its screens are ticks like everybody else's now.
-      const roleKeys = ruleKey && Array.isArray(s0.accessDept[ruleKey])
-        ? s0.accessDept[ruleKey] : ((s0.access || {})[ownRole] || []);
-      const same = keys.length === roleKeys.length && keys.every((k) => roleKeys.includes(k));
-      // Matching their role means "no list of my own", so a person needs no setup
-      // at all and an account can never be stranded on an old list.
-      if (same) delete accessPeople[ui.sub];
-      else accessPeople[ui.sub] = keys;
-    }
-    // The ticks are the save: the card and the menus move now, and the request
-    // follows. A rule that waited for its own round trip looked unsaved, so it
-    // was saved again - and again.
-    S.d.settings.accessPeople = accessPeople;
-    S.d.settings.accessDept = accessDept;
-    if (S.accessUI) S.accessUI.draft = null;
+  // Access: one page on screen at a time, and one Save. Switching page, subject
+  // or floor is a repaint of the panel - nothing is written until Save.
+  'access-page': (el) => {
+    const page = el.getAttribute('data-page');
+    if (!page) return;
+    if (S.accessUI) S.accessUI.page = page;
     refreshAccessCard();
-    render();
-    toast(ui.sub
-      ? 'Access saved for this person'
-      : `Access saved for everyone in ${ui.dept}`, 'ok');
-    apiWithDelta('/api/settings', 'PUT', {
-      ...s0, accessPeople, accessDept, accessCustom: s0.accessCustom || [],
-    })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessPeople = beforePeople;
-        S.d.settings.accessDept = beforeDept;
-        refreshAccessCard();
-        render();
-        toast(e.message || 'That save did not go through', 'err');
-      });
   },
 
+  // Discard: everything the card is holding goes back to what the record says.
+  'discard-access': () => accessDiscardStaged(false),
+
+  // The one button that writes. Everything the card holds - the ticks, the
+  // floors, the grants and the accesses the office invented - goes in one
+  // request, and the departments a person was given go with it, so a granted
+  // floor is never half saved.
+  'save-access': async () => {
+    const ui = accessUi();
+    const st = accessStaged();
+    const s0 = S.d.settings || {};
+    if (ui.saving) return;
+    if (!st) {
+      toast('Nothing changed yet - tick what should change, then Save', '');
+      return;
+    }
+    const who = ui.sub
+      ? ((S.d.users || []).find((p) => String(p.sub) === String(ui.sub)) || {}).name || 'this person'
+      : `everyone in ${ui.dept}`;
+    // A personal list is an explicit decision, even if it currently resembles
+    // a role or one floor. Removing it can widen a multi-floor account (or make
+    // an Editor lose a personally granted action) the next time rules change.
+    const accessPeople = { ...(s0.accessPeople || {}) };
+    const body = {
+      ...s0,
+      access: s0.access || {},
+      accessPeople,
+      accessDept: s0.accessDept || {},
+      accessGrants: s0.accessGrants || {},
+      accessCustom: s0.accessCustom || [],
+      profileDepts: s0.profileDepts || {},
+    };
+    const notes = st.notes.slice();
+    const line = notes.length ? notes.join(' \u00b7 ') : 'no point changed';
+    // The bar clears and the sentence appears before the request leaves: a save
+    // that waits for its own round trip looks unsaved and gets pressed twice.
+    if (S.accessUI) {
+      S.accessUI.staged = null;
+      S.accessUI.saving = true;
+      S.accessUI.diff = `Saving access for ${who}...`;
+    }
+    refreshAccessCard();
+    render();
+    toast('Saving access...', '', `For ${who}`);
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', body);
+      apply(res);
+    } catch (e) {
+      // A save that did not go through is not a save: the screen goes back to
+      // what the record still says, and the operator is told once.
+      S.accessUI.saving = false;
+      S.accessUI.staged = { before: st.before, notes, users: st.users };
+      accessDiscardStaged(true);
+      S.accessUI.diff = '';
+      refreshAccessCard();
+      render();
+      toast('Save could not be confirmed. Refresh and check the access before trying again.', 'err');
+      return;
+    }
+    // The floors this person was given are also on the account: assignment and
+    // the hand-over alerts read that list, and the two must not disagree.
+    let accountFailed = false;
+    for (const sub of Object.keys(st.users || {})) {
+      const u = (S.d.users || []).find((x) => String(x.sub) === String(sub));
+      if (!u) continue;
+      try {
+        const list = deptListOf(u);
+        const userRes = await api(`/api/users/${encodeURIComponent(sub)}`, 'PATCH',
+          { dept: list[0] || u.dept || null, depts: list });
+        if (userRes && userRes.user) patchUserLocal(userRes.user);
+      } catch (e) {
+        accountFailed = true;
+      }
+    }
+    if (S.accessUI) S.accessUI.saving = false;
+    if (accountFailed) {
+      if (S.accessUI) S.accessUI.diff = `Access saved for ${who}, but the account update could not be confirmed.`;
+      toast('Access saved, but the account update could not be confirmed. Refresh and check the departments.', 'err');
+    } else {
+      if (S.accessUI) S.accessUI.diff = `Saved for ${who}: ${line}`;
+      toast(notes.length ? 'Access saved' : 'Nothing changed', notes.length ? 'ok' : '', `Saved for ${who}`);
+    }
+    refreshAccessCard();
+    render();
+  },
   // Undo a department rule: everyone in it goes back to following their role,
   // which is the state every workspace was in before this screen existed.
   'reset-dept-access': (el) => {
     const dept = el.dataset.dept;
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.accessDept || {}));
+    accessStageBegin(`${dept}: back to their role defaults`);
+    const s0 = (S.d.settings = S.d.settings || {});
     const accessDept = { ...(s0.accessDept || {}) };
     for (const name of Object.keys(accessDept)) {
       if (foldDeptUi(name).toLowerCase() === String(dept).toLowerCase()) delete accessDept[name];
     }
     s0.accessDept = accessDept;
     refreshAccessCard();
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessDept })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessDept = before;
-        refreshAccessCard();
-        toast(e.message || 'That did not save', 'err');
-      });
-    toast(`${dept} follows its roles again`, 'ok');
   },
 
   // The department picker: switching department drops the person selection,
@@ -18682,7 +24852,9 @@ const ACTIONS = {
     if (value === '__custom__') { ACTIONS['add-access-dept'](); return; }
     ui.dept = value;
     ui.sub = '';
-    S.accessUI.draft = null;
+    // A new subject is a new question, but not a new working copy: what was
+    // ticked for the last person is still waiting for the one Save.
+    S.accessUI.diff = '';
     refreshAccessCard();
   },
   // The members picker: "" is All of them, anything else is one account.
@@ -18693,7 +24865,7 @@ const ACTIONS = {
     // A person opens on their own department, never on a floor the last person
     // was being given.
     ui.scope = '';
-    S.accessUI.draft = null;
+    S.accessUI.diff = '';
     refreshAccessCard();
   },
 
@@ -18703,15 +24875,14 @@ const ACTIONS = {
     const ui = accessUi();
     if (!ui.sub) return;
     const dept = foldDeptUi(el.dataset.dept || '');
-    S.accessUI.draft = null;
+    S.accessUI.diff = '';
     ui.scope = dept;
     accessUi();
     refreshAccessCard();
   },
 
-  // Which of their departments the person's own card shows. A display choice, so
-  // it saves the moment it is clicked rather than waiting for Save access - and
-  // the card cannot be left with nothing on it.
+  // Which of their departments the person's own card shows. A display choice,
+  // but still a change to the record: it waits for the same Save.
   'access-card-dept': (el) => {
     const ui = accessUi();
     if (!ui.sub) return;
@@ -18729,27 +24900,18 @@ const ACTIONS = {
     const want = on ? cur.filter((d) => d.toLowerCase() !== dept.toLowerCase()) : [dept, ...cur];
     // The person's own order, so the primary stays first on the card.
     const ordered = all.filter((d) => want.some((x) => x.toLowerCase() === d.toLowerCase()));
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.profileDepts || {}));
+    const s0 = (S.d.settings = S.d.settings || {});
     const map = { ...(s0.profileDepts || {}) };
     if (ordered.length === all.length) delete map[ui.sub];
     else map[ui.sub] = ordered;
-    // The circle fills now; the save follows it.
-    S.d.settings.profileDepts = map;
+    accessStageBegin(`${person.name || 'This person'}: ${dept} ${on ? 'hidden on' : 'shown on'} the card`);
+    s0.profileDepts = map;
     refreshAccessCard();
-    apiWithDelta('/api/settings', 'PUT', { ...s0, profileDepts: map })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.profileDepts = before;
-        refreshAccessCard();
-        toast(e.message || 'The card list did not save', 'err');
-      });
   },
 
-  // Give this person another department. It is written straight away - the pill
-  // appears in the row and the department goes onto the account, which is what
-  // assignment and the hand-over alerts read - and the ticks for that floor open
-  // underneath, starting from the floor's own rule, ready to be cut down.
+  // Give this person another department. The pill appears and the floor's ticks
+  // open underneath, starting from that floor's own rule - and the account gets
+  // the department when Save is pressed, so nothing half-happens.
   'access-grant-add': (el) => {
     const value = String(el.dataset.value || '').trim();
     closePicks();
@@ -18763,61 +24925,48 @@ const ACTIONS = {
     const s0 = S.d.settings || {};
     // Already theirs: just open it, so a click is never a no-op.
     if (Object.keys((s0.accessGrants || {})[sub] || {}).some((k) => foldDeptUi(k).toLowerCase() === dept.toLowerCase())) {
-      S.accessUI.draft = null;
       ui.scope = dept;
       refreshAccessCard();
       return;
     }
-    // On screen first - the pill, the department on the account, its ticks open -
-    // then the save. Nothing is ticked for them until somebody ticks it.
+    // The first extra department turns a Management person's existing effective
+    // access into one explicit list before the new floor is added. Never guess
+    // at an old grant: wait for the server's answer if it is not loaded.
+    const management = dept.toLowerCase() === 'management'
+      || deptListOf(person).some((d) => foldDeptUi(d).toLowerCase() === 'management');
+    const own = (s0.accessPeople || {})[sub];
+    const baseline = (S.d.accessPersonCaps || {})[sub];
+    if (management && !Array.isArray(own) && !accessBaselineReady(sub)) {
+      toast('Save or discard other access changes first, or refresh and try again', 'err');
+      return;
+    }
+    accessStageBegin(`${dept} added to ${name}`);
+    if (management && !Array.isArray(own)) {
+      const cat = new Set(accessKeys());
+      s0.accessPeople = { ...(s0.accessPeople || {}), [sub]: baseline.filter((k) => cat.has(k)) };
+    }
+    accessStageUserBefore(sub);
     accessGrantLocal(sub, dept, []);
-    S.accessUI.draft = null;
     S.accessUI.scope = dept;
     refreshAccessCard();
-    toast(`${dept} added to ${name} - tick what they need, then Save access`, 'ok');
-    const grants = { ...(S.d.settings.accessGrants || {}) };
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants })
-      .then((res) => apply(res))
-      .catch((e) => {
-        accessGrantOffLocal(sub, dept);
-        if (S.accessUI && String(S.accessUI.scope) === dept) S.accessUI.scope = '';
-        refreshAccessCard();
-        toast(e.message || `Could not add ${dept}`, 'err');
-      });
+    toast(management ? `${dept} added to ${name} - the same access applies to every department` : `${dept} added to ${name} - tick what they need, then Save access`, 'ok');
   },
-
   // Take a department away from this person: the grant and the department both
   // go, so they stop being counted on that floor for assignment and alerts too.
+  // No question is asked - Discard is the question, and it is on the bar.
   'access-grant-off': (el) => {
     const ui = accessUi();
     const person = (S.d.users || []).find((p) => String(p.sub) === String(ui.sub));
     const dept = foldDeptUi(String(el.dataset.dept || ''));
     if (!person || !dept) return;
     const name = person.name || person.email || 'this person';
-    if (!confirm(`Take ${dept} away from ${name}? Their ticks for that department are removed with it.`)) return;
     const sub = person.sub;
-    const s0 = S.d.settings || {};
-    const before = { grants: JSON.parse(JSON.stringify(s0.accessGrants || {})), depts: deptListOf(person) };
-    // The pill, the ticks and the department leave together, in one frame.
-    const grants = accessGrantOffLocal(sub, dept);
-    S.accessUI.scope = '';
-    S.accessUI.draft = null;
+    accessStageBegin(`${dept} taken away from ${name}`);
+    accessStageUserBefore(sub);
+    accessGrantOffLocal(sub, dept);
+    if (S.accessUI && String(S.accessUI.scope) === dept) S.accessUI.scope = '';
     refreshAccessCard();
-    toast(`${dept} taken away from ${name}`, 'ok');
-    const list = before.depts.filter((d) => foldDeptUi(d).toLowerCase() !== dept.toLowerCase());
-    const undo = () => {
-      S.d.settings.accessGrants = before.grants;
-      S.d.users = (S.d.users || []).map((u) => (String(u.sub) === String(sub) ? { ...u, depts: JSON.stringify(before.depts) } : u));
-      refreshAccessCard();
-    };
-    api(`/api/users/${encodeURIComponent(sub)}`, 'PATCH',
-      { dept: list[0] || person.dept || null, depts: list })
-      .then((userRes) => patchUserLocal(userRes.user))
-      .then(() => apiWithDelta('/api/settings', 'PUT', { ...s0, accessGrants: grants }))
-      .then((res) => apply(res))
-      .catch((e) => { undo(); toast(e.message || `Could not take ${dept} away`, 'err'); });
   },
-
   // A department that has no account yet - the rule can exist before the people
   // do, which is how a new team is set up on purpose rather than by accident.
   'add-access-dept': () => {
@@ -18839,7 +24988,6 @@ const ACTIONS = {
         accessUi();
         S.accessUI.dept = foldDeptUi(name);
         S.accessUI.sub = '';
-        S.accessUI.draft = null;
         closeModal();
         refreshAccessCard();
         toast(`${name} selected - tick what it may do, then Save`, 'ok');
@@ -18848,83 +24996,75 @@ const ACTIONS = {
   },
   // A new access control, added under the last one - "Login" is the example the
   // operator gave. The slug is derived from what they type, so the tick the
-  // server checks and the tick on screen can never drift apart.
-  'add-access-key': async () => {
+  // server checks and the tick on screen can never drift apart. Like every other
+  // click on this card, it waits for Save.
+  'add-access-key': () => {
     const input = document.querySelector('[data-access-new]');
     const label = String((input && input.value) || '').trim();
     if (!label) return toast('Type what the access is for, e.g. Login', 'err');
     const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
     if (!/^[a-z][a-z0-9_]{1,23}$/.test(key)) return toast('Use letters and digits, e.g. Login or Store entry', 'err');
-    const s0 = S.d.settings || {};
+    const s0 = (S.d.settings = S.d.settings || {});
     const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
     if (ACCESS_BASE.some(([k]) => k === key) || custom.some((d) => d.key === key)) {
       return toast(`"${label}" is already in the list`, 'err');
     }
     if (custom.length >= 12) return toast('Twelve custom access controls are enough', 'err');
-    const accessCustom = [...custom, { key, label }];
-    const preview = optimistic(() => { S.d.settings = { ...s0, accessCustom }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', { ...s0, accessCustom });
-      // Keep the screen honest even if the reply is a delta: the new control is
-      // in the list from this moment, so the tick appears under Delete.
-      S.d.settings = { ...s0, accessCustom };
-      apply(res);
-      // Show it ticked for whoever is on screen: adding a control and then having
-      // to hunt for it is how a permission gets half-applied.
-      const ui = accessUi();
-      const keys = accessTicked(ui).concat([key]);
-      S.accessUI.draft = { sel: accessSelKey(ui), keys };
-      refreshAccessCard();
-      toast(`"${label}" added - tick who may use it, then Save`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    accessStageBegin(`New access: ${label}`);
+    // The page it was added on owns it. Workspace is not a screen, so an access
+    // added there belongs to no page and stays on Workspace.
+    const host = accessPageNow(accessPages());
+    const onPage = host && host.key !== 'page_workspace' ? host.key : '';
+    s0.accessCustom = [...custom, { key, label, ...(onPage ? { page: onPage } : {}) }];
+    if (input) input.value = '';
+    // Show it ticked for whoever is on screen: adding a control and then having
+    // to hunt for it is how a permission gets half-applied. Its page comes with
+    // it - a point on a page nobody can open is a point nobody can use.
+    const ui = accessUi();
+    stageAccessKeys([...accessTicked(ui), ...(onPage ? [onPage] : []), key]);
+    refreshAccessCard();
+    toast(`"${label}" added - tick who may use it, then Save`, 'ok');
   },
-  'del-access-key': async (el) => {
+  // Removing an invented access takes it off every list in the same breath: a key
+  // nobody can see is a tick that lies whichever way it is left.
+  'del-access-key': (el) => {
     const key = el.dataset.key;
-    const s0 = S.d.settings || {};
+    const s0 = (S.d.settings = S.d.settings || {});
     const custom = Array.isArray(s0.accessCustom) ? s0.accessCustom : [];
     const def = custom.find((d) => d.key === key);
     if (!def) return;
-    if (!confirm(`Remove the access control "${def.label}"? It disappears from every role and every person.`)) return;
+    accessStageBegin(`${def.label} removed`);
+    stageAccessKeys(accessTicked(accessUi()).filter((k) => k !== key));
     const access = {};
     for (const [role, list] of Object.entries(s0.access || {})) access[role] = (list || []).filter((k) => k !== key);
     const accessPeople = {};
     for (const [sub, list] of Object.entries(s0.accessPeople || {})) accessPeople[sub] = (list || []).filter((k) => k !== key);
-    const accessCustom = custom.filter((d) => d.key !== key);
-    const preview = optimistic(() => { S.d.settings = { ...s0, access, accessPeople, accessCustom }; });
-    try {
-      const res = await apiWithDelta('/api/settings', 'PUT', {
-        ...s0, access, accessPeople, accessCustom,
-      });
-      preview.commit();
-      S.d.settings = { ...s0, access, accessPeople, accessCustom };
-      if (S.accessUI) S.accessUI.draft = null;
-      apply(res); render(); toast(`"${def.label}" removed`, 'ok');
-    } catch (e) {
-      preview.rollback();
-      render();
-      toast(e.message, 'err');
+    const accessDept = {};
+    for (const [dept, list] of Object.entries(s0.accessDept || {})) accessDept[dept] = (list || []).filter((k) => k !== key);
+    const accessGrants = {};
+    for (const [sub, byDept] of Object.entries(s0.accessGrants || {})) {
+      const mine = {};
+      for (const [dept, list] of Object.entries(byDept || {})) mine[dept] = (list || []).filter((k) => k !== key);
+      accessGrants[sub] = mine;
     }
+    const accessCustom = custom.filter((d) => d.key !== key);
+    s0.access = access;
+    s0.accessPeople = accessPeople;
+    s0.accessDept = accessDept;
+    s0.accessGrants = accessGrants;
+    s0.accessCustom = accessCustom;
+    refreshAccessCard();
   },
   // Back to the role: drop this person's own list, so the role decides again.
   'reset-person-access': (el) => {
     const sub = el.dataset.sub;
-    const s0 = S.d.settings || {};
-    const before = JSON.parse(JSON.stringify(s0.accessPeople || {}));
+    const s0 = (S.d.settings = S.d.settings || {});
     const accessPeople = { ...(s0.accessPeople || {}) };
     if (!(sub in accessPeople)) return;
+    accessStageBegin(`${el.dataset.role || 'Role'} defaults restored`);
     delete accessPeople[sub];
-    // One click, one visible answer: the screen shows the role default at once.
     s0.accessPeople = accessPeople;
-    if (S.accessUI) S.accessUI.draft = null;
     refreshAccessCard();
-    toast(`Back to ${el.dataset.role || 'role'} default`, 'ok');
-    apiWithDelta('/api/settings', 'PUT', { ...s0, accessPeople })
-      .then((res) => apply(res))
-      .catch((e) => {
-        S.d.settings.accessPeople = before;
-        refreshAccessCard();
-        toast(e.message || 'That did not save', 'err');
-      });
   },
   'save-stakeholders': async () => {
     const map = new Map();
@@ -18977,8 +25117,9 @@ const ACTIONS = {
     }
   },
   'today-scope': (el) => {
-    const scope = el.dataset.scope === 'mine' ? 'mine' : 'all';
-    if (scope === S.todayScope) return;
+    const wanted = el.dataset.scope;
+    const scope = wanted === 'me' || wanted === 'dept' ? wanted : 'all';
+    if (scope === (S.todayScope || 'all')) return;
     S.todayScope = scope;
     render();
   },
@@ -19285,7 +25426,7 @@ const ACTIONS = {
     try {
       const res = await api('/api/auth/forgot', 'POST', { email });
       if (res && res.mail === 'off') {
-        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
+        toast('This workspace cannot send mail - ask the office to reset your password', 'warn', 'No mail');
         return;
       }
       toast(`A new code is on its way to ${email}`, 'ok', 'Check your inbox');
@@ -19308,14 +25449,14 @@ const ACTIONS = {
     const email = String((S.d.me && S.d.me.email) || '').trim();
     closeModal();
     if (!email) {
-      toast('This account has no email on it - ask an admin to reset your password', 'warn', 'No address');
+      toast('This account has no email on it - ask the office to reset your password', 'warn', 'No address');
       forgotPasswordFlow('');
       return;
     }
     try {
       const res = await api('/api/auth/forgot', 'POST', { email });
       if (res && res.mail === 'off') {
-        toast('This workspace cannot send mail - ask an admin to reset your password', 'warn', 'No mail');
+        toast('This workspace cannot send mail - ask the office to reset your password', 'warn', 'No mail');
         return;
       }
       toast(`A 6-digit code is on its way to ${email}`, 'ok', 'Check your inbox');
@@ -19383,12 +25524,23 @@ document.addEventListener('keydown', (ev) => {
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  // Selects act only on change; intercepting their click prevents native selection.
+  if (el.matches('select[data-act]')) return;
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   ev.preventDefault();
   ev.stopPropagation();
   if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
   await fn(el);
+});
+
+/* A <select> is the one control that answers with change rather than click, so
+ * the period picker is wired here and not through the click delegate. */
+document.addEventListener('change', async (ev) => {
+  const el = ev.target.closest('select[data-act]');
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) await fn(el);
 });
 
 /* Focusing a stage date field is the signal that somebody is working on it. */
@@ -19402,6 +25554,31 @@ document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.act-menu')) closeActMenus();
   if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
   closePanels();
+});
+
+document.addEventListener('change', async (ev) => {
+  // One switch for who gets the work. It saves on its own: a switch that needs a
+  // Save button beside it is a switch nobody trusts to have taken.
+  const auto = ev.target.closest && ev.target.closest('[data-auto-assign]');
+  if (!auto) return;
+  const want = !!auto.checked;
+  const before = S.d.settings.autoAssign === true;
+  if (want === before) return;
+  const preview = optimistic(() => { S.d.settings = { ...S.d.settings, autoAssign: want }; });
+  render();
+  try {
+    const res = await apiWithDelta('/api/settings', 'PUT', { autoAssign: want });
+    preview.commit();
+    apply(res);
+    render();
+    toast(want
+      ? 'Auto-assign is on - the next live step goes to the least loaded desk'
+      : 'Auto-assign is off - the next live step waits in the pool', 'ok');
+  } catch (e) {
+    preview.rollback();
+    render();
+    toast(e.message || 'That did not save', 'err');
+  }
 });
 
 document.addEventListener('change', async (ev) => {
@@ -19481,11 +25658,19 @@ document.addEventListener('change', async (ev) => {
   // tick is remembered as a draft so the next repaint cannot lose it.
   // The access pickers are buttons we draw ourselves, so they act on click
   // (access-dept-set / access-person-set) rather than on a change event.
+  // The door to a page, ticked or unticked.
+  const accessDoor = ev.target.closest('[data-access-page]');
+  if (accessDoor) {
+    applyPageTick(accessDoor.dataset.accessPage, accessDoor.checked);
+    refreshAccessCard();
+    return;
+  }
   const accessTick = ev.target.closest('[data-access-tick]');
   if (accessTick) {
-    rememberAccessTicks();
-    const chip = accessTick.closest('.access-tick');
-    if (chip) chip.classList.toggle('on', accessTick.checked);
+    // One page at a time is on screen, so the tick is applied to the working
+    // list rather than read back off the DOM: the other pages keep theirs.
+    applyTick(accessTick.dataset.accessTick, accessTick.checked);
+    refreshAccessCard();
     return;
   }
   // Your own mail switch. Off is the direction with consequences, so it asks
@@ -19501,6 +25686,39 @@ document.addEventListener('change', async (ev) => {
     try { await saveMyMail(true); } catch (e) { toast(e.message, 'err'); }
     return;
   }
+  // The mail card's three answers. "Off" is the one with consequences, so it
+  // goes through the same dialog every other off-switch here uses.
+  const mailChoice = ev.target.closest('[data-mail-choice]');
+  if (mailChoice) {
+    const want = String(mailChoice.dataset.mailChoice || 'all');
+    const m = myMailState();
+    try {
+      if (want === 'off') {
+        if (!m.off) {
+          // The choice stays where it was until the dialog agrees: an option
+          // that lights up on the click and then opens a question is a control
+          // that has already said yes.
+          mailChoice.checked = false;
+          const mode = String((S.d.me && S.d.me.mail_mode) || 'all') === 'digest' ? 'digest' : 'all';
+          const back = document.querySelector(`[data-mail-choice="${mode}"]`);
+          if (back) back.checked = true;
+          mailOffModal();
+        }
+        return;
+      }
+      if (m.off) await saveMyMail(true);
+      const mode = want === 'digest' ? 'digest' : 'all';
+      if (String((S.d.me && S.d.me.mail_mode) || 'all') !== mode) {
+        await apiWithDelta('/api/me', 'PATCH', { mailMode: mode });
+        if (S.d.me) S.d.me.mail_mode = mode;
+      }
+      render();
+    } catch (e) {
+      toast(e.message || 'Could not save that', 'err');
+    }
+    return;
+  }
+
   // How often mail arrives. Two real answers, saved on the person's own row:
   // 'All mails' is everything as it happens plus the briefing, 'Daily morning
   // mail' is the briefing and the slip alerts only.
@@ -19518,6 +25736,30 @@ document.addEventListener('change', async (ev) => {
     return;
   }
 
+  // The chase answer on Settings -> Planning. Four of the five answers are a
+  // cadence on their own; Custom opens the two numbers behind it.
+  const chaseSel = ev.target.closest('[data-chase]');
+  if (chaseSel) {
+    const custom = chaseSel.value === 'custom';
+    const box = chaseSel.closest('.ps-remind');
+    const inputs = box && box.querySelector('.ps-custom');
+    if (inputs) inputs.hidden = !custom;
+    return;
+  }
+
+  // A lead time or the plant capacity: the SOP on the right is the same numbers,
+  // so it is redrawn as they are typed - not one save behind them.
+  const planNum = ev.target.closest('[data-set^="dur_"], [data-set="cap"]');
+  if (planNum) {
+    const dur = {};
+    for (const i of document.querySelectorAll('[data-set^="dur_"]')) dur[i.dataset.set.slice(4)] = Number(i.value);
+    const capEl = document.querySelector('[data-set="cap"]');
+    document.querySelectorAll('[data-sop-ref]').forEach((el) => {
+      el.innerHTML = sopCard({ dur, cap: capEl ? Number(capEl.value) : undefined });
+    });
+    return;
+  }
+
   const asgSel = ev.target.closest('[data-assign-stage]');
   if (asgSel) {
     try {
@@ -19532,15 +25774,6 @@ document.addEventListener('change', async (ev) => {
       toast(e.message, 'err');
       if (S.open) openDrawer(S.open, true);
     }
-    return;
-  }
-  // The assignment rule on Settings -> Planning. Changing it only shows or hides
-  // the person picker; the rule is saved with the rest of the card.
-  const asgRule = ev.target.closest('[data-assign]');
-  if (asgRule) {
-    const row = asgRule.closest('.asg-row');
-    const who = row && row.querySelector('.asg-who');
-    if (who) who.hidden = asgRule.value !== 'named';
     return;
   }
   const pick = ev.target.closest('[data-pick]');
@@ -19645,6 +25878,10 @@ document.addEventListener('change', async (ev) => {
  * save instead of a stale label that only catches up after a reload. */
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (t.getAttribute && t.getAttribute('data-dept-role')) {
+    deptRole(t);
+    return;
+  }
   if (t.getAttribute && t.getAttribute('data-mail-person')) {
     refreshMailPeopleCount();
   }
@@ -19995,7 +26232,7 @@ function routeFromHash() {
   // is even asked for. `render` checks again, because a tick can be taken away
   // while a tab is open.
   if (S.d && !canPage(want)) {
-    const fallback = ['dashboard', 'orders', 'design', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v)) || 'dashboard';
     S.view = fallback;
@@ -20006,6 +26243,10 @@ function routeFromHash() {
     return;
   }
   S.view = want;
+  // An enquiry panel belongs to the desk. Walking out of it - any other screen in
+  // the sidebar - puts it away, so coming back lands on the list rather than on
+  // a form somebody had forgotten was open.
+  if (S.view !== 'sales') S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
   // Every visit to the log is a fresh question. Cached for a whole session, the
   // page answered last week's.
   if (S.view === 'activity') S.activity.dirty = true;

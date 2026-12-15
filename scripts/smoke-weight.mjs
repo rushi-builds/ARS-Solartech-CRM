@@ -107,7 +107,13 @@ try {
   // order and the point of the feature - one row per person per stage is what
   // lets two or three people work a step. Still under 2 KB an order, and the
   // whole load is checked separately below.
-  ok(perOrder <= 1750, 'at a sane number of bytes per order',
+  // The ceiling moved once more for the sales dashboard: every order now carries
+  // `owner_sub`, the account that brought it, so the per-person charts do not
+  // have to re-resolve a typed name on every read. That is one UUID per order -
+  // about 40 bytes - and it is the difference between a chart that is right and
+  // one that quietly credits the wrong person. Still under the 2 KB the comment
+  // above promises, and the whole load is checked separately below.
+  ok(perOrder <= 1850, 'at a sane number of bytes per order',
     `${Math.round(perOrder)} B/order, ${(boot.bytes / 1024).toFixed(0)} KB total`);
   ok(boot.bytes <= 260 * 1024, 'and the whole load stays under 260 KB at this size',
     `${(boot.bytes / 1024).toFixed(0)} KB`);

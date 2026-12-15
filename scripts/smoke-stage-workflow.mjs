@@ -348,26 +348,26 @@ try {
       'and his name is on the Design row', JSON.stringify(taken.asg?.des || {}));
   }
 
-  console.log('the shop can have the work put on somebody, step by step');
+  console.log('the shop can have the work put on somebody, by itself');
   {
     const base = (await owner('GET', '/api/bootstrap')).json.settings;
-    const setRule = async (des) => owner('PUT', '/api/settings', { ...base, assign: { ...(base.assign || {}), des } });
+    const setAuto = (on) => owner('PUT', '/api/settings', { ...base, autoAssign: on });
     const designSubs = ((await owner('GET', '/api/bootstrap')).json.users || [])
       .filter((u) => u.dept === 'Design' && u.active).map((u) => u.sub);
 
-    // Least busy: the order stops being nobody's the moment it exists.
-    const busy = await setRule({ mode: 'busy' });
-    check(busy.status === 200, 'the rule is saved', `HTTP ${busy.status}`);
-    check(busy.json.settings?.assign?.des?.mode === 'busy', 'and stored as least busy',
-      JSON.stringify(busy.json.settings?.assign?.des));
+    // One switch. The order stops being nobody's the moment it exists.
+    const on = await setAuto(true);
+    check(on.status === 200, 'the switch is saved', `HTTP ${on.status}`);
+    check(on.json.settings?.autoAssign === true, 'and stored as on',
+      JSON.stringify(on.json.settings?.autoAssign));
     const auto = await owner('POST', '/api/orders', { customer: 'Auto Assign Co', conf_date: '2026-11-14', mt: 2, design_ready: 'no' });
     const bootA = (await owner('GET', '/api/bootstrap')).json;
     const autoOrder = (bootA.orders || []).find((o) => o.id === auto.json.id) || {};
     const autoWho = (autoOrder.asg?.des?.all || []).map((p) => p.sub);
     check(autoWho.length === 1, 'a drawing nobody took is put on one person', JSON.stringify(autoOrder.asg?.des || {}));
     check(designSubs.includes(autoWho[0]), 'and that person is on the Design floor', autoWho[0]);
-    // Least busy means least busy: the next one does not land on the same desk
-    // while somebody else is free.
+    // The lightest desk, not the same desk: the next one goes somewhere else
+    // while somebody is still free.
     const auto2 = await owner('POST', '/api/orders', { customer: 'Auto Assign Two', conf_date: '2026-11-14', mt: 2, design_ready: 'no' });
     const bootB = (await owner('GET', '/api/bootstrap')).json;
     const second = (bootB.orders || []).find((o) => o.id === auto2.json.id) || {};
@@ -375,29 +375,10 @@ try {
     check(secondWho.length === 1 && secondWho[0] !== autoWho[0],
       'the next drawing goes to the next free person', `${autoWho[0]} -> ${secondWho[0]}`);
 
-    // A named person is the rule, not a suggestion.
-    const named = await setRule({ mode: 'named', sub: designSubs[0] });
-    const one = await owner('POST', '/api/orders', { customer: 'Named Rule Co', conf_date: '2026-11-14', mt: 1, design_ready: 'no' });
-    const bootC = (await owner('GET', '/api/bootstrap')).json;
-    const namedOrder = (bootC.orders || []).find((o) => o.id === one.json.id) || {};
-    check((namedOrder.asg?.des?.all || []).some((p) => p.sub === designSubs[0]),
-      'a named person is put on it', JSON.stringify(namedOrder.asg?.des || {}));
-
-    // Pool: nothing is written, which is how the desk worked before the rule.
-    await setRule({ mode: 'pool' });
-    const free = await owner('POST', '/api/orders', { customer: 'Pool Rule Co', conf_date: '2026-11-14', mt: 1, design_ready: 'no' });
-    const bootD = (await owner('GET', '/api/bootstrap')).json;
-    const poolOrder = (bootD.orders || []).find((o) => o.id === free.json.id) || {};
-    check(!(poolOrder.asg?.des?.all || []).length, 'a pool step is left for whoever accepts',
-      JSON.stringify(poolOrder.asg?.des || {}));
-
-    // A hand-over is the other door in: the step above finishes, the rule puts a
-    // name on the one below.
+    // A hand-over is the other door in: the step above finishes, the switch puts
+    // a name on the one below - on that floor, not on this one.
     const purchaseSubs = ((await owner('GET', '/api/bootstrap')).json.users || [])
       .filter((u) => u.dept === 'Purchase' && u.active).map((u) => u.sub);
-    await owner('PUT', '/api/settings', {
-      ...base, assign: { ...(base.assign || {}), des: { mode: 'off' }, mat: { mode: 'busy' } },
-    });
     await owner('POST', `/api/orders/${encodeURIComponent(auto.json.id)}/stages/des`, { date: '2026-11-15' });
     await owner('POST', `/api/orders/${encodeURIComponent(auto.json.id)}/stages/apr`, { date: '2026-11-16' });
     const bootH = (await owner('GET', '/api/bootstrap')).json;
@@ -411,10 +392,14 @@ try {
     check(handoffMail.length === 1, 'the hand-over is mailed to the person who got the step',
       `${handoffMail.length} alert(s)`);
 
-    // Off is the default, and the rest of this file expects it.
-    await owner('PUT', '/api/settings', {
-      ...base, assign: { des: { mode: 'off' }, mat: { mode: 'off' }, ps: { mode: 'off' }, pf: { mode: 'off' }, dsp: { mode: 'off' } },
-    });
+    // Off means off: the step waits in the pool, and the rest of this file
+    // expects the switch to be where it started.
+    await setAuto(false);
+    const offOrder = await owner('POST', '/api/orders', { customer: 'Pool Again Co', conf_date: '2026-11-14', mt: 1, design_ready: 'no' });
+    const bootOff = (await owner('GET', '/api/bootstrap')).json;
+    const poolOrder = (bootOff.orders || []).find((o) => o.id === offOrder.json.id) || {};
+    check(!(poolOrder.asg?.des?.all || []).length, 'with the switch off a step is left for whoever accepts',
+      JSON.stringify(poolOrder.asg?.des || {}));
   }
 
   console.log('a morning of drawings, one name, one request');

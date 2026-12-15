@@ -42,7 +42,8 @@ const boot = {
     notify: { email: true, digest: true, urgent: true, digestAt: '09:00', tz: 'Asia/Kolkata', fromEmail: 'a@b', mailMute: [] },
   },
   users: [me], orders, stages: [], dispatches: [], notifications: [], alerts: [], accessRequests: [], deptPeople: [],
-  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [], byStage: [] },
+  dashboard: { kpis: {}, attention: [], pipeline: [], capacity: [],
+    byStage: [{ no: 5, stage: 'Dispatch', dept: 'Store', count: 3, mt: 9, head: '' }] },
   workload: { rows: [], unassigned: 0 },
   meta: { depts: ['Design'], stages: [{ key: 'des', label: 'Design', actual: 'Designer', dept: 'Design', no: 1 }], channels: { email: true } },
   capabilities: { users: true, settings: true, order: true, page_design: true, des: true },
@@ -80,27 +81,28 @@ console.log('\nthe four figures on the dashboard say where their rows are');
 const tiles = [...view().querySelectorAll('.kpi-go')];
 ok(tiles.length === 4, 'all four cards are buttons', String(tiles.length));
 const labels = tiles.map((t) => t.querySelector('.k-label')?.textContent.trim());
-ok(labels.join(',') === 'Active orders,Late,Delayed,On track', 'and they are the four on the dashboard', labels.join(','));
+ok(labels.join(',') === 'Active orders,Will miss due date,Steps overdue,On track',
+  'and they are the four on the dashboard, each saying what it counts', labels.join(','));
 const goes = tiles.map(goOf);
 ok(goes.every((g) => g.view === 'orders'), 'every one of them goes to the order book');
 ok(goes[0].status === 'open' && !goes[0].rag && !goes[0].late, 'Active orders opens the open book',
   JSON.stringify(goes[0]));
-ok(goes[1].rag === 'RED', 'Late opens the red ones', JSON.stringify(goes[1]));
-ok(goes[2].late === true, 'Delayed opens the orders whose live step is past its date', JSON.stringify(goes[2]));
+ok(goes[1].rag === 'RED', 'Will miss due date opens the red ones', JSON.stringify(goes[1]));
+ok(goes[2].late === true, 'Steps overdue opens the orders whose live step is past its date', JSON.stringify(goes[2]));
 ok(goes[3].rag === 'GREEN', 'On track opens the green ones', JSON.stringify(goes[3]));
 
-const heroes = [...view().querySelectorAll('.h-stat.h-go')];
-ok(heroes.length === 3, 'the three figures in the hero are ways in too', String(heroes.length));
-ok(heroes.map((h) => h.querySelector('span')?.textContent.trim()).join(',') === 'Open orders,Balance,Late stages',
-  'Open orders, Balance and Late stages');
-ok(goOf(heroes[2]).late === true, 'and Late stages counts the same thing the Delayed card does');
+// The hero used to repeat two of these four numbers two lines above them.
+ok(view().querySelectorAll('.h-stat').length === 0,
+  'the hero carries no figures, so nothing on the page is counted twice');
+const heroText = view().querySelector('.h-sub')?.textContent || '';
+ok(/Bottleneck at Dispatch/.test(heroText), 'it says where the work is stacked instead', heroText.trim());
 
 console.log('\nthe figure and the list are the same list');
 {
   const delayed = tiles[2];
   const shown = delayed.querySelector('.k-value')?.dataset.count;
   await click(delayed);
-  ok(window.eval('S.view') === 'orders', 'clicking Delayed lands on the order book', window.eval('S.view'));
+  ok(window.eval('S.view') === 'orders', 'clicking Steps overdue lands on the order book', window.eval('S.view'));
   ok(window.eval('S.status') === 'open' && window.eval('S.lateStep') === true,
     'with the open book and the late-step switch on');
   const rows = [...view().querySelectorAll('tr.clickable')];

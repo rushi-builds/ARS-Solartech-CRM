@@ -158,6 +158,15 @@ try {
   ok(Object.keys(quiet.body.changes || {}).length === 0, 'and the delta is empty');
   ok(quiet.bytes < 400, 'and it is tiny', `${quiet.bytes} B`);
 
+  // A tab left open across midnight has the same revision, but all of its
+  // date-derived numbers need a fresh snapshot even with no writes.
+  const sameDay = await measure(`/api/delta?seq=${seq0}&rev=${encodeURIComponent(first.snap.revision)}&day=${first.snap.today}`);
+  ok(sameDay.body.note === 'delta', 'same calendar day keeps the cheap delta');
+  const previousDay = new Date(Date.parse(first.snap.today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const nextDay = await measure(`/api/delta?seq=${seq0}&rev=${encodeURIComponent(first.snap.revision)}&day=${previousDay}`);
+  ok(nextDay.body.note === 'full' && nextDay.body.snapshot?.today === first.snap.today,
+    'a tab from yesterday receives a fresh snapshot without a database write');
+
   /* ── 3. one order edited ── */
   const target = client.orders[0].id;
   const res1 = await fetch(BASE + '/api/orders/' + encodeURIComponent(target), {
@@ -276,7 +285,14 @@ try {
     ok(!!st.company || !!st.dur, 'but with the rows the shop floor does read');
     ok(Array.isArray(st.notify?.mailMute), 'and the mute list, which is drawn outside Settings');
     ok(!!body.expanded?.capabilities, 'and its own buttons');
-    ok(bytes < 1500, 'the save costs a shop-floor tab a fraction of the row', `${bytes} B`);
+    // The budget is a shape, not a number: this payload must stay a small
+    // multiple of one order row. It grew by ~50 bytes when four floor desks
+    // arrived as four page ticks - every tick is a key in the capability map a
+    // shop-floor tab is sent - so the ceiling moves with the tick list rather
+    // than being raised by hand each time a screen is added.
+    const tickCost = Object.keys(body.expanded?.capabilities || {}).length * 50;
+    ok(bytes < Math.max(1500, tickCost), 'the save costs a shop-floor tab a fraction of the row',
+      `${bytes} B with ${Object.keys(body.expanded?.capabilities || {}).length} ticks`);
   }
 
   /* ── 9. an unknown cursor is never trusted ── */

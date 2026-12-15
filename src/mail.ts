@@ -189,23 +189,18 @@ function mailDay(at?: string, iso = false): string {
 }
 
 /**
- * The top of every mail: the firm's own mark, one line saying what this is, and
- * the day on the right.
- *
- * The mark is the site's own image, so a mail and the app cannot drift apart.
- * Where there is no address to load it from (a preview before the workspace is
- * known, a test harness), the firm name is printed instead - a broken image is
- * worse than a word.
+ * The same original ARS Solartech logo heads every HTML mail. A public HTTPS
+ * image works with inbox image proxies; alt text and the plain-text message
+ * remain readable when the recipient chooses not to load remote images.
  */
 export function mailHeader(o: { firm: string; origin?: string; label: string; when?: string; isoDay?: boolean }): string {
   const firm = esc(o.firm || 'ARS Solartech');
-  const origin = String(o.origin || '').replace(/\/+$/, '');
-  // The mark is the site's own image, so a mail and the app cannot drift apart.
-  // Where there is no address to load it from, the firm's name is printed
-  // instead - a broken image is worse than a word.
-  const mark = origin
-    ? `<img src="${esc(origin)}/brand-mark.png" alt="${firm}" height="44" style="height:44px;width:auto;display:block;border:0;outline:none">`
-    : `<span style="font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#111827;font-weight:800">${firm}</span>`;
+  let logoOrigin = 'https://cloud.arssolartech.co.in';
+  try {
+    const url = new URL(String(o.origin || ''));
+    if (url.protocol === 'https:') logoOrigin = url.origin;
+  } catch { /* Cron or a malformed origin: use the public production asset. */ }
+  const mark = `<img src="${esc(logoOrigin)}/mail-logo.png" alt="ARS Solartech" width="120" height="73" style="display:block;width:120px;height:73px;border:0;outline:none;text-decoration:none">`;
   // The faint band the drawing puts behind the mark, so the header reads as a
   // header and not as the first paragraph of the letter.
   return `<tr><td style="padding:16px 26px;border-bottom:1px solid #eef1f4;background:#fbfbfd">

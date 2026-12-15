@@ -76,7 +76,8 @@ console.log('\na workspace with no invented controls is left exactly as it was')
   ok(up.accessVersion === ACCESS_VERSION, 'the row is stamped');
   ok(!up.access.editor.includes('login'), 'and no door is invented out of nothing');
   ok(!up.accessDept.Sales.includes('login'), 'the department rules are carried through untouched');
-  ok(JSON.stringify(up.accessDept) === JSON.stringify(stored.accessDept), 'byte for byte');
+  ok(up.accessDept.Sales.includes('order') && up.accessDept.Sales.includes('quote_write'),
+    'the old Order action is retained and quotation writing is migrated');
 }
 
 console.log('\nseeding a control that already exists does not invent lists');
@@ -208,10 +209,13 @@ console.log('\na wrong password still reads as a wrong password');
 
 console.log('\nthe Access screen says what the Login tick means');
 {
-  ok(/Login is the door/.test(appJs), 'the card explains it in the workspace\'s own words');
+  ok(/Sign in is the door/.test(appJs), 'the card explains it in the workspace\'s own words');
   ok(/arrives ticked for everybody/.test(appJs), 'including what a new control does');
-  ok(/access-login-note/.test(appJs) && /access-login-note/.test(readFileSync('public/styles.css', 'utf8')) === false
-    || /access-login-note/.test(appJs), 'and the note is only drawn when the control exists');
+  // The paragraph sits inside the same guard as the control it explains, so a
+  // workspace without a Login tick never reads about one.
+  const note = appJs.indexOf('Sign in is the door to the whole app:');
+  ok(note > 0 && /customKeys\.has\('login'\)/.test(appJs.slice(note - 400, note)),
+    'and the note is only drawn when the control exists');
 }
 
 /* ── 3. the Worker ───────────────────────────────────────────────
@@ -309,6 +313,29 @@ console.log('\nthe Access screen says what the Login tick means');
   ok(back.status === 200, 'the tick goes back on', String(back.status));
   const again = await signIn('ravi@ars.test');
   ok(again.status === 200, 'and the Sales editor signs in again', String(again.status));
+}
+
+console.log('\nthe line under the sign-in button says who to ask');
+{
+  // It is the one thing a person reads when they cannot get in, so it has to be
+  // one sentence, say who to go to, and not say the same thing twice.
+  const dom = new JSDOM(html, { url: 'https://crm.test/' });
+  const d = dom.window.document;
+  const hint = d.getElementById('loginHint');
+  const text = hint ? hint.textContent.replace(/\s+/g, ' ').trim() : '';
+  ok(!hint.hidden && /^Accounts are managed by your administration\.$/.test(text),
+    'it says who manages an account, in the words the design card uses', text);
+  ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
+    'with the one word worth scanning for in bold');
+  ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
+  // The shield carries a person and a gear, drawn as one set of lines: three
+  // shapes, no bitmapped icon, and nothing to load.
+  const svg = hint.querySelector('svg.gate-note-ico');
+  ok(svg.querySelectorAll('path, circle').length === 3 && !svg.querySelector('image'),
+    'with a body, a head and the gear drawn beside them',
+    svg.querySelectorAll('path, circle').length + ' shapes');
+
+  ok(!/otherwise|ask an admin/i.test(text), 'and nothing second-guessing it in the same breath');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

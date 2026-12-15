@@ -31,6 +31,7 @@ async function load(entry, exported) {
 }
 
 const digestIsDue = await load('src/plan.ts', 'digestIsDue');
+const digestOffReason = await load('src/plan.ts', 'digestOffReason');
 const buildDigest = await load('src/mail.ts', 'buildDigest');
 
 const fails = [];
@@ -146,6 +147,17 @@ const design = person('u-priya', 'Priya Nair', 'Design', 'editor');
 const designMail = buildDigest(design, [order], settings, [...users, design], '2026-11-24');
 ok(/Design/.test(designMail.html) && !designMail.html.includes('All departments'), 'Design still gets Design');
 ok(/your department/.test(designMail.html), 'with its own label');
+
+console.log('\na Sunday and a declared holiday get no briefing');
+{
+  const base = { holidays: [], notify: { digestDays: [false, true, true, true, true, true, true], digestAt: '09:00' } };
+  ok(digestOffReason(base, '2026-11-23') === '', 'a Monday is a briefing day', digestOffReason(base, '2026-11-23'));
+  ok(/off on Sun/.test(digestOffReason(base, '2026-11-22')), 'a Sunday is off, by name');
+  const hol = { ...base, holidays: ['2026-11-25'] };
+  ok(/holiday/.test(digestOffReason(hol, '2026-11-25')),
+    'and a declared holiday is off even though the weekday says open', digestOffReason(hol, '2026-11-25'));
+  ok(digestOffReason(hol, '2026-11-26') === '', 'the day after is back on');
+}
 
 console.log(`\n${n} checks, ${fails.length} failed`);
 if (fails.length) process.exit(1);
