@@ -15,7 +15,7 @@ class Folder {
   createFile(blob) {
     const f = { id: String(next++), name: blob.name, bytes: blob.bytes, mime: blob.mime, description: '',
       getId() { return this.id; }, getName() { return this.name; }, getSize() { return this.bytes.length; },
-      getMimeType() { return this.mime; }, getDescription() { return this.description; },
+      getMimeType() { return this.mime; }, isTrashed() { return false; }, getDescription() { return this.description; },
       setDescription(x) { this.description = x; },
       getBlob() { return { getBytes: () => this.bytes, getContentType: () => this.mime }; } };
     this.files.push(f); all.set(f.id, f); return f;
@@ -38,17 +38,29 @@ const call = data => JSON.parse(context.doPost({ postData: { contents: JSON.stri
 const payload = { folder: 'ARS Software Cloud Data/OC and Imported Orders', fileName: 'OC_2026-11-21.pdf',
   base64: Buffer.from('same content').toString('base64'), mimeType: 'application/pdf', dedupeScope: 'import-original' };
 const a = call(payload), b = call({ ...payload, fileName: 'OC_2026-11-22.pdf' });
-assert.equal(a.ok, true); assert.equal(a.archiveVersion, 2); assert.equal(a.deduplicated, false);
+assert.equal(a.ok, true); assert.equal(a.archiveVersion, 3); assert.equal(a.deduplicated, false);
 assert.equal(b.fileId, a.fileId); assert.equal(b.deduplicated, true);
 const folder = root.folders[0].folders[0].folders[0];
 assert.equal(folder.name, 'OC and Imported Orders'); assert.equal(folder.files.length, 1);
 const changed = call({ ...payload, base64: Buffer.from('new content').toString('base64') });
 assert.notEqual(changed.fileId, a.fileId); assert.equal(folder.files.length, 2);
+assert.equal(changed.fileName, 'OC_2026-11-21 (2).pdf');
+// If somebody replaced Drive bytes without updating our marker, do not reuse it.
+folder.files[0].bytes = Buffer.from('changed externally');
+const repaired = call(payload);
+assert.notEqual(repaired.fileId, a.fileId);
 const differentScope = call({ ...payload, dedupeScope: 'different record' });
 assert.notEqual(differentScope.fileId, a.fileId);
+const fp = 'a'.repeat(64);
+const report = call({ ...payload, folder: 'ARS Software Cloud Data/Reports/invoice', dedupeScope: 'doc:1', dedupeFingerprint: fp });
+const rerender = call({ ...payload, folder: 'ARS Software Cloud Data/Reports/invoice', dedupeScope: 'doc:1', dedupeFingerprint: fp, base64: Buffer.from('new print timestamp').toString('base64') });
+assert.equal(report.fileId, rerender.fileId);
+const edited = call({ ...payload, folder: 'ARS Software Cloud Data/Reports/invoice', dedupeScope: 'doc:1', dedupeFingerprint: 'b'.repeat(64) });
+assert.notEqual(edited.fileId, report.fileId);
+assert.equal(call({ ...payload, dedupeFingerprint: 'invalid' }).ok, false);
 const otherFolder = call({ ...payload, folder: 'ARS Software Cloud Data/Reports/invoice' });
 assert.notEqual(otherFolder.fileId, a.fileId);
-assert.equal(call({ action: 'read', fileId: a.fileId }).base64, payload.base64);
+assert.equal(call({ action: 'read', fileId: repaired.fileId }).base64, payload.base64);
 assert.equal(call({ ...payload, folder: '../outside' }).ok, false);
 assert.equal(call({ ...payload, secret: 'wrong' }).ok, false);
 assert.equal(locks, 0);

@@ -3,7 +3,7 @@
  * Keep the existing secret here until it can be rotated together with the
  * Worker's GDRIVE_BRIDGE_SECRET; never commit the real secret to the repo.
  * This version supports nested paths and avoids repeat copies of identical
- * bytes within the same logical record and folder. Existing files are not moved.
+ * bytes (or canonical report fingerprints) within the same folder. Existing files are not moved.
  */
 const ROOT_FOLDER_NAME = 'CRM_Cloud_Attachments';
 const BRIDGE_SECRET = 'REPLACE_WITH_THE_EXISTING_PRIVATE_SECRET';
@@ -47,25 +47,44 @@ function doPost(e) {
       let target = getOrCreateFolder(DriveApp.getRootFolder(), ROOT_FOLDER_NAME);
       for (const part of parts) target = getOrCreateFolder(target, part);
       let marker = '';
+      let bytesHash = '';
+      const names = new Set();
       if (data.dedupeScope) {
-        const contentHash = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes));
+        const fingerprint = String(data.dedupeFingerprint || '');
+        if (fingerprint && !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('invalid report fingerprint');
+        bytesHash = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes));
+        const contentHash = fingerprint || bytesHash;
         const scoped = String(data.dedupeScope) + ':' + contentHash;
         marker = 'ARSCRM-SHA256:' + hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, scoped));
         const files = target.getFiles();
         while (files.hasNext()) {
           const file = files.next();
-          if (String(file.getDescription() || '') === marker) {
+          if (file.isTrashed()) continue;
+          names.add(file.getName());
+          const description = String(file.getDescription() || '');
+          if (description.indexOf(marker + ':') === 0 &&
+              hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, file.getBlob().getBytes())) === description.slice(marker.length + 1)) {
             return json_({ ok: true, fileId: file.getId(), fileName: file.getName(),
-              size: file.getSize(), mimeType: file.getMimeType(), archiveVersion: 2,
+              size: file.getSize(), mimeType: file.getMimeType(), archiveVersion: 3,
               folder: folder, deduplicated: true });
           }
         }
       }
-      const blob = Utilities.newBlob(bytes, data.mimeType || 'application/octet-stream', data.fileName);
+      // Distinct documents may have the same short name on the same day.
+      // Keep both without silently overwriting either one.
+      let name = String(data.fileName || 'file');
+      if (names.has(name)) {
+        const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(name);
+        const base = match[1], ext = match[2] || '';
+        let n = 2;
+        while (names.has(base + ' (' + n + ')' + ext)) n++;
+        name = base + ' (' + n + ')' + ext;
+      }
+      const blob = Utilities.newBlob(bytes, data.mimeType || 'application/octet-stream', name);
       const file = target.createFile(blob);
-      if (marker) file.setDescription(marker);
+      if (marker) file.setDescription(marker + ':' + bytesHash);
       return json_({ ok: true, fileId: file.getId(), fileName: file.getName(),
-        size: file.getSize(), mimeType: file.getMimeType(), archiveVersion: 2,
+        size: file.getSize(), mimeType: file.getMimeType(), archiveVersion: 3,
         folder: folder, deduplicated: false });
     } finally {
       lock.releaseLock();
