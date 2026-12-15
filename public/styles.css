@@ -8827,3 +8827,27 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 @media (max-width: 600px) { .imp-quantity-row { grid-template-columns: 1fr; gap: 6px; } }
 
 @media (max-width: 420px) { .order-qty { grid-template-columns: minmax(0, 1fr) 120px; } }
+
+/* The SOP rail is separate from the order-stage table: centre each digit in its disc. */
+.sop-list .stage-row { justify-content: start; align-items: start; }
+.sop-list .stage-no { display: grid; place-items: center; line-height: 1; position: relative; z-index: 1; }
+.sop-list .stage-name { white-space: normal; line-height: 1.35; }
+.sop-list .stage-meta { display: block; line-height: 1.4; }
+
+/* One tidy line for capacity, weight and its small unit picker. */
+.imp-capacity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 108px; gap: 5px 8px; align-items: start; }
+.imp-capacity label { display: grid; gap: 5px; min-width: 0; }
+.imp-capacity label > span { color: var(--text-3); font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.imp-miss-row .imp-capacity input, .imp-miss-row .imp-capacity select { height: 38px; margin: 0; }
+.imp-capacity small { grid-column: 2 / -1; color: var(--text-3); font-size: 11px; line-height: 1.4; }
+.imp-ask-grid > .imp-design { margin: 0; }
+@media (max-width: 460px) {
+  .imp-capacity { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px; gap: 5px 6px; }
+}
+
+.sc-unassigned { margin: 8px 16px 16px; padding: 11px 12px; border: 1px solid var(--warn-line); border-radius: 10px; background: var(--warn-soft); font-size: 12px; }
+.sc-unassigned summary { display: flex; justify-content: space-between; gap: 10px; cursor: pointer; color: var(--text); }
+.sc-unassigned summary span { color: var(--warn-ink); font-weight: 600; }
+.sc-unassigned p { margin: 8px 0; color: var(--text-2); }
+.sc-unassigned > div { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.sc-unassigned button { display: flex; gap: 8px; text-align: left; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); cursor: pointer; }
