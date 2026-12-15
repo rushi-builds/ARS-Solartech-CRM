@@ -159,6 +159,8 @@ jobs:
 
       - name: Smoke-test original order file archival
         run: npm run smoke:import-formats
+      - name: Grand total persists through order and import APIs
+        run: node scripts/smoke-order-grand-total.mjs
       - name: Smoke-test Apps Script archive paths and deduplication
         run: node scripts/smoke-drive-bridge.mjs
       # Four deploys landed and the browser kept running the old app.js. This

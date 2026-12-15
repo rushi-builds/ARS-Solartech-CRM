@@ -15813,6 +15813,7 @@ function orderModal(existing) {
     ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
     ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 - 50"')}
+    ${field('Grand total ₹ (as on document)', 'grand_total', o.grand_total, 'number', 'step="0.01" min="0" placeholder="Leave blank if unknown"')}
     ${selectField('Priority', 'priority', o.priority || 'Medium', [['High', 'High'], ['Medium', 'Medium'], ['Low', 'Low']])}
     ${field('PO date', 'po_date', o.po_date, 'date')}
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
@@ -15840,6 +15841,9 @@ function orderModal(existing) {
       // is refused here rather than stored and printed on an invoice later.
       if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
         throw new Error('Rate must be a number of rupees per MT, or left blank');
+      }
+      if (data.grand_total !== '' && data.grand_total !== undefined && !(Number.isFinite(Number(data.grand_total)) && Number(data.grand_total) >= 0)) {
+        throw new Error('Grand total must be a non-negative amount, or left blank');
       }
       if (data.gst !== '' && data.gst !== undefined && !(Number(data.gst) >= 0 && Number(data.gst) <= 50)) {
         throw new Error('GST must be between 0 and 50 percent, or left blank');
@@ -17397,13 +17401,14 @@ function pdfSpot(x, y, size, ctm, text, wide) {
   return { x: px, y: py, size: Math.abs(size) * scale, text, adv: wide ? Math.abs(size) * scale * wide : 0 };
 }
 
-function pdfRuns(objs) {
+function pdfRuns(objs, pageOnly = null) {
   const pages = [];
   for (const obj of objs.values()) {
     if (/\/Type\s*\/Page\b/.test(obj.dict)) pages.push(obj);
   }
   const runs = [];
   for (const page of pages) {
+    if (pageOnly && page !== pageOnly) continue;
     const fonts = pdfPageFonts(page.dict, objs);
     const streams = pdfPageStreams(page, objs);
     for (const stream of streams) {
@@ -17679,8 +17684,10 @@ function pdfGrid(runs) {
 
 async function tableFromPdf(bytes) {
   const { objs } = await pdfObjectStreams(bytes);
-  const runs = pdfRuns(objs);
-  const grid = pdfGrid(runs);
+  // Coordinates repeat on every page. Keep pages separate or text from page 2
+  // is laid on top of page 1, corrupting labels, references and names.
+  const pages = [...objs.values()].filter((obj) => /\/Type\s*\/Page\b/.test(obj.dict));
+  const grid = pages.flatMap((page) => pdfGrid(pdfRuns(objs, page)));
   const letters = grid.join(' ').replace(/\s/g, '').length;
   if (letters < 8) {
     throw new ImportError('This PDF has no text in it, so it is a scan or a photo. Those need OCR, which reads digits wrong. Send the Excel or CSV, or paste the rows.');
@@ -17859,6 +17866,8 @@ function ordersFromGrid(grid) {
   for (const row of grid.slice(found.at + 1)) {
     if (!row.some((c) => String(c).trim())) continue;
     if (looksLikeTotal(row)) continue;
+    // A multi-page sheet may repeat its column headings on every page.
+    if (headerLooksLikeOrders(mapHeaderRow(row, COLUMN_ALIASES))) continue;
     const customer = get(row, 'customer');
     if (!customer) continue;
     // Fine print wraps into the first column of a printed page. A customer name
@@ -17878,6 +17887,8 @@ function ordersFromGrid(grid) {
       structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
       mt: weight.mt,
+      grand_total: num('grand_total'),
+      ref: get(row, 'ref'),
       _quantityInput: weight.input,
       _quantityUnit: weight.unit,
       po_date: parseDate(get(row, 'po_date')),
@@ -18175,7 +18186,7 @@ function buyerFromGrid(grid) {
     const row = clean[r];
     for (let c = 0; c < row.length; c++) {
       const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
-      if (!squashed.includes('buyer') || !squashed.includes('name')) continue;
+      if (!(/buyer/.test(squashed) && /name|details/.test(squashed)) && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
       const parts = [];
       for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
         const cell = String((clean[k] || [])[c] || '').trim();
@@ -18204,12 +18215,18 @@ function suggestOrder(grid, fileName) {
   const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
   const flat = rowsText.join(' \n ');
   const dateIn = (text) => {
-    const m = /(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})/.exec(text || '');
+    const m = /(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/.exec(text || '');
     return m ? parseDate(m[1]) : null;
   };
   const after = (label) => {
-    const row = rowsText.find((r) => label.test(r));
-    return row ? dateIn(row) : null;
+    for (const row of rowsText) {
+      const match = label.exec(row);
+      if (match) {
+        const date = dateIn(row.slice(match.index + match[0].length));
+        if (date) return date;
+      }
+    }
+    return null;
   };
   const out = {
     customer: buyerFromGrid(grid),
@@ -18217,15 +18234,11 @@ function suggestOrder(grid, fileName) {
     structure_type: '',
     kwp: null,
     mt: null,
-    po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
-    // The file prints the date the material goes out under Delivery/Dispatch.
-    // That is the confirmation date the plant plans from - not a second date to
-    // read, and not the customer's due date.
-    conf_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i)
-      || after(/Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
-    // Customer due date is the office's promise, not the vendor's words: it is
-    // never read out of the file and always typed by hand on the review card.
-    due_date: null,
+    // A vendor's OC date and a delivery/dispatch date are not necessarily the
+    // customer's PO date or our ERP confirmation date. Never relabel them.
+    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i),
+    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
+    due_date: after(/Customer\s*Due\s*Date/i),
     priority: '',
     sales_owner: '',
     o_des: null,
@@ -18234,6 +18247,7 @@ function suggestOrder(grid, fileName) {
     remarks: '',
     ref: '',
     taxable: null,
+    grand_total: null,
     from: [],
   };
   // The vendor's own number: "OC /26-27/231" on the confirmation, sometimes as
@@ -18241,8 +18255,7 @@ function suggestOrder(grid, fileName) {
   // slash tidied up, nothing else - because the office quotes it back to the
   // customer and the plant writes it on the file.
   out.ref = readOcNumber(rowsText);
-  const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
-  if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
+  // A filename date may be an invoice or quotation date, not a PO date.
   // The same fields a person would look for on the page, each read only where
   // the document names it. A missing value stays missing and is asked for later.
   // "Solar Modules Mounting Structure" is the long name an OC prints for MMS,
@@ -18284,6 +18297,17 @@ function suggestOrder(grid, fileName) {
       if (next) out.taxable = next;
     }
   }
+  // Only an explicitly labelled grand total on the same row is safe. Multiple
+  // different totals are ambiguous (e.g. several documents); leave blank.
+  const totals = [];
+  for (const row of rowsText) {
+    const hit = /\bgrand\s*total\s*:?\s*(?:\|\s*)?(?:₹\s*)?([\d,]+(?:\.\d{1,2})?)(?![\d.%])/i.exec(row);
+    if (hit) {
+      const n = numberFrom(hit[1]);
+      if (n !== null && n >= 0) totals.push(n);
+    }
+  }
+  if (totals.length && totals.every((n) => n === totals[0])) out.grand_total = totals[0];
   const daysFor = (word) => {
     const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
     if (!row) return null;
@@ -18326,9 +18350,7 @@ function suggestOrder(grid, fileName) {
   // when the document has something order-like in it. A TDS certificate called
   // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
   // customer is worse than pre-filling nothing.
-  // A date the vendor printed is the signal that this file is an order at all.
-  // `conf_date` belongs in this list now that the dispatch date lands there and
-  // the customer due date is never guessed.
+  // A document signal is required before a filename can suggest a customer.
   const documentSignals = Boolean(out.po_date || out.conf_date || out.due_date || out.kwp || out.mt
     || out.project || out.ref || out.taxable);
   let fromName = '';
@@ -18343,17 +18365,14 @@ function suggestOrder(grid, fileName) {
       .trim();
     if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) fromName = titleCase(base);
   }
-  // Two candidates, and the one with real word breaks wins: a buyer block that
-  // came out glued together ("AMBIENCESOLARSOLUTIONS") is the PDF's fault, while
-  // the same company written across a file name has its spaces intact.
-  const spaces = (text) => (String(text).match(/ /g) || []).length;
-  if (fromName && (!out.customer || spaces(fromName) > spaces(out.customer))) out.customer = fromName;
+  // A buyer printed on the page takes precedence over a filename hint.
+  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out.customer = fromName;
   if (out.customer) out.from.push('customer');
   if (out.project) out.from.push('item');
   if (out.structure_type) out.from.push('structure');
-  if (out.po_date) out.from.push('OC date');
+  if (out.po_date) out.from.push('PO date');
   if (out.conf_date) out.from.push('confirmation date');
-  if (out.due_date) out.from.push('dispatch date');
+  if (out.due_date) out.from.push('customer due date');
   if (out.kwp) out.from.push('kWp');
   if (out.mt) out.from.push('MT');
   if (out.priority) out.from.push('priority');
@@ -18364,7 +18383,7 @@ function suggestOrder(grid, fileName) {
   return out;
 }
 
-/* The eleven things an order sheet carries, and the names the office uses for
+/* The order fields the import reviews, and the names the office uses for
  * them. The template CSV has these columns; a document may have only some, and
  * the ones it has are shown back before anything is saved. */
 const IMPORT_PARAMS = [
@@ -18379,6 +18398,7 @@ const IMPORT_PARAMS = [
   { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
   { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
   { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
+  { key: 'grand_total', label: 'Grand total ₹', type: 'number', hint: 'As printed on the document', ask: ['grand_total'] },
 ];
 
 const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
@@ -18387,7 +18407,7 @@ const hasValue = (value) => value !== null && value !== undefined && String(valu
  * gaps in its rows, and when a person's answers fill the gaps before saving. */
 const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
   'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks',
-  'rate', 'gst', 'taxable', 'ref'];
+  'rate', 'gst', 'taxable', 'grand_total', 'ref'];
 
 /* A parameter counts as found when the row holds it. Size is one idea: kWp for a
  * roof, MT for material - a document that gives either has answered it. */
@@ -18412,7 +18432,7 @@ function paramValue(row, param) {
   return value;
 }
 
-/* What the file gave us, out of the eleven. The percentage on the ring and the
+/* What the file gave us, out of the review fields. The percentage on the ring and the
  * badge in step two are the same number, so they can never disagree. */
 function importScore(rows) {
   const first = rows && rows[0] ? rows[0] : {};
@@ -18422,7 +18442,7 @@ function importScore(rows) {
     missing: IMPORT_PARAMS.filter((param) => !paramValue(first, param)),
     percent: Math.round((found.length / IMPORT_PARAMS.length) * 100),
     total: IMPORT_PARAMS.length,
-    // The eleven, in the order the office reads an order. The scan walks this
+    // The fields, in the order the office reads an order. The scan walks this
     // list one at a time, so the ring climbs a point per field instead of
     // landing on the total in one jump.
     checks: IMPORT_PARAMS.map((param) => ({ label: param.label, found: found.includes(param) })),
@@ -18438,12 +18458,12 @@ function importChipHtml(label, found) {
 }
 
 /* The walk itself. Each step is a real field the reader looked for: found fields
- * turn the ring by one eleventh, missing ones are marked and leave it alone, so
+ * turn the ring by one field, missing ones are marked and leave it alone, so
  * the figure that ends up on screen is the figure the file earned - it never
  * walks backwards, which is what a reading bar that reached 88% and then fell
  * to 60% used to do.
  *
- * The whole walk is budgeted, not fixed: eleven points get at most 2.6s together,
+ * The whole walk is budgeted, not fixed: all points share a short time budget,
  * because the review is what the person is waiting for, not the animation. */
 const IMPORT_REVEAL_BUDGET_MS = 1200;
 
@@ -18561,7 +18581,7 @@ function readNumber(raw) {
   return Number.isFinite(num) ? num : null;
 }
 
-const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd'];
+const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd', 'grand_total'];
 const IMPORT_DATE_KEYS = ['po_date', 'conf_date', 'due_date'];
 
 function askValues(data, keys) {
@@ -18597,6 +18617,7 @@ function blankOrder(fill) {
     rate: fill.rate === undefined ? null : fill.rate,
     gst: fill.gst === undefined ? null : fill.gst,
     taxable: fill.taxable === undefined ? null : fill.taxable,
+    grand_total: fill.grand_total === undefined ? null : fill.grand_total,
     // The vendor's OC / PO number, printed on the order confirmation.
     ref: fill.ref || '',
   };
@@ -18678,13 +18699,14 @@ function structureType(text) {
  * says and what the customer's file says.
  */
 function readOcNumber(rows) {
-  for (const row of rows || []) {
+  // Prefer an explicitly printed OC even when a customer PO appears earlier.
+  for (const prefix of ['OC', 'PO']) for (const row of rows || []) {
     const cells = String(row || '').split(/[|,;]/).map((c) => c.trim()).filter(Boolean);
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i];
-      if (!/\b(OC|PO)\b/i.test(cell)) continue;
-      const prefix = /^\s*PO\b/i.test(cell) ? 'PO' : 'OC';
-      const rest = cell.replace(/^.*?\b(?:OC|PO)\b\s*(?:Number|No\.?)?\s*[:\-]?\s*/i, '');
+      const marker = new RegExp(`\\b${prefix}\\b\\s*(?:Number\\b|No\\b\\.?|#|(?=[/:\\-\\d]))`, 'i');
+      if (!marker.test(cell)) continue; // e.g. OC Date is not an OC number
+      const rest = cell.replace(new RegExp(`^.*?\\b${prefix}\\b\\s*(?:Number|No\\.?|#)?\\s*[:\\-]?\\s*`, 'i'), '');
       const pick = /\d[\d\/.\- ]{1,}/.test(rest) ? rest : (cells[i + 1] || '');
       const hit = /\d[\d\/.\- ]{1,}/.exec(pick);
       if (!hit) continue;
@@ -18703,7 +18725,7 @@ function extractDocumentOrder(grid, fileName) {
   let kwp = null;
   let mt = null;
   for (const line of lines) {
-    if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty) * 100) / 100;
+    if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty * (line.unit === 'mwp' ? 1000 : 1)) * 100) / 100;
     else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
     else mt = (mt || 0) + line.qty;
   }
@@ -18732,6 +18754,7 @@ function extractDocumentOrder(grid, fileName) {
     remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
     taxable: guess.taxable,
+    grand_total: guess.grand_total,
   });
   const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
   if (weightLines.length === 1) {
@@ -18754,6 +18777,31 @@ function importQuantitiesHtml(rows) {
       <b>${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
       ${orderQtyField(`imp_qty_${i}`, `imp_qty_unit_${i}`, row._quantityInput, row._quantityUnit)}
     </div>`).join('')}</section>`;
+}
+
+// Values detected from a document must remain editable before any write.
+function importDocumentReviewHtml(row) {
+  const fields = [
+    ['customer', 'Customer', 'text'], ['project', 'Project / site', 'text'],
+    ['structure_type', 'Structure type', 'text'], ['kwp', 'Capacity kWp', 'number'],
+    ['po_date', 'PO date', 'date'], ['conf_date', 'Confirmation date', 'date'],
+    ['due_date', 'Customer due date', 'date'], ['priority', 'Priority', 'text'],
+    ['sales_owner', 'Sales owner', 'text'], ['remarks', 'Remarks', 'text'],
+    ['o_des', 'Design days', 'number'], ['o_pro', 'Procurement days', 'number'],
+    ['o_prd', 'Production days', 'number'],
+  ].filter(([key]) => hasValue(row[key]));
+  fields.push(['ref', 'OC / PO number', 'text']);
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review detected details</p>
+    <p class="sub-line">Check these against the original document and correct any mistakes before importing.</p>
+    <div class="form-grid">${fields.map(([key, label, type]) => `<label class="field"><span>${label}</span>
+      <input data-import-document="${key}" type="${type}" ${type === 'number' ? 'step="any" min="0"' : ''} value="${esc(row[key] ?? '')}" /></label>`).join('')}</div></section>`;
+}
+
+function importGrandTotalsHtml(rows) {
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review grand total</p>
+    <p class="sub-line">Enter the grand total printed on each document. Check it before saving; it is separate from rate per MT.</p>
+    ${rows.map((row, i) => `<label class="field"><span>${esc(row.customer || row.project || `Order ${i + 1}`)} · Grand total ₹</span>
+      <input type="number" min="0" step="0.01" inputmode="decimal" data-import-grand-total="${i}" value="${esc(row.grand_total ?? '')}" placeholder="Leave blank if unknown" /></label>`).join('')}</section>`;
 }
 
 function detectedListHtml(row) {
@@ -18980,6 +19028,9 @@ function importModal() {
       }
       const text = String(data.csv || '').trim();
       const form = $('#modalForm');
+      if (ready && ready.requiresCapacityReview && !form.querySelector('[data-confirm-capacity]')?.checked) {
+        throw new Error('Confirm that you checked the multiple capacity lines against the document.');
+      }
       // Only the rows still on screen count: Skip removes a question, not a value.
       const answers = {};
       for (const input of $$('[name^="ask_"]', form)) {
@@ -19016,6 +19067,23 @@ function importModal() {
           if (row._rateFromTaxable) row.rate = null;
         } else if (row._quantityInput !== undefined && String(row._quantityInput).trim() && row.mt === null) {
           throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
+        }
+        if (rows.length === 1) {
+          for (const input of form.querySelectorAll('[data-import-document]')) {
+            const key = input.dataset.importDocument;
+            const raw = input.value.trim();
+            if (['kwp', 'o_des', 'o_pro', 'o_prd'].includes(key)) {
+              if (raw && (!Number.isFinite(Number(raw)) || Number(raw) < 0)) throw new Error('Check the numeric details');
+              row[key] = raw ? Number(raw) : null;
+            } else row[key] = raw || null;
+          }
+        }
+        const totalInput = form.querySelector(`[data-import-grand-total="${i}"]`);
+        if (totalInput) {
+          const raw = totalInput.value.trim();
+          const value = Number(raw);
+          if (raw && (!Number.isFinite(value) || value < 0)) throw new Error('Check the grand total');
+          row.grand_total = raw ? value : null;
         }
         delete row._quantityInput;
         delete row._quantityUnit;
@@ -19297,21 +19365,23 @@ function importModal() {
           const lines = doc.lines.length
             ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
             : '';
+          const multipleCapacities = doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1;
           const score = importScore([doc.order]);
-          const asks = askWhich([doc.order]);
+          const asks = askWhich([doc.order]).filter((key) => key !== 'grand_total');
           const rawFilled = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
             'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks']
             .filter((key) => hasValue(doc.order[key]));
           return {
             rows: [doc.order],
             document: true,
+            requiresCapacityReview: multipleCapacities,
             match: {
               percent: score.percent,
               found: score.found.length,
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importQuantitiesHtml([doc.order]) + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml({ ...doc.guess, kwp: hasValue(doc.order.kwp) ? null : doc.guess.kwp }, asks, 'table') + importDocumentReviewHtml(doc.order) + (multipleCapacities ? `<label class="field"><span><input type="checkbox" data-confirm-capacity /> I checked whether the capacity lines are separate and corrected the kWp above if needed.</span></label>` : '') + importQuantitiesHtml([doc.order]) + importGrandTotalsHtml([doc.order]) + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -19324,6 +19394,7 @@ function importModal() {
                 lines,
                 doc.ref ? `OC ${doc.ref}` : '',
                 doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
+                doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1 ? 'Multiple capacity lines were added; verify whether they are separate systems before saving.' : '',
                 doc.order.rate ? `Rate ${inr(doc.order.rate)} / MT` : '',
               ].filter(Boolean).join(' · '),
               problems: [],
@@ -19351,10 +19422,10 @@ function importModal() {
       // and the questions describe the rows that will actually be saved.
       for (const row of rows) {
         for (const key of ORDER_FILL_KEYS) {
-          if (!hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
+          if (key !== 'grand_total' && !hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
         }
       }
-      const missing = askWhich(rows);
+      const missing = askWhich(rows).filter((key) => key !== 'grand_total');
       const score = importScore(rows);
       return {
         rows,
@@ -19364,7 +19435,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + previewHtml({
+        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + importGrandTotalsHtml(rows) + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -19533,6 +19604,7 @@ const COLUMN_ALIASES = {
   o_pro: ['procurementdays', 'procurementdaysoverride', 'procurementoverride', 'prodays'],
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
   remarks: ['remarks', 'notes', 'comment', 'comments'],
+  grand_total: ['grandtotal', 'grandtotalamount'],
   ref: ['oc', 'ocno', 'ocnumber', 'pono', 'ponumber', 'orderno', 'ordernumber', 'vendorno', 'reference'],
   // The two questions the intake form asks, for the sheets that carry them.
   design_ready: ['designready', 'designreadymade', 'drawingready', 'designavailable', 'drawingdone'],

@@ -251,6 +251,40 @@ console.log('\nPDF: text placed cell by cell, put back into rows and columns');
   ok(built.rows[1].kwp === 250 && built.rows[1].mt === 6, 'numbers stay numbers', `${built.rows[1].kwp} / ${built.rows[1].mt}`);
 }
 
+console.log('\nDocument totals, review and page separation');
+{
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page1 = doc.addPage([600, 800]);
+  const page2 = doc.addPage([600, 800]);
+  page1.drawText('OC Number', { x: 40, y: 700, size: 11, font });
+  page1.drawText('OC/26-27/123', { x: 220, y: 700, size: 11, font });
+  page1.drawText('Grand Total :', { x: 40, y: 650, size: 11, font });
+  page1.drawText('15,10,400.00', { x: 220, y: 650, size: 11, font });
+  page2.drawText('UNRELATED WORDS AT THE SAME POSITION', { x: 40, y: 700, size: 11, font });
+  const out = await read('invoice.pdf', Buffer.from(await doc.save()));
+  const parsed = window.extractDocumentOrder(out.grid, 'invoice.pdf');
+  ok(parsed.order.ref === 'OC/26-27/123', 'page two does not corrupt page one reference', parsed.order.ref);
+  ok(parsed.order.grand_total === 1510400, 'explicit grand total is read separately', String(parsed.order.grand_total));
+  ok(parsed.order.rate === null, 'grand total does not become a per-MT rate');
+  const ambiguous = window.extractDocumentOrder([['Grand Total: 1000.00'], ['Grand Total: 2000.00']], 'invoice.pdf');
+  ok(ambiguous.order.grand_total === null, 'conflicting totals are not guessed');
+  const unlabelled = window.extractDocumentOrder([['Total before tax: 1000.00']], 'invoice_2026-12-12.pdf');
+  ok(unlabelled.order.grand_total === null && unlabelled.order.po_date === null, 'no grand total or PO date is inferred from another field or filename');
+  const dated = window.extractDocumentOrder([['OC Number','OC/26-27/111','PO Date','14/12/2026'], ['ERP Confirmation Date','15/12/2026']], 'order.pdf');
+  ok(dated.order.po_date === '2026-12-14' && dated.order.conf_date === '2026-12-15', 'explicit dates are read after their own labels');
+  const review = window.importDocumentReviewHtml({customer: 'Sample Buyer', kwp: 12, ref: ''});
+  ok(/data-import-document="kwp"/.test(review) && /data-import-document="ref"/.test(review), 'capacity and reference can be reviewed and corrected');
+  const totals = window.importGrandTotalsHtml([{customer:'Sample Buyer', grand_total:1510400}]);
+  ok(/data-import-grand-total="0"/.test(totals) && /1510400/.test(totals), 'grand total is editable on the review');
+  const mwp = window.extractDocumentOrder([['1 Structure', '1 MWp']], 'order.pdf');
+  ok(mwp.order.kwp === 1000, 'MWp converts to kWp');
+  ok(window.readOcNumber(['PO Number | PO/26-27/101', 'OC Number | OC/26-27/202']) === 'OC/26-27/202', 'an OC reference is preferred over an earlier PO');
+  ok(window.readOcNumber(['OC Date | 12/12/2026']) === '', 'an OC date is not mistaken for its number');
+  const repeated = orders([['Customer','Project','kWp'],['Fixture A','Site A','10'],['Customer','Project','kWp'],['Fixture B','Site B','20']]);
+  ok(repeated.rows.length === 2, 'a repeated page header never becomes a phantom order');
+}
+
 console.log('\nCSV and text: commas, tabs, semicolons, and a pipe table');
 {
   const csv = 'Customer,Project,kWp,MT,PO Date\nSunrise Solar,500 kWp,500,12.5,01-11-2026\nKirti Infra,250 kWp,250,6,02-11-2026\n';
@@ -271,7 +305,7 @@ console.log('\nCSV and text: commas, tabs, semicolons, and a pipe table');
 
 /* An OC, the way the office actually receives them: a title, a buyer block, an
    OC date, a dispatch date and a line item table. Not one column header. */
-async function ocPdf() {
+async function ocPdf(multiple = false) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([600, 800]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -291,6 +325,7 @@ async function ocPdf() {
   put('1 Rooftop structure', 40, 564);
   put('9954', 250, 564);
   put('500 kWp', 330, 564);
+  if (multiple) { put('2 Component', 40, 548); put('500 kWp', 330, 548); }
   return Buffer.from(await doc.save());
 }
 
@@ -310,15 +345,14 @@ console.log('\nan OC is read for what it says, and the rest is asked for');
   ];
   const guess = window.suggestOrder(grid, 'Order Confirmation_OC_26-27_221_2026-11-17.pdf');
   ok(guess.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block becomes the customer', guess.customer);
-  ok(guess.po_date === '2026-11-17', 'the OC date is read as the PO date', guess.po_date);
-  // Delivery / Dispatch is the confirmation date the plan runs from, and the
-  // customer's due date is never read out of the file - the office types it.
-  ok(guess.conf_date === '2026-11-30', 'and dispatch as the confirmation date', guess.conf_date);
+  ok(guess.po_date === null, 'an OC date is not mislabeled as a PO date', String(guess.po_date));
+  // A dispatch date is not an ERP confirmation date or a customer due date.
+  ok(guess.conf_date === null, 'a dispatch date is not mislabeled as the confirmation date', String(guess.conf_date));
   ok(guess.due_date === null, 'the customer due date is left for us to type', String(guess.due_date));
   ok(guess.kwp === 500, 'kWp is taken only because the document says kWp', String(guess.kwp));
   ok(guess.project === '', 'a line item that is only words does not become the project', guess.project);
 
-  const named = window.suggestOrder([['Dispatch Date', '10/12/2026']], 'AMBIENCE SOLAR SOLUTIONS.pdf');
+  const named = window.suggestOrder([['OC Number', 'OC/26-27/333'], ['Dispatch Date', '10/12/2026']], 'AMBIENCE SOLAR SOLUTIONS.pdf');
   ok(named.customer === 'AMBIENCE SOLAR SOLUTIONS', 'a file named after the customer offers that name', named.customer);
   const notOrder = window.suggestOrder([['nothing useful here']], 'TDS_Abhay tiwari.PDF');
   ok(notOrder.customer === '', 'a TDS certificate offers no customer at all, because it is not an order', notOrder.customer);
@@ -344,10 +378,10 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.kwp === 44.8, 'and their quantities add up to 44.8 kWp', String(doc.order.kwp));
   ok(doc.order.project === 'Solar Modules Mounting', 'the item name becomes the project', doc.order.project);
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
-  ok(doc.order.po_date === '2026-11-17' && doc.order.conf_date === '2026-11-30',
-    'the OC date and the dispatch date both come from the document');
+  ok(doc.order.po_date === null && doc.order.conf_date === null,
+    'OC and dispatch dates do not silently become PO and confirmation dates');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).join(',') === 'capacity,due_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([doc.order]).join(',') === 'capacity,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,grand_total',
     'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
@@ -359,7 +393,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ], 'JRP ENTERPRISES.pdf');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
-  ok(window.askWhich([kg.order]).join(',') === 'po_date,due_date,priority,sales_owner,plan,remarks',
+  ok(window.askWhich([kg.order]).join(',') === 'po_date,conf_date,due_date,priority,sales_owner,plan,remarks,grand_total',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 
   const mms = window.extractDocumentOrder([
@@ -407,7 +441,7 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const cap = done.querySelector('.imp-capacity');
   ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'kWp,Weight,Unit', 'kWp, weight and unit are together in one tidy row');
@@ -468,6 +502,8 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
     if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
   };
+  done.querySelector('[data-import-grand-total="0"]').value = '12345.67';
+  done.querySelector('[data-import-document="kwp"]').value = '501';
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
   const call = posted.find((p) => p.url === '/api/import');
@@ -475,8 +511,9 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   const body = JSON.parse(call.body);
   const archived = posted.find((p) => p.url === '/api/import-files');
   ok(archived?.body.get('oc_ref') === 'OC/26-27/221' && body.rows[0].ref === 'OC/26-27/221', 'the same OC reference reaches the archive and order');
-  ok(body.rows.length === 1 && body.rows[0].kwp === 500, 'carrying the kWp read from the document', String(body.rows[0].kwp));
+  ok(body.rows.length === 1 && body.rows[0].kwp === 501, 'carrying the corrected kWp from review', String(body.rows[0].kwp));
   ok(body.rows[0].customer === 'Bramhashakti Solar EPC & Power Solutions', 'and the customer it read');
+  ok(body.rows[0].grand_total === 12345.67, 'the edited grand total reaches the import API');
   ok(body.rows[0].priority === 'Medium', 'and the defaults the book expects');
   ok(body.rows[0].design_ready === 'no',
     'and the answer on the card is written on the order, so Design is real work and not a ghost');
@@ -487,11 +524,39 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(!!success && !success.hidden, 'the dialog shows the success step');
   ok(/successfully/i.test(success.innerHTML), 'and says the order was added', (success.innerHTML.match(/[^>]*successfully[^<]*/i) || [''])[0]);
   ok(/Bramhashakti Solar EPC/.test(success.innerHTML), 'with the customer in the receipt');
-  ok(/500 kWp/.test(success.innerHTML), 'and the capacity in the receipt');
+  ok(/501 kWp/.test(success.innerHTML), 'and the corrected capacity in the receipt');
   ok(!!success.querySelector('[data-imp-another]'), 'Import another order is offered');
   const another = success.querySelector('[data-imp-another]');
   another.click();
   ok(success.hidden && !window.document.querySelector('#ordImpBox').hidden, 'Import another order returns to the upload box');
+}
+
+console.log('\nmultiple capacity lines must be explicitly checked');
+{
+  window.importModal();
+  const bytes = await ocPdf(true);
+  const input = window.document.querySelector('#ordImpFile');
+  Object.defineProperty(input, 'files', { value: [{name:'multiple.pdf',size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}], configurable:true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 2400));
+  await toReview();
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({url:String(url),body:init && init.body});
+    if (String(url) === '/api/import-files') return {ok:true,status:200,json:async()=>({ok:true,storage:'gdrive',fileId:'fixture'})};
+    return {ok:true,status:200,json:async()=>({ok:true,created:1,skipped:[],snapshot:null})};
+  };
+  const checkbox = window.document.querySelector('[data-confirm-capacity]');
+  ok(!!checkbox && !checkbox.checked, 'confirmation is initially unchecked');
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise((r) => setTimeout(r,150));
+  ok(!posted.some((p) => p.url === '/api/import' || p.url === '/api/import-files'), 'neither archive nor order is written before confirmation');
+  checkbox.checked = true;
+  window.document.querySelector('[data-import-document="kwp"]').value = '500';
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise((r) => setTimeout(r,400));
+  const sent = posted.find((p) => p.url === '/api/import');
+  ok(sent && JSON.parse(sent.body).rows[0].kwp === 500, 'the reviewed and corrected capacity is sent');
 }
 
 console.log('\nOC references are never guessed for mixed imports');
@@ -605,7 +670,7 @@ console.log('\nthe value on the file is the value of the order, and owners are s
   ok(doc.order.taxable === 562000, 'the taxable amount is read', String(doc.order.taxable));
   ok(doc.order.rate === 44960, 'and turned into a rate per MT', String(doc.order.rate));
   ok(doc.order.ref === 'OC/26-27/231', 'the OC number is kept exactly as printed', doc.order.ref);
-  ok(doc.order.conf_date === '2026-12-02', 'the dispatch date is the confirmation date', doc.order.conf_date);
+  ok(doc.order.conf_date === null, 'dispatch date is not relabeled as ERP confirmation', String(doc.order.conf_date));
   ok(doc.order.due_date === null, 'and the customer due date is still ours to type', String(doc.order.due_date));
 
   // Who the owner box offers: Sales first, then management, and an account

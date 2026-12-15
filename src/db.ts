@@ -1222,6 +1222,7 @@ export type OrderRow = {
   structure_type: string | null;
   kwp: number | null;
   mt: number | null;
+  grand_total?: number | null;
   po_date: string | null;
   conf_date: string | null;
   due_date: string | null;
@@ -1590,7 +1591,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     // Money, in two decimals and never below zero. A negative rate would draw a
     // credit note nobody asked for; a NaN would print ₹NaN on a customer's
     // invoice. Both are stored as "not priced" instead.
-    if (k === 'rate') {
+    if (k === 'rate' || k === 'grand_total') {
       const n = Number(v);
       return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
     }
@@ -1615,7 +1616,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst',
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst', 'grand_total',
     'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'owner_sub', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
