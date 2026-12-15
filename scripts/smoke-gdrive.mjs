@@ -60,6 +60,7 @@ const check = (cond, label, detail) => (cond ? ok(label, detail) : bad(label, de
 const files = new Map();
 const calls = [];
 let bridgeDown = false;
+let legacyBridge = false;
 
 const bridge = createServer((req, res) => {
   let raw = '';
@@ -89,12 +90,12 @@ const bridge = createServer((req, res) => {
     calls.push('upload');
     // A file whose name starts with "refuse-" is the bridge saying no, which is
     // how the local stop-gap is exercised without stopping the server.
-    if (String(body.fileName || '').startsWith('refuse-')) {
+    if (String(body.fileName || '').includes('refuse-')) {
       return send(200, { ok: false, error: 'quota exceeded for the day' });
     }
     const id = 'drive-' + (files.size + 1) + '-' + Math.random().toString(36).slice(2, 8);
-    files.set(id, { base64: body.base64, mimeType: body.mimeType, name: body.fileName, folder: body.folder });
-    return send(200, { ok: true, fileId: id, size: String(body.base64 || '').length });
+    files.set(id, { base64: body.base64, mimeType: body.mimeType, name: body.fileName, folder: body.folder, dedupeScope: body.dedupeScope });
+    return send(200, legacyBridge ? { ok: true, fileId: id } : { ok: true, fileId: id, size: String(body.base64 || '').length, archiveVersion: 2, folder: body.folder });
   });
 });
 
@@ -244,7 +245,7 @@ try {
   const rowBytes = Number(firstRow('SELECT LENGTH(COALESCE(filename,\'\')) + LENGTH(COALESCE(check_json,\'\')) + LENGTH(COALESCE(check_pages,\'\')) + LENGTH(COALESCE(drive_file_id,\'\')) AS n FROM attachments LIMIT 1')?.n);
   check(bytesInDb === 0 && chunksInDb === 0, 'zero file bytes are in D1', `data=${bytesInDb} chunks=${chunksInDb}`);
   check(rowBytes > 0 && rowBytes < 800, 'the row is metadata only', `${rowBytes} bytes`);
-  check(String(up.first.drive_folder || JSON.parse(JSON.stringify(firstRow("SELECT drive_folder FROM attachments LIMIT 1"))).drive_folder || '') === `Orders/${orderId}`,
+  check(String(up.first.drive_folder || JSON.parse(JSON.stringify(firstRow("SELECT drive_folder FROM attachments LIMIT 1"))).drive_folder || '') === 'ARS Software Cloud Data/Other Files',
     'and it knows where in Drive the file sits');
 
   const got = await fetch(`${BASE}/api/attachments/${up.first.id}/file`, { headers: { cookie } });
@@ -312,10 +313,38 @@ try {
   const saved = await importFile('original-oc.pdf', original);
   const archived = files.get(saved.json.fileId);
   check(saved.status === 200 && saved.json.storage === 'gdrive' && !!archived, 'original receives a confirmed Drive file id');
-  check(archived?.folder === 'Uploaded Files' && sha(Buffer.from(archived.base64, 'base64')) === sha(original), 'correct folder and original bytes');
+  check(archived?.folder === 'ARS Software Cloud Data/OC and Imported Orders' && sha(Buffer.from(archived.base64, 'base64')) === sha(original), 'correct folder and original bytes');
+  check(/^original-oc_\d{4}-\d{2}-\d{2}\.pdf$/.test(archived?.name || '') && archived?.dedupeScope === 'import-original', 'original name, local date and dedupe scope are sent');
   const refused = await importFile('refuse-oc.pdf', original);
   check(refused.status === 502 && refused.json.ok === false, 'bridge refusal is an error, not a false success');
   check(!calls.includes('delete'), 'import never deletes an archived file');
+  legacyBridge = true;
+  const legacy = await importFile('legacy-bridge.pdf', original);
+  check(legacy.status === 502 && legacy.json.ok === false, 'old flat-folder bridge cannot give a false archive success');
+  legacyBridge = false;
+
+  console.log('downloaded documents and customer attachments are routed and named');
+  const beforeView = files.size;
+  const inline = await fetch(`${BASE}/api/docs/order/${encodeURIComponent(orderId)}/pdf`, { headers: { cookie } });
+  check(inline.status === 200 && files.size === beforeView, 'viewing a document does not archive it');
+  const downloaded = await fetch(`${BASE}/api/docs/order/${encodeURIComponent(orderId)}/pdf?download=1`, { headers: { cookie } });
+  const doc = [...files.values()].find(f => f.folder === 'ARS Software Cloud Data/Reports/order');
+  check(downloaded.status === 200 && !!doc && /Archive Co_3 MT_.*_\d{4}-\d{2}-\d{2}\.pdf$/.test(doc.name),
+    'downloaded order PDF uses customer, weight and local date', doc?.name);
+  const createdCustomer = (await call('POST', '/api/customers', { name: 'Archive Customer' })).json;
+  const customerId = createdCustomer.customer?.id || createdCustomer.id;
+  const attachment = new FormData();
+  attachment.append('file', new Blob([pdf(2000)], { type: 'application/pdf' }), 'customer-drawing.pdf');
+  attachment.append('customer_id', customerId);
+  const custRes = await fetch(`${BASE}/api/attachments`, { method: 'POST', body: attachment, headers: { cookie } });
+  const custFile = [...files.values()].find(f => /customer-drawing/.test(f.name));
+  check(custRes.status === 200 && custFile?.folder === 'ARS Software Cloud Data/Other Files'
+    && /Archive Customer_weight not specified_customer-drawing_\d{4}-\d{2}-\d{2}\.pdf$/.test(custFile.name),
+    'customer attachment says when weight is unknown', custFile?.name);
+  const statement = await fetch(`${BASE}/api/statement/${encodeURIComponent(customerId)}/pdf?download=1`, { headers: { cookie } });
+  const statementFile = [...files.values()].find(f => f.folder === 'ARS Software Cloud Data/Reports/statement');
+  check(statement.status === 200 && statementFile?.name.startsWith('Archive Customer_weight not specified_'),
+    'statement is filed under Reports with customer name and no guessed weight', statementFile?.name);
 
   console.log('the page says where the file went, and asks for the password');
   const ui = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');

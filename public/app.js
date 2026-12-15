@@ -19039,7 +19039,7 @@ function importModal() {
       showImportSuccess(rows, fresh, res);
 
       if (archivedFile) {
-        toast('Original saved in Drive → CRM_Cloud_Attachments → Uploaded Files.', 'ok', 'File saved');
+        toast('Original saved in the Drive archive.', 'ok', 'File saved');
       }
     },
   });

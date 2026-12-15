@@ -979,3 +979,31 @@ rows it is supposed to add up.
 
 Rounding is done once, at the line, and the two halves of a CGST/SGST split are
 derived from the same paise so they always add back to the tax.
+
+#### Nested ARS Software Cloud Data archive
+
+The Worker routing for this hierarchy requires the Apps Script in
+`scripts/gdrive-bridge.gs`, **deployed as a new version of the existing web app
+before deploying the Worker**. Keep the existing bridge secret private and
+unchanged during that update; rotate it separately, in coordination with the
+Worker secret. Confirm the script executes as the account owning the archive.
+The script uses the original `CRM_Cloud_Attachments` root and creates paths
+beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
+
+* Order-import originals: `OC and Imported Orders`, original name plus the
+  IST save date.
+* Downloaded document and statement PDFs: `Reports/<document kind>`, customer,
+  known printed MT weight (or `weight not specified`), document and IST date.
+  Merely viewing a document does not archive it. Browser-printed dashboard
+  reports and CSV exports are not currently sent to Drive. PDF download still
+  succeeds if the archive fails, with the failure in Worker logs.
+* Order/customer attachments: `Other Files`, named using known customer, weight,
+  original filename and IST date. R2, if bound, still takes precedence; when the
+  Drive bridge is unavailable smaller files may be kept in D1 instead.
+
+New bridge uploads reuse an existing file with the same scoped SHA-256 content
+in the same folder; changed bytes are kept as a new version. This does not scan
+or migrate older unmarked files. Generated PDFs may differ on each render (for
+example, timestamps), so byte-based deduplication cannot guarantee no duplicate
+copies of visually identical reports. The Worker checks the bridge's version and
+path response rather than claiming success with an older flat-folder bridge.

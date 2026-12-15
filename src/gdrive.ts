@@ -152,15 +152,21 @@ async function bridge<T>(env: DriveEnv, payload: Record<string, unknown>, timeou
  */
 export async function driveUpload(
   env: DriveEnv,
-  file: { base64: string; fileName: string; mimeType: string; folder: string },
+  file: { base64: string; fileName: string; mimeType: string; folder: string; dedupeScope?: string },
 ): Promise<DriveOk<{ fileId: string }> | DriveFailure> {
   const out = await bridge<{ fileId?: string }>(env, {
     folder: file.folder,
     fileName: file.fileName,
     mimeType: file.mimeType,
     base64: file.base64,
+    ...(file.dedupeScope ? { dedupeScope: file.dedupeScope } : {}),
   }, UPLOAD_TIMEOUT);
   if (!out.ok) return out;
+  // Older bridges treat a slash-delimited path as one flat folder and silently
+  // ignore deduplication. Never claim the new archive is working with one.
+  if (file.dedupeScope && ((out as any).archiveVersion !== 2 || (out as any).folder !== file.folder)) {
+    return { ok: false, reason: 'bad_response', message: 'The file archive bridge needs its nested-folder update' };
+  }
   const fileId = String((out as any).fileId || '');
   if (!fileId) {
     return { ok: false, reason: 'bad_response', message: 'The file archive did not return a file id' };
