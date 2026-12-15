@@ -10284,12 +10284,20 @@ function leadDrawerHtml() {
       ${leadField('contact', 'Contact person', v('contact'), 'text')}
       ${leadField('phone', 'Phone', v('phone'), 'tel')}
       ${leadField('email', 'Email', v('email'), 'email')}
+      ${leadPhoneField('whatsapp', 'WhatsApp number', v('whatsapp'))}
+      ${leadField('city', 'City / area', v('city'), 'text')}
+      ${leadField('campaign', 'Marketing campaign', v('campaign'), 'text')}
+      ${leadField('segment', 'Segment / category', v('segment'), 'text')}
+      ${leadField('priority', 'Priority', v('priority'), 'text')}
+      ${leadField('monthly_bill', 'Avg monthly bill (₹)', v('monthly_bill'), 'number')}
+      ${leadField('follow_up_time', 'Follow-up time', v('follow_up_time'), 'time')}
       ${leadField('kwp', 'Size (kWp)', v('kwp'), 'number')}
       ${leadField('value', 'Value (₹)', v('value'), 'number', 'Leave empty and the shop rate is used')}
       ${leadField('follow_up_on', 'Next follow-up', v('follow_up_on'), 'date')}
       ${leadSelect('source', 'Came from', v('source'), [{ key: '', label: 'Not recorded' }, ...(S.sales.sources || [])])}
-      ${leadSelect('owner_name', 'Rep', v('owner_name'), [{ key: '', label: 'Unassigned' },
-        ...(S.sales.reps || []).map((r) => ({ key: r.name, label: r.name }))])}
+      ${leadSelect('owner_sub', 'Sales owner', v('owner_sub'), [{ key: '', label: 'Unassigned' },
+        ...((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false)
+          .map((u) => ({ key: u.sub, label: u.name }))])}
       <label class="field span2"><span>Notes</span>
         <textarea class="input" id="leadNotesField" rows="3">${esc(v('notes') || '')}</textarea></label>
       <div class="span2 inline" style="justify-content:flex-end">
@@ -10355,43 +10363,64 @@ function leadSelect(name, label, value, opts) {
 /** The new-enquiry sheet, inside the existing Enquiries tab. */
 function leadNewHtml() {
   const sources = S.sales.sources || [];
-  return `<div class="card lead-drawer">
-    <div class="card-head">
+  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
+  const options = (items) => [{ key: '', label: 'Select' }, ...items.map((label) => ({ key: label, label }))];
+  return `<div class="enquiry-overlay"><section class="card lead-drawer enquiry-dialog" role="dialog" aria-modal="true" aria-labelledby="enquiry-title">
+    <div class="card-head enquiry-head">
       <div class="lead">
-        <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">
-          ${icon('back')}<span>Back</span></button>
-        <span class="head-ico grey">${icon('plus')}</span>
-        <div><p class="h-eyebrow">Sales &amp; CRM</p><h3>Add a new enquiry</h3></div>
+        <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">${icon('back')}<span>Back</span></button>
+        <div><p class="h-eyebrow">Sales &amp; CRM</p><h3 id="enquiry-title">Add new solar enquiry</h3>
+          <p class="hint">Capture the customer, site, solar requirement and follow-up.</p></div>
       </div>
-      <button class="btn ghost small" data-act="lead-close">Discard</button>
+      <button class="btn ghost small" data-act="lead-close" aria-label="Close enquiry form">Close</button>
     </div>
-    <div class="lead-edit">
-      <div class="lead-form-intro"><strong>Enquiry details</strong><span>Record the customer, site and next follow-up.</span></div>
+    <div class="lead-edit enquiry-form">
       ${leadRow([
-        leadField('prospect', 'Customer / company *', '', 'text', 'Company, or the person who rang'),
-        leadPhoneField('phone', 'Phone', ''),
-        leadField('contact', 'Contact person', '', 'text', 'Who to ask for'),
-        leadField('site', 'Site', '', 'text', 'Where the work is'),
+        leadField('contact', 'Contact person', '', 'text'),
+        leadField('prospect', 'Customer / society / company *', '', 'text'),
       ])}
       ${leadRow([
-        leadField('project', 'Project', '', 'text', 'What are they building'),
-        leadField('kwp', 'Size (kWp)', '', 'number', 'Roof size, in kWp'),
-        leadField('value', 'Value (₹)', '', 'number', 'Leave empty and the shop rate is used'),
-        leadSelect('source', 'Lead source / channel', '', [{ key: '', label: 'Select source' }, ...sources]),
+        leadPhoneField('phone', 'Phone / mobile', ''),
+        leadPhoneField('whatsapp', 'WhatsApp number', ''),
       ])}
       ${leadRow([
         leadField('email', 'Email', '', 'email'),
+        leadField('city', 'City / area', '', 'text'),
+      ])}
+      <div class="field-wide">${leadField('site', 'Site address', '', 'text')}</div>
+      ${leadRow([
+        leadSelect('source', 'Lead source / channel', '', [{ key: '', label: 'Select source' }, ...sources]),
+        leadField('campaign', 'Marketing campaign', '', 'text'),
+      ])}
+      ${leadRow([
+        leadSelect('segment', 'Segment / category', '', options(['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Other'])),
+        leadSelect('priority', 'Priority', '', options(['Hot', 'Warm', 'Cold'])),
+      ])}
+      ${leadRow([
+        leadField('kwp', 'Est. solar capacity (kWp)', '', 'number'),
+        leadField('monthly_bill', 'Avg monthly bill (₹)', '', 'number'),
+      ])}
+      ${leadRow([
+        leadField('value', 'Est. deal value (₹)', '', 'number', 'Leave empty to use the configured shop rate'),
+        leadSelect('stage', 'Pipeline stage', 'new', [{ key: 'new', label: 'New' }, ...(cap('lfup') ? (S.sales.stages || []).filter((st) => ['contacted', 'measured', 'quoted'].includes(st.key)) : [])]),
+      ])}
+      ${leadRow([
+        leadSelect('owner_sub', 'Assign sales owner', '', [{ key: '', label: 'Me' }, ...users.filter((u) => u.sub !== S.d.me.sub).map((u) => ({ key: u.sub, label: u.name }))]),
         leadField('follow_up_on', 'Next follow-up date', '', 'date'),
       ])}
-      <div class="field-wide"><label class="field"><span>Next action / requirement notes</span>
-        <textarea class="input" id="leadNotesField" rows="2" placeholder="They rang about a 500 kWp shed in Chakan…"></textarea></label></div>
+      ${leadRow([
+        leadField('follow_up_time', 'Follow-up time (optional)', '', 'time'),
+        leadField('project', 'Project', '', 'text'),
+      ])}
+      <div class="field-wide"><label class="field"><span>Next action / requirement note</span>
+        <textarea class="input" id="leadNotesField" rows="2"></textarea></label></div>
       <div class="field-wide lead-act">
-        <span class="hint">Assigned to you when saved.</span>
+        <span class="hint">Only customer / society / company is required.</span>
         <button class="btn ghost small" data-act="lead-close">Cancel</button>
         <button class="btn primary small" data-act="lead-create">${icon('plus')} Save enquiry</button>
       </div>
     </div>
-  </div>`;
+  </section></div>`;
 }
 
 function quickDateLabel(today) {
@@ -10497,8 +10526,8 @@ function readLeadForm() {
   document.querySelectorAll('[data-lead-field]').forEach((el) => {
     const key = el.dataset.leadField;
     const raw = el.value === undefined ? '' : el.value;
-    if (key === 'kwp' || key === 'value') out[key] = raw === '' ? null : Number(raw);
-    else if (key === 'phone') {
+    if (key === 'kwp' || key === 'value' || key === 'monthly_bill') out[key] = raw === '' ? null : Number(raw);
+    else if (key === 'phone' || key === 'whatsapp') {
       // Ten digits, whatever form they arrived in. A number typed as
       // `+91 98200 11111` or `098200 11111` is stored as `9820011111` - the
       // server can match either, but one shape in the column is one shape to
@@ -10510,11 +10539,9 @@ function readLeadForm() {
   });
   const notes = document.getElementById('leadNotesField');
   if (notes) out.notes = notes.value || '';
-  // The rep picker writes a name; the server keys its scoreboard on the name, so
-  // the sub travels as the name when one was picked from the list.
-  if (out.owner_name) {
-    const found = (S.sales.reps || []).find((r) => r.name === out.owner_name);
-    out.owner_sub = found ? found.name : out.owner_name;
+  if (out.owner_sub) {
+    const person = ((S.d && S.d.users) || []).find((u) => u.sub === out.owner_sub);
+    if (person) out.owner_name = person.name;
   }
   return out;
 }

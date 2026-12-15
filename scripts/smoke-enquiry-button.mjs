@@ -86,7 +86,8 @@ for (const tab of ['board', 'pipeline', 'members', 'desk']) {
   await wait();
   ok(!!d.querySelector('[data-lead-field="prospect"]'), `click from ${tab} displays the form`);
   ok(window.eval("S.dash.tab") === 'desk', `click from ${tab} selects Enquiries`);
-  ok(!!d.querySelector('[data-lead-field="email"]') && !!d.querySelector('[data-lead-field="follow_up_on"]'), 'email and follow-up fields are available');
+  ok(!!d.querySelector('.enquiry-dialog[role="dialog"]'), 'a visible enquiry dialog opens');
+  ok(['email', 'follow_up_on', 'follow_up_time', 'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'owner_sub', 'stage'].every((field) => d.querySelector(`[data-lead-field="${field}"]`)), 'the detailed enquiry fields are available');
   ok(d.querySelector('[data-lead-field="source"]')?.value === '', 'source is not invented');
   d.querySelector('.lead-back')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait();
@@ -95,7 +96,7 @@ for (const tab of ['board', 'pipeline', 'members', 'desk']) {
 window.eval("S.dash = {...S.dash, tab:'board'}; render();");
 d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait();
-for (const [name, value] of Object.entries({ prospect: 'Test customer', phone: '+91 98200 11111', email: 'test@example.com', follow_up_on: '2027-01-12', source: 'phone' })) {
+for (const [name, value] of Object.entries({ prospect: 'Test customer', phone: '+91 98200 11111', whatsapp: '+91 98200 22222', email: 'test@example.com', city: 'Pune', campaign: 'Search', segment: 'Commercial', priority: 'Warm', monthly_bill: '6500', follow_up_on: '2027-01-12', follow_up_time: '11:30', source: 'phone' })) {
   d.querySelector(`[data-lead-field="${name}"]`).value = value;
 }
 d.querySelector('[data-act="lead-create"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -104,6 +105,9 @@ ok(savedBody?.prospect === 'Test customer', 'Save sends the customer');
 ok(savedBody?.phone === '9820011111', 'Save sends ten phone digits');
 ok(savedBody?.email === 'test@example.com' && savedBody?.follow_up_on === '2027-01-12', 'Save sends email and follow-up');
 ok(savedBody?.source === 'phone', 'Save sends the chosen source');
+ok(savedBody?.whatsapp === '9820022222' && savedBody?.city === 'Pune', 'Save sends WhatsApp and city');
+ok(savedBody?.campaign === 'Search' && savedBody?.segment === 'Commercial' && savedBody?.priority === 'Warm', 'Save sends campaign, segment and priority');
+ok(savedBody?.monthly_bill === 6500 && savedBody?.follow_up_time === '11:30', 'Save sends bill and follow-up time');
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 dom.window.close();
 process.exit(fails ? 1 : 0);

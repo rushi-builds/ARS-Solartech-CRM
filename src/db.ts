@@ -3703,6 +3703,7 @@ const LEAD_COLS = [
   // Where it arrived from, the sender's own id for it, and when it last came in.
   // Written by the intake route; a lead typed by hand leaves them null.
   'channel', 'external_id', 'last_inbound_at',
+  'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'follow_up_time',
 ];
 
 /** Lead numbers are sequential and read as LD-001. */
@@ -3808,6 +3809,9 @@ export async function saveLead(
 
   const id = input.id ? String(input.id) : `L-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const existing = await getLead(db, id);
+  // Update forms and integrations send only fields they own. Preserve everything
+  // else, including source attribution, rather than erasing it on every edit.
+  if (existing) input = { ...existing, ...input };
   const no = existing ? existing.no : nextLeadNo(await listLeads(db));
   const at = nowISO();
 
@@ -3844,6 +3848,15 @@ export async function saveLead(
     channel: text(input.channel, 24),
     external_id: text(input.external_id, 160),
     last_inbound_at: text(input.last_inbound_at, 30),
+    // Partial updates (including stage moves and incoming messages) must not
+    // erase details they did not send. An explicit empty value clears them.
+    whatsapp: text(input.whatsapp === undefined ? (existing as any)?.whatsapp : input.whatsapp, 40),
+    city: text(input.city === undefined ? (existing as any)?.city : input.city, 160),
+    campaign: text(input.campaign === undefined ? (existing as any)?.campaign : input.campaign, 160),
+    segment: text(input.segment === undefined ? (existing as any)?.segment : input.segment, 80),
+    priority: text(input.priority === undefined ? (existing as any)?.priority : input.priority, 40),
+    monthly_bill: num(input.monthly_bill === undefined ? (existing as any)?.monthly_bill : input.monthly_bill),
+    follow_up_time: text(input.follow_up_time === undefined ? (existing as any)?.follow_up_time : input.follow_up_time, 5),
     closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
   };
 

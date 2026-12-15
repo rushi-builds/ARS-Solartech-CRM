@@ -5214,6 +5214,11 @@ app.post('/api/leads', async (c) => {
     }
   }
 
+  if (!body.id && body.stage && body.stage !== 'new') {
+    const needs = body.stage === 'won' || body.stage === 'lost' ? 'lwon' : 'lfup';
+    const stageDenied = salesAct(c, needs);
+    if (stageDenied) return stageDenied;
+  }
   const problems = leadProblems(body || {});
   if (problems.length) {
     return c.json({ error: 'invalid', message: problems[0], problems }, 400);
@@ -5229,7 +5234,18 @@ app.post('/api/leads', async (c) => {
     input.owner_sub = me.sub;
     input.owner_name = me.name;
   }
-  if (input.owner_sub && !input.owner_name) input.owner_name = String(input.owner_sub);
+  if (input.owner_sub) {
+    const owner = await getUser(c.env.DB, String(input.owner_sub));
+    if (!owner || !owner.active) return c.json({ error: 'invalid', message: 'Choose an active sales owner.' }, 400);
+    input.owner_name = owner.name;
+  }
+  if (input.monthly_bill !== undefined && input.monthly_bill !== null && input.monthly_bill !== '' &&
+      (!Number.isFinite(Number(input.monthly_bill)) || Number(input.monthly_bill) < 0)) {
+    return c.json({ error: 'invalid', message: 'Monthly bill must be zero or more.' }, 400);
+  }
+  if (input.follow_up_time && (!input.follow_up_on || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.follow_up_time)))) {
+    return c.json({ error: 'invalid', message: 'Choose a follow-up date and a valid time.' }, 400);
+  }
 
   const saved = await saveLead(c.env.DB, input, me.sub);
   if (!saved) return c.json({ error: 'bad_request', message: 'A lead needs a name' }, 400);
@@ -5292,6 +5308,7 @@ app.post('/api/leads/:id/stage', async (c) => {
     ...before,
     stage: to,
     follow_up_on: body && body.follow_up_on !== undefined ? body.follow_up_on : before.follow_up_on,
+    follow_up_time: body && body.follow_up_on !== undefined && body.follow_up_on !== before.follow_up_on ? null : (before as any).follow_up_time,
     lost_reason: to === 'lost' ? body && body.lost_reason : null,
     lost_note: to === 'lost' ? body && body.lost_note : null,
     closed_at: to === 'won' || to === 'lost' ? todayISO() : null,
@@ -5353,6 +5370,7 @@ app.post('/api/leads/:id/touch', async (c) => {
     ...before,
     last_touch_at: todayISO(),
     follow_up_on: nextOn !== undefined ? nextOn : before.follow_up_on,
+    follow_up_time: nextOn !== undefined && nextOn !== before.follow_up_on ? null : (before as any).follow_up_time,
   }, me.sub);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'touch',
     `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);

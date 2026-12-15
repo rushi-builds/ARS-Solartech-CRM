@@ -975,6 +975,13 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN channel TEXT',
   'ALTER TABLE leads ADD COLUMN external_id TEXT',
   'ALTER TABLE leads ADD COLUMN last_inbound_at TEXT',
+  'ALTER TABLE leads ADD COLUMN whatsapp TEXT',
+  'ALTER TABLE leads ADD COLUMN city TEXT',
+  'ALTER TABLE leads ADD COLUMN campaign TEXT',
+  'ALTER TABLE leads ADD COLUMN segment TEXT',
+  'ALTER TABLE leads ADD COLUMN priority TEXT',
+  'ALTER TABLE leads ADD COLUMN monthly_bill REAL',
+  'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
@@ -1147,7 +1154,7 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 41;
+export const SCHEMA_VERSION = 42;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

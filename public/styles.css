@@ -7369,6 +7369,24 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .lead-back svg { width: 13px; height: 13px; }
 .lead-form-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; color: var(--text-2); }
 .lead-form-intro strong { color: var(--text); font-size: 15px; }
+/* New enquiry uses a scrollable sheet, keeping the underlying desk in context. */
+.enquiry-overlay {
+  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center;
+  justify-content: center; padding: 24px; background: var(--scrim);
+}
+.enquiry-dialog { width: min(850px, 100%); max-height: min(90vh, 900px); overflow-y: auto; margin: 0; }
+.enquiry-head { align-items: flex-start; }
+.enquiry-head .hint { margin: 5px 0 0; }
+.enquiry-form .lead-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.enquiry-form .input { min-height: 44px; }
+.enquiry-form textarea.input { min-height: 70px; }
+.enquiry-form .phone-code { line-height: 44px; }
+@media (max-width: 560px) {
+  .enquiry-overlay { padding: 10px; }
+  .enquiry-dialog { max-height: 94vh; }
+  .enquiry-form .lead-row { grid-template-columns: 1fr; }
+  .enquiry-head .lead { flex-wrap: wrap; }
+}
 .lead-drawer { margin-bottom: 14px; }
 
 /* Narrow: the row becomes a stack, and the facts stay in the same order so a
