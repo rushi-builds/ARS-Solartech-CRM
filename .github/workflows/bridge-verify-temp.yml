@@ -56,8 +56,8 @@ jobs:
                       result={'ok':bool(a.get('archiveVersion')==3 and b.get('archiveVersion')==3 and b.get('deduplicated') and a['fileId']==b.get('fileId') and c.get('base64')==data),'fileId':a['fileId'],'version':a.get('archiveVersion'),'deduplicated':bool(b.get('deduplicated')),'readMatches':c.get('base64')==data}
                   else:
                       result={'ok':False,'reason':'bridge rejected request'}
-              except Exception:
-                  result={'ok':False,'reason':'bridge request failed'}
+              except Exception as e:
+                  result={'ok':False,'reason':'bridge request failed','errorType':type(e).__name__,'httpStatus':getattr(e,'code',None)}
           open('/tmp/result.json','w').write(json.dumps(result,separators=(',',':')))
           open('/tmp/return.pem','wb').write(base64.b64decode(os.environ['RETURN_PUBLIC']))
           subprocess.run(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/return.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-in','/tmp/result.json','-out','/tmp/result.enc'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
