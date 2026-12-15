@@ -477,6 +477,21 @@ The mail follows the name: the hand-over mail goes to the one person the step wa
 given to, not the whole floor. Approval and QC are not on the card at all: they are
 a signature, and a pool is what a signature is.
 
+### Order document review and grand total
+
+New and imported orders can store the **Grand total** printed on a document as a
+separate, optional amount. It does not set the per-MT rate, GST, invoice, or
+sales-dashboard calculations. Import reads explicitly labelled grand totals and
+asks for a review; conflicting or missing totals remain blank. Multi-page PDF
+text is read page by page. Review the buyer, reference, quantities and dates
+against the source; when several capacity lines exist, the reviewer must confirm
+whether the sum is appropriate. PO, ERP confirmation and customer due dates are
+only filled from their own labels, not from filename, OC date or dispatch date.
+
+This is text extraction, **not OCR**: scanned/image-only PDFs and photos are not
+read. Other PDF layouts can still produce missing or incorrect values, so the
+review is essential; do not treat the result as guaranteed or use it unattended.
+
 ### "Design already done?"
 
 Both ways in - the **New order** dialog and **Import orders** - ask the same

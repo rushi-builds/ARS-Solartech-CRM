@@ -7723,6 +7723,7 @@ app.post('/api/import', async (c) => {
           // arrived "not priced" even when the file had its taxable amount.
           rate: r.rate,
           gst: r.gst,
+          grand_total: r.grand_total,
           // The OC number the file printed, kept beside our own id.
           ref: r.ref,
           status: 'open',

@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS orders (
   -- is a real state: a document prints "not priced", never ₹0.
   rate           REAL,
   gst            REAL,
+  grand_total    REAL, -- document total, separate from rate and GST
   o_des          INTEGER,
   o_pro          INTEGER,
   o_prd          INTEGER,
