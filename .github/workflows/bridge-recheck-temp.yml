@@ -44,9 +44,10 @@ jobs:
                   content=response.read(); status=response.status
               try: body=json.loads(content); rejected=body.get('ok') is False and body.get('error')=='unauthorized'
               except (ValueError,AttributeError): rejected=False
-              print(f'CHECK_RESULT: HTTP {status}; script_auth_response={rejected}')
+              result=f'HTTP {status}; script_auth_response={rejected}'
           except urllib.error.HTTPError as e:
-              print(f'CHECK_RESULT: HTTP {e.code}; script_auth_response=false')
+              result=f'HTTP {e.code}; script_auth_response=False'
           except Exception as e:
-              print(f'CHECK_RESULT: request_failed; error_type={type(e).__name__}')
+              result=f'request_failed; error_type={type(e).__name__}'
+          gh('--method','POST',f'repos/{repo}/statuses/{sha}','-f','state=success','-f','context=bridge-recheck-result','-f',f'description={result}')
           PYTHON
