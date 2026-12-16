@@ -6296,6 +6296,13 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    right. It only exists when one of them does something. */
 .dsg-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 2px; }
 .dsg-bar:empty { display: none; }
+.work-filter { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; }
+.work-filter-option { border: 0; border-radius: 9px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; padding: 7px 10px; }
+.work-filter-option.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.work-filter-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-filter-option b { margin-left: 3px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.work-history-note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: 12px 0; }
+
 .dsg-sel {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-right: auto; padding: 5px 6px 5px 11px; border-radius: 11px;
@@ -8860,7 +8867,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* One tidy line for capacity, weight and its small unit picker. */
 .imp-capacity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 108px; gap: 5px 8px; align-items: start; }
 .imp-capacity label { display: grid; gap: 5px; min-width: 0; }
-.imp-capacity label > span { color: var(--text-3); font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.imp-capacity label > span:first-child { color: var(--text-3); font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .imp-miss-row .imp-capacity input, .imp-miss-row .imp-capacity select { height: 38px; margin: 0; }
 .imp-capacity small { grid-column: 2 / -1; color: var(--text-3); font-size: 11px; line-height: 1.4; }
 .imp-ask-grid > .imp-design { margin: 0; }
@@ -8908,7 +8915,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .imp-modal .imp-ask-grid > .imp-design { grid-column: 1 / -1; }
 .imp-modal .imp-miss-row .imp-capacity input,
 .imp-modal .imp-miss-row .imp-capacity select { height: 40px; }
-.imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 108px; }
+.imp-modal .imp-capacity { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 148px; }
+.imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 148px; }
 .imp-modal .imp-capacity.weight-only small { grid-column: 1 / -1; }
 .imp-modal .imp-design { padding: 14px; border-color: var(--line-2); background: var(--surface-2); border-radius: 12px; }
 .imp-modal .imp-design-row { margin-top: 10px; }
@@ -8926,8 +8934,14 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .imp-modal .imp-imported-title { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .imp-modal .imp-imported-title b { font-size: 14px; color: var(--text); }
 .imp-modal .imp-imported-title small { font-size: 12px; line-height: 1.4; color: var(--text-3); }
-.imp-modal .imp-imported-chevron { flex: none; font-size: 20px; color: var(--text-3); transition: transform .15s; }
-.imp-modal .imp-imported[open] .imp-imported-chevron { transform: rotate(180deg); }
+.imp-modal .imp-imported-action { flex: none; display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; font-weight: 650; }
+.imp-modal .imp-imported-chevron { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface-2); color: var(--text-2); }
+.imp-modal .imp-imported-chevron svg { width: 17px; height: 17px; transition: transform .15s ease; }
+.imp-modal .imp-imported-hide, .imp-modal .imp-imported[open] .imp-imported-show { display: none; }
+.imp-modal .imp-imported[open] .imp-imported-hide { display: inline; }
+.imp-modal .imp-imported[open] .imp-imported-chevron svg { transform: rotate(90deg); }
+.imp-modal .imp-imported > summary:hover .imp-imported-chevron { border-color: var(--accent-line); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .imp-modal .imp-imported-chevron svg { transition: none; } }
 .imp-modal .imp-imported-body { border-top: 1px solid var(--line); padding: 16px; }
 .imp-modal .imp-imported-file { color: var(--text-3); font-size: 11px; margin: 0 0 12px; overflow-wrap: anywhere; }
 .imp-modal .imp-imported .imp-quantities { margin: 0; padding: 16px 0; border-top: 1px solid var(--line); }
@@ -8944,7 +8958,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .imp-modal .imp-ask-grid, .imp-modal .imp-source-grid { grid-template-columns: minmax(0, 1fr); }
   .imp-modal .imp-miss-row { padding: 12px; }
   .imp-modal .imp-imported-body { padding: 13px; }
-  .imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 90px; }
+  .imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 138px; }
 }
 /* Flex rows grow to fill the line when only one field precedes a full-width card. */
 .imp-modal .imp-ask-grid { display: flex; flex-wrap: wrap; align-items: stretch; }
@@ -8961,3 +8975,23 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .imp-modal .imp-missing-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .imp-modal .imp-missing-prices > b { grid-column: 1 / -1; font-size: 12px; color: var(--text); }
 @media (max-width: 620px) { .imp-modal .imp-missing-prices { grid-template-columns: minmax(0, 1fr); } }
+
+/* Keep the native, keyboard-accessible unit select, but make its affordance clear. */
+.imp-modal .order-unit-picker { position: relative; display: block; min-width: 0; }
+.imp-modal .order-unit-picker select[data-order-qty-unit] {
+  appearance: none; -webkit-appearance: none; display: block; width: 100%; min-width: 0;
+  height: 40px; padding: 0 36px 0 12px; cursor: pointer; color: var(--text); font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 9px;
+}
+.imp-modal .order-unit-picker svg { position: absolute; right: 11px; top: 50%; width: 18px; height: 18px; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
+.imp-modal .order-unit-picker select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 620px) { .imp-modal .imp-capacity:not(.weight-only) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 126px; } }
+.imp-modal .imp-imported .order-qty .field input {
+  border: 1px solid var(--line-2); border-radius: 9px; background: var(--field); color: var(--text);
+}
+@media (max-width: 420px) {
+  .imp-modal .imp-capacity:not(.weight-only) { grid-template-columns: minmax(0, 1fr) 126px; }
+  .imp-modal .imp-capacity:not(.weight-only) > label:first-child { grid-column: 1 / -1; }
+  .imp-modal .imp-capacity:not(.weight-only) small { grid-column: 1 / -1; }
+}
+@media (max-width: 380px) { .imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 126px; } }

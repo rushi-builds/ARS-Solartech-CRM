@@ -7066,6 +7066,34 @@ function designBadge() {
  * first two; the TL sees the queue and every drawing, with the load on each
  * designer beside it.
  */
+// Current completion records only: a reopened stage no longer has a completion
+// date, so this is not an immutable assignment or revision history.
+function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
+  if (!sub) return [];
+  return (orders || []).filter((o) => o && stages.some((stage) =>
+    (o.a || {})[stage] && ((((o.verif || {})[stage] || {}).sub === sub) ||
+      deskPeople(o, assignedStage).some((person) => person.sub === sub))));
+}
+
+function recordedCompletionRows(orders, stages) {
+  return orders.map((o) => {
+    const stage = stages.find((key) => (o.a || {})[key]);
+    const date = (o.a || {})[stage];
+    return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
+      <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+      <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
+      <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
+      <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span></div></div></div>`;
+  }).join('');
+}
+
+function myWorkFilter(view, completed, activeCount, completedCount) {
+  return `<div class="work-filter" role="group" aria-label="My work status">
+    <button type="button" class="work-filter-option${!completed ? ' on' : ''}" aria-pressed="${!completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="active">Active <b>${activeCount}</b></button>
+    <button type="button" class="work-filter-option${completed ? ' on' : ''}" aria-pressed="${completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="completed">Completed <b>${completedCount}</b></button>
+  </div>`;
+}
+
 function viewDesign() {
   const m = designStage();
   const team = stageTeam(m);
@@ -7077,6 +7105,7 @@ function viewDesign() {
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
   const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
   const changes = orders.filter((o) => (((o.apr || {}).des) || {}).state === 'changes');
@@ -7102,8 +7131,9 @@ function viewDesign() {
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
   const isChanges = tab === 'changes';
+  const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
-  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+  const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'approve' ? withTl : tab === 'changes' ? changes : open;
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
@@ -7113,13 +7143,13 @@ function viewDesign() {
   // "Overdue only" is a switch on the list in front of you, not a fourth tab: the
   // same question is asked of the pool, of your own desk and of the TL's queue.
   const lateAll = ordered.filter((o) => urgency(o) < 0);
-  const late = !!S.designLate;
+  const late = !isRecorded && !!S.designLate;
   const shown = late ? lateAll : ordered;
   // The selection is a set of order ids that survives the poll, and it is read
   // back against the list on screen so a drawing that moved off this tab does
   // not stay ticked out of sight.
   const shownIds = new Set(shown.map((o) => o.id));
-  const picked = [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
+  const picked = isRecorded ? [] : [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
 
   // Who is carrying what, for the TL: the list is only useful if it says where
   // the work already sits.
@@ -7134,12 +7164,13 @@ function viewDesign() {
     .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
 
   const empty = {
+    recorded: ['No recorded completions', 'Completed drawings recorded under your account appear here.'],
     mine: ['Nothing on your desk', 'A drawing you accept lands here, with its planned date.'],
     pool: ['No order is waiting for a designer', 'New orders arrive here the moment Sales takes them.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
     changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
     all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
-  }[tab];
+  }[isRecorded ? 'recorded' : tab];
 
   const rowHtml = (o) => {
     const st = designState(o);
@@ -7250,6 +7281,7 @@ function viewDesign() {
       </div>
     </div>
     <div class="dsg-bar">
+      ${tab === 'mine' ? myWorkFilter('design', isRecorded, mine.length, recorded.length) : ''}
       ${picked.length ? `<div class="dsg-sel">
         <span class="dsg-sel-n">${picked.length} selected</span>
         <label class="dsg-sel-team">
@@ -7261,15 +7293,16 @@ function viewDesign() {
         <button type="button" class="btn small primary" data-act="dsg-bulk">${icon('user')} Assign</button>
         <button type="button" class="btn small ghost" data-act="dsg-clear">Clear</button>
       </div>` : ''}
-      <button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
+      ${!isRecorded ? `<button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
         aria-pressed="${late ? 'true' : 'false'}"
         title="${late ? 'Show every drawing again' : 'Show only the drawings that are past their date'}">
         ${icon('clock')}<span>Overdue only</span><b>${lateAll.length}</b>
-      </button>
+      </button>` : ''}
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${shown.length
-      ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(shown, ['des']) : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
@@ -7369,16 +7402,15 @@ const DESK_PROFILES = {
     eyebrow: 'QC desk',
     arrived: (o) => !!((o.a || {}).pf),
     open: (o) => !(o.a || {}).qc,
-    // An inspection is a pool by nature: whoever is free picks it up. There is
-    // no "my work" here, and inventing one would draw a second Design desk.
+    // Shared pool stays available; assigned inspections appear in My work.
     poolKey: 'qc',
-    noMine: true,
     empty: {
       pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
+      mine: ['Nothing on your desk', 'Assigned inspections appear here.'],
       late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
       all: ['No inspection is pending', 'Every order on the book has been cleared.'],
     },
-    labels: { pool: 'To inspect', late: 'Overdue', all: 'All inspections' },
+    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All inspections' },
     defaultTab: 'pool',
   },
   dispatch: {
@@ -7456,29 +7488,30 @@ function viewDesk(view) {
   // desk at all, and an order that has not arrived is on a floor below.
   const live = all.filter((o) => P.arrived(o) && P.open(o));
   const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
-  const mine = P.noMine
-    ? []
-    : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
+  const mine = live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
   // "Overdue" is its own list, drawn from the same rows, so the tab and the card
   // above it can never disagree about how many are late.
   const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
   const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
 
+  const completionStages = view === 'production' ? ['pf'] : [stage];
+  const recorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
   const wanted = (S.deskTab || {})[view];
   const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
-    .filter((id) => P.labels[id] && !(id === 'mine' && P.noMine)
+    .filter((id) => P.labels[id]
       && !(id === 'changes' && !changes.length));
   const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
     : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
   const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
 
   const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
-  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+  const isRecorded = tab === 'mine' && (S.workFilter || {})[view] === 'completed';
+  const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
   const ordered = list.slice().sort((a, b) =>
     deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
 
-  const empty = P.empty[tab] || P.empty.all;
+  const empty = isRecorded ? ['No recorded completions', 'Completed work recorded under your account appears here.'] : (P.empty[tab] || P.empty.all);
   const load = new Map();
   for (const o of live) {
     for (const p of deskPeople(o, stage)) {
@@ -7560,8 +7593,10 @@ function viewDesk(view) {
       </div>
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${tab === 'mine' ? `<div class="dsg-bar">${myWorkFilter(view, isRecorded, mine.length, recorded.length)}</div>` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${ordered.length
-      ? `<div class="dsg-list">${ordered.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(ordered, completionStages) : ordered.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
   </div>`;
 }
@@ -9094,6 +9129,13 @@ function dashPeople(D) {
 }
 
 
+function salesMemberOrderRow(o) {
+  return `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
+    <i class="sc-day-dot won"></i><span class="sc-day-name">${esc(o.customer || 'Customer')}</span>
+    <span class="sc-day-meta">${esc(o.date ? fmt(o.date) : '-')}</span><b>${esc(inrShort(o.value))}</b>
+  </button>`;
+}
+
 /** A person, opened: their numbers, their trend, their orders and enquiries. */
 function dashMember(D) {
   const d = D.data;
@@ -9181,15 +9223,11 @@ function dashMember(D) {
           </div>` : ''}
       </div>
       <div class="sc-file-col">
-        <p class="sc-file-label">What they booked</p>
+        <p class="sc-file-label">What they booked · all time</p>
         ${orders.length ? `<div class="sc-file-orders">
-          ${orders.map((o) => `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
-            <i class="sc-day-dot won"></i>
-            <span class="sc-day-name">${esc(o.customer || o.no || '-')}</span>
-            <span class="sc-day-meta">${esc(fmt(o.date))}</span>
-            <b>${esc(inrShort(o.value))}</b>
-          </button>`).join('')}
-        </div>` : '<p class="sc-empty">No order yet. The first one is the hard one.</p>'}
+          ${orders.slice(0, 6).map(salesMemberOrderRow).join('')}
+          ${orders.length > 6 ? `<details class="sc-unassigned"><summary><b>Earlier orders</b><span>${orders.length - 6} more</span></summary>${orders.slice(6).map(salesMemberOrderRow).join('')}</details>` : ''}
+        </div>` : '<p class="sc-empty">No booked orders are recorded for this member.</p>'}
       </div>
     </div>
   </div>`;
@@ -15763,11 +15801,11 @@ function orderQtyMt(raw, unit) {
 function orderQtyField(name, unitName, value, unit = 'MT', attrs = '') {
   return `<div class="order-qty" data-order-qty>
     <label class="field"><span>Quantity${name === 'mt' ? ' *' : ''}</span><input name="${esc(name)}" type="number" step="any" min="0" inputmode="decimal" value="${esc(value ?? '')}" ${attrs} data-order-qty-value /></label>
-    <label class="field"><span>Unit</span><select name="${esc(unitName)}" data-order-qty-unit aria-label="Quantity unit">
+    <label class="field"><span>${name === 'mt' ? 'Unit' : 'Weight unit'}</span>${name === 'mt' ? '' : '<span class="order-unit-picker">'}<select name="${esc(unitName)}" data-order-qty-unit aria-label="${name === 'mt' ? 'Quantity unit' : 'Weight unit'}">
       ${unit === '' ? '<option value="" selected>Choose unit</option>' : ''}
-      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>MT (tonne)</option>
+      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>${name === 'mt' ? 'MT (tonne)' : 'MT / tonne'}</option>
       <option value="kg" ${unit === 'kg' ? 'selected' : ''}>kg</option>
-    </select></label>
+    </select>${name === 'mt' ? '' : '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'}</label>
     <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
   </div>`;
 }
@@ -15779,9 +15817,10 @@ function paintOrderQty(root) {
   const hint = root.querySelector('[data-order-qty-hint]');
   if (!input || !unit || !hint) return;
   const mt = orderQtyMt(input.value, unit.value);
-  hint.textContent = mt !== null && unit.value === 'kg'
+  const conversion = mt !== null && unit.value === 'kg'
     ? `${mt} MT · rate is per MT`
     : '1 MT = 1,000 kg · rate is per MT';
+  hint.textContent = root.closest('.imp-modal') ? `Choose kg or MT; the number stays the same · ${conversion}` : conversion;
 }
 
 document.addEventListener('input', (ev) => {
@@ -18584,10 +18623,10 @@ function askFieldsHtml(suggest, which, mode) {
         ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
           value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
-        <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
+        <label><span>Weight unit</span><span class="order-unit-picker"><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
           <option value="kg">kg</option><option value="MT" selected>MT / tonne</option>
-        </select></label>
-        <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
+        </select><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label>
+        <small data-order-qty-hint>Choose kg or MT; the number stays the same · 1 MT = 1,000 kg · rate is per MT</small>
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -19096,7 +19135,7 @@ function importSourceFoundHtml(value) {
   </section>`;
 }
 function importedValuesHtml(content, fileName, description = 'Review and edit the values found in the file.') {
-  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-chevron" aria-hidden="true">⌄</span></summary>
+  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-action" aria-hidden="true"><span class="imp-imported-show">View</span><span class="imp-imported-hide">Hide</span><span class="imp-imported-chevron"><svg viewBox="0 0 20 20" fill="none"><path d="m7.5 4.5 5.5 5.5-5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span></summary>
     <div class="imp-imported-body">${fileName ? `<p class="imp-imported-file">${esc(fileName)}</p>` : ''}${content}</div></details>`;
 }
 
@@ -23580,6 +23619,13 @@ const ACTIONS = {
     const view = S.view;
     if (!S.deskTab) S.deskTab = {};
     S.deskTab[view] = el.dataset.tab || 'pool';
+    render();
+  },
+  'work-filter': (el) => {
+    const view = el.dataset.view;
+    if (!['design', 'purchase', 'production', 'qc', 'dispatch'].includes(view)) return;
+    if (!S.workFilter) S.workFilter = {};
+    S.workFilter[view] = el.dataset.filter === 'completed' ? 'completed' : 'active';
     render();
   },
   // The drawing, on screen, with the decision under it.

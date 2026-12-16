@@ -4489,7 +4489,7 @@ app.get('/api/sales/board', async (c) => {
       ...box,
       orders: mine.length,
       ordersValue,
-      recent: mine.slice(0, 6).map((x) => ({
+      recent: mine.map((x) => ({
         id: String(x.id), no: String(x.no || ''), customer: String(x.customer || ''),
         date: String(x.date || '').slice(0, 10), value: Number(x.value) || 0,
       })),

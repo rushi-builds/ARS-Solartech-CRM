@@ -626,8 +626,17 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_grand_total,ask_gst,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_priority,ask_rate,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const cap = done.querySelector('.imp-capacity');
-  ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'Weight,Unit', 'only missing weight and its unit are shown when kWp was found');
+  ok(cap && [...cap.querySelectorAll('label > span:first-child')].map((x) => x.textContent).join(',') === 'Weight,Weight unit', 'only missing weight and its unit are shown when kWp was found');
   ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'MT', 'kg is first, MT remains the safe default');
+  ok(!!cap.querySelector('.order-unit-picker svg[aria-hidden="true"]') && cap.querySelector('select').getAttribute('aria-label') === 'Weight unit', 'the native weight selector has a visible decorative chevron and accessible name');
+  cap.querySelector('[name="ask_mt"]').value = '1000';
+  cap.querySelector('select').value = 'kg';
+  cap.querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(cap.querySelector('[data-order-qty-hint]').textContent.includes('1 MT') && cap.querySelector('[name="ask_mt"]').value === '1000' && window.orderQtyMt('1000', 'kg') === 1, 'changing the unit updates the conversion hint without changing the entered number');
+  cap.querySelector('[name="ask_mt"]').value = '';
+  cap.querySelector('select').value = 'MT';
+  cap.querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
+  ok(imported.querySelector('.imp-imported-show') && imported.querySelector('.imp-imported-hide') && imported.querySelector('.imp-imported-chevron svg'), 'imported values offers clear view and hide indicators');
   const salesOwnerRow = done.querySelector('[data-param="sales_owner"]');
   ok(salesOwnerRow && salesOwnerRow.nextElementSibling.id === 'ordImpDesign', 'design question is immediately after sales owner');
   ok(!/Their names go on Design/.test(done.querySelector('#ordImpDesignWho').textContent), 'designer explanation is not duplicated');
