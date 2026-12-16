@@ -2465,6 +2465,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    keep their own rhythm. */
 .ob-tool { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
 .ob-gap { flex: 1 1 auto; }
+.ob-actions { display: inline-flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-left: auto; }
 .ob-search { position: relative; display: flex; align-items: center; min-width: 240px; flex: 1 1 240px; max-width: 340px; }
 .ob-search > svg {
   position: absolute; left: 13px; width: 14px; height: 14px; color: var(--text-3);
@@ -2480,6 +2481,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a0b3' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
   background-repeat: no-repeat; background-position: right 11px center; background-size: 12px 12px;
 }
+.ob-tool .ob-sort { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.ob-tool .ob-sort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ob-tool .ob-shown { background: var(--surface); border-color: var(--line); color: var(--text-3); padding: 6px 11px; }
 .ob-tool .btn.ghost { color: var(--text-3); }
 

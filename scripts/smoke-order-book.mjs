@@ -41,7 +41,7 @@ const order = (over) => ({
     rag: 'RED', stage: 'Sales handover', dept: 'Sales', stageNo: 0, progress: 25,
     daysLeft: -9, bufferDays: 0, forecastDispatch: '2026-12-17', plan: {},
   },
-  conf_date: '2026-11-23', due_date: '2026-12-08',
+  conf_date: '2026-11-23', due_date: '2026-12-08', created_at: '2026-12-02T10:00:00.000Z',
   ...over,
 });
 
@@ -50,7 +50,7 @@ window.eval(`
   S.picked = new Set();
   S.d = {
     me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Management' },
-    orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
+    orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, created_at: '2026-12-01T10:00:00.000Z', live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
     meta: { stages: [{ no: 0, label: 'Sales handover' }, { no: 1, label: 'Sales order' }, { no: 7, label: 'Dispatch' }] },
     capabilities: { order: true, disp: true, dsp: true, qc: true, settings: true, users: true, delete: true },
     settings: { tight: 3 }, users: [], notices: [], alerts: [],
@@ -68,11 +68,14 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   ok(!!tool.querySelector('.ob-search svg'), 'the search box carries a magnifier');
   ok(/Search customer, project, order no/.test(tool.querySelector('.ob-search input').placeholder),
     'and says what it searches');
-  const sels = [...tool.querySelectorAll('select.ob-sel')];
+  const sels = [...tool.querySelectorAll('select.ob-sel:not(#fSort)')];
   ok(sels.length === 3, 'three filters', String(sels.length));
   ok(sels.map((s) => s.options[0].textContent).join(' / ') === 'All status / Any timeline / Any stage',
     'named the way the shop named them', sels.map((s) => s.options[0].textContent).join(' / '));
   ok(/2 shown/.test(tool.textContent), 'the count of what is shown');
+  const sorter = tool.querySelector('#fSort');
+  ok(!!sorter && sorter.value === 'newest' && sorter.getAttribute('aria-label') === 'Sort orders', 'sorting is labelled and defaults to newest first');
+  ok([...sorter.options].map((o) => o.textContent.trim()).join(' | ') === 'Newest first | Oldest first | Due date (soonest) | Customer A-Z', 'all four sorting options are available');
   const green = tool.querySelector('.btn.accept');
   ok(!!green && /Import order/.test(green.textContent), 'Import order is the soft green button');
   ok(!!green && /data-act="import"/.test(green.outerHTML), 'and still opens the importer');
@@ -160,6 +163,44 @@ console.log('\nthe layout holds on a phone');
 {
   ok(/#view table\.rows-as-cards td \{/.test(css), 'the rows still fold into cards');
   ok(/@media \(max-width: 760px\) \{\s*\.ob-search \{ max-width: none; \}/.test(css), 'and the toolbar stops stretching');
+}
+
+console.log('\nsorting uses CRM creation time and respects existing filters');
+{
+  const fixtures = [
+    order({ id: 'A-1', customer: 'Zulu Solar', created_at: '2025-01-01T00:00:00Z', po_date: '2027-01-01', due_date: null }),
+    order({ id: 'A-3', customer: 'alpha Energy', created_at: '2026-02-01T00:00:00Z', po_date: '2020-01-01', due_date: '2026-02-15' }),
+    order({ id: 'A-2', customer: 'Beta Power', created_at: '2026-02-01T00:00:00Z', due_date: '2026-01-15', status: 'closed' }),
+    order({ id: 'A-4', customer: '', created_at: null, due_date: 'invalid' }),
+  ];
+  window.eval(`S.d.orders = ${JSON.stringify(fixtures)}; S.orderListSort = 'newest'; S.q = ''; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.lateStep = false;`);
+  const ids = () => window.eval('filteredOrders().map((o) => o.id).join(",")');
+  ok(ids() === 'A-3,A-2,A-1,A-4', 'newest uses creation time, not PO date, and missing times go last', ids());
+  ok(window.eval('S.d.orders.map((o) => o.id).join(",")') === 'A-1,A-3,A-2,A-4', 'sorting does not mutate the shared snapshot');
+  window.eval("S.orderListSort = 'oldest'");
+  ok(ids() === 'A-1,A-2,A-3,A-4', 'oldest first has deterministic ties and missing times last', ids());
+  window.eval("S.orderListSort = 'due'");
+  ok(ids() === 'A-2,A-3,A-1,A-4', 'due date is soonest first with invalid and missing dates last', ids());
+  window.eval("S.orderListSort = 'customer'");
+  ok(ids() === 'A-3,A-2,A-1,A-4', 'customer sorting ignores case and leaves empty names last', ids());
+  window.eval("S.q = 'power'; S.status = 'closed'; S.orderListSort = 'newest'");
+  ok(ids() === 'A-2', 'search and status filters still work with sorting', ids());
+  window.eval("S.q = ''; S.status = 'all'; S.orderListSort = 'newest'; S.d.orders.push(" + JSON.stringify(order({ id: 'A-5', created_at: '2026-03-01T00:00:00Z' })) + ")");
+  ok(ids().startsWith('A-5,'), 'a newly added order rises to the top');
+  window.eval("S.d.orders.find((o) => o.id === 'A-1').updated_at = '2028-01-01T00:00:00Z'");
+  ok(ids().startsWith('A-5,'), 'editing an older order does not make it newest');
+  const host = window.document.createElement('div');
+  window.document.body.appendChild(host);
+  window.__ordersHost = host;
+  window.eval('window.__oldRender = render; render = () => patchHtml(window.__ordersHost, viewOrders())');
+  window.eval('render()');
+  const select = host.querySelector('#fSort');
+  select.value = 'oldest';
+  select.dispatchEvent(new window.Event('input', { bubbles: true }));
+  ok(window.eval('S.orderListSort') === 'oldest' && host.querySelector('#fSort').value === 'oldest', 'the sorting control updates the live view');
+  ok(/A-1/.test(host.querySelector('tbody tr').textContent), 'the painted rows actually reorder');
+  window.eval('render = window.__oldRender');
+  host.remove();
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

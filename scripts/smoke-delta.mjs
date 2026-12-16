@@ -141,6 +141,7 @@ try {
 
   const first = await fullSnapshot();
   let client = first.snap;
+  ok(client.orders.length > 0 && client.orders.every((o) => typeof o.created_at === 'string' && Number.isFinite(Date.parse(o.created_at))), 'bootstrap provides each order creation timestamp for sorting');
   // The cursor is the newest event id the client holds. Taking it from the
   // revision counter would be off by however many writes have happened, which
   // is exactly the kind of silent staleness this feature must not have.
@@ -169,6 +170,7 @@ try {
 
   /* ── 3. one order edited ── */
   const target = client.orders[0].id;
+  const targetCreatedAt = client.orders[0].created_at;
   const res1 = await fetch(BASE + '/api/orders/' + encodeURIComponent(target), {
     method: 'PATCH', headers: H, body: JSON.stringify({ remarks: 'delta probe' }),
   }).then(json);
@@ -177,6 +179,7 @@ try {
   const d1 = await delta(seq0, first.snap.revision);
   ok(d1.body.note === 'delta', 'the change is reported as a delta');
   ok(!!d1.body.expanded?.orders, 'and it carries the changed order');
+  ok(d1.body.expanded?.orders?.find((o) => o.id === target)?.created_at === targetCreatedAt, 'editing preserves the creation timestamp in the delta');
   ok(d1.bytes < first.bytes / 4, 'the delta is a quarter of the snapshot or less',
     `${d1.bytes} B vs ${first.bytes} B`);
 
