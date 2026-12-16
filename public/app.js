@@ -18215,18 +18215,24 @@ function suggestOrder(grid, fileName) {
   const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
   const flat = rowsText.join(' \n ');
   const dateIn = (text) => {
-    const m = /(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/.exec(text || '');
+    // Only a date immediately after the label (or in its adjacent cell) is
+    // evidence. Searching the whole row can steal the next field's date.
+    const m = /^\s*[:=]?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})(?=$|\s|[,;])/.exec(text || '');
     return m ? parseDate(m[1]) : null;
   };
   const after = (label) => {
+    const dates = [];
     for (const row of rowsText) {
       const match = label.exec(row);
-      if (match) {
-        const date = dateIn(row.slice(match.index + match[0].length));
-        if (date) return date;
-      }
+      if (!match) continue;
+      const parts = row.slice(match.index + match[0].length).split('|');
+      const first = parts[0].trim();
+      const value = !first || /^[:=]$/.test(first) ? (parts[1] || '') : first;
+      const date = dateIn(value);
+      if (date) dates.push(date);
     }
-    return null;
+    // Contradictory labelled dates require a person to resolve them.
+    return dates.length && dates.every((date) => date === dates[0]) ? dates[0] : null;
   };
   const out = {
     customer: buyerFromGrid(grid),
