@@ -273,6 +273,15 @@ console.log('\nDocument totals, review and page separation');
   ok(unlabelled.order.grand_total === null && unlabelled.order.po_date === null, 'no grand total or PO date is inferred from another field or filename');
   const dated = window.extractDocumentOrder([['OC Number','OC/26-27/111','PO Date','14/12/2026'], ['ERP Confirmation Date','15/12/2026']], 'order.pdf');
   ok(dated.order.po_date === '2026-12-14' && dated.order.conf_date === '2026-12-15', 'explicit dates are read after their own labels');
+  const missingPo = window.extractDocumentOrder([['PO Date', 'OC Date', '12/12/2026']], 'order.pdf');
+  ok(missingPo.order.po_date === null, 'a missing PO date does not steal the neighbouring OC date');
+  const missingConf = window.extractDocumentOrder([['Confirmation Date', 'Delivery Date', '12/12/2026']], 'order.pdf');
+  ok(missingConf.order.conf_date === null, 'a missing confirmation date does not steal the delivery date');
+  const conflict = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['PO Date', '02/12/2026']], 'order.pdf');
+  ok(conflict.order.po_date === null, 'conflicting PO dates stay blank for review');
+  const repeatedDate = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['PO Date', '01/12/2026']], 'order.pdf');
+  ok(repeatedDate.order.po_date === '2026-12-01', 'matching repeated dates are accepted');
+
   const review = window.importDocumentReviewHtml({customer: 'Sample Buyer', kwp: 12, ref: ''});
   ok(/data-import-document="kwp"/.test(review) && /data-import-document="ref"/.test(review), 'capacity and reference can be reviewed and corrected');
   const totals = window.importGrandTotalsHtml([{customer:'Sample Buyer', grand_total:1510400}]);
