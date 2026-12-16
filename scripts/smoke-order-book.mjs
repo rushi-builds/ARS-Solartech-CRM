@@ -72,7 +72,7 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   ok(sels.length === 3, 'three filters', String(sels.length));
   ok(sels.map((s) => s.options[0].textContent).join(' / ') === 'All status / Any timeline / Any stage',
     'named the way the shop named them', sels.map((s) => s.options[0].textContent).join(' / '));
-  ok(/2 shown/.test(tool.textContent), 'the count of what is shown');
+  ok(!/\bshown\b|Overdue step/.test(tool.textContent), 'the toolbar does not show the count or overdue-step control');
   const sorter = tool.querySelector('#fSort');
   ok(!!sorter && sorter.value === 'newest' && sorter.getAttribute('aria-label') === 'Sort orders', 'sorting is labelled and defaults to newest first');
   ok([...sorter.options].map((o) => o.textContent.trim()).join(' | ') === 'Newest first | Oldest first | Due date (soonest) | Customer A-Z', 'all four sorting options are available');
@@ -82,11 +82,9 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   const amber = tool.querySelector('.btn.amber');
   ok(!!amber && /New order/.test(amber.textContent), '+ New order is the soft amber button');
   ok(!!amber && /data-act="new-order"/.test(amber.outerHTML), 'and still opens the new-order form');
-  // Exactly the mock, plus the one switch the dashboard's Delayed card needs:
-  // "only the orders whose live step is past its date". Nothing else.
   const labels = [...tool.querySelectorAll('button, a')].map((b) => b.textContent.replace(/\s+/g, ' ').trim());
-  ok(labels.join(' | ') === 'Overdue step | Import order | + New order',
-    'and the toolbar carries nothing but those three', labels.join(' | '));
+  ok(labels.join(' | ') === 'Import order | + New order',
+    'and the toolbar carries only the two action buttons', labels.join(' | '));
   ok(!/Save view|\bReport\b|\bExport\b/.test(tool.textContent),
     'no Save view, Report or Export beside them');
 }
@@ -121,7 +119,7 @@ console.log('\nthe sheet has the mock columns, in the mock order');
 {
   const heads = [...d.querySelectorAll('.order-book thead th')].map((t) => t.textContent.trim()).filter(Boolean);
   ok(heads.join(' | ') === 'Order | Customer / project | MT | Confirmed | Due | With whom | Forecast dispatch | Buffer | Progress | Status',
-    'eleven columns in the shop order', heads.join(' | '));
+    'columns in the shop order, without an extra date column', heads.join(' | '));
   ok(!!d.querySelector('.order-book thead th.pick input'), 'the pick-all box leads');
   ok(/\.order-book \.table-wrap th \{[^}]*text-transform: uppercase/.test(css), 'the head is small caps');
 }
@@ -138,6 +136,7 @@ console.log('\na row answers the same questions in the same order');
   const mt = row.querySelector('td[data-label="MT"]');
   ok(!!mt && /12/.test(mt.textContent) && !!mt.querySelector('.unit') && /MT/.test(mt.querySelector('.unit').textContent),
     'the weight with its unit on the same line');
+  ok(row.querySelector('[data-label="Order"] .ob-added').textContent.trim() === 'Added 02/Dec/2026', 'CRM creation date is labelled below the order number');
   ok(/23 Nov 26/.test(row.textContent) && /08 Dec 26/.test(row.textContent), 'both dates as day month year, short');
   ok(/Sales handover/.test(row.textContent) && /Sales/.test(row.textContent), 'who holds it, and which desk');
   ok(/17 Dec 26/.test(row.textContent), 'the forecast dispatch');
@@ -163,6 +162,30 @@ console.log('\nthe layout holds on a phone');
 {
   ok(/#view table\.rows-as-cards td \{/.test(css), 'the rows still fold into cards');
   ok(/@media \(max-width: 760px\) \{\s*\.ob-search \{ max-width: none; \}/.test(css), 'and the toolbar stops stretching');
+}
+
+console.log('\nCRM dates and dashboard overdue filter');
+{
+  ok(window.eval("orderCreatedDate({created_at:'2026-12-01T20:00:00Z'})") === '02/Dec/2026', 'creation date uses India time across UTC midnight');
+  ok(window.eval("orderCreatedDate({created_at:'invalid'})") === 'Not recorded', 'invalid creation dates are not guessed');
+  ok(window.eval("orderCreatedDate({})") === 'Not recorded', 'missing creation dates are not guessed');
+  const refRow = window.document.createElement('tbody');
+  refRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({ref: 'OC/26-27/254', created_at: '2026-12-17T10:00:00Z'}))})`);
+  const orderCell = refRow.querySelector('[data-label="Order"]');
+  ok(orderCell.textContent.indexOf('OC/26-27/254') < orderCell.textContent.indexOf('ARS-2627-001') && orderCell.textContent.indexOf('ARS-2627-001') < orderCell.textContent.indexOf('Added 17/Dec/2026'), 'added date follows the reference and CRM order number');
+  const missingRow = window.document.createElement('tbody');
+  missingRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({created_at: null}))})`);
+  ok(missingRow.querySelector('.ob-added').textContent.trim() === 'Added date unavailable', 'missing creation dates do not show a made-up date');
+  window.eval('S.lateStep = true');
+  const delayed = window.document.createElement('div');
+  delayed.innerHTML = window.eval('viewOrders()');
+  ok(!!delayed.querySelector('.ob-active-filter [data-act="ord-late-step"]'), 'dashboard overdue filter is visible and clearable when active');
+  ok(!delayed.querySelector('.ob-tool [data-act="ord-late-step"]'), 'active overdue filter stays out of the toolbar');
+  window.eval('window.__savedRender = render; render = () => {}; ACTIONS["ord-late-step"]()');
+  ok(window.eval('S.lateStep') === false, 'clear filter removes the dashboard overdue restriction');
+  window.eval('S.lateStep = true; ACTIONS["orders-clear"]()');
+  ok(window.eval('S.lateStep') === false, 'show everything also clears the dashboard overdue restriction');
+  window.eval('render = window.__savedRender');
 }
 
 console.log('\nsorting uses CRM creation time and respects existing filters');
