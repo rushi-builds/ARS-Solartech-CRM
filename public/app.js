@@ -7089,7 +7089,6 @@ function recordedCompletionRows(orders, stages) {
 
 function myWorkFilter(view, completed, activeCount, completedCount) {
   return `<div class="work-filter" role="group" aria-label="My work status">
-    <span class="work-filter-label">My work</span>
     <button type="button" class="work-filter-option${!completed ? ' on' : ''}" aria-pressed="${!completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="active">Active <b>${activeCount}</b></button>
     <button type="button" class="work-filter-option${completed ? ' on' : ''}" aria-pressed="${completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="completed">Completed <b>${completedCount}</b></button>
   </div>`;

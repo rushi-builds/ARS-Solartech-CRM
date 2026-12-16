@@ -6297,7 +6297,6 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 2px; }
 .dsg-bar:empty { display: none; }
 .work-filter { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; }
-.work-filter-label { padding: 0 8px; color: var(--text-2); font-size: 12px; font-weight: 650; }
 .work-filter-option { border: 0; border-radius: 9px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; padding: 7px 10px; }
 .work-filter-option.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 .work-filter-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
