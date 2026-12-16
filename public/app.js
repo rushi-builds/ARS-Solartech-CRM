@@ -970,7 +970,7 @@ const icon = (name) => {
 const LIKE_QUEUE = new Map();
 
 const S = {
-  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', lateStep: false, open: null,
+  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', lateStep: false, orderListSort: 'newest', open: null,
   // An order a link asked for, opened once the snapshot that holds it arrives.
   openIntent: null,
   /**
@@ -3815,6 +3815,48 @@ function matchScore(text, q) {
 }
 
 /* ── orders ────────────────────────────────────────────────── */
+// Sort only the visible list, never the shared snapshot. The CRM creation time
+// is distinct from the customer's PO date and must not change when an order is
+// edited. Missing or invalid dates are placed last in either direction.
+function orderCreatedTime(order) {
+  const value = typeof order.created_at === 'string' ? order.created_at.trim() : '';
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function orderIdCompare(a, b) {
+  return String(a.id || '').localeCompare(String(b.id || ''), undefined, { numeric: true, sensitivity: 'base' });
+}
+function orderCreatedCompare(a, b, oldest = false) {
+  const x = orderCreatedTime(a), y = orderCreatedTime(b);
+  if (x === null || y === null) {
+    if (x !== y) return x === null ? 1 : -1;
+  } else if (x !== y) return oldest ? x - y : y - x;
+  return oldest ? orderIdCompare(a, b) : orderIdCompare(b, a);
+}
+function orderDueTime(order) {
+  const date = typeof order.due_date === 'string' ? order.due_date.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const time = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? time : null;
+}
+function compareOrderList(a, b, sort) {
+  if (sort === 'oldest') return orderCreatedCompare(a, b, true);
+  if (sort === 'due') {
+    const x = orderDueTime(a), y = orderDueTime(b);
+    if (x === null || y === null) {
+      if (x !== y) return x === null ? 1 : -1;
+    } else if (x !== y) return x - y;
+  } else if (sort === 'customer') {
+    const x = String(a.customer || '').trim(), y = String(b.customer || '').trim();
+    if (!x || !y) {
+      if (Boolean(x) !== Boolean(y)) return x ? -1 : 1;
+    } else {
+      const cmp = x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
+      if (cmp) return cmp;
+    }
+  }
+  return orderCreatedCompare(a, b);
+}
 function filteredOrders() {
   const q = S.q.trim().toLowerCase();
   return S.d.orders.filter((o) => {
@@ -3827,7 +3869,7 @@ function filteredOrders() {
     if (S.lateStep && !(Number((o.live || {}).daysOverdue) > 0)) return false;
     if (!q) return true;
     return [o.id, o.ref, o.customer, o.project, o.sales_owner, o.remarks].filter(Boolean).join(' ').toLowerCase().includes(q);
-  });
+  }).sort((a, b) => compareOrderList(a, b, S.orderListSort));
 }
 
 function viewOrders() {
@@ -3860,6 +3902,9 @@ function viewOrders() {
       ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
         .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
+    <label class="ob-sort"><span>Sort by</span><select id="fSort" class="ob-sel" aria-label="Sort orders">
+      ${opt('newest', 'Newest first', S.orderListSort)}${opt('oldest', 'Oldest first', S.orderListSort)}${opt('due', 'Due date (soonest)', S.orderListSort)}${opt('customer', 'Customer A-Z', S.orderListSort)}
+    </select></label>
     <button type="button" class="ob-chip${S.lateStep ? ' on' : ''}" data-act="ord-late-step"
       aria-pressed="${S.lateStep ? 'true' : 'false'}"
       title="${S.lateStep ? 'Show every step again' : 'Only orders whose live step is past its planned date'}">
@@ -3882,8 +3927,10 @@ function viewOrders() {
       <button class="btn ghost small" data-act="bulk-clear">Clear</button>
     </div>` : ''}
     <span class="ob-gap"></span>
-    <button class="btn accept small" data-act="import" title="Read an order sheet into the book">${icon('upload')} Import order</button>
-    <button class="btn amber small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
+    <div class="ob-actions">
+      <button class="btn accept small" data-act="import" title="Read an order sheet into the book">${icon('upload')} Import order</button>
+      <button class="btn amber small" data-act="new-order" ${cap('order') ? '' : 'disabled'}>+ New order</button>
+    </div>
   </div>
 
   ${viewChips()}
@@ -26409,6 +26456,7 @@ document.addEventListener('input', (ev) => {
   if (ev.target.id === 'fStatus') { S.status = ev.target.value; render(); }
   if (ev.target.id === 'fRag') { S.rag = ev.target.value; render(); }
   if (ev.target.id === 'fStage') { S.stage = ev.target.value; render(); }
+  if (ev.target.id === 'fSort') { S.orderListSort = ev.target.value; render(); }
 });
 
 // Audit search is debounced: it hits the server, so typing must not fire a
