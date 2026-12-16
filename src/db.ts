@@ -1223,6 +1223,7 @@ export type OrderRow = {
   kwp: number | null;
   mt: number | null;
   grand_total?: number | null;
+  document_values?: string | null;
   po_date: string | null;
   conf_date: string | null;
   due_date: string | null;
@@ -1563,6 +1564,7 @@ export function enrich(
     // A held order carries its hold; an order that has never been held pays
     // nothing for the feature in a snapshot that carries the whole book.
     const row = { ...o } as OrderRow;
+    if (!row.document_values) delete row.document_values;
     if (!row.hold_at) {
       delete row.hold_at;
       delete row.hold_by;
@@ -1595,6 +1597,30 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
       const n = Number(v);
       return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
     }
+    if (k === 'document_values') {
+      try {
+        const doc = typeof v === 'string' ? JSON.parse(v) : v;
+        if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+        const money = (x: unknown) => {
+          if (x === '' || x === null || x === undefined) return null;
+          const n = Number(x);
+          return Number.isFinite(n) && n >= 0 && n <= 1e12 ? Math.round(n * 100) / 100 : null;
+        };
+        const qty = (x: unknown) => {
+          if (x === '' || x === null || x === undefined) return null;
+          const n = Number(x);
+          return Number.isFinite(n) && n >= 0 && n <= 1e12 ? n : null;
+        };
+        const lines = (Array.isArray(doc.lines) ? doc.lines : []).slice(0, 50).map((l: any) => ({
+          description: String(l?.description || '').slice(0, 120),
+          quantity: qty(l?.quantity), unit: String(l?.unit || '').slice(0, 24), rate: money(l?.rate),
+          taxes: String(l?.taxes || '').slice(0, 80),
+        })).filter((l: any) => l.description || l.quantity !== null || l.unit || l.rate !== null || l.taxes);
+        const clean = { taxable: money(doc.taxable), tax: money(doc.tax), lines };
+        if (clean.taxable === null && clean.tax === null && !lines.length) return null;
+        return JSON.stringify(clean);
+      } catch { return null; }
+    }
     if (k === 'gst') {
       const n = Number(v);
       return Number.isFinite(n) && n >= 0 && n <= 50 ? Math.round(n * 100) / 100 : null;
@@ -1616,7 +1642,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     if (k === 'po_date' || k === 'conf_date' || k === 'due_date') return validDate(String(v));
     return String(v);
   };
-  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst', 'grand_total',
+  const cols = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'tables', 'rate', 'gst', 'grand_total', 'document_values',
     'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'owner_sub', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));

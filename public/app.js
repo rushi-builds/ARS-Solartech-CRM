@@ -15823,7 +15823,7 @@ function orderModal(existing) {
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
     <label class="field wide"><span>Remarks</span><textarea name="remarks">${esc(o.remarks)}</textarea></label>
-  </div>`;
+  </div>${existing ? documentValuesEditorHtml(o.document_values) : ''}`;
 
   modal({
     title: existing ? `Edit ${o.id}` : 'New order',
@@ -15854,6 +15854,8 @@ function orderModal(existing) {
       const designers = ready ? pickedDesigners(form) : [];
       if (ready && !designers.length) throw new Error('Tick the designers who made the drawing');
       data.designers = designers;
+      const sourceEditor = form.querySelector('[data-document-values]');
+      if (sourceEditor) data.document_values = readDocumentValues(sourceEditor);
       // Move the screen before the network answers. An edit previews its new
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
@@ -15878,6 +15880,7 @@ function orderModal(existing) {
       }
     },
   });
+  document.querySelector('#modalForm')?.addEventListener('click', documentValuesClick);
 }
 
 function dispatchModal(orderId) {
@@ -17781,7 +17784,8 @@ function mapHeaderRow(row, aliases) {
   const cells = row.map((c) => norm(c));
   const idx = {};
   for (const [field, list] of Object.entries(aliases)) {
-    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c));
+    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c))
+      && !(field === 'rate' && !/^(ratepermt|ratemt|pricepermt)$/.test(c));
     let at = cells.findIndex((c) => c && allowed(c) && list.includes(c));
     if (at < 0) {
       at = cells.findIndex((c) => allowed(c) && c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
@@ -17888,6 +17892,8 @@ function ordersFromGrid(grid) {
       kwp: num('kwp'),
       mt: weight.mt,
       grand_total: num('grand_total'),
+      rate: num('rate'),
+      gst: num('gst'),
       ref: get(row, 'ref'),
       _quantityInput: weight.input,
       _quantityUnit: weight.unit,
@@ -18253,6 +18259,8 @@ function suggestOrder(grid, fileName) {
     remarks: '',
     ref: '',
     taxable: null,
+    rate: null,
+    gst: null,
     grand_total: null,
     from: [],
   };
@@ -18277,43 +18285,35 @@ function suggestOrder(grid, fileName) {
     const hit = /sales\s*(?:owner|person|executive|manager|representative|rep)\b\s*[:\-]?\s*([A-Za-z][A-Za-z .'&-]{1,48})/i.exec(salesRow);
     if (hit) out.sales_owner = tidyWords(hit[1].replace(/\s*\|.*$/, '')).slice(0, 60);
   }
-  // The money line. An order confirmation prints its taxable amount, and that
-  // number is the order's value - the plant should not have to price it again
-  // by hand. Read only where the document labels it; a rate per MT is derived
-  // once the quantity is known, because that is the unit the order book stores.
-  const moneyIn = (text) => {
-    const clean = String(text || '').replace(/[^\d.,%\u20b9A-Za-z ]/g, ' ');
-    // A figure followed by a percent sign is a rate of tax, not the amount.
-    const hit = /(\d[\d,]*(?:\.\d{1,2})?)(?!\s*%)/i.exec(clean);
-    const num = hit ? numberFrom(hit[1]) : null;
-    return num && num >= 100 ? num : null;
-  };
-  // The money line, in the shapes an Indian OC actually prints it:
-  // "Taxable Amount 5,62,000.00", "Total Taxable Value: 5,62,000", or the label
-  // on one line with the figure on the next.
-  const label = /(?:taxable|assessable)\s*(?:amount|value)?|total\s*(?:taxable\s*)?(?:amount|value)|invoice\s*value|basic\s*(?:amount|value)/i;
-  const moneyRow = rowsText.findIndex((r) => label.test(r));
-  if (moneyRow >= 0) {
-    const row = String(rowsText[moneyRow] || '');
-    const after = row.replace(new RegExp('^.*?' + label.source, 'i'), '');
-    const num = moneyIn(after) || moneyIn(row);
-    if (num) out.taxable = num;
-    else if (rowsText[moneyRow + 1]) {
-      const next = moneyIn(rowsText[moneyRow + 1]);
-      if (next) out.taxable = next;
+  // Only an explicitly labelled per-MT rate is eligible for the order rate.
+  // A rate next to a kW quantity belongs to that document line instead.
+  const explicitNumber = (label, max = 1e12, allowPercent = false) => {
+    const values = [];
+    for (const row of rowsText) {
+      const hit = label.exec(row);
+      if (!hit) continue;
+      const chunks = row.slice(hit.index + hit[0].length).split('|');
+      const first = chunks[0].trim();
+      const value = !first || /^[:=]$/.test(first) ? (chunks[1] || '') : first;
+      const amount = (allowPercent
+        ? /^\s*[:=]?\s*(?:₹|rs\.?\s*)?\s*([\d,]+(?:\.\d{1,2})?)(?:\s*%)?\s*$/i
+        : /^\s*[:=]?\s*(?:₹|rs\.?\s*)?\s*([\d,]+(?:\.\d{1,2})?)\s*$/i).exec(value);
+      if (!amount) continue;
+      const n = numberFrom(amount[1]);
+      if (n !== null && n >= 0 && n <= max) values.push(n);
     }
-  }
+    return values.length && values.every((n) => n === values[0]) ? values[0] : null;
+  };
+  out.rate = explicitNumber(/\brate\s*(?:per\s*mt|\(\s*(?:₹|rs\.?)?\s*\/\s*mt\s*\)|\/\s*mt)/i);
+  out.gst = explicitNumber(/\bgst\s*(?:rate|%)(?:\s*\(%\))?/i, 50, true)
+    ?? explicitNumber(/\bgst\b(?=\s*[:=]?\s*\d[\d,.]*\s*%)/i, 50, true);
+  out.document_taxable = explicitNumber(/\btotal\s*\(\s*before\s*tax\s*\)|\b(?:total\s*)?taxable\s*(?:amount|value)\b/i);
+  out.document_tax = explicitNumber(/\btotal\s+tax\b/i);
+  // Legacy preview only: never treat a generic total as a before-tax figure.
+  out.taxable = out.document_taxable;
   // Only an explicitly labelled grand total on the same row is safe. Multiple
   // different totals are ambiguous (e.g. several documents); leave blank.
-  const totals = [];
-  for (const row of rowsText) {
-    const hit = /\bgrand\s*total\s*:?\s*(?:\|\s*)?(?:₹\s*)?([\d,]+(?:\.\d{1,2})?)(?![\d.%])/i.exec(row);
-    if (hit) {
-      const n = numberFrom(hit[1]);
-      if (n !== null && n >= 0) totals.push(n);
-    }
-  }
-  if (totals.length && totals.every((n) => n === totals[0])) out.grand_total = totals[0];
+  out.grand_total = explicitNumber(/\bgrand\s*total\b/i);
   const daysFor = (word) => {
     const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
     if (!row) return null;
@@ -18404,6 +18404,9 @@ const IMPORT_PARAMS = [
   { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
   { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
   { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
+  { key: 'ref', label: 'OC / PO number', type: 'text', hint: 'As printed on the document', ask: ['ref'] },
+  { key: 'rate', label: 'Rate ₹ per MT', type: 'number', hint: 'Only if known per MT', ask: ['rate'] },
+  { key: 'gst', label: 'GST %', type: 'number', hint: 'Leave blank if unknown', ask: ['gst'] },
   { key: 'grand_total', label: 'Grand total ₹', type: 'number', hint: 'As printed on the document', ask: ['grand_total'] },
 ];
 
@@ -18497,11 +18500,15 @@ async function revealImportChecks(match, ui) {
  * asked for only when every row is missing it; one row that has a value is
  * enough to answer it for the batch. */
 function askWhich(rows) {
-  return IMPORT_PARAMS
+  const keys = IMPORT_PARAMS
     .filter((param) => (param.key === 'capacity'
       ? rows.every((row) => !hasValue(row.mt))
       : rows.every((row) => !paramValue(row, param))))
     .map((param) => param.key);
+  // The capacity card already asks for kWp when weight is missing. If weight is
+  // present but capacity is absent, ask for kWp separately instead of hiding it.
+  if (rows.length && rows.every((row) => hasValue(row.mt) && !hasValue(row.kwp))) keys.unshift('kwp');
+  return keys;
 }
 
 function askInputHtml(key, type, value, hint) {
@@ -18514,6 +18521,7 @@ function askInputHtml(key, type, value, hint) {
  * sits waiting for a value they do not have. */
 function askFieldsHtml(suggest, which, mode) {
   const params = IMPORT_PARAMS.filter((param) => which.includes(param.key));
+  if (which.includes('kwp')) params.unshift({ key: 'kwp', label: 'Capacity kWp', type: 'number', hint: 'Leave blank if unknown', ask: ['kwp'] });
   if (!params.length) return importDesignCard();
   const salesPos = IMPORT_PARAMS.findIndex((param) => param.key === 'sales_owner');
   let designPlaced = false;
@@ -18583,11 +18591,13 @@ function askFieldsHtml(suggest, which, mode) {
 
 /* Reading one field off the form, as the type the order book stores. */
 function readNumber(raw) {
-  const num = Number(String(raw || '').replace(/[^0-9.]/g, ''));
+  const text = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+  const num = Number(text);
   return Number.isFinite(num) ? num : null;
 }
 
-const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd', 'grand_total'];
+const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd', 'rate', 'gst', 'grand_total'];
 const IMPORT_DATE_KEYS = ['po_date', 'conf_date', 'due_date'];
 
 function askValues(data, keys) {
@@ -18618,12 +18628,12 @@ function blankOrder(fill) {
     o_pro: fill.o_pro === undefined ? null : fill.o_pro,
     o_prd: fill.o_prd === undefined ? null : fill.o_prd,
     remarks: fill.remarks || '',
-    // The money the file printed. `rate` is what the order book stores; the
-    // taxable amount rides along only long enough to work that rate out.
+    // Operational rate and GST are separate from the document's own figures.
     rate: fill.rate === undefined ? null : fill.rate,
     gst: fill.gst === undefined ? null : fill.gst,
     taxable: fill.taxable === undefined ? null : fill.taxable,
     grand_total: fill.grand_total === undefined ? null : fill.grand_total,
+    document_values: fill.document_values || null,
     // The vendor's OC / PO number, printed on the order confirmation.
     ref: fill.ref || '',
   };
@@ -18650,6 +18660,9 @@ function numberFrom(text) {
 /* Each line item in one pass: quantity, unit, and the words that name it. */
 function itemLines(clean) {
   const lines = [];
+  const header = clean.map((row) => row.join(' ')).find((row) => /(?:quantity|qty)/i.test(row) && /\brate\b/i.test(row)) || '';
+  const rateTable = Boolean(header);
+  const taxKinds = [...header.matchAll(/\b(IGST|CGST|SGST)\b/gi)].map((m) => m[1].toUpperCase());
   for (const row of clean) {
     const joined = row.filter(Boolean).join(' | ');
     if (!joined) continue;
@@ -18664,12 +18677,24 @@ function itemLines(clean) {
     for (const cell of row) {
       const text = String(cell || '').trim();
       if (!text) continue;
-      if (qtyPattern.test(text)) break;              // the quantity ends the name
+      const quantityAt = qtyPattern.exec(text);
+      if (quantityAt) {
+        // PDF text can place description and quantity in a single cell.
+        const prefix = text.slice(0, quantityAt.index).trim();
+        if (/[A-Za-z]/.test(prefix) && !prefix.includes('₹')) desc = desc ? `${desc} ${prefix}` : prefix;
+        break;                                       // the quantity ends the name
+      }
       if (text.includes('\u20b9') || !/[A-Za-z]/.test(text)) continue; // money, HSN, tax
       desc = desc ? `${desc} ${text}` : text;
     }
     desc = desc.replace(/^\d+\s*/, '').trim();
-    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90) });
+    const following = joined.slice(hit.index + hit[0].length);
+    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\|)/i.exec(following);
+    const sourceRate = rateTable && rateMatch ? numberFrom(rateMatch[1]) : null;
+    const percentages = [...following.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
+    const sourceTaxes = taxKinds.length && percentages.length === taxKinds.length && percentages.every((n) => Number.isFinite(n) && n >= 0 && n <= 100)
+      ? taxKinds.map((kind, i) => `${kind} ${percentages[i]}%`).join(', ') : '';
+    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceTaxes });
   }
   return lines;
 }
@@ -18739,9 +18764,8 @@ function extractDocumentOrder(grid, fileName) {
   const project = descriptions.length
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
-  // Value comes from the document: the taxable amount over the quantity is the
-  // rate per MT the order book stores, and the drawer multiplies it back out.
-  const rate = guess.taxable && mt ? Math.round((Number(guess.taxable) / Number(mt)) * 100) / 100 : null;
+  // Never turn a document's total or per-kW price into a per-MT order rate.
+  const rate = guess.rate;
   const order = blankOrder({
     customer: guess.customer,
     project,
@@ -18759,7 +18783,9 @@ function extractDocumentOrder(grid, fileName) {
     ref: guess.ref || '',
     remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
+    gst: guess.gst,
     taxable: guess.taxable,
+    document_values: { taxable: guess.document_taxable, tax: guess.document_tax, lines: lines.map((l) => ({ description: l.desc, quantity: l.qty, unit: l.unit, rate: l.sourceRate, taxes: l.sourceTaxes })) },
     grand_total: guess.grand_total,
   });
   const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
@@ -18768,7 +18794,6 @@ function extractDocumentOrder(grid, fileName) {
     order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
   }
   if (weightLines.length > 1) { order._quantityInput = mt; order._quantityUnit = 'MT'; }
-  if (rate !== null) order._rateFromTaxable = true;
   const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
 }
@@ -18803,11 +18828,85 @@ function importDocumentReviewHtml(row) {
       <input data-import-document="${key}" type="${type}" ${type === 'number' ? 'step="any" min="0"' : ''} value="${esc(row[key] ?? '')}" /></label>`).join('')}</div></section>`;
 }
 
-function importGrandTotalsHtml(rows) {
-  return `<section class="imp-quantities"><p class="imp-panel-cap">Review grand total</p>
-    <p class="sub-line">Enter the grand total printed on each document. Check it before saving; it is separate from rate per MT.</p>
-    ${rows.map((row, i) => `<label class="field"><span>${esc(row.customer || row.project || `Order ${i + 1}`)} · Grand total ₹</span>
-      <input type="number" min="0" step="0.01" inputmode="decimal" data-import-grand-total="${i}" value="${esc(row.grand_total ?? '')}" placeholder="Leave blank if unknown" /></label>`).join('')}</section>`;
+// Values printed on the document are kept separately from billing rates.
+function parseDocumentValues(value) {
+  try {
+    const doc = typeof value === 'string' ? JSON.parse(value) : value;
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+  } catch { return {}; }
+}
+
+function documentValueLineHtml(line = {}) {
+  const hint = (value) => hasValue(value) ? 'from file / saved' : 'not found';
+  return `<div class="form-grid" data-document-line>
+    <label class="field"><span>Item description · ${hint(line.description)}</span><input data-doc-description maxlength="120" value="${esc(line.description ?? '')}" /></label>
+    <label class="field"><span>Quantity · ${hint(line.quantity)}</span><input data-doc-quantity type="number" min="0" step="any" value="${esc(line.quantity ?? '')}" /></label>
+    <label class="field"><span>Quantity unit · ${hint(line.unit)}</span><input data-doc-unit maxlength="24" value="${esc(line.unit ?? '')}" placeholder="kW / MT / kg" /></label>
+    <label class="field"><span>Document line rate ₹ · ${hint(line.rate)}</span><input data-doc-rate type="number" min="0" step="0.01" value="${esc(line.rate ?? '')}" /></label>
+    <label class="field"><span>Tax rates on line · ${hint(line.taxes)}</span><input data-doc-taxes maxlength="80" value="${esc(line.taxes ?? '')}" placeholder="e.g. IGST 18%" /></label>
+    <button type="button" class="btn ghost small" data-doc-remove>Remove line</button>
+  </div>`;
+}
+
+function documentValuesEditorHtml(value) {
+  const doc = parseDocumentValues(value);
+  const lines = Array.isArray(doc.lines) && doc.lines.length ? doc.lines.slice(0, 50) : [{}];
+  const hint = (v) => hasValue(v) ? 'from file / saved' : 'not found - enter if known';
+  return `<section class="imp-quantities" data-document-values>
+    <p class="imp-panel-cap">Values printed on the document</p>
+    <p class="sub-line">Review each amount and unit against the PDF. These source figures are stored separately; they do not set the order rate, GST, invoices or Sales totals.</p>
+    <div class="form-grid">
+      <label class="field"><span>Taxable / before-tax total ₹ · ${hint(doc.taxable)}</span><input data-doc-taxable type="number" min="0" step="0.01" value="${esc(doc.taxable ?? '')}" /></label>
+      <label class="field"><span>Total tax ₹ · ${hint(doc.tax)}</span><input data-doc-tax type="number" min="0" step="0.01" value="${esc(doc.tax ?? '')}" /></label>
+    </div>
+    <div data-document-lines>${lines.map(documentValueLineHtml).join('')}</div>
+    <button type="button" class="btn ghost small" data-doc-add>Add document line</button>
+  </section>`;
+}
+
+function readDocumentValues(editor) {
+  const number = (input, label) => {
+    const raw = String(input?.value || '').trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 1e12) throw new Error(`Check ${label}`);
+    return n;
+  };
+  const lineEls = [...editor.querySelectorAll('[data-document-line]')];
+  if (lineEls.length > 50) throw new Error('Use up to 50 document lines');
+  const lines = lineEls.map((line) => ({
+    description: line.querySelector('[data-doc-description]').value.trim(),
+    quantity: number(line.querySelector('[data-doc-quantity]'), 'document quantity'),
+    unit: line.querySelector('[data-doc-unit]').value.trim(),
+    rate: number(line.querySelector('[data-doc-rate]'), 'document line rate'),
+    taxes: line.querySelector('[data-doc-taxes]').value.trim(),
+  })).filter((line) => line.description || line.quantity !== null || line.unit || line.rate !== null || line.taxes);
+  const taxable = number(editor.querySelector('[data-doc-taxable]'), 'document taxable amount');
+  const tax = number(editor.querySelector('[data-doc-tax]'), 'document tax');
+  return taxable === null && tax === null && !lines.length ? null : { taxable, tax, lines };
+}
+
+function documentValuesClick(event) {
+  const add = event.target.closest('[data-doc-add]');
+  const remove = event.target.closest('[data-doc-remove]');
+  const editor = (add || remove)?.closest('[data-document-values]');
+  if (!editor) return;
+  if (add && editor.querySelectorAll('[data-document-line]').length < 50) {
+    editor.querySelector('[data-document-lines]').insertAdjacentHTML('beforeend', documentValueLineHtml());
+  }
+  if (remove) remove.closest('[data-document-line]').remove();
+}
+
+function importGrandTotalsHtml(rows, document = false) {
+  const status = (v) => hasValue(v) ? 'from file' : 'not found - enter if known';
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review price and reference</p>
+    <p class="sub-line">Check the document. The order rate per MT and GST are separate from the source line rates below; leave either blank if unknown.</p>
+    ${rows.map((row, i) => `<div class="form-grid"><b class="wide">${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
+      ${document ? '' : `<label class="field"><span>OC / PO number · ${status(row.ref)}</span><input data-import-ref="${i}" type="text" value="${esc(row.ref ?? '')}" /></label>`}
+      <label class="field"><span>Rate ₹ per MT · ${status(row.rate)}</span><input data-import-rate="${i}" type="number" min="0" step="0.01" value="${esc(row.rate ?? '')}" /></label>
+      <label class="field"><span>GST % · ${status(row.gst)}</span><input data-import-gst="${i}" type="number" min="0" max="50" step="0.01" value="${esc(row.gst ?? '')}" /></label>
+      <label class="field"><span>Grand total ₹ · ${status(row.grand_total)}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-import-grand-total="${i}" value="${esc(row.grand_total ?? '')}" placeholder="Leave blank if unknown" /></label>
+    </div>`).join('')}</section>`;
 }
 
 function detectedListHtml(row) {
@@ -19070,7 +19169,6 @@ function importModal() {
           const mt = orderQtyMt(input.value, unit.value);
           if (mt === null || mt <= 0) throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
           row.mt = mt;
-          if (row._rateFromTaxable) row.rate = null;
         } else if (row._quantityInput !== undefined && String(row._quantityInput).trim() && row.mt === null) {
           throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
         }
@@ -19084,6 +19182,17 @@ function importModal() {
             } else row[key] = raw || null;
           }
         }
+        for (const key of ['rate', 'gst', 'ref']) {
+          const input = form.querySelector(`[data-import-${key}="${i}"]`);
+          if (!input) continue;
+          const raw = input.value.trim();
+          if (key === 'ref') row.ref = raw;
+          else {
+            const n = Number(raw);
+            if (raw && (!Number.isFinite(n) || n < 0 || (key === 'gst' && n > 50))) throw new Error(`Check ${key === 'gst' ? 'GST percent' : 'rate per MT'}`);
+            row[key] = raw ? n : null;
+          }
+        }
         const totalInput = form.querySelector(`[data-import-grand-total="${i}"]`);
         if (totalInput) {
           const raw = totalInput.value.trim();
@@ -19093,7 +19202,6 @@ function importModal() {
         }
         delete row._quantityInput;
         delete row._quantityUnit;
-        delete row._rateFromTaxable;
       }
       if (!rows.length) {
         if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
@@ -19106,13 +19214,12 @@ function importModal() {
           }
         }
       }
-      // A file that printed the taxable amount but no quantity gets its rate
-      // once the MT has been typed on the review card: value over quantity.
       for (const row of rows) {
-        if (!hasValue(row.rate) && hasValue(row.taxable) && hasValue(row.mt) && Number(row.mt) > 0) {
-          row.rate = Math.round((Number(row.taxable) / Number(row.mt)) * 100) / 100;
-        }
+        if (hasValue(row.gst) && (!Number.isFinite(Number(row.gst)) || Number(row.gst) < 0 || Number(row.gst) > 50)) throw new Error('GST must be between 0 and 50 percent');
+        if (hasValue(row.rate) && (!Number.isFinite(Number(row.rate)) || Number(row.rate) < 0)) throw new Error('Check rate per MT');
       }
+      const documentEditor = form.querySelector('[data-document-values]');
+      if (documentEditor && rows.length === 1) rows[0].document_values = readDocumentValues(documentEditor);
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
       // The Design answer, once, on every row: the server reads it per order,
       // the same way it reads the sheet's own design columns.
@@ -19214,6 +19321,7 @@ function importModal() {
   const wireSkip = () => {
     if (!done) return;
     done.addEventListener('click', (e) => {
+      documentValuesClick(e);
       const skip = e.target.closest('[data-imp-skip]');
       if (skip) {
         const row = skip.closest('.imp-miss-row');
@@ -19373,7 +19481,7 @@ function importModal() {
             : '';
           const multipleCapacities = doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1;
           const score = importScore([doc.order]);
-          const asks = askWhich([doc.order]).filter((key) => key !== 'grand_total');
+          const asks = askWhich([doc.order]).filter((key) => !['grand_total', 'rate', 'gst', 'ref'].includes(key));
           const rawFilled = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
             'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks']
             .filter((key) => hasValue(doc.order[key]));
@@ -19387,7 +19495,7 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml({ ...doc.guess, kwp: hasValue(doc.order.kwp) ? null : doc.guess.kwp }, asks, 'table') + importDocumentReviewHtml(doc.order) + (multipleCapacities ? `<label class="field"><span><input type="checkbox" data-confirm-capacity /> I checked whether the capacity lines are separate and corrected the kWp above if needed.</span></label>` : '') + importQuantitiesHtml([doc.order]) + importGrandTotalsHtml([doc.order]) + previewHtml({
+            html: reviewHeadHtml(score, asks.length) + askFieldsHtml({ ...doc.guess, kwp: hasValue(doc.order.kwp) ? null : doc.guess.kwp }, asks, 'table') + importDocumentReviewHtml(doc.order) + (multipleCapacities ? `<label class="field"><span><input type="checkbox" data-confirm-capacity /> I checked whether the capacity lines are separate and corrected the kWp above if needed.</span></label>` : '') + importQuantitiesHtml([doc.order]) + importGrandTotalsHtml([doc.order], true) + documentValuesEditorHtml(doc.order.document_values) + previewHtml({
               parsed,
               rows: [doc.order],
               mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
@@ -19416,7 +19524,8 @@ function importModal() {
           html: reviewHeadHtml(importScore([]), allAsks.length) +
             `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
             <p class="sub-line">${esc(parsed.kind)}</p>
-            ${askFieldsHtml(guess, allAsks, 'manual')}`,
+            ${askFieldsHtml(guess, allAsks, 'manual')}
+            ${documentValuesEditorHtml(null)}`,
         };
       }
 
@@ -19428,10 +19537,10 @@ function importModal() {
       // and the questions describe the rows that will actually be saved.
       for (const row of rows) {
         for (const key of ORDER_FILL_KEYS) {
-          if (key !== 'grand_total' && !hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
+          if (!['grand_total', 'rate', 'gst', 'ref', 'taxable'].includes(key) && !hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
         }
       }
-      const missing = askWhich(rows).filter((key) => key !== 'grand_total');
+      const missing = askWhich(rows).filter((key) => !['grand_total', 'rate', 'gst', 'ref'].includes(key));
       const score = importScore(rows);
       return {
         rows,
@@ -19610,6 +19719,8 @@ const COLUMN_ALIASES = {
   o_pro: ['procurementdays', 'procurementdaysoverride', 'procurementoverride', 'prodays'],
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
   remarks: ['remarks', 'notes', 'comment', 'comments'],
+  rate: ['ratepermt', 'ratemt', 'pricepermt'],
+  gst: ['gst', 'gstpercent', 'gstpercentage', 'gstpct', 'gstrate'],
   grand_total: ['grandtotal', 'grandtotalamount'],
   ref: ['oc', 'ocno', 'ocnumber', 'pono', 'ponumber', 'orderno', 'ordernumber', 'vendorno', 'reference'],
   // The two questions the intake form asks, for the sheets that carry them.

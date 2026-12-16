@@ -488,6 +488,15 @@ against the source; when several capacity lines exist, the reviewer must confirm
 whether the sum is appropriate. PO, ERP confirmation and customer due dates are
 only filled from their own labels, not from filename, OC date or dispatch date.
 
+When clearly labelled or associated with an item row, the import also offers
+editable document taxable amount, tax amount, item quantity, unit, line rate and
+printed line tax rates. These are saved as **source document values**, not as a
+manufacturing cost or as an instruction to recalculate order/sales prices. A rate
+per kW is not a rate per MT. Only an explicitly labelled per-MT order rate or
+GST is prefilled; otherwise the reviewer may enter it or leave it blank. The
+source values can be corrected later in Edit order. Missing or ambiguous values
+remain blank, and a user should verify all fields against the original PDF.
+
 This is text extraction, **not OCR**: scanned/image-only PDFs and photos are not
 read. Other PDF layouts can still produce missing or incorrect values, so the
 review is essential; do not treat the result as guaranteed or use it unattended.

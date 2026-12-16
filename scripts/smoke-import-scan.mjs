@@ -3,7 +3,7 @@
  *
  * The scan used to jump: the reading steps ran the ring up to 88% and then the
  * real score dropped it to 60 or 73. It also left the screen in under a second,
- * taking the twelve points with it, and the card that followed was so tall that
+ * taking the fifteen points with it, and the card that followed was so tall that
  * the questions could only be answered by scrolling.
  *
  * Now: the ring walks one field at a time and never backwards, the scan card
@@ -100,22 +100,22 @@ console.log('the ring climbs one field at a time, never backwards');
   ok(seen.length >= 4, 'the number is shown climbing, not landing in one jump', seen.join(' '));
   ok(percents[0] === 0, 'it starts from nothing', String(percents[0]));
   ok(!percents.includes(88), 'the old 88% reading step is gone');
-  ok(seen[seen.length - 1] === Math.round((chipCounts[chipCounts.length - 1] / 12) * 100) ||
+  ok(seen[seen.length - 1] === Math.round((chipCounts[chipCounts.length - 1] / 15) * 100) ||
      seen[seen.length - 1] === Number((d.querySelector('#ordImpPct').textContent || '').replace('%', '')),
     'and it holds the score the file earned', seen[seen.length - 1] + '%');
 }
 
-console.log('\nthe twelve points fill in, found and missing both');
+console.log('\nthe fifteen points fill in, found and missing both');
 {
   const distinct = [...new Set(chipCounts)].filter((c) => c > 0);
   ok(chipCounts.every((c, i) => i === 0 || c >= chipCounts[i - 1]), 'the list only ever gains a chip');
   ok(distinct.length >= 4, 'a chip arrives per field, not all at once', distinct.join(' '));
   const chips = [...d.querySelectorAll('#ordImpChips .imp-chip')];
-  ok(chips.length === 12, 'all twelve are listed by the end', String(chips.length));
+  ok(chips.length === 15, 'all fifteen are listed by the end', String(chips.length));
   ok(chips.filter((c) => c.classList.contains('ok')).length >= 3, 'the fields the file answered are ticked');
   ok(chips.filter((c) => c.classList.contains('miss')).length >= 3, 'and the ones it did not are marked',
     chips.filter((c) => c.classList.contains('miss')).map((c) => c.textContent.trim()).join(', '));
-  ok(/All 12 fields checked/.test(d.querySelector('#ordImpStep').textContent), 'the line says the check is done');
+  ok(/All 15 fields checked/.test(d.querySelector('#ordImpStep').textContent), 'the line says the check is done');
 }
 
 console.log('\nthe scan card stays until the person moves on');
@@ -126,7 +126,7 @@ console.log('\nthe scan card stays until the person moves on');
   ok(!btn.disabled && btn.classList.contains('accept'), 'the footer button is the light green Next', btn.className);
   ok(/Next\s*5s/.test(btn.textContent.replace(/\s+/g, ' ')), 'carrying its own countdown', btn.textContent.trim());
   ok(!d.querySelector('#ordImpNext'), 'and it is the only Next in the dialog');
-  ok(walkEndedAt < 5000, 'the twelve points cost well under five seconds', `${walkEndedAt}ms`);
+  ok(walkEndedAt < 5000, 'the fifteen points cost well under five seconds', `${walkEndedAt}ms`);
   const held = submitStates.filter((s) => s.disabled && /Scanning document/.test(s.text));
   ok(held.length >= 1, 'while it reads, the same button is disabled and says so');
 }
@@ -137,7 +137,7 @@ console.log('\nNext takes the person to the review');
   await wait(60);
   ok(!done.hidden && scan.hidden, 'the review is up and the scan card has gone');
   const text = done.textContent.replace(/\s+/g, ' ');
-  ok(/\d+% Extracted/.test(text) && /\d+ of 12 fields found/.test(text), 'the strip says the score and the count', (text.match(/\d+% Extracted - \d+ of 12 fields found/) || [''])[0]);
+  ok(/\d+% Extracted/.test(text) && /\d+ of 15 fields found/.test(text), 'the strip says the score and the count', (text.match(/\d+% Extracted - \d+ of 15 fields found/) || [''])[0]);
   const strip = done.querySelector('.imp-review-head');
   const skip = strip && strip.querySelector('[data-imp-skipall]');
   ok(!!skip && /Skip all missing/.test(skip.textContent), 'Skip all sits on that strip', skip ? skip.textContent.trim() : 'missing');
