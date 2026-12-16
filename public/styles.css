@@ -6296,6 +6296,14 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
    right. It only exists when one of them does something. */
 .dsg-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 2px; }
 .dsg-bar:empty { display: none; }
+.work-filter { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; }
+.work-filter-label { padding: 0 8px; color: var(--text-2); font-size: 12px; font-weight: 650; }
+.work-filter-option { border: 0; border-radius: 9px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; padding: 7px 10px; }
+.work-filter-option.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.work-filter-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-filter-option b { margin-left: 3px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.work-history-note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: 12px 0; }
+
 .dsg-sel {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-right: auto; padding: 5px 6px 5px 11px; border-radius: 11px;
@@ -8874,3 +8882,90 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .sc-unassigned p { margin: 8px 0; color: var(--text-2); }
 .sc-unassigned > div { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
 .sc-unassigned button { display: flex; gap: 8px; text-align: left; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); cursor: pointer; }
+
+/* Import review: missing answers first, extracted values in one quiet drawer. */
+.imp-modal .imp-review-head {
+  padding: 12px 14px; border-color: var(--line-2); background: var(--surface-2);
+  border-radius: 12px; gap: 9px;
+}
+.imp-modal .imp-review-dot { background: var(--accent); width: 8px; height: 8px; }
+.imp-modal .imp-review-head b { font-size: 13px; }
+.imp-modal .imp-review-sub { font-size: 12px; }
+.imp-modal .imp-panel.warn {
+  background: transparent; border: 0; padding: 0; margin-top: 22px;
+}
+.imp-modal .imp-panel.warn > .imp-panel-cap {
+  font-size: 12px; letter-spacing: .07em; color: var(--text-2); margin: 0 0 10px;
+}
+.imp-modal .imp-ask-grid, .imp-modal .imp-source-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.imp-modal .imp-miss-row {
+  min-width: 0; align-content: start; gap: 8px; padding: 13px;
+  border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel);
+}
+.imp-modal .imp-miss-row[hidden] { display: none; }
+.imp-modal .imp-miss-head > span { font-size: 11px; letter-spacing: .025em; color: var(--text-2); }
+.imp-modal .imp-miss-row input, .imp-modal .imp-miss-row select {
+  height: 40px; font-size: 13px; border-radius: 9px; margin: 0;
+}
+.imp-modal .imp-miss-row[data-param="capacity"],
+.imp-modal .imp-miss-row[data-param="sales_owner"],
+.imp-modal .imp-miss-row[data-param="plan"],
+.imp-modal .imp-miss-row[data-param="remarks"],
+.imp-modal .imp-ask-grid > .imp-design { grid-column: 1 / -1; }
+.imp-modal .imp-miss-row .imp-capacity input,
+.imp-modal .imp-miss-row .imp-capacity select { height: 40px; }
+.imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 108px; }
+.imp-modal .imp-capacity.weight-only small { grid-column: 1 / -1; }
+.imp-modal .imp-design { padding: 14px; border-color: var(--line-2); background: var(--surface-2); border-radius: 12px; }
+.imp-modal .imp-design-row { margin-top: 10px; }
+.imp-modal .imp-design-opt { min-width: 0; }
+.imp-modal .imp-source-missing { margin-top: 20px; }
+.imp-modal .imp-source-missing h4 { margin: 0 0 4px; font-size: 13px; color: var(--text); }
+.imp-modal .imp-source-missing p { margin: 0 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.imp-modal .imp-capacity-confirm { display: flex; gap: 9px; align-items: flex-start; margin: 16px 0 0; padding: 12px; border-radius: 10px; border: 1px solid var(--warn-line); background: var(--warn-soft); font-size: 12px; line-height: 1.5; }
+.imp-modal .imp-capacity-confirm input { flex: none; margin-top: 3px; }
+.imp-modal .imp-imported { margin: 20px 0 4px; border: 1px solid var(--line-2); background: var(--panel); border-radius: 14px; overflow: hidden; }
+.imp-modal .imp-imported > summary { display: flex; align-items: center; gap: 12px; padding: 15px; cursor: pointer; list-style: none; }
+.imp-modal .imp-imported > summary::-webkit-details-marker { display: none; }
+.imp-modal .imp-imported > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.imp-modal .imp-imported-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 11px; background: var(--ok-soft); color: var(--ok-ink); font-size: 17px; font-weight: 700; }
+.imp-modal .imp-imported-title { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.imp-modal .imp-imported-title b { font-size: 14px; color: var(--text); }
+.imp-modal .imp-imported-title small { font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.imp-modal .imp-imported-chevron { flex: none; font-size: 20px; color: var(--text-3); transition: transform .15s; }
+.imp-modal .imp-imported[open] .imp-imported-chevron { transform: rotate(180deg); }
+.imp-modal .imp-imported-body { border-top: 1px solid var(--line); padding: 16px; }
+.imp-modal .imp-imported-file { color: var(--text-3); font-size: 11px; margin: 0 0 12px; overflow-wrap: anywhere; }
+.imp-modal .imp-imported .imp-quantities { margin: 0; padding: 16px 0; border-top: 1px solid var(--line); }
+.imp-modal .imp-imported .imp-quantities:first-of-type { padding-top: 0; border-top: 0; }
+.imp-modal .imp-imported .imp-panel-cap { color: var(--text-2); font-size: 11px; }
+.imp-modal .imp-imported .sub-line { margin: 0 0 12px; line-height: 1.5; }
+.imp-modal .imp-imported .form-grid { gap: 12px; }
+.imp-modal .imp-imported .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.imp-modal .imp-imported .field > span:first-child { font-size: 12px; line-height: 1.4; color: var(--text-2); }
+.imp-modal .imp-imported .field input { width: 100%; min-width: 0; height: 40px; }
+.imp-modal .imp-imported [data-document-line] { padding: 14px 0; border-top: 1px solid var(--line); margin-top: 14px; }
+.imp-modal .imp-imported [data-doc-remove] { align-self: end; justify-self: start; }
+@media (max-width: 620px) {
+  .imp-modal .imp-ask-grid, .imp-modal .imp-source-grid { grid-template-columns: minmax(0, 1fr); }
+  .imp-modal .imp-miss-row { padding: 12px; }
+  .imp-modal .imp-imported-body { padding: 13px; }
+  .imp-modal .imp-capacity.weight-only { grid-template-columns: minmax(0, 1fr) 90px; }
+}
+/* Flex rows grow to fill the line when only one field precedes a full-width card. */
+.imp-modal .imp-ask-grid { display: flex; flex-wrap: wrap; align-items: stretch; }
+.imp-modal .imp-ask-grid > .imp-miss-row { flex: 1 1 calc(50% - 5px); }
+.imp-modal .imp-ask-grid > .imp-miss-row[data-param="capacity"],
+.imp-modal .imp-ask-grid > .imp-miss-row[data-param="sales_owner"],
+.imp-modal .imp-ask-grid > .imp-miss-row[data-param="plan"],
+.imp-modal .imp-ask-grid > .imp-miss-row[data-param="remarks"],
+.imp-modal .imp-ask-grid > .imp-design { flex: 1 1 100%; }
+.imp-modal .imp-imported .field { align-items: stretch; margin: 0; }
+.imp-modal .imp-imported .field > span:first-child { text-align: left; }
+@media (max-width: 620px) { .imp-modal .imp-ask-grid > .imp-miss-row { flex-basis: 100%; } }
+.imp-modal .imp-review-warning { margin: 14px 0 0; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--warn-line); background: var(--warn-soft); color: var(--text); font-size: 12px; line-height: 1.5; }
+.imp-modal .imp-missing-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.imp-modal .imp-missing-prices > b { grid-column: 1 / -1; font-size: 12px; color: var(--text); }
+@media (max-width: 620px) { .imp-modal .imp-missing-prices { grid-template-columns: minmax(0, 1fr); } }

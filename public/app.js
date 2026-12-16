@@ -7066,6 +7066,35 @@ function designBadge() {
  * first two; the TL sees the queue and every drawing, with the load on each
  * designer beside it.
  */
+// Current completion records only: a reopened stage no longer has a completion
+// date, so this is not an immutable assignment or revision history.
+function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
+  if (!sub) return [];
+  return (orders || []).filter((o) => o && stages.some((stage) =>
+    (o.a || {})[stage] && ((((o.verif || {})[stage] || {}).sub === sub) ||
+      deskPeople(o, assignedStage).some((person) => person.sub === sub))));
+}
+
+function recordedCompletionRows(orders, stages) {
+  return orders.map((o) => {
+    const stage = stages.find((key) => (o.a || {})[key]);
+    const date = (o.a || {})[stage];
+    return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
+      <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+      <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
+      <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
+      <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span></div></div></div>`;
+  }).join('');
+}
+
+function myWorkFilter(view, completed, activeCount, completedCount) {
+  return `<div class="work-filter" role="group" aria-label="My work status">
+    <span class="work-filter-label">My work</span>
+    <button type="button" class="work-filter-option${!completed ? ' on' : ''}" aria-pressed="${!completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="active">Active <b>${activeCount}</b></button>
+    <button type="button" class="work-filter-option${completed ? ' on' : ''}" aria-pressed="${completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="completed">Completed <b>${completedCount}</b></button>
+  </div>`;
+}
+
 function viewDesign() {
   const m = designStage();
   const team = stageTeam(m);
@@ -7077,6 +7106,7 @@ function viewDesign() {
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
   const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
   const changes = orders.filter((o) => (((o.apr || {}).des) || {}).state === 'changes');
@@ -7102,8 +7132,9 @@ function viewDesign() {
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
   const isChanges = tab === 'changes';
+  const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
-  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+  const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'approve' ? withTl : tab === 'changes' ? changes : open;
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
@@ -7113,13 +7144,13 @@ function viewDesign() {
   // "Overdue only" is a switch on the list in front of you, not a fourth tab: the
   // same question is asked of the pool, of your own desk and of the TL's queue.
   const lateAll = ordered.filter((o) => urgency(o) < 0);
-  const late = !!S.designLate;
+  const late = !isRecorded && !!S.designLate;
   const shown = late ? lateAll : ordered;
   // The selection is a set of order ids that survives the poll, and it is read
   // back against the list on screen so a drawing that moved off this tab does
   // not stay ticked out of sight.
   const shownIds = new Set(shown.map((o) => o.id));
-  const picked = [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
+  const picked = isRecorded ? [] : [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
 
   // Who is carrying what, for the TL: the list is only useful if it says where
   // the work already sits.
@@ -7134,12 +7165,13 @@ function viewDesign() {
     .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
 
   const empty = {
+    recorded: ['No recorded completions', 'Completed drawings recorded under your account appear here.'],
     mine: ['Nothing on your desk', 'A drawing you accept lands here, with its planned date.'],
     pool: ['No order is waiting for a designer', 'New orders arrive here the moment Sales takes them.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
     changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
     all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
-  }[tab];
+  }[isRecorded ? 'recorded' : tab];
 
   const rowHtml = (o) => {
     const st = designState(o);
@@ -7250,6 +7282,7 @@ function viewDesign() {
       </div>
     </div>
     <div class="dsg-bar">
+      ${tab === 'mine' ? myWorkFilter('design', isRecorded, mine.length, recorded.length) : ''}
       ${picked.length ? `<div class="dsg-sel">
         <span class="dsg-sel-n">${picked.length} selected</span>
         <label class="dsg-sel-team">
@@ -7261,15 +7294,16 @@ function viewDesign() {
         <button type="button" class="btn small primary" data-act="dsg-bulk">${icon('user')} Assign</button>
         <button type="button" class="btn small ghost" data-act="dsg-clear">Clear</button>
       </div>` : ''}
-      <button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
+      ${!isRecorded ? `<button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
         aria-pressed="${late ? 'true' : 'false'}"
         title="${late ? 'Show every drawing again' : 'Show only the drawings that are past their date'}">
         ${icon('clock')}<span>Overdue only</span><b>${lateAll.length}</b>
-      </button>
+      </button>` : ''}
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${shown.length
-      ? `<div class="dsg-list">${shown.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(shown, ['des']) : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
@@ -7369,16 +7403,15 @@ const DESK_PROFILES = {
     eyebrow: 'QC desk',
     arrived: (o) => !!((o.a || {}).pf),
     open: (o) => !(o.a || {}).qc,
-    // An inspection is a pool by nature: whoever is free picks it up. There is
-    // no "my work" here, and inventing one would draw a second Design desk.
+    // Shared pool stays available; assigned inspections appear in My work.
     poolKey: 'qc',
-    noMine: true,
     empty: {
       pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
+      mine: ['Nothing on your desk', 'Assigned inspections appear here.'],
       late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
       all: ['No inspection is pending', 'Every order on the book has been cleared.'],
     },
-    labels: { pool: 'To inspect', late: 'Overdue', all: 'All inspections' },
+    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All inspections' },
     defaultTab: 'pool',
   },
   dispatch: {
@@ -7456,29 +7489,30 @@ function viewDesk(view) {
   // desk at all, and an order that has not arrived is on a floor below.
   const live = all.filter((o) => P.arrived(o) && P.open(o));
   const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
-  const mine = P.noMine
-    ? []
-    : live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
+  const mine = live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
   // "Overdue" is its own list, drawn from the same rows, so the tab and the card
   // above it can never disagree about how many are late.
   const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
   const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
 
+  const completionStages = view === 'production' ? ['pf'] : [stage];
+  const recorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
   const wanted = (S.deskTab || {})[view];
   const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
-    .filter((id) => P.labels[id] && !(id === 'mine' && P.noMine)
+    .filter((id) => P.labels[id]
       && !(id === 'changes' && !changes.length));
   const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
     : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
   const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
 
   const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
-  const list = tab === 'mine' ? mine : tab === 'pool' ? pool
+  const isRecorded = tab === 'mine' && (S.workFilter || {})[view] === 'completed';
+  const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
   const ordered = list.slice().sort((a, b) =>
     deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
 
-  const empty = P.empty[tab] || P.empty.all;
+  const empty = isRecorded ? ['No recorded completions', 'Completed work recorded under your account appears here.'] : (P.empty[tab] || P.empty.all);
   const load = new Map();
   for (const o of live) {
     for (const p of deskPeople(o, stage)) {
@@ -7560,8 +7594,10 @@ function viewDesk(view) {
       </div>
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${tab === 'mine' ? `<div class="dsg-bar">${myWorkFilter(view, isRecorded, mine.length, recorded.length)}</div>` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${ordered.length
-      ? `<div class="dsg-list">${ordered.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(ordered, completionStages) : ordered.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
   </div>`;
 }
@@ -9094,6 +9130,13 @@ function dashPeople(D) {
 }
 
 
+function salesMemberOrderRow(o) {
+  return `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
+    <i class="sc-day-dot won"></i><span class="sc-day-name">${esc(o.customer || 'Customer')}</span>
+    <span class="sc-day-meta">${esc(o.date ? fmt(o.date) : '-')}</span><b>${esc(inrShort(o.value))}</b>
+  </button>`;
+}
+
 /** A person, opened: their numbers, their trend, their orders and enquiries. */
 function dashMember(D) {
   const d = D.data;
@@ -9181,15 +9224,11 @@ function dashMember(D) {
           </div>` : ''}
       </div>
       <div class="sc-file-col">
-        <p class="sc-file-label">What they booked</p>
+        <p class="sc-file-label">What they booked · all time</p>
         ${orders.length ? `<div class="sc-file-orders">
-          ${orders.map((o) => `<button class="sc-day-row" data-act="open-order" data-id="${esc(o.id)}">
-            <i class="sc-day-dot won"></i>
-            <span class="sc-day-name">${esc(o.customer || o.no || '-')}</span>
-            <span class="sc-day-meta">${esc(fmt(o.date))}</span>
-            <b>${esc(inrShort(o.value))}</b>
-          </button>`).join('')}
-        </div>` : '<p class="sc-empty">No order yet. The first one is the hard one.</p>'}
+          ${orders.slice(0, 6).map(salesMemberOrderRow).join('')}
+          ${orders.length > 6 ? `<details class="sc-unassigned"><summary><b>Earlier orders</b><span>${orders.length - 6} more</span></summary>${orders.slice(6).map(salesMemberOrderRow).join('')}</details>` : ''}
+        </div>` : '<p class="sc-empty">No booked orders are recorded for this member.</p>'}
       </div>
     </div>
   </div>`;
@@ -15813,6 +15852,7 @@ function orderModal(existing) {
     ${designersField(o)}
     ${field('Rate ₹ per MT', 'rate', o.rate, 'number', 'step="0.01" min="0" placeholder="ex-works"')}
     ${field('GST %', 'gst', o.gst, 'number', 'step="0.01" min="0" max="50" placeholder="0 - 50"')}
+    ${field('Grand total ₹ (as on document)', 'grand_total', o.grand_total, 'number', 'step="0.01" min="0" placeholder="Leave blank if unknown"')}
     ${selectField('Priority', 'priority', o.priority || 'Medium', [['High', 'High'], ['Medium', 'Medium'], ['Low', 'Low']])}
     ${field('PO date', 'po_date', o.po_date, 'date')}
     ${field('ERP confirmation date', 'conf_date', o.conf_date, 'date')}
@@ -15822,7 +15862,7 @@ function orderModal(existing) {
     ${field('Procurement days override', 'o_pro', o.o_pro, 'number', `step="1" min="0" placeholder="${s.dur.pro}"`)}
     ${field('Production days override', 'o_prd', o.o_prd, 'number', 'step="1" min="0" placeholder="auto"')}
     <label class="field wide"><span>Remarks</span><textarea name="remarks">${esc(o.remarks)}</textarea></label>
-  </div>`;
+  </div>${existing ? documentValuesEditorHtml(o.document_values) : ''}`;
 
   modal({
     title: existing ? `Edit ${o.id}` : 'New order',
@@ -15841,6 +15881,9 @@ function orderModal(existing) {
       if (data.rate !== '' && data.rate !== undefined && !(Number(data.rate) >= 0)) {
         throw new Error('Rate must be a number of rupees per MT, or left blank');
       }
+      if (data.grand_total !== '' && data.grand_total !== undefined && !(Number.isFinite(Number(data.grand_total)) && Number(data.grand_total) >= 0)) {
+        throw new Error('Grand total must be a non-negative amount, or left blank');
+      }
       if (data.gst !== '' && data.gst !== undefined && !(Number(data.gst) >= 0 && Number(data.gst) <= 50)) {
         throw new Error('GST must be between 0 and 50 percent, or left blank');
       }
@@ -15850,6 +15893,8 @@ function orderModal(existing) {
       const designers = ready ? pickedDesigners(form) : [];
       if (ready && !designers.length) throw new Error('Tick the designers who made the drawing');
       data.designers = designers;
+      const sourceEditor = form.querySelector('[data-document-values]');
+      if (sourceEditor) data.document_values = readDocumentValues(sourceEditor);
       // Move the screen before the network answers. An edit previews its new
       // values on the row; a new order cannot be invented (the server owns the
       // id and the derived dates), so it waits for the delta instead.
@@ -15874,6 +15919,7 @@ function orderModal(existing) {
       }
     },
   });
+  document.querySelector('#modalForm')?.addEventListener('click', documentValuesClick);
 }
 
 function dispatchModal(orderId) {
@@ -17397,13 +17443,14 @@ function pdfSpot(x, y, size, ctm, text, wide) {
   return { x: px, y: py, size: Math.abs(size) * scale, text, adv: wide ? Math.abs(size) * scale * wide : 0 };
 }
 
-function pdfRuns(objs) {
+function pdfRuns(objs, pageOnly = null) {
   const pages = [];
   for (const obj of objs.values()) {
     if (/\/Type\s*\/Page\b/.test(obj.dict)) pages.push(obj);
   }
   const runs = [];
   for (const page of pages) {
+    if (pageOnly && page !== pageOnly) continue;
     const fonts = pdfPageFonts(page.dict, objs);
     const streams = pdfPageStreams(page, objs);
     for (const stream of streams) {
@@ -17679,8 +17726,10 @@ function pdfGrid(runs) {
 
 async function tableFromPdf(bytes) {
   const { objs } = await pdfObjectStreams(bytes);
-  const runs = pdfRuns(objs);
-  const grid = pdfGrid(runs);
+  // Coordinates repeat on every page. Keep pages separate or text from page 2
+  // is laid on top of page 1, corrupting labels, references and names.
+  const pages = [...objs.values()].filter((obj) => /\/Type\s*\/Page\b/.test(obj.dict));
+  const grid = pages.flatMap((page) => pdfGrid(pdfRuns(objs, page)));
   const letters = grid.join(' ').replace(/\s/g, '').length;
   if (letters < 8) {
     throw new ImportError('This PDF has no text in it, so it is a scan or a photo. Those need OCR, which reads digits wrong. Send the Excel or CSV, or paste the rows.');
@@ -17774,7 +17823,8 @@ function mapHeaderRow(row, aliases) {
   const cells = row.map((c) => norm(c));
   const idx = {};
   for (const [field, list] of Object.entries(aliases)) {
-    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c));
+    const allowed = (c) => !(field === 'mt' && /^(unit|uom|qtyunit|quantityunit|weightunit)$/.test(c))
+      && !(field === 'rate' && !/^(ratepermt|ratemt|pricepermt)$/.test(c));
     let at = cells.findIndex((c) => c && allowed(c) && list.includes(c));
     if (at < 0) {
       at = cells.findIndex((c) => allowed(c) && c.length >= 4 && list.some((a) => a.length >= 4 && c.includes(a)));
@@ -17859,6 +17909,8 @@ function ordersFromGrid(grid) {
   for (const row of grid.slice(found.at + 1)) {
     if (!row.some((c) => String(c).trim())) continue;
     if (looksLikeTotal(row)) continue;
+    // A multi-page sheet may repeat its column headings on every page.
+    if (headerLooksLikeOrders(mapHeaderRow(row, COLUMN_ALIASES))) continue;
     const customer = get(row, 'customer');
     if (!customer) continue;
     // Fine print wraps into the first column of a printed page. A customer name
@@ -17878,6 +17930,10 @@ function ordersFromGrid(grid) {
       structure_type: structureType(rawStructure) || rawStructure,
       kwp: num('kwp'),
       mt: weight.mt,
+      grand_total: num('grand_total'),
+      rate: num('rate'),
+      gst: num('gst'),
+      ref: get(row, 'ref'),
       _quantityInput: weight.input,
       _quantityUnit: weight.unit,
       po_date: parseDate(get(row, 'po_date')),
@@ -18148,7 +18204,7 @@ async function readIntoBox(id, file, build, opts = {}) {
  */
 
 /* A PDF that draws every glyph on its own leaves a space after some capitals:
-   "B ram hashakti" for "Bramhashakti". The pattern has to be applied until it
+   "S ample solar" for "Sample solar". The pattern has to be applied until it
    stops changing, because one pass cannot see the second half of a word whose
    letters were each their own run. */
 const tidyWords = (text) => {
@@ -18161,7 +18217,7 @@ const tidyWords = (text) => {
   return out.trim();
 };
 
-/* A file name is a hint, not a fact: "AMBIENCE SOLAR SOLUTIONS" is a company
+/* A file name is a hint, not a fact: "ACME SOLAR SOLUTIONS" is a company
    whose name is written in capitals, so only words with no capital at all are
    tidied. Anything already cased is left exactly as the owner wrote it. */
 const titleCase = (text) => tidyWords(text)
@@ -18169,29 +18225,70 @@ const titleCase = (text) => tidyWords(text)
   .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
   .join(' ');
 
+const BUYER_ADDRESS_WORDS = /\b(?:road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_ADDRESS_START = /\s+(?:gstin|place\s+of\s+supply|state\s+code|pin\s*code|india\s*-\s*\d)\b|\s+(?:main\s+road|road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_COMPANY_SUFFIX = /\b(?:pvt\.?|private|limited|ltd\.?|llp|inc\.?|corp\.?|corporation)\b/i;
+const BUYER_OTHER_FIELD = /^(?:order\b|po\b|p\.?\s*o\.?\b|ref(?:erence)?\b|gstin\b|gst\b|tax\b|state\b|address\b|supplier\b|seller\b|shipping\b|shipped\b|consignee\b|pin\b|phone\b|mobile\b|contact\b|email\b|e-mail\b|code\b|no\b|number\b)/i;
+const BUYER_NOT_NAME = /^(?:#|delivery\b|dispatch\b|confirmation\b|oc\s+(?:date|number|no)\b|po\s+(?:date|number|no)\b|invoice\b|order\s+(?:confirmation|date|no|number)\b|taxable\b|total\s+(?:tax|amount|before)\b|grand\s*total\b|remarks?\b|terms?\b|hsn\b|sac\b|description\b|quantity\b|rate\b|date\b)/i;
+
 function buyerFromGrid(grid) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const label = /(?:name\s*(?:and|&)\s*address\s*of\s*)?buyer(?:['’]s)?(?:\s*(?:name|details))?\b|(?:proforma\s+)?invoice\s+to\b/i;
+  const cleanBuyer = (text) => {
+    const raw = String(text || '');
+    const at = raw.search(BUYER_ADDRESS_START);
+    const suffix = [...raw.matchAll(new RegExp(BUYER_COMPANY_SUFFIX.source, 'gi'))].pop();
+    // Address words can also be part of a company name. Never truncate one.
+    // Without a legal suffix to disambiguate the boundary, ask the reviewer.
+    if (at >= 0 && !suffix) return '';
+    const boundary = at >= 0 && suffix && suffix.index < at ? at : -1;
+    const name = tidyWords((boundary >= 0 ? raw.slice(0, boundary) : raw).replace(/\s*[|,;:\-]\s*$/, ''));
+    if (name.length < 3 || name.length > 60 || !/[a-z]/i.test(name)) return '';
+    const words = name.split(/\s+/).filter(Boolean);
+    return words.length <= 8 ? name : '';
+  };
   for (let r = 0; r < clean.length; r++) {
     const row = clean[r];
     for (let c = 0; c < row.length; c++) {
-      const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
-      if (!squashed.includes('buyer') || !squashed.includes('name')) continue;
+      const raw = String(row[c] || '').trim();
+      if (!raw) continue;
+      const squashed = raw.replace(/\s+/g, '').toLowerCase();
+      const match = label.exec(raw);
+      if (!match && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
+      // A single merged cell can hold the label and the name together.
+      if (match) {
+        const trailing = raw.slice(match.index + match[0].length).replace(/^[\s:\-]+/, '');
+        // "Buyer's Order No" is a different field, not the buyer's name.
+        if (BUYER_OTHER_FIELD.test(trailing)) continue;
+        const inline = cleanBuyer(trailing);
+        if (inline) return inline;
+      }
+      // A labelled value can also occupy the next cell on the same row.
+      const adjacent = String(row[c + 1] || '').trim();
+      if (/^buyer(?:['’]s)?\s*(?:name|details)\s*[:\-]?$/i.test(raw) && adjacent && !BUYER_OTHER_FIELD.test(adjacent) && !BUYER_NOT_NAME.test(adjacent)) {
+        const name = cleanBuyer(adjacent);
+        if (name) return name;
+      }
       const parts = [];
       for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
         const cell = String((clean[k] || [])[c] || '').trim();
         if (!cell) continue;
         // The name is one or two short lines. The address starts with a plot
-        // number, a survey number with a comma, or simply keeps going; the tax
-        // block starts with GSTIN. Any of those ends the name.
+        // number, a survey number with a comma, a street/society word, or
+        // keeps going; the tax block starts with GSTIN. Any of those ends it.
         if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
+        if (BUYER_NOT_NAME.test(cell) || BUYER_OTHER_FIELD.test(cell)) break;
         if (/^\d/.test(cell)) break;
         if (/\d/.test(cell) && /[,/]/.test(cell)) break;
+        // A company name can contain an address word ("Green Park Solar Pvt
+        // Ltd"); the legal suffix marks it as the name, not an address.
+        if (BUYER_ADDRESS_WORDS.test(cell) && !BUYER_COMPANY_SUFFIX.test(cell)) break;
         if (cell.split(/\s+/).filter(Boolean).length > 6) break;
         parts.push(cell);
         if (parts.join(' ').split(/\s+/).filter(Boolean).length >= 8) break;
       }
-      const name = tidyWords(parts.join(' '));
-      if (name.length >= 3 && name.length <= 60 && /[a-z]/i.test(name)) return name;
+      const name = cleanBuyer(parts.join(' '));
+      if (name) return name;
     }
   }
   return '';
@@ -18199,17 +18296,29 @@ function buyerFromGrid(grid) {
 
 function suggestOrder(grid, fileName) {
   // Every cell is cleaned of the stray spaces a glyph-by-glyph PDF leaves
-  // behind ("B ram hashakti"), so labels can be found by their words.
+  // behind ("S ample solar"), so labels can be found by their words.
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
   const flat = rowsText.join(' \n ');
   const dateIn = (text) => {
-    const m = /(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})/.exec(text || '');
+    // Only a date immediately after the label (or in its adjacent cell) is
+    // evidence. Searching the whole row can steal the next field's date.
+    const m = /^\s*[:=]?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})(?=$|\s|[,;])/.exec(text || '');
     return m ? parseDate(m[1]) : null;
   };
   const after = (label) => {
-    const row = rowsText.find((r) => label.test(r));
-    return row ? dateIn(row) : null;
+    const dates = [];
+    for (const row of rowsText) {
+      const match = label.exec(row);
+      if (!match) continue;
+      const parts = row.slice(match.index + match[0].length).split('|');
+      const first = parts[0].trim();
+      const value = !first || /^[:=]$/.test(first) ? (parts[1] || '') : first;
+      const date = dateIn(value);
+      if (date) dates.push(date);
+    }
+    // Contradictory labelled dates require a person to resolve them.
+    return dates.length && dates.every((date) => date === dates[0]) ? dates[0] : null;
   };
   const out = {
     customer: buyerFromGrid(grid),
@@ -18217,15 +18326,11 @@ function suggestOrder(grid, fileName) {
     structure_type: '',
     kwp: null,
     mt: null,
-    po_date: after(/OC\s*Date/i) || after(/\bPO\s*Date\b/i) || after(/Order\s*Date/i),
-    // The file prints the date the material goes out under Delivery/Dispatch.
-    // That is the confirmation date the plant plans from - not a second date to
-    // read, and not the customer's due date.
-    conf_date: after(/Delivery\s*\/?\s*Dispatch/i) || after(/Dispatch\s*Date/i) || after(/Delivery\s*Date/i)
-      || after(/Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
-    // Customer due date is the office's promise, not the vendor's words: it is
-    // never read out of the file and always typed by hand on the review card.
-    due_date: null,
+    // OC date, dispatch date and PO date are different dates. Only a date
+    // printed under its own label is used; a missing date is asked for.
+    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i),
+    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
+    due_date: after(/Customer\s*Due\s*Date/i),
     priority: '',
     sales_owner: '',
     o_des: null,
@@ -18234,6 +18339,9 @@ function suggestOrder(grid, fileName) {
     remarks: '',
     ref: '',
     taxable: null,
+    rate: null,
+    gst: null,
+    grand_total: null,
     from: [],
   };
   // The vendor's own number: "OC /26-27/231" on the confirmation, sometimes as
@@ -18241,8 +18349,7 @@ function suggestOrder(grid, fileName) {
   // slash tidied up, nothing else - because the office quotes it back to the
   // customer and the plant writes it on the file.
   out.ref = readOcNumber(rowsText);
-  const fileDate = (/(\d{4}-\d{2}-\d{2})/.exec(String(fileName || '')) || [])[1];
-  if (!out.po_date && fileDate) out.po_date = parseDate(fileDate);
+  // A filename date may be an invoice or quotation date, not a PO date.
   // The same fields a person would look for on the page, each read only where
   // the document names it. A missing value stays missing and is asked for later.
   // "Solar Modules Mounting Structure" is the long name an OC prints for MMS,
@@ -18258,32 +18365,35 @@ function suggestOrder(grid, fileName) {
     const hit = /sales\s*(?:owner|person|executive|manager|representative|rep)\b\s*[:\-]?\s*([A-Za-z][A-Za-z .'&-]{1,48})/i.exec(salesRow);
     if (hit) out.sales_owner = tidyWords(hit[1].replace(/\s*\|.*$/, '')).slice(0, 60);
   }
-  // The money line. An order confirmation prints its taxable amount, and that
-  // number is the order's value - the plant should not have to price it again
-  // by hand. Read only where the document labels it; a rate per MT is derived
-  // once the quantity is known, because that is the unit the order book stores.
-  const moneyIn = (text) => {
-    const clean = String(text || '').replace(/[^\d.,%\u20b9A-Za-z ]/g, ' ');
-    // A figure followed by a percent sign is a rate of tax, not the amount.
-    const hit = /(\d[\d,]*(?:\.\d{1,2})?)(?!\s*%)/i.exec(clean);
-    const num = hit ? numberFrom(hit[1]) : null;
-    return num && num >= 100 ? num : null;
-  };
-  // The money line, in the shapes an Indian OC actually prints it:
-  // "Taxable Amount 5,62,000.00", "Total Taxable Value: 5,62,000", or the label
-  // on one line with the figure on the next.
-  const label = /(?:taxable|assessable)\s*(?:amount|value)?|total\s*(?:taxable\s*)?(?:amount|value)|invoice\s*value|basic\s*(?:amount|value)/i;
-  const moneyRow = rowsText.findIndex((r) => label.test(r));
-  if (moneyRow >= 0) {
-    const row = String(rowsText[moneyRow] || '');
-    const after = row.replace(new RegExp('^.*?' + label.source, 'i'), '');
-    const num = moneyIn(after) || moneyIn(row);
-    if (num) out.taxable = num;
-    else if (rowsText[moneyRow + 1]) {
-      const next = moneyIn(rowsText[moneyRow + 1]);
-      if (next) out.taxable = next;
+  // Only an explicitly labelled per-MT rate is eligible for the order rate.
+  // A rate next to a kW quantity belongs to that document line instead.
+  const explicitNumber = (label, max = 1e12, allowPercent = false) => {
+    const values = [];
+    for (const row of rowsText) {
+      const hit = label.exec(row);
+      if (!hit) continue;
+      const chunks = row.slice(hit.index + hit[0].length).split('|');
+      const first = chunks[0].trim();
+      const value = !first || /^[:=]$/.test(first) ? (chunks[1] || '') : first;
+      const amount = (allowPercent
+        ? /^\s*[:=]?\s*(?:₹|rs\.?\s*)?\s*([\d,]+(?:\.\d{1,2})?)(?:\s*%)?\s*$/i
+        : /^\s*[:=]?\s*(?:₹|rs\.?\s*)?\s*([\d,]+(?:\.\d{1,2})?)\s*$/i).exec(value);
+      if (!amount) continue;
+      const n = numberFrom(amount[1]);
+      if (n !== null && n >= 0 && n <= max) values.push(n);
     }
-  }
+    return values.length && values.every((n) => n === values[0]) ? values[0] : null;
+  };
+  out.rate = explicitNumber(/\brate\s*(?:per\s*mt|\(\s*(?:₹|rs\.?)?\s*\/\s*mt\s*\)|\/\s*mt)/i);
+  out.gst = explicitNumber(/\bgst\s*(?:rate|%)(?:\s*\(%\))?/i, 50, true)
+    ?? explicitNumber(/\bgst\b(?=\s*[:=]?\s*\d[\d,.]*\s*%)/i, 50, true);
+  out.document_taxable = explicitNumber(/\btotal\s*\(\s*before\s*tax\s*\)|\b(?:total\s*)?taxable\s*(?:amount|value)\b/i);
+  out.document_tax = explicitNumber(/\btotal\s+tax\b/i);
+  // Legacy preview only: never treat a generic total as a before-tax figure.
+  out.taxable = out.document_taxable;
+  // Only an explicitly labelled grand total on the same row is safe. Multiple
+  // different totals are ambiguous (e.g. several documents); leave blank.
+  out.grand_total = explicitNumber(/\bgrand\s*total\b/i);
   const daysFor = (word) => {
     const row = rowsText.find((r) => new RegExp(`${word}\\s*(?:days?)?`, 'i').test(r));
     if (!row) return null;
@@ -18324,36 +18434,38 @@ function suggestOrder(grid, fileName) {
   }
   // A file named after the customer is the commonest hint there is - but only
   // when the document has something order-like in it. A TDS certificate called
-  // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
-  // customer is worse than pre-filling nothing.
-  // A date the vendor printed is the signal that this file is an order at all.
-  // `conf_date` belongs in this list now that the dispatch date lands there and
-  // the customer due date is never guessed.
+  // "TDS_Sample Person" is not an order from that person, and pre-filling a
+  // wrong customer is worse than pre-filling nothing.
+  // A document signal is required before a filename can identify a hint. The
+  // hint is never copied into the customer field that gets saved: the reviewer
+  // is asked to type the buyer.
   const documentSignals = Boolean(out.po_date || out.conf_date || out.due_date || out.kwp || out.mt
     || out.project || out.ref || out.taxable);
   let fromName = '';
   if (documentSignals) {
+    // Underscores are part of a file name but not of a word: "Example_OC_26-27"
+    // must not leave "OC" behind as if it were the customer's name.
     const base = String(fileName || '')
       .replace(/\.[a-z0-9]+$/i, '')
-      .replace(/order\s*confirmation/gi, ' ')
-      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b/i, ' ')
-      .replace(/\boc\b|\bpo\b/gi, ' ')
-      .replace(/[\d_./-]+/g, ' ')
-      .replace(/\s+/g, ' ')
+      .replace(/order[\s_-]*confirmation/gi, ' ')
+      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b[\s_-]*/i, ' ')
+      .replace(/[_\s./-]+/g, ' ')
       .trim();
-    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) fromName = titleCase(base);
+    const hint = base.split(/\s+/).filter((w) => w
+      && !/^(?:oc|po|ocno|pono)$/i.test(w)
+      && !/^\d+$/.test(w)).join(' ').trim();
+    if (hint.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(hint)) fromName = titleCase(hint);
   }
-  // Two candidates, and the one with real word breaks wins: a buyer block that
-  // came out glued together ("AMBIENCESOLARSOLUTIONS") is the PDF's fault, while
-  // the same company written across a file name has its spaces intact.
-  const spaces = (text) => (String(text).match(/ /g) || []).length;
-  if (fromName && (!out.customer || spaces(fromName) > spaces(out.customer))) out.customer = fromName;
+  // A buyer printed on the page wins. A filename hint only marks that the
+  // buyer is unverified so the review asks for it; it is never saved as the
+  // customer name.
+  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out._customerFromFilename = true;
   if (out.customer) out.from.push('customer');
   if (out.project) out.from.push('item');
   if (out.structure_type) out.from.push('structure');
-  if (out.po_date) out.from.push('OC date');
+  if (out.po_date) out.from.push('PO date');
   if (out.conf_date) out.from.push('confirmation date');
-  if (out.due_date) out.from.push('dispatch date');
+  if (out.due_date) out.from.push('customer due date');
   if (out.kwp) out.from.push('kWp');
   if (out.mt) out.from.push('MT');
   if (out.priority) out.from.push('priority');
@@ -18364,7 +18476,7 @@ function suggestOrder(grid, fileName) {
   return out;
 }
 
-/* The eleven things an order sheet carries, and the names the office uses for
+/* The order fields the import reviews, and the names the office uses for
  * them. The template CSV has these columns; a document may have only some, and
  * the ones it has are shown back before anything is saved. */
 const IMPORT_PARAMS = [
@@ -18379,6 +18491,10 @@ const IMPORT_PARAMS = [
   { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
   { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
   { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
+  { key: 'ref', label: 'OC / PO number', type: 'text', hint: 'As printed on the document', ask: ['ref'] },
+  { key: 'rate', label: 'Rate ₹ per MT', type: 'number', hint: 'Only if known per MT', ask: ['rate'] },
+  { key: 'gst', label: 'GST %', type: 'number', hint: 'Leave blank if unknown', ask: ['gst'] },
+  { key: 'grand_total', label: 'Grand total ₹', type: 'number', hint: 'As printed on the document', ask: ['grand_total'] },
 ];
 
 const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
@@ -18387,7 +18503,7 @@ const hasValue = (value) => value !== null && value !== undefined && String(valu
  * gaps in its rows, and when a person's answers fill the gaps before saving. */
 const ORDER_FILL_KEYS = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
   'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks',
-  'rate', 'gst', 'taxable', 'ref'];
+  'rate', 'gst', 'taxable', 'grand_total', 'ref'];
 
 /* A parameter counts as found when the row holds it. Size is one idea: kWp for a
  * roof, MT for material - a document that gives either has answered it. */
@@ -18412,7 +18528,7 @@ function paramValue(row, param) {
   return value;
 }
 
-/* What the file gave us, out of the eleven. The percentage on the ring and the
+/* What the file gave us, out of the review fields. The percentage on the ring and the
  * badge in step two are the same number, so they can never disagree. */
 function importScore(rows) {
   const first = rows && rows[0] ? rows[0] : {};
@@ -18422,7 +18538,7 @@ function importScore(rows) {
     missing: IMPORT_PARAMS.filter((param) => !paramValue(first, param)),
     percent: Math.round((found.length / IMPORT_PARAMS.length) * 100),
     total: IMPORT_PARAMS.length,
-    // The eleven, in the order the office reads an order. The scan walks this
+    // The fields, in the order the office reads an order. The scan walks this
     // list one at a time, so the ring climbs a point per field instead of
     // landing on the total in one jump.
     checks: IMPORT_PARAMS.map((param) => ({ label: param.label, found: found.includes(param) })),
@@ -18438,12 +18554,12 @@ function importChipHtml(label, found) {
 }
 
 /* The walk itself. Each step is a real field the reader looked for: found fields
- * turn the ring by one eleventh, missing ones are marked and leave it alone, so
+ * turn the ring by one field, missing ones are marked and leave it alone, so
  * the figure that ends up on screen is the figure the file earned - it never
  * walks backwards, which is what a reading bar that reached 88% and then fell
  * to 60% used to do.
  *
- * The whole walk is budgeted, not fixed: eleven points get at most 2.6s together,
+ * The whole walk is budgeted, not fixed: all points share a short time budget,
  * because the review is what the person is waiting for, not the animation. */
 const IMPORT_REVEAL_BUDGET_MS = 1200;
 
@@ -18471,11 +18587,17 @@ async function revealImportChecks(match, ui) {
  * asked for only when every row is missing it; one row that has a value is
  * enough to answer it for the batch. */
 function askWhich(rows) {
-  return IMPORT_PARAMS
+  const keys = IMPORT_PARAMS
     .filter((param) => (param.key === 'capacity'
       ? rows.every((row) => !hasValue(row.mt))
-      : rows.every((row) => !paramValue(row, param))))
+      : param.key === 'plan'
+        ? rows.every((row) => ['o_des', 'o_pro', 'o_prd'].some((key) => !hasValue(row[key])))
+        : rows.every((row) => !paramValue(row, param))))
     .map((param) => param.key);
+  // The capacity card already asks for kWp when weight is missing. If weight is
+  // present but capacity is absent, ask for kWp separately instead of hiding it.
+  if (rows.length && rows.every((row) => hasValue(row.mt) && !hasValue(row.kwp))) keys.unshift('kwp');
+  return keys;
 }
 
 function askInputHtml(key, type, value, hint) {
@@ -18488,6 +18610,7 @@ function askInputHtml(key, type, value, hint) {
  * sits waiting for a value they do not have. */
 function askFieldsHtml(suggest, which, mode) {
   const params = IMPORT_PARAMS.filter((param) => which.includes(param.key));
+  if (which.includes('kwp')) params.unshift({ key: 'kwp', label: 'Capacity kWp', type: 'number', hint: 'Leave blank if unknown', ask: ['kwp'] });
   if (!params.length) return importDesignCard();
   const salesPos = IMPORT_PARAMS.findIndex((param) => param.key === 'sales_owner');
   let designPlaced = false;
@@ -18495,8 +18618,9 @@ function askFieldsHtml(suggest, which, mode) {
     const value = paramValue(suggest, param);
     let body = '';
     if (param.type === 'capacity') {
-      body = `<div class="imp-capacity" data-order-qty>
-        <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
+      const showKwp = mode !== 'document' || !hasValue(suggest && suggest.kwp);
+      body = `<div class="imp-capacity ${showKwp ? '' : 'weight-only'}" data-order-qty>
+        ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
           value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
         <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
@@ -18513,7 +18637,7 @@ function askFieldsHtml(suggest, which, mode) {
       const cap = Number((S.d && S.d.settings && S.d.settings.cap) || 0);
       const mt = Number((suggest && suggest.mt) || 0);
       const autoPro = cap > 0 && mt > 0 ? Math.ceil(mt / cap) : null;
-      const planBox = (name, label, value, fallback, hint) => `<label><span>${label}</span>
+      const planBox = (name, label, value, fallback, hint) => mode === 'document' && hasValue(value) ? '' : `<label><span>${label}</span>
         <input name="ask_${name}" type="number" step="1" min="0" inputmode="numeric"
           value="${value === null || value === undefined ? '' : esc(value)}"
           placeholder="${fallback === null || fallback === undefined ? esc(hint) : esc(fallback)}" />
@@ -18557,11 +18681,13 @@ function askFieldsHtml(suggest, which, mode) {
 
 /* Reading one field off the form, as the type the order book stores. */
 function readNumber(raw) {
-  const num = Number(String(raw || '').replace(/[^0-9.]/g, ''));
+  const text = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
+  const num = Number(text);
   return Number.isFinite(num) ? num : null;
 }
 
-const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd'];
+const IMPORT_NUMBER_KEYS = ['kwp', 'mt', 'o_des', 'o_pro', 'o_prd', 'rate', 'gst', 'grand_total'];
 const IMPORT_DATE_KEYS = ['po_date', 'conf_date', 'due_date'];
 
 function askValues(data, keys) {
@@ -18592,11 +18718,12 @@ function blankOrder(fill) {
     o_pro: fill.o_pro === undefined ? null : fill.o_pro,
     o_prd: fill.o_prd === undefined ? null : fill.o_prd,
     remarks: fill.remarks || '',
-    // The money the file printed. `rate` is what the order book stores; the
-    // taxable amount rides along only long enough to work that rate out.
+    // Operational rate and GST are separate from the document's own figures.
     rate: fill.rate === undefined ? null : fill.rate,
     gst: fill.gst === undefined ? null : fill.gst,
     taxable: fill.taxable === undefined ? null : fill.taxable,
+    grand_total: fill.grand_total === undefined ? null : fill.grand_total,
+    document_values: fill.document_values || null,
     // The vendor's OC / PO number, printed on the order confirmation.
     ref: fill.ref || '',
   };
@@ -18611,7 +18738,7 @@ function blankOrder(fill) {
  * ever asked for.
  */
 
-const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.';
+const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.|pcs?|pieces?|units?|sets?';
 const qtyPattern = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${QTY_UNITS})\\b`, 'i');
 
 function numberFrom(text) {
@@ -18623,27 +18750,99 @@ function numberFrom(text) {
 /* Each line item in one pass: quantity, unit, and the words that name it. */
 function itemLines(clean) {
   const lines = [];
-  for (const row of clean) {
-    const joined = row.filter(Boolean).join(' | ');
+  const rowText = clean.map((row) => row.filter(Boolean).join(' | '));
+  const headerIndex = clean.findIndex((row) => /(?:quantity|qty)/i.test(row.join(' ')) && /\brate\b/i.test(row.join(' ')));
+  const headerRow = clean[headerIndex] || [];
+  const header = headerRow.join(' | ');
+  const rateTable = Boolean(header);
+  const taxKinds = [...header.matchAll(/\b(IGST|CGST|SGST)\b/gi)].map((m) => m[1].toUpperCase());
+  // Do not borrow /kg from a different column such as Weight/kg.
+  const rateHeader = headerRow.find((cell) => /\brate\b/i.test(cell)) || '';
+  const headerRate = /\brate\b\s*(?:\(\s*)?(?:(?:₹|rs\.?)\s*)?(?:\/\s*|per\s+)([a-z]+(?:\s+(?:tons?|tonnes?))?)/i.exec(rateHeader);
+  const headerRateUnit = headerRate ? (parsedWeightUnit(headerRate[1]) || null) : null;
+  const matchedRows = new Set();
+  for (let idx = 0; idx < clean.length; idx++) {
+    const row = clean[idx];
+    const joined = rowText[idx];
     if (!joined) continue;
     // A rate of "6,800.00" has no unit, so it cannot be mistaken for a quantity.
     const hit = qtyPattern.exec(joined);
     if (!hit) continue;
     const qty = numberFrom(hit[1]);
     if (qty === null) continue;
-    const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
-    if (unit.startsWith('no')) continue;             // a count, not a size
+    matchedRows.add(idx);
+    const rawUnit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    const weightUnit = parsedWeightUnit(rawUnit);
+    const unit = weightUnit === 'MT' ? 'mt' : weightUnit === 'kg' ? 'kg' : /^no/.test(rawUnit) ? 'no' : rawUnit;
     let desc = '';
-    for (const cell of row) {
-      const text = String(cell || '').trim();
+    let descCol = -1;
+    for (let ci = 0; ci < row.length; ci++) {
+      const text = String(row[ci] || '').trim();
       if (!text) continue;
-      if (qtyPattern.test(text)) break;              // the quantity ends the name
+      const quantityAt = qtyPattern.exec(text);
+      if (quantityAt) {
+        // PDF text can place description and quantity in a single cell.
+        const prefix = text.slice(0, quantityAt.index).trim();
+        if (/[A-Za-z]/.test(prefix) && !prefix.includes('₹')) desc = desc ? `${desc} ${prefix}` : prefix;
+        break;                                       // the quantity ends the name
+      }
       if (text.includes('\u20b9') || !/[A-Za-z]/.test(text)) continue; // money, HSN, tax
+      if (descCol < 0) descCol = ci;
       desc = desc ? `${desc} ${text}` : text;
     }
-    desc = desc.replace(/^\d+\s*/, '').trim();
-    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90) });
+    // A long item name wraps onto the next row before its "Item ID" line
+    // ("Solar Modules Mounting" + "Structure"). Keep those title lines, and
+    // stop at Item ID so drawing notes do not become part of the project name.
+    if (descCol >= 0) {
+      for (let k = idx + 1; k < Math.min(clean.length, idx + 5); k++) {
+        const next = clean[k] || [];
+        const nonEmpty = next.filter((c) => String(c || '').trim());
+        if (!nonEmpty.length) continue;
+        const cell = String(next[descCol] || '').trim();
+        if (!cell) break;
+        if (/^item\s*id\b/i.test(cell) || qtyPattern.test(rowText[k] || '')) break;
+        if (nonEmpty.length > 1 || /\d/.test(cell) || cell.split(/\s+/).filter(Boolean).length > 4) break;
+        desc = desc ? `${desc} ${cell}` : cell;
+        if (desc.split(/\s+/).filter(Boolean).length >= 8) break;
+      }
+    }
+    desc = desc.replace(/^\d+\s*/, '').replace(/\bItem\s*ID\s*:?\s*[A-Za-z0-9-]+/i, '').trim();
+    const following = joined.slice(hit.index + hit[0].length);
+    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\||\/|per\b)/i.exec(following);
+    const sourceRate = rateTable && rateMatch ? numberFrom(rateMatch[1]) : null;
+    // A per-kg price may become a per-MT order rate only when the rate itself
+    // says its unit: "₹125.00 /Kg" or "₹125.00 per kg", or a header that states
+    // the rate column's unit. A kg quantity alone does not label the rate.
+    let sourceRateUnit = null;
+    if (sourceRate !== null) {
+      const afterRate = following.slice(rateMatch[0].length);
+      // An explicit unsupported or conflicting unit defeats the header too.
+      const rateUnitMatch = /^\s*(?:\/\s*|per\s+)([a-z]+(?:\s+(?:tons?|tonnes?))?)/i.exec(afterRate);
+      const lineUnit = rateUnitMatch ? (parsedWeightUnit(rateUnitMatch[1]) || null) : null;
+      sourceRateUnit = rateUnitMatch
+        ? (lineUnit && (!headerRate || headerRateUnit === lineUnit) ? lineUnit : null)
+        : headerRateUnit;
+    }
+    const percentages = [...following.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
+    const sourceTaxes = taxKinds.length && percentages.length === taxKinds.length && percentages.every((n) => Number.isFinite(n) && n >= 0 && n <= 100)
+      ? taxKinds.map((kind, i) => `${kind} ${percentages[i]}%`).join(', ') : '';
+    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceRateUnit, sourceTaxes });
   }
+  // A skipped item row makes aggregate GST/rate unsafe. Watch the quantity
+  // column and money/tax-bearing rows, stopping at the totals/footer.
+  let incomplete = false;
+  if (headerIndex >= 0) {
+    const quantityColumn = headerRow.findIndex((cell) => /(?:quantity|qty)/i.test(cell));
+    for (let i = headerIndex + 1; i < clean.length; i++) {
+      const row = clean[i], text = row.filter(Boolean).join(' | ');
+      if (/^\s*(?:grand\s+total|total\b|taxable\s+(?:amount|value)|terms?\b|remarks?\b)/i.test(text)) break;
+      if (matchedRows.has(i)) continue;
+      const qtyCell = quantityColumn >= 0 ? String(row[quantityColumn] || '') : '';
+      if ((/\d/.test(qtyCell) && !/^(?:rate|amount)\b/i.test(qtyCell)) ||
+          (/\d/.test(text) && /(?:₹|\brs\.?\s*\d|\d\s*%)/i.test(text))) incomplete = true;
+    }
+  }
+  lines.incomplete = incomplete;
   return lines;
 }
 
@@ -18678,13 +18877,14 @@ function structureType(text) {
  * says and what the customer's file says.
  */
 function readOcNumber(rows) {
-  for (const row of rows || []) {
+  // Prefer an explicitly printed OC even when a customer PO appears earlier.
+  for (const prefix of ['OC', 'PO']) for (const row of rows || []) {
     const cells = String(row || '').split(/[|,;]/).map((c) => c.trim()).filter(Boolean);
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i];
-      if (!/\b(OC|PO)\b/i.test(cell)) continue;
-      const prefix = /^\s*PO\b/i.test(cell) ? 'PO' : 'OC';
-      const rest = cell.replace(/^.*?\b(?:OC|PO)\b\s*(?:Number|No\.?)?\s*[:\-]?\s*/i, '');
+      const marker = new RegExp(`\\b${prefix}\\b\\s*(?:Number\\b|No\\b\\.?|#|(?=[/:\\-\\d]))`, 'i');
+      if (!marker.test(cell)) continue; // e.g. OC Date is not an OC number
+      const rest = cell.replace(new RegExp(`^.*?\\b${prefix}\\b\\s*(?:Number|No\\.?|#)?\\s*[:\\-]?\\s*`, 'i'), '');
       const pick = /\d[\d\/.\- ]{1,}/.test(rest) ? rest : (cells[i + 1] || '');
       const hit = /\d[\d\/.\- ]{1,}/.exec(pick);
       if (!hit) continue;
@@ -18696,6 +18896,36 @@ function readOcNumber(rows) {
   return '';
 }
 
+function lineGstTotal(line) {
+  const parts = [...String(line && line.sourceTaxes || '').matchAll(/\b(IGST|CGST|SGST|UTGST)\s+(\d+(?:\.\d+)?)%/gi)]
+    .map((m) => ({ kind: m[1].toUpperCase(), rate: Number(m[2]) }));
+  if (!parts.length) return null;
+  const totals = new Map();
+  for (const part of parts) totals.set(part.kind, (totals.get(part.kind) || 0) + part.rate);
+  if (totals.size === 1 && totals.has('IGST')) return totals.get('IGST');
+  const cgst = totals.get('CGST');
+  const sgst = totals.get('SGST') ?? totals.get('UTGST');
+  if (totals.size === 2 && cgst !== undefined && sgst !== undefined) return Math.round((cgst + sgst) * 100) / 100;
+  return null;
+}
+
+function orderRateFromLines(lines, explicit) {
+  if (explicit !== null && explicit !== undefined && !lines.length) return explicit;
+  const weights = lines.filter((line) => parsedWeightUnit(line.unit) === 'kg' || parsedWeightUnit(line.unit) === 'MT');
+  if (!weights.length || weights.length !== lines.length) return null;
+  const rates = weights.map((line) => {
+    if (line.sourceRate === null || line.sourceRate === undefined) return null;
+    // Convert only from a clearly printed rate unit; never from the quantity
+    // unit alone. Without a printed rate unit the order rate stays blank.
+    if (line.sourceRateUnit === 'kg') return line.sourceRate * 1000;
+    if (line.sourceRateUnit === 'MT') return line.sourceRate;
+    return null;
+  });
+  if (!rates.every((rate) => rate !== null && rate === rates[0])) return null;
+  const inferred = Math.round(rates[0] * 100) / 100;
+  return explicit === null || explicit === undefined || explicit === inferred ? inferred : null;
+}
+
 function extractDocumentOrder(grid, fileName) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const guess = suggestOrder(grid, fileName);
@@ -18703,17 +18933,26 @@ function extractDocumentOrder(grid, fileName) {
   let kwp = null;
   let mt = null;
   for (const line of lines) {
-    if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty) * 100) / 100;
+    if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty * (line.unit === 'mwp' ? 1000 : 1)) * 100) / 100;
     else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
-    else mt = (mt || 0) + line.qty;
+    else if (line.unit === 'mt') mt = (mt || 0) + line.qty;
+    // Counts (No / Nos) and other non-size units are kept for tax checks but
+    // never added to MT.
   }
+  // A partial item list cannot safely supply an order-wide quantity either.
+  if (lines.incomplete) { kwp = null; mt = null; }
   const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
   const project = descriptions.length
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
-  // Value comes from the document: the taxable amount over the quantity is the
-  // rate per MT the order book stores, and the drawer multiplies it back out.
-  const rate = guess.taxable && mt ? Math.round((Number(guess.taxable) / Number(mt)) * 100) / 100 : null;
+  // Never turn a document's total or per-kW price into a per-MT order rate.
+  // A line converts to per MT only when the printed rate unit says kg or MT,
+  // every line is a weight line at the same rate, and a per-kW line never does.
+  const rate = lines.incomplete ? null : orderRateFromLines(lines, guess.rate);
+  const lineGst = lines.map(lineGstTotal);
+  const gst = lines.incomplete ? null : (guess.gst !== null && guess.gst !== undefined
+    ? (lineGst.some((value) => value !== null && value !== guess.gst) ? null : guess.gst)
+    : (lineGst.length && lineGst.every((value) => value !== null && value === lineGst[0]) ? lineGst[0] : null));
   const order = blankOrder({
     customer: guess.customer,
     project,
@@ -18731,15 +18970,18 @@ function extractDocumentOrder(grid, fileName) {
     ref: guess.ref || '',
     remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
+    gst: gst === null ? undefined : gst,
     taxable: guess.taxable,
+    document_values: { taxable: guess.document_taxable, tax: guess.document_tax, lines: lines.map((l) => ({ description: l.desc, quantity: l.qty, unit: l.unit, rate: l.sourceRate, taxes: l.sourceTaxes })) },
+    grand_total: guess.grand_total,
   });
-  const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
+  if (guess._customerFromFilename) order._customerFromFilename = true;
+  const weightLines = lines.incomplete ? [] : lines.filter((line) => line.unit === 'kg' || line.unit === 'mt');
   if (weightLines.length === 1) {
     order._quantityInput = weightLines[0].qty;
     order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
   }
   if (weightLines.length > 1) { order._quantityInput = mt; order._quantityUnit = 'MT'; }
-  if (rate !== null) order._rateFromTaxable = true;
   const filled = IMPORT_PARAMS.filter((param) => paramValue(order, param)).map((param) => param.key);
   return { order, guess, lines, filled, ref: guess.ref };
 }
@@ -18754,6 +18996,147 @@ function importQuantitiesHtml(rows) {
       <b>${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
       ${orderQtyField(`imp_qty_${i}`, `imp_qty_unit_${i}`, row._quantityInput, row._quantityUnit)}
     </div>`).join('')}</section>`;
+}
+
+// Values detected from a document must remain editable before any write.
+function importDocumentReviewHtml(row) {
+  const fields = [
+    ['customer', row._customerFromFilename ? 'Customer · suggested from filename, verify' : 'Customer', 'text'], ['project', 'Project / site', 'text'],
+    ['structure_type', 'Structure type', 'text'], ['kwp', 'Capacity kWp', 'number'],
+    ['po_date', 'PO date', 'date'], ['conf_date', 'Confirmation date', 'date'],
+    ['due_date', 'Customer due date', 'date'], ['priority', 'Priority', 'text'],
+    ['sales_owner', 'Sales owner', 'text'], ['remarks', 'Remarks', 'text'],
+    ['o_des', 'Design days', 'number'], ['o_pro', 'Procurement days', 'number'],
+    ['o_prd', 'Production days', 'number'],
+  ].filter(([key]) => hasValue(row[key]));
+  if (hasValue(row.ref)) fields.push(['ref', 'OC / PO number', 'text']);
+  return `<section class="imp-quantities"><p class="imp-panel-cap">Review detected details</p>
+    <p class="sub-line">Check these against the original document and correct any mistakes before importing.</p>
+    <div class="form-grid">${fields.map(([key, label, type]) => `<label class="field"><span>${label}</span>
+      <input data-import-document="${key}" type="${type}" ${type === 'number' ? 'step="any" min="0"' : ''} value="${esc(row[key] ?? '')}" /></label>`).join('')}</div></section>`;
+}
+
+// Values printed on the document are kept separately from billing rates.
+function parseDocumentValues(value) {
+  try {
+    const doc = typeof value === 'string' ? JSON.parse(value) : value;
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+  } catch { return {}; }
+}
+
+function documentValueLineHtml(line = {}) {
+  const hint = (value) => hasValue(value) ? 'from file / saved' : 'not found';
+  return `<div class="form-grid" data-document-line>
+    <label class="field"><span>Item description · ${hint(line.description)}</span><input data-doc-description maxlength="120" value="${esc(line.description ?? '')}" /></label>
+    <label class="field"><span>Quantity · ${hint(line.quantity)}</span><input data-doc-quantity type="number" min="0" step="any" value="${esc(line.quantity ?? '')}" /></label>
+    <label class="field"><span>Quantity unit · ${hint(line.unit)}</span><input data-doc-unit maxlength="24" value="${esc(line.unit ?? '')}" placeholder="kW / MT / kg" /></label>
+    <label class="field"><span>Document line rate ₹ · ${hint(line.rate)}</span><input data-doc-rate type="number" min="0" step="0.01" value="${esc(line.rate ?? '')}" /></label>
+    <label class="field"><span>Tax rates on line · ${hint(line.taxes)}</span><input data-doc-taxes maxlength="80" value="${esc(line.taxes ?? '')}" placeholder="e.g. IGST 18%" /></label>
+    <button type="button" class="btn ghost small" data-doc-remove>Remove line</button>
+  </div>`;
+}
+
+function documentValuesEditorHtml(value) {
+  const doc = parseDocumentValues(value);
+  const lines = Array.isArray(doc.lines) && doc.lines.length ? doc.lines.slice(0, 50) : [{}];
+  const hint = (v) => hasValue(v) ? 'from file / saved' : 'not found - enter if known';
+  return `<section class="imp-quantities" data-document-values>
+    <p class="imp-panel-cap">Values printed on the document</p>
+    <p class="sub-line">Review each amount and unit against the PDF. These source figures are stored separately; they do not set the order rate, GST, invoices or Sales totals.</p>
+    <div class="form-grid">
+      <label class="field"><span>Taxable / before-tax total ₹ · ${hint(doc.taxable)}</span><input data-doc-taxable type="number" min="0" step="0.01" value="${esc(doc.taxable ?? '')}" /></label>
+      <label class="field"><span>Total tax ₹ · ${hint(doc.tax)}</span><input data-doc-tax type="number" min="0" step="0.01" value="${esc(doc.tax ?? '')}" /></label>
+    </div>
+    <div data-document-lines>${lines.map(documentValueLineHtml).join('')}</div>
+    <button type="button" class="btn ghost small" data-doc-add>Add document line</button>
+  </section>`;
+}
+
+function readDocumentValues(editor) {
+  const number = (input, label) => {
+    const skipped = input?.closest('.imp-miss-row');
+    if (skipped && (skipped.hidden || skipped.classList.contains('skipped'))) return null;
+    const raw = String(input?.value || '').trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 1e12) throw new Error(`Check ${label}`);
+    return n;
+  };
+  const lineEls = [...editor.querySelectorAll('[data-document-line]')];
+  if (lineEls.length > 50) throw new Error('Use up to 50 document lines');
+  const lines = lineEls.map((line) => ({
+    description: line.querySelector('[data-doc-description]').value.trim(),
+    quantity: number(line.querySelector('[data-doc-quantity]'), 'document quantity'),
+    unit: line.querySelector('[data-doc-unit]').value.trim(),
+    rate: number(line.querySelector('[data-doc-rate]'), 'document line rate'),
+    taxes: line.querySelector('[data-doc-taxes]').value.trim(),
+  })).filter((line) => line.description || line.quantity !== null || line.unit || line.rate !== null || line.taxes);
+  const taxable = number(editor.querySelector('[data-doc-taxable]'), 'document taxable amount');
+  const tax = number(editor.querySelector('[data-doc-tax]'), 'document tax');
+  return taxable === null && tax === null && !lines.length ? null : { taxable, tax, lines };
+}
+
+function documentValuesClick(event) {
+  const add = event.target.closest('[data-doc-add]');
+  const remove = event.target.closest('[data-doc-remove]');
+  const editor = (add || remove)?.closest('[data-document-values]');
+  if (!editor) return;
+  if (add && editor.querySelectorAll('[data-document-line]').length < 50) {
+    editor.querySelector('[data-document-lines]').insertAdjacentHTML('beforeend', documentValueLineHtml());
+  }
+  if (remove) remove.closest('[data-document-line]').remove();
+}
+
+function importGrandTotalsHtml(rows, document = false, mode = 'all') {
+  const status = (v) => hasValue(v) ? 'from file' : 'not found - enter if known';
+  const show = (v) => mode === 'all' || (mode === 'found' ? hasValue(v) : !hasValue(v));
+  const entries = rows.map((row, i) => {
+    const field = (label, key, value, type, extra = '') => {
+      if (!show(value)) return '';
+      const input = `<input data-import-${key}="${i}" type="${type}" ${extra} value="${esc(value ?? '')}" />`;
+      if (mode === 'missing') return `<div class="imp-miss-row"><div class="imp-miss-head"><span>${label}</span><button type="button" class="imp-skip" data-imp-skip>Skip</button></div>${input}</div>`;
+      return `<label class="field"><span>${label} · ${status(value)}</span>${input}</label>`;
+    };
+    const fields = [
+      document ? '' : field('OC / PO number', 'ref', row.ref, 'text'),
+      field('Rate ₹ per MT', 'rate', row.rate, 'number', 'min="0" step="0.01"'),
+      field('GST %', 'gst', row.gst, 'number', 'min="0" max="50" step="0.01"'),
+      field('Grand total ₹', 'grand-total', row.grand_total, 'number', 'min="0" step="0.01" inputmode="decimal" placeholder="Leave blank if unknown"'),
+    ].filter(Boolean).join('');
+    return fields ? `<div class="${mode === 'missing' ? 'imp-missing-prices' : 'form-grid'}"><b class="wide">${esc(row.customer || row.project || `Order ${i + 1}`)}</b>${fields}</div>` : '';
+  }).filter(Boolean).join('');
+  if (!entries) return '';
+  return `<section class="imp-quantities"><p class="imp-panel-cap">${mode === 'missing' ? 'Missing price and reference' : 'Review price and reference'}</p>
+    <p class="sub-line">The order rate per MT and GST are separate from document line rates; leave either blank if unknown.</p>${entries}</section>`;
+}
+
+// One editor wraps both groups so the same source values are saved once. Missing
+// totals appear above; detected totals and line items remain editable below.
+function importSourceTotalField(key, label, value) {
+  return `<label class="field"><span>${label}</span><input data-doc-${key} type="number" min="0" step="0.01" value="${esc(value ?? '')}" placeholder="Leave blank if unknown" /></label>`;
+}
+function importSourceMissingHtml(value) {
+  const doc = parseDocumentValues(value);
+  const missing = (key, label) => `<div class="imp-miss-row" data-param="document_${key}"><div class="imp-miss-head"><span>${label}</span><button type="button" class="imp-skip" data-imp-skip>Skip</button></div><input aria-label="${label}" data-doc-${key} type="number" min="0" step="0.01" placeholder="Leave blank if unknown" /></div>`;
+  const fields = [!hasValue(doc.taxable) ? missing('taxable', 'Taxable / before-tax total ₹') : '',
+    !hasValue(doc.tax) ? missing('tax', 'Total tax ₹') : ''].filter(Boolean).join('');
+  return fields ? `<section class="imp-source-missing"><h4>Document amounts not found</h4><p>Enter only if known; these remain separate from order pricing.</p><div class="imp-source-grid">${fields}</div></section>` : '';
+}
+function importSourceFoundHtml(value) {
+  const doc = parseDocumentValues(value);
+  const totals = [hasValue(doc.taxable) ? importSourceTotalField('taxable', 'Taxable / before-tax total ₹ · from file', doc.taxable) : '',
+    hasValue(doc.tax) ? importSourceTotalField('tax', 'Total tax ₹ · from file', doc.tax) : ''].filter(Boolean).join('');
+  const lines = Array.isArray(doc.lines) && doc.lines.length ? doc.lines.slice(0, 50) : [];
+  return `<section class="imp-quantities imp-source-found"><p class="imp-panel-cap">Document amounts and line items</p>
+    <p class="sub-line">Review against the PDF. These values do not set the order rate or GST.</p>
+    ${totals ? `<div class="form-grid">${totals}</div>` : ''}
+    <div data-document-lines>${lines.map(documentValueLineHtml).join('')}</div>
+    <button type="button" class="btn ghost small" data-doc-add>Add document line</button>
+  </section>`;
+}
+function importedValuesHtml(content, fileName, description = 'Review and edit the values found in the file.') {
+  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="imp-imported-body">${fileName ? `<p class="imp-imported-file">${esc(fileName)}</p>` : ''}${content}</div></details>`;
 }
 
 function detectedListHtml(row) {
@@ -18980,6 +19363,9 @@ function importModal() {
       }
       const text = String(data.csv || '').trim();
       const form = $('#modalForm');
+      if (ready && ready.requiresCapacityReview && !form.querySelector('[data-confirm-capacity]')?.checked) {
+        throw new Error('Confirm that you checked the multiple capacity lines against the document.');
+      }
       // Only the rows still on screen count: Skip removes a question, not a value.
       const answers = {};
       for (const input of $$('[name^="ask_"]', form)) {
@@ -19013,13 +19399,40 @@ function importModal() {
           const mt = orderQtyMt(input.value, unit.value);
           if (mt === null || mt <= 0) throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
           row.mt = mt;
-          if (row._rateFromTaxable) row.rate = null;
         } else if (row._quantityInput !== undefined && String(row._quantityInput).trim() && row.mt === null) {
           throw new Error(`Check quantity and unit for ${row.customer || `order ${i + 1}`}`);
         }
+        if (rows.length === 1) {
+          for (const input of form.querySelectorAll('[data-import-document]')) {
+            const key = input.dataset.importDocument;
+            const raw = input.value.trim();
+            if (['kwp', 'o_des', 'o_pro', 'o_prd'].includes(key)) {
+              if (raw && (!Number.isFinite(Number(raw)) || Number(raw) < 0)) throw new Error('Check the numeric details');
+              row[key] = raw ? Number(raw) : null;
+            } else row[key] = raw || null;
+          }
+        }
+        for (const key of ['rate', 'gst', 'ref']) {
+          const input = form.querySelector(`[data-import-${key}="${i}"]`);
+          if (!input || input.disabled) continue;
+          const raw = input.value.trim();
+          if (key === 'ref') row.ref = raw;
+          else {
+            const n = Number(raw);
+            if (raw && (!Number.isFinite(n) || n < 0 || (key === 'gst' && n > 50))) throw new Error(`Check ${key === 'gst' ? 'GST percent' : 'rate per MT'}`);
+            row[key] = raw ? n : null;
+          }
+        }
+        const totalInput = form.querySelector(`[data-import-grand-total="${i}"]`);
+        if (totalInput && !totalInput.disabled) {
+          const raw = totalInput.value.trim();
+          const value = Number(raw);
+          if (raw && (!Number.isFinite(value) || value < 0)) throw new Error('Check the grand total');
+          row.grand_total = raw ? value : null;
+        }
         delete row._quantityInput;
         delete row._quantityUnit;
-        delete row._rateFromTaxable;
+        delete row._customerFromFilename;
       }
       if (!rows.length) {
         if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
@@ -19032,13 +19445,12 @@ function importModal() {
           }
         }
       }
-      // A file that printed the taxable amount but no quantity gets its rate
-      // once the MT has been typed on the review card: value over quantity.
       for (const row of rows) {
-        if (!hasValue(row.rate) && hasValue(row.taxable) && hasValue(row.mt) && Number(row.mt) > 0) {
-          row.rate = Math.round((Number(row.taxable) / Number(row.mt)) * 100) / 100;
-        }
+        if (hasValue(row.gst) && (!Number.isFinite(Number(row.gst)) || Number(row.gst) < 0 || Number(row.gst) > 50)) throw new Error('GST must be between 0 and 50 percent');
+        if (hasValue(row.rate) && (!Number.isFinite(Number(row.rate)) || Number(row.rate) < 0)) throw new Error('Check rate per MT');
       }
+      const documentEditor = form.querySelector('[data-document-values]');
+      if (documentEditor && rows.length === 1) rows[0].document_values = readDocumentValues(documentEditor);
       for (const row of rows) if (!hasValue(row.priority)) row.priority = 'Medium';
       // The Design answer, once, on every row: the server reads it per order,
       // the same way it reads the sheet's own design columns.
@@ -19137,15 +19549,25 @@ function importModal() {
     setDial(0);
   };
 
+  if (form) form.addEventListener('invalid', (event) => {
+    const details = event.target.closest('details');
+    if (details) details.open = true;
+  }, true);
+
+  const setMissingSkipped = (row, skipped) => {
+    row.hidden = skipped;
+    row.classList.toggle('skipped', skipped);
+    row.querySelectorAll('input, select, textarea').forEach((control) => { control.disabled = skipped; });
+  };
   const wireSkip = () => {
     if (!done) return;
     done.addEventListener('click', (e) => {
+      documentValuesClick(e);
       const skip = e.target.closest('[data-imp-skip]');
       if (skip) {
         const row = skip.closest('.imp-miss-row');
         if (row) {
-          row.hidden = true;
-          row.classList.add('skipped');
+          setMissingSkipped(row, true);
           skip.setAttribute('aria-pressed', 'true');
           updateSkipAll();
         }
@@ -19156,8 +19578,7 @@ function importModal() {
         const rows = [...done.querySelectorAll('.imp-miss-row')];
         const anyShown = rows.some((row) => !row.hidden);
         rows.forEach((row) => {
-          row.hidden = anyShown;
-          row.classList.toggle('skipped', anyShown);
+          setMissingSkipped(row, anyShown);
         });
         all.textContent = anyShown ? 'Fill missing again' : 'Skip all missing';
       }
@@ -19293,41 +19714,33 @@ function importModal() {
         // the quantities that carry a unit - and only the gaps are asked about.
         const doc = extractDocumentOrder(parsed.grid, file.name);
         if (doc.filled.includes('customer') || doc.filled.length >= 3) {
-          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : unit === 'kg' ? 'kg' : 'MT');
-          const lines = doc.lines.length
-            ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
-            : '';
+          // A filename is only a hint, not proof of the buyer. Ask explicitly
+          // rather than filing a new order under a guessed customer name.
+          const customerUnverified = Boolean(doc.order._customerFromFilename);
+          if (customerUnverified) doc.order.customer = '';
+          const multipleCapacities = doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1;
           const score = importScore([doc.order]);
           const asks = askWhich([doc.order]);
-          const rawFilled = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
-            'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks']
-            .filter((key) => hasValue(doc.order[key]));
+          const source = parseDocumentValues(doc.order.document_values);
+          const sourceMissingCount = Number(!hasValue(source.taxable)) + Number(!hasValue(source.tax));
           return {
             rows: [doc.order],
             document: true,
+            requiresCapacityReview: multipleCapacities,
             match: {
               percent: score.percent,
               found: score.found.length,
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml(doc.guess, asks, 'table') + importQuantitiesHtml([doc.order]) + previewHtml({
-              parsed,
-              rows: [doc.order],
-              mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
-              fields,
-              detected: true,
-              table: false,
-              chips: false,
-              note: [
-                `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
-                lines,
-                doc.ref ? `OC ${doc.ref}` : '',
-                doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
-                doc.order.rate ? `Rate ${inr(doc.order.rate)} / MT` : '',
-              ].filter(Boolean).join(' · '),
-              problems: [],
-            }),
+            html: `<div data-document-values>` + reviewHeadHtml(score, asks.length + sourceMissingCount) +
+              (customerUnverified ? `<p class="imp-review-warning">Customer could not be verified in the document. Please enter the customer name below.</p>` : '') +
+              (doc.lines.incomplete ? `<p class="imp-review-warning">Some item rows could not be read. Check every item and enter quantities, rate and GST from the original document.</p>` : '') +
+              askFieldsHtml(doc.order, asks, 'document') + importSourceMissingHtml(doc.order.document_values) +
+              (multipleCapacities ? `<label class="imp-capacity-confirm"><input type="checkbox" data-confirm-capacity /> <span>I checked whether the capacity lines are separate and will correct the kWp in Imported values if needed.</span></label>` : '') +
+              importedValuesHtml(importDocumentReviewHtml(doc.order) + importQuantitiesHtml([doc.order]) +
+                importGrandTotalsHtml([doc.order], true, 'found') + importSourceFoundHtml(doc.order.document_values), file.name,
+                [hasValue(doc.order.kwp) ? `${doc.order.kwp} kWp` : '', `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}`, 'Check and edit detected values'].filter(Boolean).join(' · ')) + `</div>`,
           };
         }
         // Nothing at all came out of it: ask for the lot, with Skip allowed.
@@ -19339,7 +19752,8 @@ function importModal() {
           html: reviewHeadHtml(importScore([]), allAsks.length) +
             `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
             <p class="sub-line">${esc(parsed.kind)}</p>
-            ${askFieldsHtml(guess, allAsks, 'manual')}`,
+            ${askFieldsHtml(guess, allAsks, 'manual')}
+            ${importedValuesHtml(documentValuesEditorHtml(null), file.name, 'Add source document amounts if needed.')}`,
         };
       }
 
@@ -19351,11 +19765,12 @@ function importModal() {
       // and the questions describe the rows that will actually be saved.
       for (const row of rows) {
         for (const key of ORDER_FILL_KEYS) {
-          if (!hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
+          if (!['grand_total', 'rate', 'gst', 'ref', 'taxable'].includes(key) && !hasValue(row[key]) && hasValue(guess[key]) && !(key === 'mt' && row._quantityInput)) row[key] = guess[key];
         }
       }
-      const missing = askWhich(rows);
+      const missing = askWhich(rows).filter((key) => !['grand_total', 'rate', 'gst', 'ref'].includes(key));
       const score = importScore(rows);
+      const missingPrices = importGrandTotalsHtml(rows, false, 'missing');
       return {
         rows,
         match: {
@@ -19364,7 +19779,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + previewHtml({
+        html: reviewHeadHtml(score, missing.length + (missingPrices ? 1 : 0)) + askFieldsHtml(guess, missing, 'table') + missingPrices + importedValuesHtml(importQuantitiesHtml(rows) + importGrandTotalsHtml(rows, false, 'found') + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -19374,7 +19789,7 @@ function importModal() {
           chips: false,
           note: `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
           problems,
-        }),
+        }), file.name, 'Review the rows and values found in your file.'),
       };
     }, { holdScan: true });
     if (built) {
@@ -19533,6 +19948,9 @@ const COLUMN_ALIASES = {
   o_pro: ['procurementdays', 'procurementdaysoverride', 'procurementoverride', 'prodays'],
   o_prd: ['productiondays', 'productiondaysoverride', 'productionoverride'],
   remarks: ['remarks', 'notes', 'comment', 'comments'],
+  rate: ['ratepermt', 'ratemt', 'pricepermt'],
+  gst: ['gst', 'gstpercent', 'gstpercentage', 'gstpct', 'gstrate'],
+  grand_total: ['grandtotal', 'grandtotalamount'],
   ref: ['oc', 'ocno', 'ocnumber', 'pono', 'ponumber', 'orderno', 'ordernumber', 'vendorno', 'reference'],
   // The two questions the intake form asks, for the sheets that carry them.
   design_ready: ['designready', 'designreadymade', 'drawingready', 'designavailable', 'drawingdone'],
@@ -23201,6 +23619,13 @@ const ACTIONS = {
     const view = S.view;
     if (!S.deskTab) S.deskTab = {};
     S.deskTab[view] = el.dataset.tab || 'pool';
+    render();
+  },
+  'work-filter': (el) => {
+    const view = el.dataset.view;
+    if (!['design', 'purchase', 'production', 'qc', 'dispatch'].includes(view)) return;
+    if (!S.workFilter) S.workFilter = {};
+    S.workFilter[view] = el.dataset.filter === 'completed' ? 'completed' : 'active';
     render();
   },
   // The drawing, on screen, with the decision under it.

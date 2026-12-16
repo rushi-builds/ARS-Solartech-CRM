@@ -477,6 +477,41 @@ The mail follows the name: the hand-over mail goes to the one person the step wa
 given to, not the whole floor. Approval and QC are not on the card at all: they are
 a signature, and a pool is what a signature is.
 
+### Order document review and grand total
+
+New and imported orders can store the **Grand total** printed on a document as a
+separate, optional amount. It does not set the per-MT rate, GST, invoice, or
+sales-dashboard calculations. Import reads explicitly labelled grand totals and
+asks for a review; conflicting or missing totals remain blank. Multi-page PDF
+text is read page by page. Review the buyer, reference, quantities and dates
+against the source; when several capacity lines exist, the reviewer must confirm
+whether the sum is appropriate. PO date and confirmation date are read only from
+their own labels: an **OC Date** and a **Delivery/Dispatch Date** are different
+dates and do not fill them automatically. Missing dates are asked in the review,
+the customer due date is read only from its own label, and a filename date is
+never used as a date. A filename never supplies the customer name; a missing
+buyer is asked in the review.
+
+When clearly labelled or associated with an item row, the import also offers
+editable document taxable amount, tax amount, item quantity, unit, line rate and
+printed line tax rates. These are saved as **source document values**, not as a
+manufacturing cost or as an instruction to recalculate order/sales prices. A rate
+per kW is not a rate per MT. A per-kg rate becomes the per-MT rate only when the
+rate itself is clearly printed per kg (or per MT) and every line is a weight line
+at the same rate; a kg quantity alone does not label the rate. Line-based GST is prefilled only when every item line, including count/No.
+lines, prints a consistent GST total (for example CGST 9% + SGST 9% = 18%, or
+IGST 18%); mixed, missing or unclear line taxes remain blank. An explicitly
+labelled rate or GST is not used when it conflicts with detected line evidence;
+unsupported or unreadable item rows also prevent aggregate rate, GST and order
+quantities from being prefilled; a warning asks the reviewer to
+check the original. The reviewer may edit or clear either value. The source
+values can be corrected later in Edit order. Missing or ambiguous values remain
+blank, and a user should verify all fields against the original PDF.
+
+This is text extraction, **not OCR**: scanned/image-only PDFs and photos are not
+read. Other PDF layouts can still produce missing or incorrect values, so the
+review is essential; do not treat the result as guaranteed or use it unattended.
+
 ### "Design already done?"
 
 Both ways in - the **New order** dialog and **Import orders** - ask the same
@@ -998,13 +1033,13 @@ beneath `ARS Software Cloud Data`; it does not move or delete earlier files.
   all imported rows share one reference. If no single reference is known, use
   the original filename and date instead of guessing.
 * Downloaded document and statement PDFs: `Reports/<document kind>`, named
-  `document-kind_order-number_date`. Multi-order statements say
+  `document-kind_OC-number_date` when the linked order has an OC reference. A linked order without a known OC says `OC-unavailable` rather than using a CRM order number. Multi-order statements say
   `multiple-orders`; unlinked documents use their document/customer ID. Merely
   viewing a document does not archive it. Browser-printed dashboard reports and
   CSV exports are not currently sent to Drive. PDF download still succeeds if
   the archive fails, with the failure in Worker logs.
 * Order/customer attachments: `Other Files`, named with original file name,
-  order/customer ID, and IST date. R2, if bound, still takes precedence; when
+  the known order OC number (or `OC-unavailable`), and IST date; customer-only attachments use their customer ID. R2, if bound, still takes precedence; when
   the Drive bridge is unavailable smaller files may be kept in D1 instead.
 
 Bridge version 3 reuses identical uploaded bytes in the same folder. For PDFs

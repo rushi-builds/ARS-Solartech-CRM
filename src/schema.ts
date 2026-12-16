@@ -263,6 +263,10 @@ export const ALTERS: string[] = [
   // lie on paper.
   `ALTER TABLE orders ADD COLUMN rate REAL`,
   `ALTER TABLE orders ADD COLUMN gst REAL`,
+  // Explicit document grand total, independent of rate/MT and GST calculations.
+  `ALTER TABLE orders ADD COLUMN grand_total REAL`,
+  // Document amounts and line rates, independent of operational pricing.
+  `ALTER TABLE orders ADD COLUMN document_values TEXT`,
   // One note for the whole inspection instead of a note on every line: twelve
   // boxes to fill is a form, and a form gets filled in with dashes. What a shop
   // actually needs is the one sentence the inspector would say out loud.
@@ -1154,7 +1158,7 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 42;
+export const SCHEMA_VERSION = 44;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

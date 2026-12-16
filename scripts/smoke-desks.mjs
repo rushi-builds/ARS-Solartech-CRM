@@ -143,14 +143,14 @@ ok(result.profiles.join(',') === 'purchase,production,qc,dispatch',
 // The engine is written once. A second copy of the desk would show up as a
 // second definition of the row markup.
 const rowDefs = (source.match(/class="dsg-row/g) || []).length;
-ok(rowDefs === 2, 'the desk row is drawn in more than one place (' + rowDefs + ')');
+ok(rowDefs === 3, 'expected both desks and the shared completion row (' + rowDefs + ')');
 
 /* ── every tab a floor has is a question it asks ─────────────── */
 ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
   'the Purchase tabs are not To raise / My work / Late / All: ' + result.tabs.purchase.join(','));
 ok(result.tabs.production.join(',') === 'pool,mine,late,all',
   'the Production tabs are wrong: ' + result.tabs.production.join(','));
-ok(result.tabs.qc.join(',') === 'pool,late,all',
+ok(result.tabs.qc.join(',') === 'pool,mine,late,all',
   'QC is a pool, not a desk: it must not have a "mine" list (' + result.tabs.qc.join(',') + ')');
 ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all',
   'the Dispatch tabs are wrong: ' + result.tabs.dispatch.join(','));
