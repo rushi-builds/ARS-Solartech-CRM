@@ -3823,6 +3823,17 @@ function orderCreatedTime(order) {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
 }
+// Creation is an instant, unlike a PO or due date. Show the shop's calendar
+// day consistently in India, including orders created around midnight UTC.
+function orderCreatedDate(order) {
+  const time = orderCreatedTime(order);
+  if (time === null) return 'Not recorded';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+  }).formatToParts(new Date(time));
+  const part = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${part('day')}/${part('month')}/${part('year')}`;
+}
 function orderIdCompare(a, b) {
   return String(a.id || '').localeCompare(String(b.id || ''), undefined, { numeric: true, sensitivity: 'base' });
 }
@@ -3905,12 +3916,6 @@ function viewOrders() {
     <label class="ob-sort"><span>Sort by</span><select id="fSort" class="ob-sel" aria-label="Sort orders">
       ${opt('newest', 'Newest first', S.orderListSort)}${opt('oldest', 'Oldest first', S.orderListSort)}${opt('due', 'Due date (soonest)', S.orderListSort)}${opt('customer', 'Customer A-Z', S.orderListSort)}
     </select></label>
-    <button type="button" class="ob-chip${S.lateStep ? ' on' : ''}" data-act="ord-late-step"
-      aria-pressed="${S.lateStep ? 'true' : 'false'}"
-      title="${S.lateStep ? 'Show every step again' : 'Only orders whose live step is past its planned date'}">
-      ${icon('clock')} Overdue step${S.lateStep ? ` <b>${rows.length}</b>` : ''}
-    </button>
-    <span class="pill ob-shown">${rows.length} shown</span>
     ${S.picked.size ? `<div class="bulk-bar">
       <b>${S.picked.size}</b> selected
       <select id="bulkAction">
@@ -3933,6 +3938,7 @@ function viewOrders() {
     </div>
   </div>
 
+  ${S.lateStep ? `<div class="ob-active-filter">Showing orders with an overdue step <button type="button" class="link-btn small" data-act="ord-late-step">Clear filter</button></div>` : ''}
   ${viewChips()}
   <div class="card flush order-book">
     <div class="card-head ob-head">
@@ -4137,14 +4143,16 @@ function orderNo(o) {
 
 function orderRow(o) {
   const pct = clampPct(o.live.progress);
+  const added = orderCreatedDate(o);
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
-    <td data-label="Order"><div class="cell-id"><span class="oid">${esc(orderNo(o))}</span>${stageDots(o)}</div>
+    <td data-label="Order"><div class="ob-order-info"><div class="cell-id"><span class="oid">${esc(orderNo(o))}</span>${stageDots(o)}</div>
       ${o.ref ? `<small class="sub-line mono">${esc(o.id)}</small>` : ''}
+      <small class="ob-added" title="Date added to CRM (India time)">${added === 'Not recorded' ? 'Added date unavailable' : `Added ${esc(added)}`}</small>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
-      ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</td>
+      ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
     <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
@@ -5452,7 +5460,7 @@ function notesHtml(orderId) {
     const byName = (S.d.users || []).find((u) => String(u.name || '') === String(n.author_name || ''));
     return byName ? (byName.dept || '') : '';
   };
-  return `<div class="note-list">${rows.map((n) => {
+  return `${rows.some((n) => n.kind === 'history') ? '<p class="note-count">Earlier change requests may have shortened notes.</p>' : ''}<div class="note-list">${rows.map((n) => {
     const v = n.verdict && VERDICT_LABEL[n.verdict] ? n.verdict : null;
     const dept = deptOf(n);
     return `
@@ -5465,11 +5473,11 @@ function notesHtml(orderId) {
           <span>${esc(relTime(n.created_at))}</span>
           ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
-          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
+      ${cap('delete') && n.kind !== 'history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
@@ -23593,6 +23601,7 @@ const ACTIONS = {
     S.status = 'all';
     S.rag = 'all';
     S.stage = 'all';
+    S.lateStep = false;
     render();
   },
   'delete-order': async (el) => {
@@ -24407,7 +24416,7 @@ const ACTIONS = {
           const res = await apiWithDelta(url, 'POST', { note });
           preview.commit();
           apply(res); render();
-          if (S.open === id) openDrawer(id, true);
+          if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
           toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
         } catch (e) {
           preview.rollback();
@@ -25614,8 +25623,7 @@ const ACTIONS = {
     location.hash = '#/orders';
     render();
   },
-  // The card's own switch, on the page it opened: the dashboard says "Delayed 6",
-  // and the figure is still there to be undone in one click.
+  // The dashboard's delayed-step filter remains visible and clearable on arrival.
   'ord-late-step': () => {
     S.lateStep = !S.lateStep;
     render();

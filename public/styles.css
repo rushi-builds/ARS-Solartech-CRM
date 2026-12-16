@@ -2483,7 +2483,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .ob-tool .ob-sort { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; font-weight: 600; }
 .ob-tool .ob-sort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ob-tool .ob-shown { background: var(--surface); border-color: var(--line); color: var(--text-3); padding: 6px 11px; }
+.ob-active-filter { margin: 0 0 12px; color: var(--text-2); font-size: 12px; display: flex; gap: 10px; align-items: center; }
 .ob-tool .btn.ghost { color: var(--text-3); }
 
 /* the two colours the mock gives the actions */
@@ -2524,6 +2524,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book tbody tr:hover { background: var(--hover); }
 .order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
 .order-book .cell-id { gap: 6px; }
+.order-book .ob-order-info { min-width: 0; }
+.order-book .ob-added { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; white-space: nowrap; }
 .order-book .dots { gap: 4px; }
 .order-book .dots i { width: 6px; height: 6px; }
 .order-book .cust { font-size: 12.5px; font-weight: 550; }
