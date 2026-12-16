@@ -108,13 +108,14 @@ console.log('\nthe figure and the list are the same list');
   const rows = [...view().querySelectorAll('tr.clickable')];
   ok(rows.length === 3, 'and three orders in front of you', String(rows.length));
   ok(String(rows.length) === String(shown), 'the same three the card counted', `${shown} vs ${rows.length}`);
-  const chip = view().querySelector('.ob-chip[data-act="ord-late-step"]');
-  ok(!!chip && chip.classList.contains('on'), 'the switch is lit on the page it opened');
-  ok(chip?.getAttribute('aria-pressed') === 'true', 'and says so to a screen reader');
+  const filter = view().querySelector('.ob-active-filter');
+  const clear = filter?.querySelector('button[data-act="ord-late-step"]');
+  ok(/Showing orders with an overdue step/.test(filter?.textContent || ''), 'the active restriction is explained on the page it opened');
+  ok(!!clear && /Clear filter/.test(clear.textContent), 'a labelled button can clear that restriction');
   // One click takes it off again: a figure you cannot undo is a filter that
   // traps the person who pressed it.
-  await click(chip);
-  ok(window.eval('S.lateStep') === false, 'pressing the switch again clears it');
+  if (clear) await click(clear);
+  ok(window.eval('S.lateStep') === false, 'pressing Clear filter removes the restriction');
   ok(view().querySelectorAll('tr.clickable').length === 6, 'and the whole open book is back',
     String(view().querySelectorAll('tr.clickable').length));
 }
@@ -132,7 +133,7 @@ console.log('\nthe styles are there');
   ok(/\.kpi-go \{[^}]*cursor: pointer/.test(styles), 'the card has a pointer');
   ok(/\.kpi-go:hover \.card\.kpi/.test(styles), 'and lifts on hover');
   ok(/\.kpi-go:focus-visible \.card\.kpi/.test(styles), 'and shows where the keyboard is');
-  ok(/\.ob-chip\.on \{/.test(styles), 'the late-step switch has a lit state');
+  ok(/\.ob-active-filter \{/.test(styles), 'the active overdue filter has its own visible line');
 }
 
 if (fail.length) {
