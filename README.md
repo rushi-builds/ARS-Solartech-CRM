@@ -485,17 +485,28 @@ sales-dashboard calculations. Import reads explicitly labelled grand totals and
 asks for a review; conflicting or missing totals remain blank. Multi-page PDF
 text is read page by page. Review the buyer, reference, quantities and dates
 against the source; when several capacity lines exist, the reviewer must confirm
-whether the sum is appropriate. PO, ERP confirmation and customer due dates are
-only filled from their own labels, not from filename, OC date or dispatch date.
+whether the sum is appropriate. PO date and confirmation date are read only from
+their own labels: an **OC Date** and a **Delivery/Dispatch Date** are different
+dates and do not fill them automatically. Missing dates are asked in the review,
+the customer due date is read only from its own label, and a filename date is
+never used as a date. A filename never supplies the customer name; a missing
+buyer is asked in the review.
 
 When clearly labelled or associated with an item row, the import also offers
 editable document taxable amount, tax amount, item quantity, unit, line rate and
 printed line tax rates. These are saved as **source document values**, not as a
 manufacturing cost or as an instruction to recalculate order/sales prices. A rate
-per kW is not a rate per MT. Only an explicitly labelled per-MT order rate or
-GST is prefilled; otherwise the reviewer may enter it or leave it blank. The
-source values can be corrected later in Edit order. Missing or ambiguous values
-remain blank, and a user should verify all fields against the original PDF.
+per kW is not a rate per MT. A per-kg rate becomes the per-MT rate only when the
+rate itself is clearly printed per kg (or per MT) and every line is a weight line
+at the same rate; a kg quantity alone does not label the rate. Line-based GST is prefilled only when every item line, including count/No.
+lines, prints a consistent GST total (for example CGST 9% + SGST 9% = 18%, or
+IGST 18%); mixed, missing or unclear line taxes remain blank. An explicitly
+labelled rate or GST is not used when it conflicts with detected line evidence;
+unsupported or unreadable item rows also prevent aggregate rate, GST and order
+quantities from being prefilled; a warning asks the reviewer to
+check the original. The reviewer may edit or clear either value. The source
+values can be corrected later in Edit order. Missing or ambiguous values remain
+blank, and a user should verify all fields against the original PDF.
 
 This is text extraction, **not OCR**: scanned/image-only PDFs and photos are not
 read. Other PDF layouts can still produce missing or incorrect values, so the

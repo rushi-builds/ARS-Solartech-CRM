@@ -18165,7 +18165,7 @@ async function readIntoBox(id, file, build, opts = {}) {
  */
 
 /* A PDF that draws every glyph on its own leaves a space after some capitals:
-   "B ram hashakti" for "Bramhashakti". The pattern has to be applied until it
+   "S ample solar" for "Sample solar". The pattern has to be applied until it
    stops changing, because one pass cannot see the second half of a word whose
    letters were each their own run. */
 const tidyWords = (text) => {
@@ -18178,7 +18178,7 @@ const tidyWords = (text) => {
   return out.trim();
 };
 
-/* A file name is a hint, not a fact: "AMBIENCE SOLAR SOLUTIONS" is a company
+/* A file name is a hint, not a fact: "ACME SOLAR SOLUTIONS" is a company
    whose name is written in capitals, so only words with no capital at all are
    tidied. Anything already cased is left exactly as the owner wrote it. */
 const titleCase = (text) => tidyWords(text)
@@ -18186,29 +18186,70 @@ const titleCase = (text) => tidyWords(text)
   .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
   .join(' ');
 
+const BUYER_ADDRESS_WORDS = /\b(?:road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_ADDRESS_START = /\s+(?:gstin|place\s+of\s+supply|state\s+code|pin\s*code|india\s*-\s*\d)\b|\s+(?:main\s+road|road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_COMPANY_SUFFIX = /\b(?:pvt\.?|private|limited|ltd\.?|llp|inc\.?|corp\.?|corporation)\b/i;
+const BUYER_OTHER_FIELD = /^(?:order\b|po\b|p\.?\s*o\.?\b|ref(?:erence)?\b|gstin\b|gst\b|tax\b|state\b|address\b|supplier\b|seller\b|shipping\b|shipped\b|consignee\b|pin\b|phone\b|mobile\b|contact\b|email\b|e-mail\b|code\b|no\b|number\b)/i;
+const BUYER_NOT_NAME = /^(?:#|delivery\b|dispatch\b|confirmation\b|oc\s+(?:date|number|no)\b|po\s+(?:date|number|no)\b|invoice\b|order\s+(?:confirmation|date|no|number)\b|taxable\b|total\s+(?:tax|amount|before)\b|grand\s*total\b|remarks?\b|terms?\b|hsn\b|sac\b|description\b|quantity\b|rate\b|date\b)/i;
+
 function buyerFromGrid(grid) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const label = /(?:name\s*(?:and|&)\s*address\s*of\s*)?buyer(?:['’]s)?(?:\s*(?:name|details))?\b|(?:proforma\s+)?invoice\s+to\b/i;
+  const cleanBuyer = (text) => {
+    const raw = String(text || '');
+    const at = raw.search(BUYER_ADDRESS_START);
+    const suffix = [...raw.matchAll(new RegExp(BUYER_COMPANY_SUFFIX.source, 'gi'))].pop();
+    // Address words can also be part of a company name. Never truncate one.
+    // Without a legal suffix to disambiguate the boundary, ask the reviewer.
+    if (at >= 0 && !suffix) return '';
+    const boundary = at >= 0 && suffix && suffix.index < at ? at : -1;
+    const name = tidyWords((boundary >= 0 ? raw.slice(0, boundary) : raw).replace(/\s*[|,;:\-]\s*$/, ''));
+    if (name.length < 3 || name.length > 60 || !/[a-z]/i.test(name)) return '';
+    const words = name.split(/\s+/).filter(Boolean);
+    return words.length <= 8 ? name : '';
+  };
   for (let r = 0; r < clean.length; r++) {
     const row = clean[r];
     for (let c = 0; c < row.length; c++) {
-      const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
-      if (!(/buyer/.test(squashed) && /name|details/.test(squashed)) && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
+      const raw = String(row[c] || '').trim();
+      if (!raw) continue;
+      const squashed = raw.replace(/\s+/g, '').toLowerCase();
+      const match = label.exec(raw);
+      if (!match && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
+      // A single merged cell can hold the label and the name together.
+      if (match) {
+        const trailing = raw.slice(match.index + match[0].length).replace(/^[\s:\-]+/, '');
+        // "Buyer's Order No" is a different field, not the buyer's name.
+        if (BUYER_OTHER_FIELD.test(trailing)) continue;
+        const inline = cleanBuyer(trailing);
+        if (inline) return inline;
+      }
+      // A labelled value can also occupy the next cell on the same row.
+      const adjacent = String(row[c + 1] || '').trim();
+      if (/^buyer(?:['’]s)?\s*(?:name|details)\s*[:\-]?$/i.test(raw) && adjacent && !BUYER_OTHER_FIELD.test(adjacent) && !BUYER_NOT_NAME.test(adjacent)) {
+        const name = cleanBuyer(adjacent);
+        if (name) return name;
+      }
       const parts = [];
       for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
         const cell = String((clean[k] || [])[c] || '').trim();
         if (!cell) continue;
         // The name is one or two short lines. The address starts with a plot
-        // number, a survey number with a comma, or simply keeps going; the tax
-        // block starts with GSTIN. Any of those ends the name.
+        // number, a survey number with a comma, a street/society word, or
+        // keeps going; the tax block starts with GSTIN. Any of those ends it.
         if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
+        if (BUYER_NOT_NAME.test(cell) || BUYER_OTHER_FIELD.test(cell)) break;
         if (/^\d/.test(cell)) break;
         if (/\d/.test(cell) && /[,/]/.test(cell)) break;
+        // A company name can contain an address word ("Green Park Solar Pvt
+        // Ltd"); the legal suffix marks it as the name, not an address.
+        if (BUYER_ADDRESS_WORDS.test(cell) && !BUYER_COMPANY_SUFFIX.test(cell)) break;
         if (cell.split(/\s+/).filter(Boolean).length > 6) break;
         parts.push(cell);
         if (parts.join(' ').split(/\s+/).filter(Boolean).length >= 8) break;
       }
-      const name = tidyWords(parts.join(' '));
-      if (name.length >= 3 && name.length <= 60 && /[a-z]/i.test(name)) return name;
+      const name = cleanBuyer(parts.join(' '));
+      if (name) return name;
     }
   }
   return '';
@@ -18216,7 +18257,7 @@ function buyerFromGrid(grid) {
 
 function suggestOrder(grid, fileName) {
   // Every cell is cleaned of the stray spaces a glyph-by-glyph PDF leaves
-  // behind ("B ram hashakti"), so labels can be found by their words.
+  // behind ("S ample solar"), so labels can be found by their words.
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
   const flat = rowsText.join(' \n ');
@@ -18246,8 +18287,8 @@ function suggestOrder(grid, fileName) {
     structure_type: '',
     kwp: null,
     mt: null,
-    // A vendor's OC date and a delivery/dispatch date are not necessarily the
-    // customer's PO date or our ERP confirmation date. Never relabel them.
+    // OC date, dispatch date and PO date are different dates. Only a date
+    // printed under its own label is used; a missing date is asked for.
     po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i),
     conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
     due_date: after(/Customer\s*Due\s*Date/i),
@@ -18354,25 +18395,32 @@ function suggestOrder(grid, fileName) {
   }
   // A file named after the customer is the commonest hint there is - but only
   // when the document has something order-like in it. A TDS certificate called
-  // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
-  // customer is worse than pre-filling nothing.
-  // A document signal is required before a filename can suggest a customer.
+  // "TDS_Sample Person" is not an order from that person, and pre-filling a
+  // wrong customer is worse than pre-filling nothing.
+  // A document signal is required before a filename can identify a hint. The
+  // hint is never copied into the customer field that gets saved: the reviewer
+  // is asked to type the buyer.
   const documentSignals = Boolean(out.po_date || out.conf_date || out.due_date || out.kwp || out.mt
     || out.project || out.ref || out.taxable);
   let fromName = '';
   if (documentSignals) {
+    // Underscores are part of a file name but not of a word: "Example_OC_26-27"
+    // must not leave "OC" behind as if it were the customer's name.
     const base = String(fileName || '')
       .replace(/\.[a-z0-9]+$/i, '')
-      .replace(/order\s*confirmation/gi, ' ')
-      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b/i, ' ')
-      .replace(/\boc\b|\bpo\b/gi, ' ')
-      .replace(/[\d_./-]+/g, ' ')
-      .replace(/\s+/g, ' ')
+      .replace(/order[\s_-]*confirmation/gi, ' ')
+      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b[\s_-]*/i, ' ')
+      .replace(/[_\s./-]+/g, ' ')
       .trim();
-    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) fromName = titleCase(base);
+    const hint = base.split(/\s+/).filter((w) => w
+      && !/^(?:oc|po|ocno|pono)$/i.test(w)
+      && !/^\d+$/.test(w)).join(' ').trim();
+    if (hint.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(hint)) fromName = titleCase(hint);
   }
-  // A buyer printed on the page takes precedence over a filename hint.
-  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) { out.customer = fromName; out._customerFromFilename = true; }
+  // A buyer printed on the page wins. A filename hint only marks that the
+  // buyer is unverified so the review asks for it; it is never saved as the
+  // customer name.
+  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out._customerFromFilename = true;
   if (out.customer) out.from.push('customer');
   if (out.project) out.from.push('item');
   if (out.structure_type) out.from.push('structure');
@@ -18651,7 +18699,7 @@ function blankOrder(fill) {
  * ever asked for.
  */
 
-const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.';
+const QTY_UNITS = 'kwp|kw|mwp|mt|m ?ton(?:ne)?s?|ton(?:ne)?s?|kgs?|nos?|no\\.|pcs?|pieces?|units?|sets?';
 const qtyPattern = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${QTY_UNITS})\\b`, 'i');
 
 function numberFrom(text) {
@@ -18663,22 +18711,34 @@ function numberFrom(text) {
 /* Each line item in one pass: quantity, unit, and the words that name it. */
 function itemLines(clean) {
   const lines = [];
-  const header = clean.map((row) => row.join(' ')).find((row) => /(?:quantity|qty)/i.test(row) && /\brate\b/i.test(row)) || '';
+  const rowText = clean.map((row) => row.filter(Boolean).join(' | '));
+  const headerIndex = clean.findIndex((row) => /(?:quantity|qty)/i.test(row.join(' ')) && /\brate\b/i.test(row.join(' ')));
+  const headerRow = clean[headerIndex] || [];
+  const header = headerRow.join(' | ');
   const rateTable = Boolean(header);
   const taxKinds = [...header.matchAll(/\b(IGST|CGST|SGST)\b/gi)].map((m) => m[1].toUpperCase());
-  for (const row of clean) {
-    const joined = row.filter(Boolean).join(' | ');
+  // Do not borrow /kg from a different column such as Weight/kg.
+  const rateHeader = headerRow.find((cell) => /\brate\b/i.test(cell)) || '';
+  const headerRate = /\brate\b\s*(?:\(\s*)?(?:(?:₹|rs\.?)\s*)?(?:\/\s*|per\s+)([a-z]+(?:\s+(?:tons?|tonnes?))?)/i.exec(rateHeader);
+  const headerRateUnit = headerRate ? (parsedWeightUnit(headerRate[1]) || null) : null;
+  const matchedRows = new Set();
+  for (let idx = 0; idx < clean.length; idx++) {
+    const row = clean[idx];
+    const joined = rowText[idx];
     if (!joined) continue;
     // A rate of "6,800.00" has no unit, so it cannot be mistaken for a quantity.
     const hit = qtyPattern.exec(joined);
     if (!hit) continue;
     const qty = numberFrom(hit[1]);
     if (qty === null) continue;
-    const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
-    if (unit.startsWith('no')) continue;             // a count, not a size
+    matchedRows.add(idx);
+    const rawUnit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    const weightUnit = parsedWeightUnit(rawUnit);
+    const unit = weightUnit === 'MT' ? 'mt' : weightUnit === 'kg' ? 'kg' : /^no/.test(rawUnit) ? 'no' : rawUnit;
     let desc = '';
-    for (const cell of row) {
-      const text = String(cell || '').trim();
+    let descCol = -1;
+    for (let ci = 0; ci < row.length; ci++) {
+      const text = String(row[ci] || '').trim();
       if (!text) continue;
       const quantityAt = qtyPattern.exec(text);
       if (quantityAt) {
@@ -18688,17 +18748,62 @@ function itemLines(clean) {
         break;                                       // the quantity ends the name
       }
       if (text.includes('\u20b9') || !/[A-Za-z]/.test(text)) continue; // money, HSN, tax
+      if (descCol < 0) descCol = ci;
       desc = desc ? `${desc} ${text}` : text;
     }
-    desc = desc.replace(/^\d+\s*/, '').trim();
+    // A long item name wraps onto the next row before its "Item ID" line
+    // ("Solar Modules Mounting" + "Structure"). Keep those title lines, and
+    // stop at Item ID so drawing notes do not become part of the project name.
+    if (descCol >= 0) {
+      for (let k = idx + 1; k < Math.min(clean.length, idx + 5); k++) {
+        const next = clean[k] || [];
+        const nonEmpty = next.filter((c) => String(c || '').trim());
+        if (!nonEmpty.length) continue;
+        const cell = String(next[descCol] || '').trim();
+        if (!cell) break;
+        if (/^item\s*id\b/i.test(cell) || qtyPattern.test(rowText[k] || '')) break;
+        if (nonEmpty.length > 1 || /\d/.test(cell) || cell.split(/\s+/).filter(Boolean).length > 4) break;
+        desc = desc ? `${desc} ${cell}` : cell;
+        if (desc.split(/\s+/).filter(Boolean).length >= 8) break;
+      }
+    }
+    desc = desc.replace(/^\d+\s*/, '').replace(/\bItem\s*ID\s*:?\s*[A-Za-z0-9-]+/i, '').trim();
     const following = joined.slice(hit.index + hit[0].length);
-    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\|)/i.exec(following);
+    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\||\/|per\b)/i.exec(following);
     const sourceRate = rateTable && rateMatch ? numberFrom(rateMatch[1]) : null;
+    // A per-kg price may become a per-MT order rate only when the rate itself
+    // says its unit: "₹125.00 /Kg" or "₹125.00 per kg", or a header that states
+    // the rate column's unit. A kg quantity alone does not label the rate.
+    let sourceRateUnit = null;
+    if (sourceRate !== null) {
+      const afterRate = following.slice(rateMatch[0].length);
+      // An explicit unsupported or conflicting unit defeats the header too.
+      const rateUnitMatch = /^\s*(?:\/\s*|per\s+)([a-z]+(?:\s+(?:tons?|tonnes?))?)/i.exec(afterRate);
+      const lineUnit = rateUnitMatch ? (parsedWeightUnit(rateUnitMatch[1]) || null) : null;
+      sourceRateUnit = rateUnitMatch
+        ? (lineUnit && (!headerRate || headerRateUnit === lineUnit) ? lineUnit : null)
+        : headerRateUnit;
+    }
     const percentages = [...following.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
     const sourceTaxes = taxKinds.length && percentages.length === taxKinds.length && percentages.every((n) => Number.isFinite(n) && n >= 0 && n <= 100)
       ? taxKinds.map((kind, i) => `${kind} ${percentages[i]}%`).join(', ') : '';
-    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceTaxes });
+    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceRateUnit, sourceTaxes });
   }
+  // A skipped item row makes aggregate GST/rate unsafe. Watch the quantity
+  // column and money/tax-bearing rows, stopping at the totals/footer.
+  let incomplete = false;
+  if (headerIndex >= 0) {
+    const quantityColumn = headerRow.findIndex((cell) => /(?:quantity|qty)/i.test(cell));
+    for (let i = headerIndex + 1; i < clean.length; i++) {
+      const row = clean[i], text = row.filter(Boolean).join(' | ');
+      if (/^\s*(?:grand\s+total|total\b|taxable\s+(?:amount|value)|terms?\b|remarks?\b)/i.test(text)) break;
+      if (matchedRows.has(i)) continue;
+      const qtyCell = quantityColumn >= 0 ? String(row[quantityColumn] || '') : '';
+      if ((/\d/.test(qtyCell) && !/^(?:rate|amount)\b/i.test(qtyCell)) ||
+          (/\d/.test(text) && /(?:₹|\brs\.?\s*\d|\d\s*%)/i.test(text))) incomplete = true;
+    }
+  }
+  lines.incomplete = incomplete;
   return lines;
 }
 
@@ -18752,6 +18857,36 @@ function readOcNumber(rows) {
   return '';
 }
 
+function lineGstTotal(line) {
+  const parts = [...String(line && line.sourceTaxes || '').matchAll(/\b(IGST|CGST|SGST|UTGST)\s+(\d+(?:\.\d+)?)%/gi)]
+    .map((m) => ({ kind: m[1].toUpperCase(), rate: Number(m[2]) }));
+  if (!parts.length) return null;
+  const totals = new Map();
+  for (const part of parts) totals.set(part.kind, (totals.get(part.kind) || 0) + part.rate);
+  if (totals.size === 1 && totals.has('IGST')) return totals.get('IGST');
+  const cgst = totals.get('CGST');
+  const sgst = totals.get('SGST') ?? totals.get('UTGST');
+  if (totals.size === 2 && cgst !== undefined && sgst !== undefined) return Math.round((cgst + sgst) * 100) / 100;
+  return null;
+}
+
+function orderRateFromLines(lines, explicit) {
+  if (explicit !== null && explicit !== undefined && !lines.length) return explicit;
+  const weights = lines.filter((line) => parsedWeightUnit(line.unit) === 'kg' || parsedWeightUnit(line.unit) === 'MT');
+  if (!weights.length || weights.length !== lines.length) return null;
+  const rates = weights.map((line) => {
+    if (line.sourceRate === null || line.sourceRate === undefined) return null;
+    // Convert only from a clearly printed rate unit; never from the quantity
+    // unit alone. Without a printed rate unit the order rate stays blank.
+    if (line.sourceRateUnit === 'kg') return line.sourceRate * 1000;
+    if (line.sourceRateUnit === 'MT') return line.sourceRate;
+    return null;
+  });
+  if (!rates.every((rate) => rate !== null && rate === rates[0])) return null;
+  const inferred = Math.round(rates[0] * 100) / 100;
+  return explicit === null || explicit === undefined || explicit === inferred ? inferred : null;
+}
+
 function extractDocumentOrder(grid, fileName) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const guess = suggestOrder(grid, fileName);
@@ -18761,14 +18896,24 @@ function extractDocumentOrder(grid, fileName) {
   for (const line of lines) {
     if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty * (line.unit === 'mwp' ? 1000 : 1)) * 100) / 100;
     else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
-    else mt = (mt || 0) + line.qty;
+    else if (line.unit === 'mt') mt = (mt || 0) + line.qty;
+    // Counts (No / Nos) and other non-size units are kept for tax checks but
+    // never added to MT.
   }
+  // A partial item list cannot safely supply an order-wide quantity either.
+  if (lines.incomplete) { kwp = null; mt = null; }
   const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
   const project = descriptions.length
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
   // Never turn a document's total or per-kW price into a per-MT order rate.
-  const rate = guess.rate;
+  // A line converts to per MT only when the printed rate unit says kg or MT,
+  // every line is a weight line at the same rate, and a per-kW line never does.
+  const rate = lines.incomplete ? null : orderRateFromLines(lines, guess.rate);
+  const lineGst = lines.map(lineGstTotal);
+  const gst = lines.incomplete ? null : (guess.gst !== null && guess.gst !== undefined
+    ? (lineGst.some((value) => value !== null && value !== guess.gst) ? null : guess.gst)
+    : (lineGst.length && lineGst.every((value) => value !== null && value === lineGst[0]) ? lineGst[0] : null));
   const order = blankOrder({
     customer: guess.customer,
     project,
@@ -18786,13 +18931,13 @@ function extractDocumentOrder(grid, fileName) {
     ref: guess.ref || '',
     remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
-    gst: guess.gst,
+    gst: gst === null ? undefined : gst,
     taxable: guess.taxable,
     document_values: { taxable: guess.document_taxable, tax: guess.document_tax, lines: lines.map((l) => ({ description: l.desc, quantity: l.qty, unit: l.unit, rate: l.sourceRate, taxes: l.sourceTaxes })) },
     grand_total: guess.grand_total,
   });
   if (guess._customerFromFilename) order._customerFromFilename = true;
-  const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
+  const weightLines = lines.incomplete ? [] : lines.filter((line) => line.unit === 'kg' || line.unit === 'mt');
   if (weightLines.length === 1) {
     order._quantityInput = weightLines[0].qty;
     order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
@@ -19551,6 +19696,7 @@ function importModal() {
             },
             html: `<div data-document-values>` + reviewHeadHtml(score, asks.length + sourceMissingCount) +
               (customerUnverified ? `<p class="imp-review-warning">Customer could not be verified in the document. Please enter the customer name below.</p>` : '') +
+              (doc.lines.incomplete ? `<p class="imp-review-warning">Some item rows could not be read. Check every item and enter quantities, rate and GST from the original document.</p>` : '') +
               askFieldsHtml(doc.order, asks, 'document') + importSourceMissingHtml(doc.order.document_values) +
               (multipleCapacities ? `<label class="imp-capacity-confirm"><input type="checkbox" data-confirm-capacity /> <span>I checked whether the capacity lines are separate and will correct the kWp in Imported values if needed.</span></label>` : '') +
               importedValuesHtml(importDocumentReviewHtml(doc.order) + importQuantitiesHtml([doc.order]) +
