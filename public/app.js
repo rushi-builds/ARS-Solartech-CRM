@@ -15806,7 +15806,7 @@ function orderQtyField(name, unitName, value, unit = 'MT', attrs = '') {
       <option value="MT" ${unit === 'MT' ? 'selected' : ''}>${name === 'mt' ? 'MT (tonne)' : 'MT / tonne'}</option>
       <option value="kg" ${unit === 'kg' ? 'selected' : ''}>kg</option>
     </select>${name === 'mt' ? '' : '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'}</label>
-    <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
+    ${name === 'mt' ? '<small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>' : ''}
   </div>`;
 }
 
@@ -15820,7 +15820,7 @@ function paintOrderQty(root) {
   const conversion = mt !== null && unit.value === 'kg'
     ? `${mt} MT · rate is per MT`
     : '1 MT = 1,000 kg · rate is per MT';
-  hint.textContent = root.closest('.imp-modal') ? `Choose kg or MT; the number stays the same · ${conversion}` : conversion;
+  hint.textContent = conversion;
 }
 
 document.addEventListener('input', (ev) => {
@@ -18489,12 +18489,12 @@ const IMPORT_PARAMS = [
   { key: 'due_date', label: 'Customer due date', type: 'date', hint: 'The date we promised the customer', ask: ['due_date'] },
   { key: 'priority', label: 'Priority', type: 'select', ask: ['priority'], options: ['Low', 'Medium', 'High', 'Urgent'] },
   { key: 'sales_owner', label: 'Sales owner', type: 'text', hint: 'e.g. Suraj Chaudhari', ask: ['sales_owner'] },
-  { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
-  { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
   { key: 'ref', label: 'OC / PO number', type: 'text', hint: 'As printed on the document', ask: ['ref'] },
   { key: 'rate', label: 'Rate ₹ per MT', type: 'number', hint: 'Only if known per MT', ask: ['rate'] },
   { key: 'gst', label: 'GST %', type: 'number', hint: 'Leave blank if unknown', ask: ['gst'] },
   { key: 'grand_total', label: 'Grand total ₹', type: 'number', hint: 'As printed on the document', ask: ['grand_total'] },
+  { key: 'plan', label: 'Delivery plan', type: 'plan', ask: ['o_des', 'o_pro', 'o_prd'] },
+  { key: 'remarks', label: 'Remarks', type: 'text', hint: 'Anything the team should know', ask: ['remarks'] },
 ];
 
 const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== '';
@@ -18619,14 +18619,17 @@ function askFieldsHtml(suggest, which, mode) {
     let body = '';
     if (param.type === 'capacity') {
       const showKwp = mode !== 'document' || !hasValue(suggest && suggest.kwp);
+      // Suggested weights are stored in MT; convert the displayed number to kg
+      // to match the default unit, without changing the actual weight on save.
+      const mt = suggest && suggest.mt;
+      const suggestedKg = hasValue(mt) && Number.isFinite(Number(mt)) ? Number((Number(mt) * 1000).toPrecision(15)) : '';
       body = `<div class="imp-capacity ${showKwp ? '' : 'weight-only'}" data-order-qty>
         ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
-          value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
+          value="${esc(suggestedKg)}" placeholder="e.g. 500" data-order-qty-value /></label>
         <label><span>Weight unit</span><span class="order-unit-picker"><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
-          <option value="kg">kg</option><option value="MT" selected>MT / tonne</option>
+          <option value="kg" selected>kg</option><option value="MT">MT / tonne</option>
         </select><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label>
-        <small data-order-qty-hint>Choose kg or MT; the number stays the same · 1 MT = 1,000 kg · rate is per MT</small>
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -18641,11 +18644,11 @@ function askFieldsHtml(suggest, which, mode) {
         <input name="ask_${name}" type="number" step="1" min="0" inputmode="numeric"
           value="${value === null || value === undefined ? '' : esc(value)}"
           placeholder="${fallback === null || fallback === undefined ? esc(hint) : esc(fallback)}" />
-        <i class="imp-plan-note">${fallback === null || fallback === undefined ? '' : `set: ${esc(fallback)}d`}</i></label>`;
+        <i class="imp-plan-note">${fallback === null || fallback === undefined ? '' : `Default: ${esc(fallback)} ${Number(fallback) === 1 ? 'day' : 'days'}`}</i></label>`;
       body = `<div class="imp-miss-three">
-        ${planBox('o_des', 'Design', suggest && suggest.o_des, dur.des, 'auto')}
-        ${planBox('o_pro', 'Procurement', suggest && suggest.o_pro, dur.pro, 'auto')}
-        ${planBox('o_prd', 'Production', suggest && suggest.o_prd, autoPro, 'auto')}
+        ${planBox('o_des', 'Design', suggest && suggest.o_des, dur.des, 'Automatic')}
+        ${planBox('o_pro', 'Procurement', suggest && suggest.o_pro, dur.pro, 'Automatic')}
+        ${planBox('o_prd', 'Production', suggest && suggest.o_prd, autoPro, 'Automatic')}
       </div>`;
     } else if (param.type === 'select') {
       body = `<select name="ask_${param.ask[0]}">

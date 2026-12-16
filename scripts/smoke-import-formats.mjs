@@ -549,7 +549,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(window.askWhich([doc.order]).includes('po_date') && window.askWhich([doc.order]).includes('conf_date'),
     'missing PO and confirmation dates are asked for review');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).join(',') === 'capacity,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,rate,gst,grand_total',
+  ok(window.askWhich([doc.order]).join(',') === 'capacity,po_date,conf_date,due_date,priority,sales_owner,rate,gst,grand_total,plan,remarks',
     'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
@@ -568,7 +568,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(!partialPlan.includes('name="ask_o_des"') && partialPlan.includes('name="ask_o_pro"') && partialPlan.includes('name="ask_o_prd"'), 'only the missing delivery-plan days are asked');
   const nameHint = window.extractDocumentOrder([['OC Number', 'OC/26-27/222'], ['1 Structure','10 KW']], 'Example_Solar_OC.pdf');
   ok(nameHint.order._customerFromFilename === true && nameHint.order.customer === '', 'a customer inferred only from the filename is marked unverified and not filled');
-  ok(window.askWhich([kg.order]).join(',') === 'kwp,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,ref,rate,gst,grand_total',
+  ok(window.askWhich([kg.order]).join(',') === 'kwp,po_date,conf_date,due_date,priority,sales_owner,ref,rate,gst,grand_total,plan,remarks',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 
   const mms = window.extractDocumentOrder([
@@ -627,14 +627,14 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
     'only the parameters the OC never named are asked for', asks.join(','));
   const cap = done.querySelector('.imp-capacity');
   ok(cap && [...cap.querySelectorAll('label > span:first-child')].map((x) => x.textContent).join(',') === 'Weight,Weight unit', 'only missing weight and its unit are shown when kWp was found');
-  ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'MT', 'kg is first, MT remains the safe default');
+  ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'kg', 'kg is the default and MT is also available');
   ok(!!cap.querySelector('.order-unit-picker svg[aria-hidden="true"]') && cap.querySelector('select').getAttribute('aria-label') === 'Weight unit', 'the native weight selector has a visible decorative chevron and accessible name');
   cap.querySelector('[name="ask_mt"]').value = '1000';
   cap.querySelector('select').value = 'kg';
   cap.querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
-  ok(cap.querySelector('[data-order-qty-hint]').textContent.includes('1 MT') && cap.querySelector('[name="ask_mt"]').value === '1000' && window.orderQtyMt('1000', 'kg') === 1, 'changing the unit updates the conversion hint without changing the entered number');
+  ok(!cap.querySelector('[data-order-qty-hint]') && cap.querySelector('[name="ask_mt"]').value === '1000' && window.orderQtyMt('1000', 'kg') === 1, 'the extra line is removed and 1000 kg remains 1 MT');
   cap.querySelector('[name="ask_mt"]').value = '';
-  cap.querySelector('select').value = 'MT';
+  cap.querySelector('select').value = 'kg';
   cap.querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
   ok(imported.querySelector('.imp-imported-show') && imported.querySelector('.imp-imported-hide') && imported.querySelector('.imp-imported-chevron svg'), 'imported values offers clear view and hide indicators');
   const salesOwnerRow = done.querySelector('[data-param="sales_owner"]');
@@ -803,7 +803,7 @@ console.log('\nmissing MT pricing is never silently inferred from a taxable tota
     if (String(url) === '/api/import-files') return {ok:true,status:200,json:async()=>({ok:true,storage:'gdrive',fileId:'fixture'})};
     return {ok:true,status:200,json:async()=>({ok:true,created:1,skipped:[],snapshot:null})};
   };
-  window.document.querySelector('[name="ask_mt"]').value = '2';
+  window.document.querySelector('[name="ask_mt"]').value = '2000';
   const rateInput = window.document.querySelector('[name="ask_rate"]');
   ok(rateInput && rateInput.value === '', 'unknown per-MT rate is offered as a blank editable field');
   window.document.querySelector('[data-doc-add]').click();
@@ -852,7 +852,7 @@ console.log('\nquantity units are preserved and reviewed for each order');
   controls[1].querySelector('input').value = '500';
   controls[1].querySelector('select').value = 'kg';
   controls[1].querySelector('select').dispatchEvent(new window.Event('change', { bubbles: true }));
-  ok(/0.5 MT/.test(controls[1].textContent), 'conversion preview updates');
+  ok(!controls[1].querySelector('[data-order-qty-hint]') && window.orderQtyMt(controls[1].querySelector('input').value, controls[1].querySelector('select').value) === 0.5, 'the extra hint is hidden and the chosen unit still converts accurately');
   const posted = [];
   window.fetch = async (url, init) => {
     posted.push({ url: String(url), body: init && init.body });
@@ -906,12 +906,13 @@ console.log('\na table with a size is imported without being asked anything');
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 2, skipped: [], snapshot: null }) };
   };
   window.document.querySelector('[name=ask_mt]').value = '250.5';
-  window.document.querySelector('[name=ask_mt_unit]').value = 'kg';
+  ok(window.document.querySelector('[name=ask_mt_unit]').value === 'kg', 'the import uses kg by default');
   window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise((r) => setTimeout(r, 400));
   const body = JSON.parse(posted.find((p) => p.url === '/api/import').body);
   ok(body.rows.length === 2, 'both rows are imported', String(body.rows.length));
-  ok(body.rows.every((r) => r.mt === 0.2505), 'missing quantity is converted from kg for both rows');
+  ok(body.rows.every((r) => r.mt === 0.2505), 'the default kg quantity is converted for both rows');
+  ok(window.orderQtyMt('2.5', 'MT') === 2.5, 'an explicitly selected MT value remains in MT');
 }
 
 console.log('\nthe value on the file is the value of the order, and owners are suggested');
@@ -968,8 +969,20 @@ console.log('\nthe delivery plan shows the days Settings is set to');
   ok(/name="ask_o_des"[^>]*placeholder="5"/.test(html), 'the design box shows the 5 days that are set', (html.match(/placeholder="\d+"/g) || []).join(' '));
   ok(/name="ask_o_pro"[^>]*placeholder="7"/.test(html), 'and procurement the 7');
   ok(/name="ask_o_prd"[^>]*placeholder="2"/.test(html), 'and production is the plant\'s own sum: 12 MT at 8 MT/day');
-  ok(/set: 5d/.test(html) && /set: 7d/.test(html), 'each box says what is set, under it');
+  ok(/Default: 5 days/.test(html) && /Default: 7 days/.test(html), 'each box says what is set, under it');
   ok(/class="imp-plan-note"/.test(html), 'in the small grey line');
+  ok(/\.imp-modal \.imp-miss-three label \{[^}]*grid-template-rows: auto 40px auto/s.test(css), 'delivery plan labels use aligned input rows');
+  const noCapacity = window.askFieldsHtml({}, ['plan'], 'table');
+  ok(/name="ask_o_prd"[^>]*placeholder="Automatic"/.test(noCapacity), 'production uses a clear Automatic placeholder when weight is unknown');
+  const wrap = window.document.createElement('div');
+  wrap.innerHTML = window.askFieldsHtml({ mt: 1.25 }, ['capacity', 'remarks', 'plan', 'rate', 'gst'], 'table');
+  const unit = wrap.querySelector('[name="ask_mt_unit"]');
+  const weight = wrap.querySelector('[name="ask_mt"]');
+  ok(unit.value === 'kg' && weight.value === '1250' && window.orderQtyMt(weight.value, unit.value) === 1.25, 'an MT suggestion is displayed in kg without changing the saved weight');
+  const fields = [...wrap.querySelectorAll('.imp-miss-row')].map((row) => row.dataset.param);
+  ok(fields.slice(-2).join(',') === 'plan,remarks' && fields.indexOf('rate') < fields.indexOf('plan'), 'delivery plan and remarks are the final two questions');
+  ok(!wrap.querySelector('.imp-capacity [data-order-qty-hint]'), 'the extra unit conversion line is absent');
+
 }
 
 console.log('\na table that is really missing something asks only for that');
