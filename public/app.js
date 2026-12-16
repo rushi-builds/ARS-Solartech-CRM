@@ -18186,29 +18186,51 @@ const titleCase = (text) => tidyWords(text)
   .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
   .join(' ');
 
+const BUYER_ADDRESS_WORDS = /\b(?:road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|park|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_ADDRESS_START = /\s+(?:gstin|place\s+of\s+supply|state\s+code|pin\s*code|india\s*-\s*\d)\b|\s+(?:main\s+road|road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|park|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+
 function buyerFromGrid(grid) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
+  const label = /(?:name\s*(?:and|&)\s*address\s*of\s*)?buyer(?:'s)?\s*(?:name|details)?|(?:proforma\s+)?invoice\s+to/i;
+  const cleanBuyer = (text) => {
+    const raw = String(text || '');
+    const at = raw.search(BUYER_ADDRESS_START);
+    const name = tidyWords((at >= 0 ? raw.slice(0, at) : raw).replace(/\s*[|,;:\-]\s*$/, ''));
+    if (name.length < 3 || name.length > 60 || !/[a-z]/i.test(name)) return '';
+    const words = name.split(/\s+/).filter(Boolean);
+    return words.length <= 8 ? name : '';
+  };
   for (let r = 0; r < clean.length; r++) {
     const row = clean[r];
     for (let c = 0; c < row.length; c++) {
-      const squashed = String(row[c] || '').replace(/\s+/g, '').toLowerCase();
-      if (!(/buyer/.test(squashed) && /name|details/.test(squashed)) && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
+      const raw = String(row[c] || '').trim();
+      if (!raw) continue;
+      const squashed = raw.replace(/\s+/g, '').toLowerCase();
+      const match = label.exec(raw);
+      if (!match && !/^(?:proforma)?invoice(to)$/.test(squashed)) continue;
+      // A single merged cell can hold the label and the name together.
+      if (match) {
+        const trailing = raw.slice(match.index + match[0].length).replace(/^[\s:\-]+/, '');
+        const inline = cleanBuyer(trailing);
+        if (inline) return inline;
+      }
       const parts = [];
       for (let k = r + 1; k < Math.min(clean.length, r + 9); k++) {
         const cell = String((clean[k] || [])[c] || '').trim();
         if (!cell) continue;
         // The name is one or two short lines. The address starts with a plot
-        // number, a survey number with a comma, or simply keeps going; the tax
-        // block starts with GSTIN. Any of those ends the name.
+        // number, a survey number with a comma, a street/society word, or
+        // keeps going; the tax block starts with GSTIN. Any of those ends it.
         if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
         if (/^\d/.test(cell)) break;
         if (/\d/.test(cell) && /[,/]/.test(cell)) break;
+        if (BUYER_ADDRESS_WORDS.test(cell)) break;
         if (cell.split(/\s+/).filter(Boolean).length > 6) break;
         parts.push(cell);
         if (parts.join(' ').split(/\s+/).filter(Boolean).length >= 8) break;
       }
-      const name = tidyWords(parts.join(' '));
-      if (name.length >= 3 && name.length <= 60 && /[a-z]/i.test(name)) return name;
+      const name = cleanBuyer(parts.join(' '));
+      if (name) return name;
     }
   }
   return '';
@@ -18246,10 +18268,12 @@ function suggestOrder(grid, fileName) {
     structure_type: '',
     kwp: null,
     mt: null,
-    // A vendor's OC date and a delivery/dispatch date are not necessarily the
-    // customer's PO date or our ERP confirmation date. Never relabel them.
-    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i),
-    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
+    // Our OC prints the order date as "OC Date" and the dispatch date as
+    // "Delivery/Dispatch Date". Those fill the PO and confirmation dates; the
+    // customer due date still comes only from its own label. Explicit labels win.
+    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i) || after(/\bOC\s*Date\b/i),
+    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i)
+      || after(/\b(?:Delivery\s*\/\s*Dispatch(?:\s*Date)?|Delivery\s*Date|Dispatch\s*Date)\b/i),
     due_date: after(/Customer\s*Due\s*Date/i),
     priority: '',
     sales_owner: '',
@@ -18361,15 +18385,18 @@ function suggestOrder(grid, fileName) {
     || out.project || out.ref || out.taxable);
   let fromName = '';
   if (documentSignals) {
+    // Underscores are part of a file name but not of a word: "Efflux_OC_26-27"
+    // must not leave "OC" behind as if it were the customer's name.
     const base = String(fileName || '')
       .replace(/\.[a-z0-9]+$/i, '')
-      .replace(/order\s*confirmation/gi, ' ')
-      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b/i, ' ')
-      .replace(/\boc\b|\bpo\b/gi, ' ')
-      .replace(/[\d_./-]+/g, ' ')
-      .replace(/\s+/g, ' ')
+      .replace(/order[\s_-]*confirmation/gi, ' ')
+      .replace(/^(tds|invoice|receipt|challan|quotation|quote|grn|payment|statement|report|scan)\b[\s_-]*/i, ' ')
+      .replace(/[_\s./-]+/g, ' ')
       .trim();
-    if (base.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(base)) fromName = titleCase(base);
+    const hint = base.split(/\s+/).filter((w) => w
+      && !/^(?:oc|po|ocno|pono)$/i.test(w)
+      && !/^\d+$/.test(w)).join(' ').trim();
+    if (hint.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(hint)) fromName = titleCase(hint);
   }
   // A buyer printed on the page takes precedence over a filename hint.
   if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out.customer = fromName;
@@ -18660,11 +18687,13 @@ function numberFrom(text) {
 /* Each line item in one pass: quantity, unit, and the words that name it. */
 function itemLines(clean) {
   const lines = [];
+  const rowText = clean.map((row) => row.filter(Boolean).join(' | '));
   const header = clean.map((row) => row.join(' ')).find((row) => /(?:quantity|qty)/i.test(row) && /\brate\b/i.test(row)) || '';
   const rateTable = Boolean(header);
   const taxKinds = [...header.matchAll(/\b(IGST|CGST|SGST)\b/gi)].map((m) => m[1].toUpperCase());
-  for (const row of clean) {
-    const joined = row.filter(Boolean).join(' | ');
+  for (let idx = 0; idx < clean.length; idx++) {
+    const row = clean[idx];
+    const joined = rowText[idx];
     if (!joined) continue;
     // A rate of "6,800.00" has no unit, so it cannot be mistaken for a quantity.
     const hit = qtyPattern.exec(joined);
@@ -18674,8 +18703,9 @@ function itemLines(clean) {
     const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
     if (unit.startsWith('no')) continue;             // a count, not a size
     let desc = '';
-    for (const cell of row) {
-      const text = String(cell || '').trim();
+    let descCol = -1;
+    for (let ci = 0; ci < row.length; ci++) {
+      const text = String(row[ci] || '').trim();
       if (!text) continue;
       const quantityAt = qtyPattern.exec(text);
       if (quantityAt) {
@@ -18685,9 +18715,26 @@ function itemLines(clean) {
         break;                                       // the quantity ends the name
       }
       if (text.includes('\u20b9') || !/[A-Za-z]/.test(text)) continue; // money, HSN, tax
+      if (descCol < 0) descCol = ci;
       desc = desc ? `${desc} ${text}` : text;
     }
-    desc = desc.replace(/^\d+\s*/, '').trim();
+    // A long item name wraps onto the next row before its "Item ID" line
+    // ("Solar Modules Mounting" + "Structure"). Keep those title lines, and
+    // stop at Item ID so drawing notes do not become part of the project name.
+    if (descCol >= 0) {
+      for (let k = idx + 1; k < Math.min(clean.length, idx + 5); k++) {
+        const next = clean[k] || [];
+        const nonEmpty = next.filter((c) => String(c || '').trim());
+        if (!nonEmpty.length) continue;
+        const cell = String(next[descCol] || '').trim();
+        if (!cell) break;
+        if (/^item\s*id\b/i.test(cell) || qtyPattern.test(rowText[k] || '')) break;
+        if (nonEmpty.length > 1 || /\d/.test(cell) || cell.split(/\s+/).filter(Boolean).length > 4) break;
+        desc = desc ? `${desc} ${cell}` : cell;
+        if (desc.split(/\s+/).filter(Boolean).length >= 8) break;
+      }
+    }
+    desc = desc.replace(/^\d+\s*/, '').replace(/\bItem\s*ID\s*:?\s*[A-Za-z0-9-]+/i, '').trim();
     const following = joined.slice(hit.index + hit[0].length);
     const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\|)/i.exec(following);
     const sourceRate = rateTable && rateMatch ? numberFrom(rateMatch[1]) : null;
@@ -18749,6 +18796,31 @@ function readOcNumber(rows) {
   return '';
 }
 
+function lineGstTotal(line) {
+  const parts = [...String(line && line.sourceTaxes || '').matchAll(/\b(IGST|CGST|SGST|UTGST)\s+(\d+(?:\.\d+)?)%/gi)]
+    .map((m) => ({ kind: m[1].toUpperCase(), rate: Number(m[2]) }));
+  if (!parts.length) return null;
+  const totals = new Map();
+  for (const part of parts) totals.set(part.kind, (totals.get(part.kind) || 0) + part.rate);
+  if (totals.size === 1 && totals.has('IGST')) return totals.get('IGST');
+  const cgst = totals.get('CGST');
+  const sgst = totals.get('SGST') ?? totals.get('UTGST');
+  if (totals.size === 2 && cgst !== undefined && sgst !== undefined) return Math.round((cgst + sgst) * 100) / 100;
+  return null;
+}
+
+function orderRateFromLines(lines, explicit) {
+  if (explicit !== null && explicit !== undefined) return explicit;
+  const weights = lines.filter((line) => parsedWeightUnit(line.unit) === 'kg' || parsedWeightUnit(line.unit) === 'MT');
+  if (!weights.length || weights.length !== lines.length) return null;
+  const rates = weights.map((line) => {
+    if (line.sourceRate === null || line.sourceRate === undefined) return null;
+    return parsedWeightUnit(line.unit) === 'kg' ? line.sourceRate * 1000 : line.sourceRate;
+  });
+  if (!rates.every((rate) => rate !== null && rate === rates[0])) return null;
+  return Math.round(rates[0] * 100) / 100;
+}
+
 function extractDocumentOrder(grid, fileName) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const guess = suggestOrder(grid, fileName);
@@ -18765,7 +18837,13 @@ function extractDocumentOrder(grid, fileName) {
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
   // Never turn a document's total or per-kW price into a per-MT order rate.
-  const rate = guess.rate;
+  // A per-kg line converts exactly to per MT when every line is a weight line
+  // at the same rate; a per-kW line never does.
+  const rate = orderRateFromLines(lines, guess.rate);
+  const lineGst = lines.map(lineGstTotal);
+  const gst = guess.gst !== null && guess.gst !== undefined
+    ? guess.gst
+    : (lineGst.length && lineGst.every((value) => value !== null && value === lineGst[0]) ? lineGst[0] : null);
   const order = blankOrder({
     customer: guess.customer,
     project,
@@ -18783,7 +18861,7 @@ function extractDocumentOrder(grid, fileName) {
     ref: guess.ref || '',
     remarks: guess.remarks,
     rate: rate === null ? undefined : rate,
-    gst: guess.gst,
+    gst: gst === null ? undefined : gst,
     taxable: guess.taxable,
     document_values: { taxable: guess.document_taxable, tax: guess.document_tax, lines: lines.map((l) => ({ description: l.desc, quantity: l.qty, unit: l.unit, rate: l.sourceRate, taxes: l.sourceTaxes })) },
     grand_total: guess.grand_total,

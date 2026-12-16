@@ -277,10 +277,14 @@ console.log('\nDocument totals, review and page separation');
   ok(unlabelled.order.grand_total === null && unlabelled.order.po_date === null, 'no grand total or PO date is inferred from another field or filename');
   const dated = window.extractDocumentOrder([['OC Number','OC/26-27/111','PO Date','14/12/2026'], ['ERP Confirmation Date','15/12/2026']], 'order.pdf');
   ok(dated.order.po_date === '2026-12-14' && dated.order.conf_date === '2026-12-15', 'explicit dates are read after their own labels');
-  const missingPo = window.extractDocumentOrder([['PO Date', 'OC Date', '12/12/2026']], 'order.pdf');
-  ok(missingPo.order.po_date === null, 'a missing PO date does not steal the neighbouring OC date');
-  const missingConf = window.extractDocumentOrder([['Confirmation Date', 'Delivery Date', '12/12/2026']], 'order.pdf');
-  ok(missingConf.order.conf_date === null, 'a missing confirmation date does not steal the delivery date');
+  const ocDate = window.extractDocumentOrder([['OC Date', '12/12/2026']], 'order.pdf');
+  ok(ocDate.order.po_date === '2026-12-12', 'OC date fills the PO date when no PO date is printed', String(ocDate.order.po_date));
+  ok(ocDate.order.conf_date === null && ocDate.order.due_date === null, 'OC date alone does not fill confirmation or due dates');
+  const dispatchDate = window.extractDocumentOrder([['Delivery / Dispatch', '20/12/2026']], 'order.pdf');
+  ok(dispatchDate.order.conf_date === '2026-12-20', 'Delivery/Dispatch date fills the confirmation date', String(dispatchDate.order.conf_date));
+  ok(dispatchDate.order.po_date === null && dispatchDate.order.due_date === null, 'dispatch date alone does not fill PO or customer due dates');
+  const explicitWins = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['OC Date', '02/12/2026'], ['ERP Confirmation Date', '03/12/2026'], ['Delivery / Dispatch', '04/12/2026']], 'order.pdf');
+  ok(explicitWins.order.po_date === '2026-12-01' && explicitWins.order.conf_date === '2026-12-03', 'explicit PO and confirmation labels win over OC and dispatch dates');
   const conflict = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['PO Date', '02/12/2026']], 'order.pdf');
   ok(conflict.order.po_date === null, 'conflicting PO dates stay blank for review');
   const repeatedDate = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['PO Date', '01/12/2026']], 'order.pdf');
@@ -302,7 +306,37 @@ console.log('\nDocument totals, review and page separation');
   ok(priced.order.document_values.taxable === 1280000 && priced.order.document_values.tax === 230400, 'labelled source taxable and tax are extracted');
   ok(priced.order.document_values.lines[0].rate === 12800 && priced.order.document_values.lines[0].unit === 'kw', 'source line rate and quantity unit stay together');
   ok(priced.order.document_values.lines[0].taxes === 'IGST 18%', 'the line tax is preserved as printed, not guessed as an order GST');
-  ok(priced.order.rate === null && priced.order.gst === null, 'per-kW source price and a line IGST are not silently made order per-MT or GST rates');
+  ok(priced.order.rate === null && priced.order.gst === 18, 'per-kW source price stays out of the per-MT rate, while the printed IGST 18% is offered as GST');
+  const wrapped = window.extractDocumentOrder([
+    ['Name and Address of Buyer', 'Shipping Details'],
+    ['Efflux Energy', 'Efflux Energy'],
+    ['main Road, wagholi, Wagholi, Dharashiv', 'main Road, wagholi'],
+    ['OC Number', 'OC/26-27/254', 'OC Date', '16/12/2026'],
+    ['Delivery/Dispatch', '20/12/2026', 'OC Amendment', '0'],
+    ['Date'],
+    ['#', 'Description', 'HSN/SAC Code', 'Quantity', 'Rate', 'Taxable Amount', 'CGST', 'SGST', 'Total'],
+    ['', 'Rate', 'Amount', 'Rate', 'Amount'],
+    ['', '1', 'Solar Modules Mounting', '', '', '730890', '3.00 KW', '₹5,800.00', '₹17,400.00 9% ₹1,566.00 9% ₹1,566.00 ₹20,532.00'],
+    ['', '', 'Structure'],
+    ['', '', 'Item ID: FG000041'],
+    ['', '', 'extra drawing note'],
+    ['Total (before Tax) :', '₹17,400.00'],
+    ['Total Tax :', '₹3,132.00'],
+    ['Grand Total :', '₹20,532.00'],
+  ], 'Efflux_OC_26-27_254_2026-12-16.pdf');
+  ok(wrapped.order.customer === 'Efflux Energy', 'buyer stops before an address line', wrapped.order.customer);
+  ok(wrapped.order.project === 'Solar Modules Mounting Structure', 'wrapped item name continues before Item ID', wrapped.order.project);
+  ok(wrapped.order.kwp === 3 && wrapped.order.rate === null && wrapped.order.gst === 18, 'kWp 3, no per-MT rate from per-kW, GST 18 from CGST+SGST', `${wrapped.order.kwp}/${wrapped.order.rate}/${wrapped.order.gst}`);
+  ok(wrapped.order.po_date === '2026-12-16' && wrapped.order.conf_date === '2026-12-20' && wrapped.order.due_date === null, 'OC and dispatch dates fill PO and confirmation, due stays blank');
+  ok(wrapped.order.document_values.taxable === 17400 && wrapped.order.document_values.tax === 3132 && wrapped.order.document_values.lines[0].quantity === 3 && wrapped.order.document_values.lines[0].unit === 'kw' && wrapped.order.document_values.lines[0].rate === 5800 && wrapped.order.document_values.lines[0].taxes === 'CGST 9%, SGST 9%' && wrapped.order.grand_total === 20532, 'document values and wrapped line taxes are all kept');
+  const kgRate = window.extractDocumentOrder([
+    ['Name and Address of Buyer', 'Supplier'], ['PALMS RE POWER', 'EVSTRUCT'],
+    ['# Description', 'HSN/SAC Quantity Rate', 'CGST', 'SGST'],
+    ['1 Solar Modules Mounting Structure', '730890 792.00 Kg ₹125.00', '₹99,000.00 9% ₹8,910.00 9% ₹8,910.00'],
+  ], 'palms.pdf');
+  ok(kgRate.order.mt === 0.792 && kgRate.order.rate === 125000 && kgRate.order.gst === 18, 'a per-kg rate becomes per MT for weight lines, and CGST+SGST gives 18%', `${kgRate.order.mt}/${kgRate.order.rate}/${kgRate.order.gst}`);
+  const fileHint = window.suggestOrder([['OC Number','OC/26-27/254'], ['OC Date','16/12/2026']], 'Efflux_OC_26-27_254_2026-12-16.pdf');
+  ok(fileHint.customer === 'Efflux', 'a filename fallback drops the OC token and date numbers', fileHint.customer);
   const genericTotal = window.extractDocumentOrder([['Total Amount', '₹1,18,000.00'], ['Structure', '1 MT']], 'doc.pdf');
   ok(genericTotal.order.document_values.taxable === null && genericTotal.order.rate === null, 'a generic total is not treated as pre-tax or converted into per-MT rate');
   const direct = window.extractDocumentOrder([['Rate per MT', '₹65,000.00'], ['GST %', '18']], 'document.pdf');
@@ -384,9 +418,9 @@ console.log('\nan OC is read for what it says, and the rest is asked for');
   ];
   const guess = window.suggestOrder(grid, 'Order Confirmation_OC_26-27_221_2026-11-17.pdf');
   ok(guess.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block becomes the customer', guess.customer);
-  ok(guess.po_date === null, 'an OC date is not mislabeled as a PO date', String(guess.po_date));
-  // A dispatch date is not an ERP confirmation date or a customer due date.
-  ok(guess.conf_date === null, 'a dispatch date is not mislabeled as the confirmation date', String(guess.conf_date));
+  ok(guess.po_date === '2026-11-17', 'OC Date fills the PO date', String(guess.po_date));
+  // Delivery/Dispatch fills the confirmation date, but never the customer due date.
+  ok(guess.conf_date === '2026-11-30', 'Delivery / Dispatch fills the confirmation date', String(guess.conf_date));
   ok(guess.due_date === null, 'the customer due date is left for us to type', String(guess.due_date));
   ok(guess.kwp === 500, 'kWp is taken only because the document says kWp', String(guess.kwp));
   ok(guess.project === '', 'a line item that is only words does not become the project', guess.project);
@@ -417,10 +451,10 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(doc.order.kwp === 44.8, 'and their quantities add up to 44.8 kWp', String(doc.order.kwp));
   ok(doc.order.project === 'Solar Modules Mounting', 'the item name becomes the project', doc.order.project);
   ok(doc.order.customer === 'Bramhashakti Solar EPC & Power Solutions', 'the buyer block is the customer');
-  ok(doc.order.po_date === null && doc.order.conf_date === null,
-    'OC and dispatch dates do not silently become PO and confirmation dates');
+  ok(doc.order.po_date === '2026-11-17' && doc.order.conf_date === '2026-11-30',
+    'OC and dispatch dates fill PO and confirmation dates');
   ok(doc.order.mt === null, 'MT stays empty, because this OC has no material weight');
-  ok(window.askWhich([doc.order]).join(',') === 'capacity,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,rate,gst,grand_total',
+  ok(window.askWhich([doc.order]).join(',') === 'capacity,due_date,priority,sales_owner,plan,remarks,rate,gst,grand_total',
     'only the parameters the OC never named are asked for', window.askWhich([doc.order]).join(','));
 
   const kg = window.extractDocumentOrder([
@@ -433,7 +467,7 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
   ok(window.askWhich([kg.order]).includes('kwp'), 'missing kWp is asked for even if weight was found');
-  ok(window.askWhich([kg.order]).join(',') === 'kwp,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,ref,rate,gst,grand_total',
+  ok(window.askWhich([kg.order]).join(',') === 'kwp,po_date,due_date,priority,sales_owner,plan,remarks,ref,gst,grand_total',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 
   const mms = window.extractDocumentOrder([
@@ -481,7 +515,7 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_priority,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const cap = done.querySelector('.imp-capacity');
   ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'kWp,Weight,Unit', 'kWp, weight and unit are together in one tidy row');
@@ -752,7 +786,7 @@ console.log('\nthe value on the file is the value of the order, and owners are s
   ok(doc.order.taxable === 562000, 'the taxable amount is read', String(doc.order.taxable));
   ok(doc.order.rate === null, 'the taxable amount is not silently converted into a per-MT rate', String(doc.order.rate));
   ok(doc.order.ref === 'OC/26-27/231', 'the OC number is kept exactly as printed', doc.order.ref);
-  ok(doc.order.conf_date === null, 'dispatch date is not relabeled as ERP confirmation', String(doc.order.conf_date));
+  ok(doc.order.conf_date === '2026-12-02', 'dispatch date fills the confirmation date', String(doc.order.conf_date));
   ok(doc.order.due_date === null, 'and the customer due date is still ours to type', String(doc.order.due_date));
 
   // Who the owner box offers: Sales first, then management, and an account

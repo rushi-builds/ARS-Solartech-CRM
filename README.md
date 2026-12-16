@@ -485,17 +485,22 @@ sales-dashboard calculations. Import reads explicitly labelled grand totals and
 asks for a review; conflicting or missing totals remain blank. Multi-page PDF
 text is read page by page. Review the buyer, reference, quantities and dates
 against the source; when several capacity lines exist, the reviewer must confirm
-whether the sum is appropriate. PO, ERP confirmation and customer due dates are
-only filled from their own labels, not from filename, OC date or dispatch date.
+whether the sum is appropriate. An Order Confirmation's printed **OC Date** fills
+the PO date and its **Delivery/Dispatch Date** fills the confirmation date; the
+customer due date is still filled only from its own label, and a filename date is
+never used as a date.
 
 When clearly labelled or associated with an item row, the import also offers
 editable document taxable amount, tax amount, item quantity, unit, line rate and
 printed line tax rates. These are saved as **source document values**, not as a
 manufacturing cost or as an instruction to recalculate order/sales prices. A rate
-per kW is not a rate per MT. Only an explicitly labelled per-MT order rate or
-GST is prefilled; otherwise the reviewer may enter it or leave it blank. The
-source values can be corrected later in Edit order. Missing or ambiguous values
-remain blank, and a user should verify all fields against the original PDF.
+per kW is not a rate per MT. A rate printed per kg becomes the per-MT rate only
+when every line is a weight line at the same rate. GST is prefilled when every
+line prints a consistent GST total (for example CGST 9% + SGST 9% = 18%, or
+IGST 18%); mixed or unclear rates remain blank. An explicitly labelled rate or
+GST always wins, and the reviewer may edit or clear either value. The source
+values can be corrected later in Edit order. Missing or ambiguous values remain
+blank, and a user should verify all fields against the original PDF.
 
 This is text extraction, **not OCR**: scanned/image-only PDFs and photos are not
 read. Other PDF layouts can still produce missing or incorrect values, so the
