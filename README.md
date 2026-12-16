@@ -498,11 +498,13 @@ printed line tax rates. These are saved as **source document values**, not as a
 manufacturing cost or as an instruction to recalculate order/sales prices. A rate
 per kW is not a rate per MT. A per-kg rate becomes the per-MT rate only when the
 rate itself is clearly printed per kg (or per MT) and every line is a weight line
-at the same rate; a kg quantity alone does not label the rate. GST is prefilled
-only when every item line, including count/No. lines, prints a consistent GST
-total (for example CGST 9% + SGST 9% = 18%, or IGST 18%); mixed, missing or
-unclear line rates remain blank. An explicitly labelled rate or GST always wins,
-and the reviewer may edit or clear either value. The source
+at the same rate; a kg quantity alone does not label the rate. Line-based GST is prefilled only when every item line, including count/No.
+lines, prints a consistent GST total (for example CGST 9% + SGST 9% = 18%, or
+IGST 18%); mixed, missing or unclear line taxes remain blank. An explicitly
+labelled rate or GST is not used when it conflicts with detected line evidence;
+unsupported or unreadable item rows also prevent aggregate rate, GST and order
+quantities from being prefilled; a warning asks the reviewer to
+check the original. The reviewer may edit or clear either value. The source
 values can be corrected later in Edit order. Missing or ambiguous values remain
 blank, and a user should verify all fields against the original PDF.
 
