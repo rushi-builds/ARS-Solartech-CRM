@@ -7011,9 +7011,20 @@ function designPeople(o) {
   return a.sub ? [{ sub: a.sub, name: a.name }] : [];
 }
 
+// Approval returns are stored on the approval step; direct rework can be on
+// the design step itself. Read either source without discarding older records.
+function designChangeRequest(o) {
+  const approvals = o.apr || {};
+  const approval = approvals.apr || {};
+  const design = approvals.des || {};
+  if (approval.state === 'changes') return approval;
+  if (design.state === 'changes') return design;
+  return null;
+}
+
 /** Where this drawing has got to, in the words the desk uses. */
 function designState(o) {
-  if ((((o.apr || {}).des) || {}).state === 'changes') return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if (designChangeRequest(o)) return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
   if (o.a && o.a.apr) return { label: 'Approved', tone: 'done', icon: 'check' };
   if (o.a && o.a.des) return { label: 'With the TL', tone: 'wait', icon: 'clock' };
   if (designPeople(o).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
@@ -7108,7 +7119,7 @@ function viewDesign() {
   const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
-  const changes = orders.filter((o) => (((o.apr || {}).des) || {}).state === 'changes');
+  const changes = orders.filter((o) => !!designChangeRequest(o));
   const drawing = open.filter((o) => designPeople(o).length);
 
   // The tabs, in the order the work arrives: the pool first (work nobody has
@@ -7130,7 +7141,6 @@ function viewDesign() {
   const wanted = S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
-  const isChanges = tab === 'changes';
   const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
@@ -7194,12 +7204,12 @@ function viewDesign() {
     // What was asked for, on the row itself: the note is the whole reason the
     // drawing is on this list, and hunting for it in the drawer is how a point
     // gets missed twice.
-    const apr = ((o.apr || {}).des) || {};
-    const why = isChanges && apr.note
+    const apr = designChangeRequest(o) || {};
+    const why = !isApproval && apr.note
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
             <b title="${esc(apr.note)}">${esc(apr.note)}</b>
-            <small>${esc(nameOfSub(apr.by) || 'Design TL')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
           </div>
         </div>`
       : '';
