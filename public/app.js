@@ -18851,7 +18851,7 @@ function documentValueLineHtml(line = {}) {
 function documentValuesEditorHtml(value) {
   const doc = parseDocumentValues(value);
   const lines = Array.isArray(doc.lines) && doc.lines.length ? doc.lines.slice(0, 50) : [{}];
-  const hint = (v) => hasValue(v) ? 'from file / saved' : 'not found — enter if known';
+  const hint = (v) => hasValue(v) ? 'from file / saved' : 'not found - enter if known';
   return `<section class="imp-quantities" data-document-values>
     <p class="imp-panel-cap">Values printed on the document</p>
     <p class="sub-line">Review each amount and unit against the PDF. These source figures are stored separately; they do not set the order rate, GST, invoices or Sales totals.</p>
@@ -18898,7 +18898,7 @@ function documentValuesClick(event) {
 }
 
 function importGrandTotalsHtml(rows, document = false) {
-  const status = (v) => hasValue(v) ? 'from file' : 'not found — enter if known';
+  const status = (v) => hasValue(v) ? 'from file' : 'not found - enter if known';
   return `<section class="imp-quantities"><p class="imp-panel-cap">Review price and reference</p>
     <p class="sub-line">Check the document. The order rate per MT and GST are separate from the source line rates below; leave either blank if unknown.</p>
     ${rows.map((row, i) => `<div class="form-grid"><b class="wide">${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
