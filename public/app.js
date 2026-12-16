@@ -5452,7 +5452,7 @@ function notesHtml(orderId) {
     const byName = (S.d.users || []).find((u) => String(u.name || '') === String(n.author_name || ''));
     return byName ? (byName.dept || '') : '';
   };
-  return `<div class="note-list">${rows.map((n) => {
+  return `${rows.some((n) => n.kind === 'history') ? '<p class="note-count">Earlier change requests may have shortened notes.</p>' : ''}<div class="note-list">${rows.map((n) => {
     const v = n.verdict && VERDICT_LABEL[n.verdict] ? n.verdict : null;
     const dept = deptOf(n);
     return `
@@ -5465,11 +5465,11 @@ function notesHtml(orderId) {
           <span>${esc(relTime(n.created_at))}</span>
           ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
-          ${n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
+      ${cap('delete') && n.kind !== 'history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
@@ -24407,7 +24407,7 @@ const ACTIONS = {
           const res = await apiWithDelta(url, 'POST', { note });
           preview.commit();
           apply(res); render();
-          if (S.open === id) openDrawer(id, true);
+          if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
           toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
         } catch (e) {
           preview.rollback();

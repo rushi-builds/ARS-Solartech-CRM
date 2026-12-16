@@ -2947,7 +2947,7 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   await setStage(c.env.DB, id, 'des', null, null, u.sub, null);
   await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
-    `Design changes requested: ${note.trim().slice(0, 160)}`);
+    `Design changes requested: ${note.trim()}`);
   const settings = await getSettings(c.env.DB);
   const people = await listUsers(c.env.DB);
   const targets = designers.length
@@ -3015,7 +3015,7 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
   }
   const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'changes_requested',
-    `${label}: ${note.trim().slice(0, 160)}${reopened ? ' (reopened)' : ''}`);
+    `${label}: ${note.trim()}${reopened ? ' (reopened)' : ''}`);
 
   const settings = await getSettings(c.env.DB);
   const people = await listUsers(c.env.DB);
@@ -11837,9 +11837,31 @@ app.post('/api/customers/backfill', async (c) => {
 });
 
 // ---------------------------------------------------------------- order notes
+// Change requests are already written to the order's audit events. Present only
+// those order-specific messages alongside the shared notes, never the full audit
+// log. The order creation boundary prevents an old deleted order's events from
+// being attached to a later order that reuses the same identifier.
+async function orderConversation(db: D1Database, orderId: string) {
+  const [notes, history] = await Promise.all([
+    listOrderNotes(db, orderId),
+    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
+      FROM events e JOIN orders o ON o.id = e.entity_id
+      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
+        AND e.at >= o.created_at ORDER BY e.id DESC`)
+      .bind(orderId).all<any>(),
+  ]);
+  const changes = (history.results || []).map((e: any) => ({
+    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
+    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
+    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
+  }));
+  return [...notes, ...changes].sort((a, b) =>
+    Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
+}
+
 app.get('/api/orders/:id/notes', async (c) => {
   const id = c.req.param('id');
-  return c.json({ notes: await listOrderNotes(c.env.DB, id) });
+  return c.json({ notes: await orderConversation(c.env.DB, id) });
 });
 
 app.post('/api/orders/:id/notes', async (c) => {
@@ -11867,7 +11889,7 @@ app.post('/api/orders/:id/notes', async (c) => {
     authorName: u.name || u.email || 'Someone',
   });
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'note', `Note added to ${order.customer || id}`);
-  return c.json({ ok: true, id: noteId, notes: await listOrderNotes(c.env.DB, id), ...await receipt(c) });
+  return c.json({ ok: true, id: noteId, notes: await orderConversation(c.env.DB, id), ...await receipt(c) });
 });
 
 app.delete('/api/orders/:id/notes/:noteId', async (c) => {
@@ -11890,7 +11912,7 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
     `${u.name || 'Someone'} deleted a note on ${id}`);
   // Not just the trail: the row is gone, so every other open tab has to be told
   // as well. Without the receipt this screen was the only one that knew.
-  return c.json({ ok: true, notes: await listOrderNotes(c.env.DB, id), ...await receipt(c) });
+  return c.json({ ok: true, notes: await orderConversation(c.env.DB, id), ...await receipt(c) });
 });
 
 // ---------------------------------------------------------------- order tags
