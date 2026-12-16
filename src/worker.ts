@@ -7724,6 +7724,7 @@ app.post('/api/import', async (c) => {
           rate: r.rate,
           gst: r.gst,
           grand_total: r.grand_total,
+          document_values: r.document_values,
           // The OC number the file printed, kept beside our own id.
           ref: r.ref,
           status: 'open',
