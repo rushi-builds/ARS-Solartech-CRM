@@ -286,7 +286,7 @@ console.log('\nDocument totals, review and page separation');
   const repeatedDate = window.extractDocumentOrder([['PO Date', '01/12/2026'], ['PO Date', '01/12/2026']], 'order.pdf');
   ok(repeatedDate.order.po_date === '2026-12-01', 'matching repeated dates are accepted');
 
-  const review = window.importDocumentReviewHtml({customer: 'Sample Buyer', kwp: 12, ref: ''});
+  const review = window.importDocumentReviewHtml({customer: 'Sample Buyer', kwp: 12, ref: 'OC/26-27/999'});
   ok(/data-import-document="kwp"/.test(review) && /data-import-document="ref"/.test(review), 'capacity and reference can be reviewed and corrected');
   const totals = window.importGrandTotalsHtml([{customer:'Sample Buyer', grand_total:1510400}]);
   ok(/data-import-grand-total="0"/.test(totals) && /1510400/.test(totals), 'grand total is editable on the review');
@@ -314,6 +314,14 @@ console.log('\nDocument totals, review and page separation');
   const escaped = window.document.createElement('div');
   escaped.innerHTML = window.documentValuesEditorHtml({lines:[{description:'\"\'><img src=x onerror=alert(1)>'}]});
   ok(!escaped.querySelector('img'), 'document text cannot inject HTML into the review');
+  const split = window.document.createElement('div');
+  split.innerHTML = `<div data-document-values>${window.importSourceMissingHtml({taxable:123,lines:[]})}${window.importedValuesHtml(window.importSourceFoundHtml({taxable:123,lines:[]}), 'fixture.pdf')}</div>`;
+  const sourceEditor = split.querySelector('[data-document-values]');
+  const taxRow = split.querySelector('[data-param="document_tax"]');
+  taxRow.querySelector('input').value = '15';
+  taxRow.classList.add('skipped'); taxRow.hidden = true;
+  ok(window.readDocumentValues(sourceEditor).tax === null && window.readDocumentValues(sourceEditor).taxable === 123, 'skipping a missing amount does not erase detected source totals');
+
   const priceSheet = orders([['Customer','Project','Rate per MT','GST %'], ['Example','Site','65000','18']]);
   ok(priceSheet.rows[0].rate === 65000 && priceSheet.rows[0].gst === 18, 'explicit rate per MT and GST columns are read');
 
@@ -343,16 +351,18 @@ console.log('\nCSV and text: commas, tabs, semicolons, and a pipe table');
 
 /* An OC, the way the office actually receives them: a title, a buyer block, an
    OC date, a dispatch date and a line item table. Not one column header. */
-async function ocPdf(multiple = false, withTaxable = false) {
+async function ocPdf(multiple = false, withTaxable = false, withBuyer = true) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([600, 800]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const put = (text, x, y, size = 9) => page.drawText(text, { x, y, size, font });
   put('Order Confirmation | OC /26-27/221 | 2026-11-17', 30, 760, 10);
-  put('Name and Address of Buyer', 320, 700);
-  put('Bramhashakti Solar EPC', 320, 688);
-  put('& Power Solutions', 320, 676);
-  put('GSTIN:27BXGPG9246Q1ZO', 320, 664);
+  if (withBuyer) {
+    put('Name and Address of Buyer', 320, 700);
+    put('Bramhashakti Solar EPC', 320, 688);
+    put('& Power Solutions', 320, 676);
+    put('GSTIN:27BXGPG9246Q1ZO', 320, 664);
+  }
   put('OC Date', 30, 640);
   put('17/11/2026', 150, 640);
   put('Delivery / Dispatch', 30, 620);
@@ -433,6 +443,12 @@ console.log('\nan OC is added up from its line items, not guessed');
   ok(kg.order.mt === 3.4, 'a materials OC in Kg becomes 3.4 MT', String(kg.order.mt));
   ok(kg.order.kwp === null, 'and has no kWp, because a weight is not a capacity');
   ok(window.askWhich([kg.order]).includes('kwp'), 'missing kWp is asked for even if weight was found');
+  const partial = {customer:'Fixture', o_des:2, o_pro:null, o_prd:null};
+  ok(window.askWhich([partial]).includes('plan'), 'a partial delivery plan still asks for its missing days');
+  const partialPlan = window.askFieldsHtml(partial, ['plan'], 'document');
+  ok(!partialPlan.includes('name="ask_o_des"') && partialPlan.includes('name="ask_o_pro"') && partialPlan.includes('name="ask_o_prd"'), 'only the missing delivery-plan days are asked');
+  const nameHint = window.extractDocumentOrder([['OC Number', 'OC/26-27/222'], ['1 Structure','10 KW']], 'Example_Solar_OC.pdf');
+  ok(nameHint.order._customerFromFilename === true, 'a customer inferred only from the filename is marked as unverified');
   ok(window.askWhich([kg.order]).join(',') === 'kwp,po_date,conf_date,due_date,priority,sales_owner,plan,remarks,ref,rate,gst,grand_total',
     'the parameters the weight-only OC never named are asked for', window.askWhich([kg.order]).join(','));
 
@@ -475,16 +491,23 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   await toReview();
 
   const done = window.document.querySelector('#ordImpDone');
-  ok(/Auto-detected from document/.test(done.innerHTML), 'one order comes out of the OC',
-    (done.innerHTML.match(/Auto-detected from document \(\d+\)/) || [''])[0]);
+  ok(!!done.querySelector('details.imp-imported:not([open])'), 'detected values are grouped in a collapsed card');
+  const imported = done.querySelector('details.imp-imported');
+  ok(!imported.open && /Imported values/.test(imported.querySelector('summary').textContent), 'imported values are collapsed until requested');
+  ok(imported.contains(done.querySelector('[data-import-document="kwp"]')), 'detected capacity is editable inside imported values');
+  ok(!done.querySelector('[name="ask_kwp"]'), 'found kWp is not presented as a missing field');
+  ok(!!done.querySelector('[name="ask_rate"]') && !imported.contains(done.querySelector('[name="ask_rate"]')), 'missing per-MT rate is asked outside imported values');
+  imported.open = true;
+  ok(imported.open && !!imported.querySelector('[data-doc-rate]'), 'the opened card contains editable source line details');
+
   ok(/Bramhashakti Solar EPC (&amp;|&) Power Solutions/.test(done.innerHTML), 'with the customer the document names');
   ok(/500 kWp/.test(done.innerHTML), 'and the kWp it states');
   ok(/line item/.test(done.innerHTML), 'the line items it added up are mentioned', (done.innerHTML.match(/\d+ line items?[^.]*/) || [''])[0]);
   const asks = [...window.document.querySelectorAll('[name^="ask_"]')].map((a) => a.name).sort();
-  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_kwp,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_priority,ask_remarks,ask_sales_owner',
+  ok(asks.join(',') === 'ask_conf_date,ask_due_date,ask_grand_total,ask_gst,ask_mt,ask_mt_unit,ask_o_des,ask_o_prd,ask_o_pro,ask_po_date,ask_priority,ask_rate,ask_remarks,ask_sales_owner',
     'only the parameters the OC never named are asked for', asks.join(','));
   const cap = done.querySelector('.imp-capacity');
-  ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'kWp,Weight,Unit', 'kWp, weight and unit are together in one tidy row');
+  ok(cap && [...cap.querySelectorAll('label > span')].map((x) => x.textContent).join(',') === 'Weight,Unit', 'only missing weight and its unit are shown when kWp was found');
   ok(cap && [...cap.querySelector('select').options].map((o) => o.value).join(',') === 'kg,MT' && cap.querySelector('select').value === 'MT', 'kg is first, MT remains the safe default');
   const salesOwnerRow = done.querySelector('[data-param="sales_owner"]');
   ok(salesOwnerRow && salesOwnerRow.nextElementSibling.id === 'ordImpDesign', 'design question is immediately after sales owner');
@@ -532,9 +555,12 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
   skipAll.click();
   const missRows = [...window.document.querySelectorAll('.imp-miss-row')];
   ok(missRows.length > 0 && missRows.every((row) => row.hidden), 'Skip all missing hides every question', String(missRows.length));
+  ok(missRows.every((row) => [...row.querySelectorAll('input,select,textarea')].every((el) => el.disabled)), 'skipped controls cannot block browser validation');
+  ok(!done.querySelector('details.imp-imported').hidden, 'skip all never hides detected values');
   ok(/Fill missing again/.test(skipAll.textContent), 'and the same button brings them back');
   skipAll.click();
   ok(missRows.every((row) => !row.hidden), 'the questions come back when asked for');
+  ok(missRows.every((row) => [...row.querySelectorAll('input,select,textarea')].every((el) => !el.disabled)), 'restored questions can be edited again');
 
   const posted = [];
   window.fetch = async (url, init) => {
@@ -542,9 +568,9 @@ console.log('\nthe dialog reads the OC and asks only for what is really missing'
     if (String(url) === '/api/import-files') return { ok: true, status: 200, json: async () => ({ ok: true, storage: 'gdrive', fileId: 'fixture-file' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, created: 1, skipped: [], snapshot: null }) };
   };
-  done.querySelector('[data-import-grand-total="0"]').value = '12345.67';
-  done.querySelector('[data-import-rate="0"]').value = '55000';
-  done.querySelector('[data-import-gst="0"]').value = '18';
+  done.querySelector('[name="ask_grand_total"]').value = '12345.67';
+  done.querySelector('[name="ask_rate"]').value = '55000';
+  done.querySelector('[name="ask_gst"]').value = '18';
   done.querySelector('[data-doc-taxable]').value = '10000';
   done.querySelector('[data-doc-tax]').value = '1800';
   done.querySelector('[data-doc-rate]').value = '20';
@@ -607,6 +633,33 @@ console.log('\nmultiple capacity lines must be explicitly checked');
   ok(sent && JSON.parse(sent.body).rows[0].kwp === 500, 'the reviewed and corrected capacity is sent');
 }
 
+console.log('\na filename suggestion cannot become an unverified customer');
+{
+  window.importModal();
+  const bytes = await ocPdf(false, false, false);
+  const input = window.document.querySelector('#ordImpFile');
+  Object.defineProperty(input, 'files', { value: [{name:'Example_Solar_OC.pdf',size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}], configurable:true });
+  input.dispatchEvent(new window.Event('change'));
+  await new Promise((r) => setTimeout(r, 2400));
+  await toReview();
+  const posted = [];
+  window.fetch = async (url, init) => {
+    posted.push({url:String(url),body:init && init.body});
+    if (String(url) === '/api/import-files') return {ok:true,status:200,json:async()=>({ok:true,storage:'gdrive',fileId:'fixture'})};
+    return {ok:true,status:200,json:async()=>({ok:true,created:1,skipped:[],snapshot:null})};
+  };
+  const customer = window.document.querySelector('[name="ask_customer"]');
+  ok(!!customer && !customer.value && /Customer could not be verified/.test(window.document.querySelector('#ordImpDone').textContent), 'buyer not found in the PDF is requested, not guessed');
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise((r) => setTimeout(r,100));
+  ok(!posted.length, 'a missing customer prevents both archive and import');
+  customer.value = 'Verified Buyer';
+  window.document.querySelector('#modalForm').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  await new Promise((r) => setTimeout(r,300));
+  const sent = posted.find((p) => p.url === '/api/import');
+  ok(sent && JSON.parse(sent.body).rows[0].customer === 'Verified Buyer', 'the reviewer-confirmed buyer reaches the import');
+}
+
 console.log('\nmissing MT pricing is never silently inferred from a taxable total');
 {
   window.importModal();
@@ -623,7 +676,7 @@ console.log('\nmissing MT pricing is never silently inferred from a taxable tota
     return {ok:true,status:200,json:async()=>({ok:true,created:1,skipped:[],snapshot:null})};
   };
   window.document.querySelector('[name="ask_mt"]').value = '2';
-  const rateInput = window.document.querySelector('[data-import-rate="0"]');
+  const rateInput = window.document.querySelector('[name="ask_rate"]');
   ok(rateInput && rateInput.value === '', 'unknown per-MT rate is offered as a blank editable field');
   window.document.querySelector('[data-doc-add]').click();
   const sourceLines = window.document.querySelectorAll('[data-document-line]');
@@ -639,6 +692,7 @@ console.log('\nmissing MT pricing is never silently inferred from a taxable tota
   ok(row.rate == null && row.mt === 2, 'weight entry does not turn taxable value into a rate');
   ok(row.document_values?.taxable === 15000, 'taxable value remains saved as a separate source amount');
   ok(row.document_values?.lines?.length === 1 && row.document_values.lines[0].description === 'Second component' && row.document_values.lines[0].rate === 123, 'added and removed source lines reach the import API');
+  ok(row.document_values?.tax === null, 'an empty missing source amount remains null');
 }
 
 console.log('\nOC references are never guessed for mixed imports');
