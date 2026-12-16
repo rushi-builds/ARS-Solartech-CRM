@@ -18165,7 +18165,7 @@ async function readIntoBox(id, file, build, opts = {}) {
  */
 
 /* A PDF that draws every glyph on its own leaves a space after some capitals:
-   "B ram hashakti" for "Bramhashakti". The pattern has to be applied until it
+   "S ample solar" for "Sample solar". The pattern has to be applied until it
    stops changing, because one pass cannot see the second half of a word whose
    letters were each their own run. */
 const tidyWords = (text) => {
@@ -18178,7 +18178,7 @@ const tidyWords = (text) => {
   return out.trim();
 };
 
-/* A file name is a hint, not a fact: "AMBIENCE SOLAR SOLUTIONS" is a company
+/* A file name is a hint, not a fact: "ACME SOLAR SOLUTIONS" is a company
    whose name is written in capitals, so only words with no capital at all are
    tidied. Anything already cased is left exactly as the owner wrote it. */
 const titleCase = (text) => tidyWords(text)
@@ -18186,12 +18186,15 @@ const titleCase = (text) => tidyWords(text)
   .map((w) => (w.length > 2 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
   .join(' ');
 
-const BUYER_ADDRESS_WORDS = /\b(?:road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|park|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
-const BUYER_ADDRESS_START = /\s+(?:gstin|place\s+of\s+supply|state\s+code|pin\s*code|india\s*-\s*\d)\b|\s+(?:main\s+road|road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|park|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_ADDRESS_WORDS = /\b(?:road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_ADDRESS_START = /\s+(?:gstin|place\s+of\s+supply|state\s+code|pin\s*code|india\s*-\s*\d)\b|\s+(?:main\s+road|road|rd\.?|street|lane|ln\.?|nagar|society|apartment|apt\.?|flat|plot|survey|gat\s*no|s\.?\s*no|industrial|floor|building|bldg|block|sector|phase|taluka|taq\.?|district|dist\.?|village|rasta|marg|chowk|colony|complex|near|opp\.?|behind|wing|mezzanine)\b/i;
+const BUYER_COMPANY_SUFFIX = /\b(?:pvt\.?|private|limited|ltd\.?|llp|inc\.?|corp\.?|corporation)\b/i;
+const BUYER_OTHER_FIELD = /^(?:order\b|po\b|p\.?\s*o\.?\b|ref(?:erence)?\b|gstin\b|gst\b|tax\b|state\b|pin\b|phone\b|mobile\b|contact\b|email\b|e-mail\b|code\b|no\b|number\b)/i;
+const BUYER_NOT_NAME = /^(?:#|delivery\b|dispatch\b|confirmation\b|oc\s+(?:date|number|no)\b|po\s+(?:date|number|no)\b|invoice\b|order\s+(?:confirmation|date|no|number)\b|taxable\b|total\s+(?:tax|amount|before)\b|grand\s*total\b|remarks?\b|terms?\b|hsn\b|sac\b|description\b|quantity\b|rate\b|date\b)/i;
 
 function buyerFromGrid(grid) {
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
-  const label = /(?:name\s*(?:and|&)\s*address\s*of\s*)?buyer(?:'s)?\s*(?:name|details)?|(?:proforma\s+)?invoice\s+to/i;
+  const label = /(?:name\s*(?:and|&)\s*address\s*of\s*)?buyer(?:['’]s)?(?:\s*(?:name|details))?\b|(?:proforma\s+)?invoice\s+to\b/i;
   const cleanBuyer = (text) => {
     const raw = String(text || '');
     const at = raw.search(BUYER_ADDRESS_START);
@@ -18211,6 +18214,8 @@ function buyerFromGrid(grid) {
       // A single merged cell can hold the label and the name together.
       if (match) {
         const trailing = raw.slice(match.index + match[0].length).replace(/^[\s:\-]+/, '');
+        // "Buyer's Order No" is a different field, not the buyer's name.
+        if (BUYER_OTHER_FIELD.test(trailing)) continue;
         const inline = cleanBuyer(trailing);
         if (inline) return inline;
       }
@@ -18222,9 +18227,12 @@ function buyerFromGrid(grid) {
         // number, a survey number with a comma, a street/society word, or
         // keeps going; the tax block starts with GSTIN. Any of those ends it.
         if (/gstin|place of supply|state code|pin ?code|india\s*-\s*\d/i.test(cell)) break;
+        if (BUYER_NOT_NAME.test(cell)) break;
         if (/^\d/.test(cell)) break;
         if (/\d/.test(cell) && /[,/]/.test(cell)) break;
-        if (BUYER_ADDRESS_WORDS.test(cell)) break;
+        // A company name can contain an address word ("Green Park Solar Pvt
+        // Ltd"); the legal suffix marks it as the name, not an address.
+        if (BUYER_ADDRESS_WORDS.test(cell) && !BUYER_COMPANY_SUFFIX.test(cell)) break;
         if (cell.split(/\s+/).filter(Boolean).length > 6) break;
         parts.push(cell);
         if (parts.join(' ').split(/\s+/).filter(Boolean).length >= 8) break;
@@ -18238,7 +18246,7 @@ function buyerFromGrid(grid) {
 
 function suggestOrder(grid, fileName) {
   // Every cell is cleaned of the stray spaces a glyph-by-glyph PDF leaves
-  // behind ("B ram hashakti"), so labels can be found by their words.
+  // behind ("S ample solar"), so labels can be found by their words.
   const clean = grid.map((row) => row.map((c) => tidyWords(c)));
   const rowsText = clean.map((row) => row.filter(Boolean).join(' | '));
   const flat = rowsText.join(' \n ');
@@ -18268,12 +18276,10 @@ function suggestOrder(grid, fileName) {
     structure_type: '',
     kwp: null,
     mt: null,
-    // Our OC prints the order date as "OC Date" and the dispatch date as
-    // "Delivery/Dispatch Date". Those fill the PO and confirmation dates; the
-    // customer due date still comes only from its own label. Explicit labels win.
-    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i) || after(/\bOC\s*Date\b/i),
-    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i)
-      || after(/\b(?:Delivery\s*\/\s*Dispatch(?:\s*Date)?|Delivery\s*Date|Dispatch\s*Date)\b/i),
+    // OC date, dispatch date and PO date are different dates. Only a date
+    // printed under its own label is used; a missing date is asked for.
+    po_date: after(/\bPO\s*Date\b/i) || after(/Purchase\s*Order\s*Date/i),
+    conf_date: after(/(?:ERP\s*)?Confirmation\s*Date/i) || after(/Confirmed\s*(?:on|Date)/i),
     due_date: after(/Customer\s*Due\s*Date/i),
     priority: '',
     sales_owner: '',
@@ -18378,14 +18384,16 @@ function suggestOrder(grid, fileName) {
   }
   // A file named after the customer is the commonest hint there is - but only
   // when the document has something order-like in it. A TDS certificate called
-  // "TDS_Abhay tiwari" is not an order from Mr Tiwari, and pre-filling a wrong
-  // customer is worse than pre-filling nothing.
-  // A document signal is required before a filename can suggest a customer.
+  // "TDS_Sample Person" is not an order from that person, and pre-filling a
+  // wrong customer is worse than pre-filling nothing.
+  // A document signal is required before a filename can identify a hint. The
+  // hint is never copied into the customer field that gets saved: the reviewer
+  // is asked to type the buyer.
   const documentSignals = Boolean(out.po_date || out.conf_date || out.due_date || out.kwp || out.mt
     || out.project || out.ref || out.taxable);
   let fromName = '';
   if (documentSignals) {
-    // Underscores are part of a file name but not of a word: "Efflux_OC_26-27"
+    // Underscores are part of a file name but not of a word: "Example_OC_26-27"
     // must not leave "OC" behind as if it were the customer's name.
     const base = String(fileName || '')
       .replace(/\.[a-z0-9]+$/i, '')
@@ -18398,8 +18406,10 @@ function suggestOrder(grid, fileName) {
       && !/^\d+$/.test(w)).join(' ').trim();
     if (hint.length >= 3 && !/^(orders?|import|sheet|scan|document)$/i.test(hint)) fromName = titleCase(hint);
   }
-  // A buyer printed on the page takes precedence over a filename hint.
-  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out.customer = fromName;
+  // A buyer printed on the page wins. A filename hint only marks that the
+  // buyer is unverified so the review asks for it; it is never saved as the
+  // customer name.
+  if (fromName && !out.customer && !/^(?:proforma|sales|order)\b/i.test(fromName)) out._customerFromFilename = true;
   if (out.customer) out.from.push('customer');
   if (out.project) out.from.push('item');
   if (out.structure_type) out.from.push('structure');
@@ -18530,7 +18540,9 @@ function askWhich(rows) {
   const keys = IMPORT_PARAMS
     .filter((param) => (param.key === 'capacity'
       ? rows.every((row) => !hasValue(row.mt))
-      : rows.every((row) => !paramValue(row, param))))
+      : param.key === 'plan'
+        ? rows.every((row) => ['o_des', 'o_pro', 'o_prd'].some((key) => !hasValue(row[key])))
+        : rows.every((row) => !paramValue(row, param))))
     .map((param) => param.key);
   // The capacity card already asks for kWp when weight is missing. If weight is
   // present but capacity is absent, ask for kWp separately instead of hiding it.
@@ -18556,8 +18568,9 @@ function askFieldsHtml(suggest, which, mode) {
     const value = paramValue(suggest, param);
     let body = '';
     if (param.type === 'capacity') {
-      body = `<div class="imp-capacity" data-order-qty>
-        <label><span>kWp</span>${askInputHtml('kwp', 'number', suggest && suggest.kwp, 'e.g. 500')}</label>
+      const showKwp = mode !== 'document' || !hasValue(suggest && suggest.kwp);
+      body = `<div class="imp-capacity ${showKwp ? '' : 'weight-only'}" data-order-qty>
+        ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
           value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
         <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
@@ -18574,7 +18587,7 @@ function askFieldsHtml(suggest, which, mode) {
       const cap = Number((S.d && S.d.settings && S.d.settings.cap) || 0);
       const mt = Number((suggest && suggest.mt) || 0);
       const autoPro = cap > 0 && mt > 0 ? Math.ceil(mt / cap) : null;
-      const planBox = (name, label, value, fallback, hint) => `<label><span>${label}</span>
+      const planBox = (name, label, value, fallback, hint) => mode === 'document' && hasValue(value) ? '' : `<label><span>${label}</span>
         <input name="ask_${name}" type="number" step="1" min="0" inputmode="numeric"
           value="${value === null || value === undefined ? '' : esc(value)}"
           placeholder="${fallback === null || fallback === undefined ? esc(hint) : esc(fallback)}" />
@@ -18691,6 +18704,8 @@ function itemLines(clean) {
   const header = clean.map((row) => row.join(' ')).find((row) => /(?:quantity|qty)/i.test(row) && /\brate\b/i.test(row)) || '';
   const rateTable = Boolean(header);
   const taxKinds = [...header.matchAll(/\b(IGST|CGST|SGST)\b/gi)].map((m) => m[1].toUpperCase());
+  const headerRate = /\brate\b[^|]{0,24}?(?:\/|per\s+)(kgs?|kilograms?|mt|m\s?tons?|tons?|tonnes?|metric\s*tons?)\b/i.exec(header);
+  const headerRateUnit = headerRate ? (parsedWeightUnit(headerRate[1]) || null) : null;
   for (let idx = 0; idx < clean.length; idx++) {
     const row = clean[idx];
     const joined = rowText[idx];
@@ -18700,8 +18715,9 @@ function itemLines(clean) {
     if (!hit) continue;
     const qty = numberFrom(hit[1]);
     if (qty === null) continue;
-    const unit = hit[2].toLowerCase().replace(/[. ]/g, '').replace(/^kgs$/, 'kg');
-    if (unit.startsWith('no')) continue;             // a count, not a size
+    const rawUnit = hit[2].toLowerCase().replace(/[. ]/g, '');
+    const weightUnit = parsedWeightUnit(rawUnit);
+    const unit = weightUnit === 'MT' ? 'mt' : weightUnit === 'kg' ? 'kg' : /^no/.test(rawUnit) ? 'no' : rawUnit;
     let desc = '';
     let descCol = -1;
     for (let ci = 0; ci < row.length; ci++) {
@@ -18736,12 +18752,21 @@ function itemLines(clean) {
     }
     desc = desc.replace(/^\d+\s*/, '').replace(/\bItem\s*ID\s*:?\s*[A-Za-z0-9-]+/i, '').trim();
     const following = joined.slice(hit.index + hit[0].length);
-    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\|)/i.exec(following);
+    const rateMatch = /^\s*(?:\|\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)(?=$|\s|\||\/|per\b)/i.exec(following);
     const sourceRate = rateTable && rateMatch ? numberFrom(rateMatch[1]) : null;
+    // A per-kg price may become a per-MT order rate only when the rate itself
+    // says its unit: "₹125.00 /Kg" or "₹125.00 per kg", or a header that states
+    // the rate column's unit. A kg quantity alone does not label the rate.
+    let sourceRateUnit = null;
+    if (sourceRate !== null) {
+      const afterRate = following.slice(rateMatch[0].length);
+      const rateUnitMatch = /^\s*(?:\/\s*|per\s+)(kgs?|kilograms?|mt|m\s?tons?|tons?|tonnes?|metric\s*tons?)\b/i.exec(afterRate);
+      sourceRateUnit = rateUnitMatch ? (parsedWeightUnit(rateUnitMatch[1]) || null) : headerRateUnit;
+    }
     const percentages = [...following.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
     const sourceTaxes = taxKinds.length && percentages.length === taxKinds.length && percentages.every((n) => Number.isFinite(n) && n >= 0 && n <= 100)
       ? taxKinds.map((kind, i) => `${kind} ${percentages[i]}%`).join(', ') : '';
-    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceTaxes });
+    lines.push({ qty, unit, desc: tidyWords(desc).slice(0, 90), sourceRate, sourceRateUnit, sourceTaxes });
   }
   return lines;
 }
@@ -18815,7 +18840,11 @@ function orderRateFromLines(lines, explicit) {
   if (!weights.length || weights.length !== lines.length) return null;
   const rates = weights.map((line) => {
     if (line.sourceRate === null || line.sourceRate === undefined) return null;
-    return parsedWeightUnit(line.unit) === 'kg' ? line.sourceRate * 1000 : line.sourceRate;
+    // Convert only from a clearly printed rate unit; never from the quantity
+    // unit alone. Without a printed rate unit the order rate stays blank.
+    if (line.sourceRateUnit === 'kg') return line.sourceRate * 1000;
+    if (line.sourceRateUnit === 'MT') return line.sourceRate;
+    return null;
   });
   if (!rates.every((rate) => rate !== null && rate === rates[0])) return null;
   return Math.round(rates[0] * 100) / 100;
@@ -18830,15 +18859,17 @@ function extractDocumentOrder(grid, fileName) {
   for (const line of lines) {
     if (/^(kwp|kw|mwp)$/.test(line.unit)) kwp = Math.round(((kwp || 0) + line.qty * (line.unit === 'mwp' ? 1000 : 1)) * 100) / 100;
     else if (line.unit === 'kg') mt = (mt || 0) + line.qty / 1000;
-    else mt = (mt || 0) + line.qty;
+    else if (line.unit === 'mt') mt = (mt || 0) + line.qty;
+    // Counts (No / Nos) and other non-size units are kept for tax checks but
+    // never added to MT.
   }
   const descriptions = [...new Set(lines.map((l) => l.desc).filter(Boolean))];
   const project = descriptions.length
     ? `${descriptions[0]}${descriptions.length > 1 ? ` (+${descriptions.length - 1} more)` : ''}`
     : guess.project;
   // Never turn a document's total or per-kW price into a per-MT order rate.
-  // A per-kg line converts exactly to per MT when every line is a weight line
-  // at the same rate; a per-kW line never does.
+  // A line converts to per MT only when the printed rate unit says kg or MT,
+  // every line is a weight line at the same rate, and a per-kW line never does.
   const rate = orderRateFromLines(lines, guess.rate);
   const lineGst = lines.map(lineGstTotal);
   const gst = guess.gst !== null && guess.gst !== undefined
@@ -18866,7 +18897,8 @@ function extractDocumentOrder(grid, fileName) {
     document_values: { taxable: guess.document_taxable, tax: guess.document_tax, lines: lines.map((l) => ({ description: l.desc, quantity: l.qty, unit: l.unit, rate: l.sourceRate, taxes: l.sourceTaxes })) },
     grand_total: guess.grand_total,
   });
-  const weightLines = lines.filter((line) => !/^(kwp|kw|mwp)$/.test(line.unit));
+  if (guess._customerFromFilename) order._customerFromFilename = true;
+  const weightLines = lines.filter((line) => line.unit === 'kg' || line.unit === 'mt');
   if (weightLines.length === 1) {
     order._quantityInput = weightLines[0].qty;
     order._quantityUnit = weightLines[0].unit === 'kg' ? 'kg' : 'MT';
@@ -18891,7 +18923,7 @@ function importQuantitiesHtml(rows) {
 // Values detected from a document must remain editable before any write.
 function importDocumentReviewHtml(row) {
   const fields = [
-    ['customer', 'Customer', 'text'], ['project', 'Project / site', 'text'],
+    ['customer', row._customerFromFilename ? 'Customer · suggested from filename, verify' : 'Customer', 'text'], ['project', 'Project / site', 'text'],
     ['structure_type', 'Structure type', 'text'], ['kwp', 'Capacity kWp', 'number'],
     ['po_date', 'PO date', 'date'], ['conf_date', 'Confirmation date', 'date'],
     ['due_date', 'Customer due date', 'date'], ['priority', 'Priority', 'text'],
@@ -18899,7 +18931,7 @@ function importDocumentReviewHtml(row) {
     ['o_des', 'Design days', 'number'], ['o_pro', 'Procurement days', 'number'],
     ['o_prd', 'Production days', 'number'],
   ].filter(([key]) => hasValue(row[key]));
-  fields.push(['ref', 'OC / PO number', 'text']);
+  if (hasValue(row.ref)) fields.push(['ref', 'OC / PO number', 'text']);
   return `<section class="imp-quantities"><p class="imp-panel-cap">Review detected details</p>
     <p class="sub-line">Check these against the original document and correct any mistakes before importing.</p>
     <div class="form-grid">${fields.map(([key, label, type]) => `<label class="field"><span>${label}</span>
@@ -18944,6 +18976,8 @@ function documentValuesEditorHtml(value) {
 
 function readDocumentValues(editor) {
   const number = (input, label) => {
+    const skipped = input?.closest('.imp-miss-row');
+    if (skipped && (skipped.hidden || skipped.classList.contains('skipped'))) return null;
     const raw = String(input?.value || '').trim();
     if (!raw) return null;
     const n = Number(raw);
@@ -18975,16 +19009,56 @@ function documentValuesClick(event) {
   if (remove) remove.closest('[data-document-line]').remove();
 }
 
-function importGrandTotalsHtml(rows, document = false) {
+function importGrandTotalsHtml(rows, document = false, mode = 'all') {
   const status = (v) => hasValue(v) ? 'from file' : 'not found - enter if known';
-  return `<section class="imp-quantities"><p class="imp-panel-cap">Review price and reference</p>
-    <p class="sub-line">Check the document. The order rate per MT and GST are separate from the source line rates below; leave either blank if unknown.</p>
-    ${rows.map((row, i) => `<div class="form-grid"><b class="wide">${esc(row.customer || row.project || `Order ${i + 1}`)}</b>
-      ${document ? '' : `<label class="field"><span>OC / PO number · ${status(row.ref)}</span><input data-import-ref="${i}" type="text" value="${esc(row.ref ?? '')}" /></label>`}
-      <label class="field"><span>Rate ₹ per MT · ${status(row.rate)}</span><input data-import-rate="${i}" type="number" min="0" step="0.01" value="${esc(row.rate ?? '')}" /></label>
-      <label class="field"><span>GST % · ${status(row.gst)}</span><input data-import-gst="${i}" type="number" min="0" max="50" step="0.01" value="${esc(row.gst ?? '')}" /></label>
-      <label class="field"><span>Grand total ₹ · ${status(row.grand_total)}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-import-grand-total="${i}" value="${esc(row.grand_total ?? '')}" placeholder="Leave blank if unknown" /></label>
-    </div>`).join('')}</section>`;
+  const show = (v) => mode === 'all' || (mode === 'found' ? hasValue(v) : !hasValue(v));
+  const entries = rows.map((row, i) => {
+    const field = (label, key, value, type, extra = '') => {
+      if (!show(value)) return '';
+      const input = `<input data-import-${key}="${i}" type="${type}" ${extra} value="${esc(value ?? '')}" />`;
+      if (mode === 'missing') return `<div class="imp-miss-row"><div class="imp-miss-head"><span>${label}</span><button type="button" class="imp-skip" data-imp-skip>Skip</button></div>${input}</div>`;
+      return `<label class="field"><span>${label} · ${status(value)}</span>${input}</label>`;
+    };
+    const fields = [
+      document ? '' : field('OC / PO number', 'ref', row.ref, 'text'),
+      field('Rate ₹ per MT', 'rate', row.rate, 'number', 'min="0" step="0.01"'),
+      field('GST %', 'gst', row.gst, 'number', 'min="0" max="50" step="0.01"'),
+      field('Grand total ₹', 'grand-total', row.grand_total, 'number', 'min="0" step="0.01" inputmode="decimal" placeholder="Leave blank if unknown"'),
+    ].filter(Boolean).join('');
+    return fields ? `<div class="${mode === 'missing' ? 'imp-missing-prices' : 'form-grid'}"><b class="wide">${esc(row.customer || row.project || `Order ${i + 1}`)}</b>${fields}</div>` : '';
+  }).filter(Boolean).join('');
+  if (!entries) return '';
+  return `<section class="imp-quantities"><p class="imp-panel-cap">${mode === 'missing' ? 'Missing price and reference' : 'Review price and reference'}</p>
+    <p class="sub-line">The order rate per MT and GST are separate from document line rates; leave either blank if unknown.</p>${entries}</section>`;
+}
+
+// One editor wraps both groups so the same source values are saved once. Missing
+// totals appear above; detected totals and line items remain editable below.
+function importSourceTotalField(key, label, value) {
+  return `<label class="field"><span>${label}</span><input data-doc-${key} type="number" min="0" step="0.01" value="${esc(value ?? '')}" placeholder="Leave blank if unknown" /></label>`;
+}
+function importSourceMissingHtml(value) {
+  const doc = parseDocumentValues(value);
+  const missing = (key, label) => `<div class="imp-miss-row" data-param="document_${key}"><div class="imp-miss-head"><span>${label}</span><button type="button" class="imp-skip" data-imp-skip>Skip</button></div><input aria-label="${label}" data-doc-${key} type="number" min="0" step="0.01" placeholder="Leave blank if unknown" /></div>`;
+  const fields = [!hasValue(doc.taxable) ? missing('taxable', 'Taxable / before-tax total ₹') : '',
+    !hasValue(doc.tax) ? missing('tax', 'Total tax ₹') : ''].filter(Boolean).join('');
+  return fields ? `<section class="imp-source-missing"><h4>Document amounts not found</h4><p>Enter only if known; these remain separate from order pricing.</p><div class="imp-source-grid">${fields}</div></section>` : '';
+}
+function importSourceFoundHtml(value) {
+  const doc = parseDocumentValues(value);
+  const totals = [hasValue(doc.taxable) ? importSourceTotalField('taxable', 'Taxable / before-tax total ₹ · from file', doc.taxable) : '',
+    hasValue(doc.tax) ? importSourceTotalField('tax', 'Total tax ₹ · from file', doc.tax) : ''].filter(Boolean).join('');
+  const lines = Array.isArray(doc.lines) && doc.lines.length ? doc.lines.slice(0, 50) : [];
+  return `<section class="imp-quantities imp-source-found"><p class="imp-panel-cap">Document amounts and line items</p>
+    <p class="sub-line">Review against the PDF. These values do not set the order rate or GST.</p>
+    ${totals ? `<div class="form-grid">${totals}</div>` : ''}
+    <div data-document-lines>${lines.map(documentValueLineHtml).join('')}</div>
+    <button type="button" class="btn ghost small" data-doc-add>Add document line</button>
+  </section>`;
+}
+function importedValuesHtml(content, fileName, description = 'Review and edit the values found in the file.') {
+  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="imp-imported-body">${fileName ? `<p class="imp-imported-file">${esc(fileName)}</p>` : ''}${content}</div></details>`;
 }
 
 function detectedListHtml(row) {
@@ -19262,7 +19336,7 @@ function importModal() {
         }
         for (const key of ['rate', 'gst', 'ref']) {
           const input = form.querySelector(`[data-import-${key}="${i}"]`);
-          if (!input) continue;
+          if (!input || input.disabled) continue;
           const raw = input.value.trim();
           if (key === 'ref') row.ref = raw;
           else {
@@ -19272,7 +19346,7 @@ function importModal() {
           }
         }
         const totalInput = form.querySelector(`[data-import-grand-total="${i}"]`);
-        if (totalInput) {
+        if (totalInput && !totalInput.disabled) {
           const raw = totalInput.value.trim();
           const value = Number(raw);
           if (raw && (!Number.isFinite(value) || value < 0)) throw new Error('Check the grand total');
@@ -19280,6 +19354,7 @@ function importModal() {
         }
         delete row._quantityInput;
         delete row._quantityUnit;
+        delete row._customerFromFilename;
       }
       if (!rows.length) {
         if (!answers.customer) throw new Error('Type the customer name, drop a file with an order table, or paste rows');
@@ -19396,6 +19471,16 @@ function importModal() {
     setDial(0);
   };
 
+  if (form) form.addEventListener('invalid', (event) => {
+    const details = event.target.closest('details');
+    if (details) details.open = true;
+  }, true);
+
+  const setMissingSkipped = (row, skipped) => {
+    row.hidden = skipped;
+    row.classList.toggle('skipped', skipped);
+    row.querySelectorAll('input, select, textarea').forEach((control) => { control.disabled = skipped; });
+  };
   const wireSkip = () => {
     if (!done) return;
     done.addEventListener('click', (e) => {
@@ -19404,8 +19489,7 @@ function importModal() {
       if (skip) {
         const row = skip.closest('.imp-miss-row');
         if (row) {
-          row.hidden = true;
-          row.classList.add('skipped');
+          setMissingSkipped(row, true);
           skip.setAttribute('aria-pressed', 'true');
           updateSkipAll();
         }
@@ -19416,8 +19500,7 @@ function importModal() {
         const rows = [...done.querySelectorAll('.imp-miss-row')];
         const anyShown = rows.some((row) => !row.hidden);
         rows.forEach((row) => {
-          row.hidden = anyShown;
-          row.classList.toggle('skipped', anyShown);
+          setMissingSkipped(row, anyShown);
         });
         all.textContent = anyShown ? 'Fill missing again' : 'Skip all missing';
       }
@@ -19553,16 +19636,15 @@ function importModal() {
         // the quantities that carry a unit - and only the gaps are asked about.
         const doc = extractDocumentOrder(parsed.grid, file.name);
         if (doc.filled.includes('customer') || doc.filled.length >= 3) {
-          const unitName = (unit) => (/^(kwp|kw|mwp)$/.test(unit) ? 'kWp' : unit === 'kg' ? 'kg' : 'MT');
-          const lines = doc.lines.length
-            ? `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}: ${doc.lines.map((l) => `${l.qty} ${unitName(l.unit)}`).join(', ')}`
-            : '';
+          // A filename is only a hint, not proof of the buyer. Ask explicitly
+          // rather than filing a new order under a guessed customer name.
+          const customerUnverified = Boolean(doc.order._customerFromFilename);
+          if (customerUnverified) doc.order.customer = '';
           const multipleCapacities = doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1;
           const score = importScore([doc.order]);
-          const asks = askWhich([doc.order]).filter((key) => !['grand_total', 'rate', 'gst', 'ref'].includes(key));
-          const rawFilled = ['customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date',
-            'conf_date', 'due_date', 'priority', 'sales_owner', 'o_des', 'o_pro', 'o_prd', 'remarks']
-            .filter((key) => hasValue(doc.order[key]));
+          const asks = askWhich([doc.order]);
+          const source = parseDocumentValues(doc.order.document_values);
+          const sourceMissingCount = Number(!hasValue(source.taxable)) + Number(!hasValue(source.tax));
           return {
             rows: [doc.order],
             document: true,
@@ -19573,24 +19655,13 @@ function importModal() {
               total: score.total,
               checks: score.checks,
             },
-            html: reviewHeadHtml(score, asks.length) + askFieldsHtml({ ...doc.guess, kwp: hasValue(doc.order.kwp) ? null : doc.guess.kwp }, asks, 'table') + importDocumentReviewHtml(doc.order) + (multipleCapacities ? `<label class="field"><span><input type="checkbox" data-confirm-capacity /> I checked whether the capacity lines are separate and corrected the kWp above if needed.</span></label>` : '') + importQuantitiesHtml([doc.order]) + importGrandTotalsHtml([doc.order], true) + documentValuesEditorHtml(doc.order.document_values) + previewHtml({
-              parsed,
-              rows: [doc.order],
-              mapped: Object.fromEntries(rawFilled.map((key) => [key, true])),
-              fields,
-              detected: true,
-              table: false,
-              chips: false,
-              note: [
-                `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
-                lines,
-                doc.ref ? `OC ${doc.ref}` : '',
-                doc.order.taxable ? `Taxable ${inr(doc.order.taxable)}` : '',
-                doc.lines.filter((l) => /^(kwp|kw|mwp)$/.test(l.unit)).length > 1 ? 'Multiple capacity lines were added; verify whether they are separate systems before saving.' : '',
-                doc.order.rate ? `Rate ${inr(doc.order.rate)} / MT` : '',
-              ].filter(Boolean).join(' · '),
-              problems: [],
-            }),
+            html: `<div data-document-values>` + reviewHeadHtml(score, asks.length + sourceMissingCount) +
+              (customerUnverified ? `<p class="imp-review-warning">Customer could not be verified in the document. Please enter the customer name below.</p>` : '') +
+              askFieldsHtml(doc.order, asks, 'document') + importSourceMissingHtml(doc.order.document_values) +
+              (multipleCapacities ? `<label class="imp-capacity-confirm"><input type="checkbox" data-confirm-capacity /> <span>I checked whether the capacity lines are separate and will correct the kWp in Imported values if needed.</span></label>` : '') +
+              importedValuesHtml(importDocumentReviewHtml(doc.order) + importQuantitiesHtml([doc.order]) +
+                importGrandTotalsHtml([doc.order], true, 'found') + importSourceFoundHtml(doc.order.document_values), file.name,
+                [hasValue(doc.order.kwp) ? `${doc.order.kwp} kWp` : '', `${doc.lines.length} line item${doc.lines.length === 1 ? '' : 's'}`, 'Check and edit detected values'].filter(Boolean).join(' · ')) + `</div>`,
           };
         }
         // Nothing at all came out of it: ask for the lot, with Skip allowed.
@@ -19603,7 +19674,7 @@ function importModal() {
             `${guess.ref ? `<div class="imp-head"><b>${esc(parsed.kind)}</b><span>${esc(guess.ref)}</span></div>` : ''}
             <p class="sub-line">${esc(parsed.kind)}</p>
             ${askFieldsHtml(guess, allAsks, 'manual')}
-            ${documentValuesEditorHtml(null)}`,
+            ${importedValuesHtml(documentValuesEditorHtml(null), file.name, 'Add source document amounts if needed.')}`,
         };
       }
 
@@ -19620,6 +19691,7 @@ function importModal() {
       }
       const missing = askWhich(rows).filter((key) => !['grand_total', 'rate', 'gst', 'ref'].includes(key));
       const score = importScore(rows);
+      const missingPrices = importGrandTotalsHtml(rows, false, 'missing');
       return {
         rows,
         match: {
@@ -19628,7 +19700,7 @@ function importModal() {
           total: score.total,
           checks: score.checks,
         },
-        html: reviewHeadHtml(score, missing.length) + askFieldsHtml(guess, missing, 'table') + importQuantitiesHtml(rows) + importGrandTotalsHtml(rows) + previewHtml({
+        html: reviewHeadHtml(score, missing.length + (missingPrices ? 1 : 0)) + askFieldsHtml(guess, missing, 'table') + missingPrices + importedValuesHtml(importQuantitiesHtml(rows) + importGrandTotalsHtml(rows, false, 'found') + previewHtml({
           parsed,
           rows,
           mapped: header.idx,
@@ -19638,7 +19710,7 @@ function importModal() {
           chips: false,
           note: `From ${file.name}. Preview shows original detected values; use Review order quantities above for the saved amount.`,
           problems,
-        }),
+        }), file.name, 'Review the rows and values found in your file.'),
       };
     }, { holdScan: true });
     if (built) {
