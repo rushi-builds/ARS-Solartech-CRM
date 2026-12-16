@@ -15801,11 +15801,11 @@ function orderQtyMt(raw, unit) {
 function orderQtyField(name, unitName, value, unit = 'MT', attrs = '') {
   return `<div class="order-qty" data-order-qty>
     <label class="field"><span>Quantity${name === 'mt' ? ' *' : ''}</span><input name="${esc(name)}" type="number" step="any" min="0" inputmode="decimal" value="${esc(value ?? '')}" ${attrs} data-order-qty-value /></label>
-    <label class="field"><span>Unit</span><select name="${esc(unitName)}" data-order-qty-unit aria-label="Quantity unit">
+    <label class="field"><span>${name === 'mt' ? 'Unit' : 'Weight unit'}</span>${name === 'mt' ? '' : '<span class="order-unit-picker">'}<select name="${esc(unitName)}" data-order-qty-unit aria-label="${name === 'mt' ? 'Quantity unit' : 'Weight unit'}">
       ${unit === '' ? '<option value="" selected>Choose unit</option>' : ''}
-      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>MT (tonne)</option>
+      <option value="MT" ${unit === 'MT' ? 'selected' : ''}>${name === 'mt' ? 'MT (tonne)' : 'MT / tonne'}</option>
       <option value="kg" ${unit === 'kg' ? 'selected' : ''}>kg</option>
-    </select></label>
+    </select>${name === 'mt' ? '' : '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'}</label>
     <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
   </div>`;
 }
@@ -15817,9 +15817,10 @@ function paintOrderQty(root) {
   const hint = root.querySelector('[data-order-qty-hint]');
   if (!input || !unit || !hint) return;
   const mt = orderQtyMt(input.value, unit.value);
-  hint.textContent = mt !== null && unit.value === 'kg'
+  const conversion = mt !== null && unit.value === 'kg'
     ? `${mt} MT · rate is per MT`
     : '1 MT = 1,000 kg · rate is per MT';
+  hint.textContent = root.closest('.imp-modal') ? `Choose kg or MT; the number stays the same · ${conversion}` : conversion;
 }
 
 document.addEventListener('input', (ev) => {
@@ -18622,10 +18623,10 @@ function askFieldsHtml(suggest, which, mode) {
         ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
           value="${esc((suggest && suggest.mt) ?? '')}" placeholder="e.g. 12.5" data-order-qty-value /></label>
-        <label><span>Unit</span><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
+        <label><span>Weight unit</span><span class="order-unit-picker"><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
           <option value="kg">kg</option><option value="MT" selected>MT / tonne</option>
-        </select></label>
-        <small data-order-qty-hint>1 MT = 1,000 kg · rate is per MT</small>
+        </select><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label>
+        <small data-order-qty-hint>Choose kg or MT; the number stays the same · 1 MT = 1,000 kg · rate is per MT</small>
       </div>`;
     } else if (param.type === 'plan') {
       // The boxes show what Settings is set to, greyed, so the person can see the
@@ -19134,7 +19135,7 @@ function importSourceFoundHtml(value) {
   </section>`;
 }
 function importedValuesHtml(content, fileName, description = 'Review and edit the values found in the file.') {
-  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-chevron" aria-hidden="true">⌄</span></summary>
+  return `<details class="imp-imported"><summary><span class="imp-imported-icon" aria-hidden="true">✓</span><span class="imp-imported-title"><b>Imported values</b><small>${esc(description)}</small></span><span class="imp-imported-action" aria-hidden="true"><span class="imp-imported-show">View</span><span class="imp-imported-hide">Hide</span><span class="imp-imported-chevron"><svg viewBox="0 0 20 20" fill="none"><path d="m7.5 4.5 5.5 5.5-5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span></summary>
     <div class="imp-imported-body">${fileName ? `<p class="imp-imported-file">${esc(fileName)}</p>` : ''}${content}</div></details>`;
 }
 
