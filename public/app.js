@@ -18622,11 +18622,11 @@ function askFieldsHtml(suggest, which, mode) {
       // Suggested weights are stored in MT; convert the displayed number to kg
       // to match the default unit, without changing the actual weight on save.
       const mt = suggest && suggest.mt;
-      const weightKg = hasValue(mt) && Number.isFinite(Number(mt)) ? Number((Number(mt) * 1000).toPrecision(15)) : '';
+      const suggestedKg = hasValue(mt) && Number.isFinite(Number(mt)) ? Number((Number(mt) * 1000).toPrecision(15)) : '';
       body = `<div class="imp-capacity ${showKwp ? '' : 'weight-only'}" data-order-qty>
         ${showKwp ? `<label><span>kWp</span>${askInputHtml('kwp', 'number', (mode === 'document' ? '' : suggest && suggest.kwp), 'e.g. 500')}</label>` : ''}
         <label><span>Weight</span><input name="ask_mt" type="number" step="any" min="0" inputmode="decimal"
-          value="${esc(weightKg)}" placeholder="e.g. 500" data-order-qty-value /></label>
+          value="${esc(suggestedKg)}" placeholder="e.g. 500" data-order-qty-value /></label>
         <label><span>Weight unit</span><span class="order-unit-picker"><select name="ask_mt_unit" aria-label="Weight unit" data-order-qty-unit>
           <option value="kg" selected>kg</option><option value="MT">MT / tonne</option>
         </select><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 8 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label>
