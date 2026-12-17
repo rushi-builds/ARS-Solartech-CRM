@@ -5095,6 +5095,9 @@ function patchNode(node, next) {
     return;
   }
   if (node.nodeType !== 1) return;
+  // An expanded change note is a reader's choice, not data from the server.
+  // Preserve it when an unrelated live update repaints the same row.
+  if (node.matches('.dsg-why-detail') && next.matches('.dsg-why-detail')) next.open = node.open;
   if (node.outerHTML === next.outerHTML) return;      // identical subtree: stop here
   if (node.tagName !== next.tagName || openingTag(node) !== openingTag(next)) {
     node.replaceWith(document.importNode(next, true));
@@ -7263,8 +7266,9 @@ function viewDesign() {
     const why = !isApproval && apr.note
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
-            <b title="${esc(apr.note)}">${esc(apr.note)}</b>
+            <b>${esc(apr.note)}</b>
             <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <details class="dsg-why-detail"><summary>View full note</summary><p>${esc(apr.note)}</p></details>
           </div>
         </div>`
       : '';
