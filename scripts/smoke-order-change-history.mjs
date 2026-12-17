@@ -149,6 +149,9 @@ try {
   const desTeam = teamOn(first, 'des');
   check(desTeam.length === 2, 'both intake designers are on the Design step', desTeam.join(', '));
   check(desTeam.includes('Neha') && desTeam.includes('Om'), 'by name, not just an id', desTeam.join(', '));
+  const intakeHistory = await owner('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+  check((intakeHistory.json.notes || []).some((n) => n.kind === 'design_history' && /Neha/.test(n.body) && /Om/.test(n.body)),
+    'intake assignment appears in order history');
 
   console.log('one of them closes the step: the list is the permission');
   const nehaIn = await signIn('neha', 'neha@test.local', 'TestPass123!');
@@ -228,6 +231,21 @@ try {
   check(/Neha/.test(String(stale.json.message || '')), 'and the refusal names who has it', String(stale.json.message || '').slice(0, 60));
   const closure = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr`, { date: '2026-12-04' });
   check(closure.status === 200, 'Neha closes it', `HTTP ${closure.status}`);
+  const reopen = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, {date:null,reason:'Customer revision needed'});
+  check(reopen.status === 200, 'owner can reopen design with a reason', `HTTP ${reopen.status}`);
+  const reassign = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des/assign`, {subs:[omSub]});
+  check(reassign.status === 200, 'design can be reassigned', `HTTP ${reassign.status}`);
+  const designTimeline = await owner('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+  const events = (designTimeline.json.notes || []).filter((n) => n.kind === 'design_history');
+  check(events.some((n) => /Design marked done/.test(n.body) && /Neha/.test(n.body)), 'submission retains its team');
+  check(events.some((n) => /Design reopened/.test(n.body)), 'reopening remains in timeline');
+  check(events.some((n) => /Design approval marked done/.test(n.body)), 'approval remains in timeline');
+  check(events.some((n) => /Design assignment/.test(n.body) && /Neha/.test(n.body) && /Om/.test(n.body)), 'assignment changes retain names');
+  if (events.length) {
+    const remove = await owner('DELETE', `/api/orders/${encodeURIComponent(orderId)}/notes/${encodeURIComponent(events[0].id)}`);
+    check(remove.status === 404, 'design history cannot be deleted as a note');
+  }
+
 
   console.log('a second designer can be added to the same step later');
   const added = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: omSub });

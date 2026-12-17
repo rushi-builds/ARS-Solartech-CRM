@@ -11844,17 +11844,39 @@ app.post('/api/customers/backfill', async (c) => {
 async function orderConversation(db: D1Database, orderId: string) {
   const [notes, history] = await Promise.all([
     listOrderNotes(db, orderId),
-    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
+    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.action, e.detail
       FROM events e JOIN orders o ON o.id = e.entity_id
-      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
+      WHERE e.entity = 'order' AND e.entity_id = ?
+        AND e.action IN ('changes_requested', 'design_team_history', 'design_stage_history')
         AND e.at >= o.created_at ORDER BY e.id DESC`)
       .bind(orderId).all<any>(),
   ]);
-  const changes = (history.results || []).map((e: any) => ({
-    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
-    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
-    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
-  }));
+  const teamNames = (raw: any, fallback: any) => {
+    try {
+      const team = JSON.parse(String(raw || '[]'));
+      if (Array.isArray(team) && team.length) return team.map((p: any) => String(p?.name || 'Unassigned')).join(', ');
+    } catch { /* legacy row */ }
+    return String(fallback || 'Unassigned');
+  };
+  const changes = (history.results || []).map((e: any) => {
+    let body = String(e.detail || '');
+    const isChange = e.action === 'changes_requested';
+    if (!isChange) {
+      try {
+        const d = JSON.parse(body);
+        if (e.action === 'design_team_history') {
+          body = `Design assignment: ${teamNames(d.before, d.before_name)} → ${teamNames(d.after, null)}`;
+        } else {
+          const label = d.stage === 'apr' ? 'Design approval' : 'Design';
+          body = d.after ? `${label} marked done · ${d.after}` : `${label} reopened`;
+          if (d.stage === 'des') body += ` · Team: ${teamNames(d.team, d.assigned_name)}`;
+        }
+      } catch { body = 'Design update recorded'; }
+    }
+    return { id: `event:${e.id}`, order_id: orderId, body,
+      author_sub: e.actor_sub || null, author_name: e.actor_name || null,
+      kind: isChange ? 'history' : 'design_history', pinned: 0, created_at: e.at, edited_at: null, verdict: null };
+  });
   return [...notes, ...changes].sort((a, b) =>
     Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
 }

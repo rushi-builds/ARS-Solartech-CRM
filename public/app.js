@@ -5473,11 +5473,11 @@ function notesHtml(orderId) {
           <span>${esc(relTime(n.created_at))}</span>
           ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
-          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'design_history' ? '<span class="note-kind">Design history</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') && n.kind !== 'history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
+      ${cap('delete') && n.kind !== 'history' && n.kind !== 'design_history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
