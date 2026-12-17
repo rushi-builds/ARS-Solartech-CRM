@@ -149,6 +149,9 @@ try {
   const desTeam = teamOn(first, 'des');
   check(desTeam.length === 2, 'both intake designers are on the Design step', desTeam.join(', '));
   check(desTeam.includes('Neha') && desTeam.includes('Om'), 'by name, not just an id', desTeam.join(', '));
+  const intakeHistory = await owner('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+  check((intakeHistory.json.notes || []).some((n) => n.kind === 'design_history' && /Neha/.test(n.body) && /Om/.test(n.body)),
+    'intake assignment appears in order history');
 
   console.log('one of them closes the step: the list is the permission');
   const nehaIn = await signIn('neha', 'neha@test.local', 'TestPass123!');
@@ -228,6 +231,30 @@ try {
   check(/Neha/.test(String(stale.json.message || '')), 'and the refusal names who has it', String(stale.json.message || '').slice(0, 60));
   const closure = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr`, { date: '2026-12-04' });
   check(closure.status === 200, 'Neha closes it', `HTTP ${closure.status}`);
+  const reopen = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, {date:null,reason:'Customer revision needed'});
+  check(reopen.status === 200, 'owner can reopen design with a reason', `HTTP ${reopen.status}`);
+  const reassign = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des/assign`, {subs:[omSub]});
+  check(reassign.status === 200, 'design can be reassigned', `HTTP ${reassign.status}`);
+  const designTimeline = await owner('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+  const events = (designTimeline.json.notes || []).filter((n) => n.kind === 'design_history');
+  check(events.some((n) => /Design marked done/.test(n.body) && /Neha/.test(n.body)), 'submission retains its team');
+  check(events.some((n) => /Design reopened/.test(n.body)), 'reopening remains in timeline');
+  check(events.some((n) => /Design approval marked done/.test(n.body)), 'approval remains in timeline');
+  check(events.some((n) => /Design assignment/.test(n.body) && /Neha/.test(n.body) && /Om/.test(n.body)), 'assignment changes retain names');
+  const nehaPast = await api('neha')('GET', '/api/design/my-submissions');
+  const omPast = await api('om')('GET', '/api/design/my-submissions');
+  const ownerPast = await owner('GET', '/api/design/my-submissions');
+  check((nehaPast.json.submissions || []).some((r) => r.orderId === orderId), 'original designer retains past submissions after reassignment');
+  check((omPast.json.submissions || []).some((r) => r.orderId === orderId), 'shared designer retains past submissions');
+  check(!(ownerPast.json.submissions || []).some((r) => r.orderId === orderId), 'unassigned approver does not inherit designer history');
+  const anonHistory = await fetch(`${BASE}/api/design/my-submissions`);
+  check(anonHistory.status === 401, 'personal submission history requires a session');
+
+  if (events.length) {
+    const remove = await owner('DELETE', `/api/orders/${encodeURIComponent(orderId)}/notes/${encodeURIComponent(events[0].id)}`);
+    check(remove.status === 404, 'design history cannot be deleted as a note');
+  }
+
 
   console.log('a second designer can be added to the same step later');
   const added = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: omSub });
@@ -240,6 +267,20 @@ try {
   await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: omSub });
   const matAfter = teamOn(orderFrom(await state(), orderId), 'mat');
   check(matAfter.length === 1 && matAfter[0] === 'Neha', 'and one can be taken off it again', matAfter.join(', '));
+  const ownerSub = (await state()).me.sub;
+  const purchaseAssign = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: ownerSub });
+  check(purchaseAssign.status === 200, 'owner joins material team');
+  const matDone = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date:'2026-12-05', force:true });
+  check(matDone.status === 200, 'material completion is recorded', String(matDone.status));
+  const matReopen = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date:null, reason:'Need to check again' });
+  check(matReopen.status === 200, 'material can reopen', String(matReopen.status));
+  const purchaseHistory = await owner('GET', '/api/work/purchase/my-submissions');
+  check((purchaseHistory.json.submissions || []).some((r) => r.orderId === orderId), 'completed material stays in personal history when reopened');
+  const invalidHistory = await owner('GET', '/api/work/unknown/my-submissions');
+  check(invalidHistory.status === 400, 'unknown desk is rejected');
+  const anonymousFloor = await fetch(`${BASE}/api/work/purchase/my-submissions`);
+  check(anonymousFloor.status === 401, 'floor history requires a session');
+
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 240));
 } finally {

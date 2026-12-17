@@ -11836,6 +11836,45 @@ app.post('/api/customers/backfill', async (c) => {
   return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
+// Own Design submissions, including work later reassigned or reopened. This
+// endpoint returns only the signed-in person's recorded participation, not the
+// company-wide activity log. Earlier missing history is never inferred.
+async function myWorkSubmissions(c: any, desk: string) {
+  const map: Record<string, { page: string; stage: string }> = {
+    design: { page: 'page_design', stage: 'des' }, purchase: { page: 'page_purchase', stage: 'mat' },
+    production: { page: 'page_production', stage: 'pf' }, qc: { page: 'page_qc', stage: 'qc' },
+    dispatch: { page: 'page_dispatchdesk', stage: 'dsp' },
+  };
+  const entry = map[desk];
+  if (!entry) return c.json({ error: 'bad_desk' }, 400);
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps[entry.page]) return c.json({ error: 'forbidden', message: 'This desk is not one of your screens.' }, 403);
+  const user: User = c.get('user');
+  const { results } = await c.env.DB.prepare(`SELECT e.entity_id AS order_id,
+      json_extract(e.detail, '$.after') AS submitted_on, e.at, e.id
+    FROM events e JOIN orders o ON o.id = e.entity_id
+    WHERE e.entity = 'order' AND e.action IN ('design_stage_history', 'work_stage_history')
+      AND e.at >= o.created_at AND json_valid(e.detail)
+      AND json_extract(e.detail, '$.stage') = ?
+      AND json_extract(e.detail, '$.after') IS NOT NULL
+      AND (json_extract(e.detail, '$.assigned_sub') = ? OR EXISTS (
+        SELECT 1 FROM json_each(CASE
+          WHEN json_valid(json_extract(e.detail, '$.team')) THEN json_extract(e.detail, '$.team')
+          ELSE '[]' END) member WHERE json_extract(member.value, '$.sub') = ?
+      ) OR (json_extract(e.detail, '$.team') IS NULL
+          AND json_extract(e.detail, '$.assigned_sub') IS NULL AND e.actor_sub = ?))
+    ORDER BY e.id DESC`).bind(entry.stage, user.sub, user.sub, user.sub).all<any>();
+  const seen = new Set<string>();
+  const submissions = (results || []).filter((row: any) => {
+    const id = String(row.order_id || '');
+    if (!id || seen.has(id)) return false;
+    seen.add(id); return true;
+  }).map((row: any) => ({ orderId: String(row.order_id), submittedOn: String(row.submitted_on), recordedAt: String(row.at) }));
+  return c.json({ submissions });
+}
+app.get('/api/design/my-submissions', (c) => myWorkSubmissions(c, 'design'));
+app.get('/api/work/:desk/my-submissions', (c) => myWorkSubmissions(c, c.req.param('desk')));
+
 // ---------------------------------------------------------------- order notes
 // Change requests are already written to the order's audit events. Present only
 // those order-specific messages alongside the shared notes, never the full audit
@@ -11844,17 +11883,39 @@ app.post('/api/customers/backfill', async (c) => {
 async function orderConversation(db: D1Database, orderId: string) {
   const [notes, history] = await Promise.all([
     listOrderNotes(db, orderId),
-    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
+    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.action, e.detail
       FROM events e JOIN orders o ON o.id = e.entity_id
-      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
+      WHERE e.entity = 'order' AND e.entity_id = ?
+        AND e.action IN ('changes_requested', 'design_team_history', 'design_stage_history')
         AND e.at >= o.created_at ORDER BY e.id DESC`)
       .bind(orderId).all<any>(),
   ]);
-  const changes = (history.results || []).map((e: any) => ({
-    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
-    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
-    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
-  }));
+  const teamNames = (raw: any, fallback: any) => {
+    try {
+      const team = JSON.parse(String(raw || '[]'));
+      if (Array.isArray(team) && team.length) return team.map((p: any) => String(p?.name || 'Unassigned')).join(', ');
+    } catch { /* legacy row */ }
+    return String(fallback || 'Unassigned');
+  };
+  const changes = (history.results || []).map((e: any) => {
+    let body = String(e.detail || '');
+    const isChange = e.action === 'changes_requested';
+    if (!isChange) {
+      try {
+        const d = JSON.parse(body);
+        if (e.action === 'design_team_history') {
+          body = `Design assignment: ${teamNames(d.before, d.before_name)} → ${teamNames(d.after, null)}`;
+        } else {
+          const label = d.stage === 'apr' ? 'Design approval' : 'Design';
+          body = d.after ? `${label} marked done · ${d.after}` : `${label} reopened`;
+          if (d.stage === 'des') body += ` · Team: ${teamNames(d.team, d.assigned_name)}`;
+        }
+      } catch { body = 'Design update recorded'; }
+    }
+    return { id: `event:${e.id}`, order_id: orderId, body,
+      author_sub: e.actor_sub || null, author_name: e.actor_name || null,
+      kind: isChange ? 'history' : 'design_history', pinned: 0, created_at: e.at, edited_at: null, verdict: null };
+  });
   return [...notes, ...changes].sort((a, b) =>
     Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
 }
