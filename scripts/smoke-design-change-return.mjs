@@ -27,6 +27,10 @@ for (const html of [result.mine, result.changes]) {
   assert.match(root.textContent, /Changes needed/);
   assert.match(root.textContent, /Correct the row/);
   assert.match(root.textContent, /Reviewer/);
+  const details = root.querySelector('.dsg-why-detail');
+  assert(details, 'full note can be opened');
+  assert.match(details.querySelector('summary').textContent, /View full note/);
+  assert.match(details.querySelector('p').textContent, /Correct the row/);
 }
 assert.equal(result.oldNote, 'Older rework');
 assert.equal(result.resubmitted, null);

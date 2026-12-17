@@ -7263,8 +7263,9 @@ function viewDesign() {
     const why = !isApproval && apr.note
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
-            <b title="${esc(apr.note)}">${esc(apr.note)}</b>
+            <b>${esc(apr.note)}</b>
             <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <details class="dsg-why-detail"><summary>View full note</summary><p>${esc(apr.note)}</p></details>
           </div>
         </div>`
       : '';
