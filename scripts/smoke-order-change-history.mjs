@@ -241,6 +241,15 @@ try {
   check(events.some((n) => /Design reopened/.test(n.body)), 'reopening remains in timeline');
   check(events.some((n) => /Design approval marked done/.test(n.body)), 'approval remains in timeline');
   check(events.some((n) => /Design assignment/.test(n.body) && /Neha/.test(n.body) && /Om/.test(n.body)), 'assignment changes retain names');
+  const nehaPast = await api('neha')('GET', '/api/design/my-submissions');
+  const omPast = await api('om')('GET', '/api/design/my-submissions');
+  const ownerPast = await owner('GET', '/api/design/my-submissions');
+  check((nehaPast.json.submissions || []).some((r) => r.orderId === orderId), 'original designer retains past submissions after reassignment');
+  check((omPast.json.submissions || []).some((r) => r.orderId === orderId), 'shared designer retains past submissions');
+  check(!(ownerPast.json.submissions || []).some((r) => r.orderId === orderId), 'unassigned approver does not inherit designer history');
+  const anonHistory = await fetch(`${BASE}/api/design/my-submissions`);
+  check(anonHistory.status === 401, 'personal submission history requires a session');
+
   if (events.length) {
     const remove = await owner('DELETE', `/api/orders/${encodeURIComponent(orderId)}/notes/${encodeURIComponent(events[0].id)}`);
     check(remove.status === 404, 'design history cannot be deleted as a note');

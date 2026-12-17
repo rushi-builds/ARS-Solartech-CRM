@@ -7153,6 +7153,23 @@ function recordedCompletionRows(orders, stages) {
   }).join('');
 }
 
+async function loadMyDesignHistory() {
+  const sub = (S.d && S.d.me || {}).sub;
+  if (!sub || (S.myDesignHistory && S.myDesignHistory.loading)) return;
+  const previous = S.myDesignHistory && S.myDesignHistory.sub === sub ? S.myDesignHistory.rows || [] : [];
+  S.myDesignHistory = { sub, loading: true, rows: previous, error: '' };
+  if (S.view === 'design') render();
+  try {
+    const result = await api('/api/design/my-submissions');
+    if ((S.d && S.d.me || {}).sub !== sub) return;
+    S.myDesignHistory = { sub, loading: false, rows: result.submissions || [], error: '' };
+  } catch (e) {
+    if ((S.d && S.d.me || {}).sub !== sub) return;
+    S.myDesignHistory = { sub, loading: false, rows: [], error: e.message || 'Please try again.' };
+  }
+  if (S.view === 'design') render();
+}
+
 function myWorkFilter(view, completed, activeCount, completedCount) {
   return `<div class="work-filter" role="group" aria-label="My work status">
     <button type="button" class="work-filter-option${!completed ? ' on' : ''}" aria-pressed="${!completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="active">Active <b>${activeCount}</b></button>
@@ -7171,7 +7188,10 @@ function viewDesign() {
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
   const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
-  const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
+  const currentRecorded = myRecordedCompletions(S.d.orders, ['des'], me);
+  const history = S.myDesignHistory && S.myDesignHistory.sub === me ? S.myDesignHistory : null;
+  const historyById = new Map(((history && history.rows) || []).map((row) => [row.orderId, row]));
+  const recorded = (S.d.orders || []).filter((o) => o && (currentRecorded.includes(o) || historyById.has(o.id)));
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
   const changes = orders.filter((o) => !!designChangeRequest(o));
@@ -7366,9 +7386,20 @@ function viewDesign() {
       </button>` : ''}
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
-    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
+    ${isRecorded ? `<p class="work-history-note">Current completions and recorded past submissions. Earlier missing history is not inferred.</p>
+      ${history && history.loading ? '<p class="work-history-note">Loading submission history...</p>' : ''}
+      ${history && history.error ? `<p class="work-history-note">Could not load submission history. <button type="button" data-act="design-history-retry">Try again</button></p>` : ''}` : ''}
     ${shown.length
-      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(shown, ['des']) : shown.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? shown.map((o) => {
+          const previous = historyById.get(o.id);
+          const date = (o.a || {}).des || (previous && previous.submittedOn);
+          const reopened = !(o.a || {}).des;
+          return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
+            <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+            <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
+            <div class="dsg-meta"><span>${reopened ? 'Previously submitted' : 'Completed'} ${esc(date ? fmt(date) : '-')}</span><span class="dot">·</span>
+            <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>${reopened ? '<span class="stage-chip wait">Reopened</span>' : ''}</div></div></div>`;
+        }).join('') : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
@@ -23682,6 +23713,7 @@ const ACTIONS = {
   'dsg-tab': (el) => {
     S.designTab = el.dataset.tab || 'pool';
     render();
+    if (S.designTab === 'mine' && (S.workFilter || {}).design === 'completed') void loadMyDesignHistory();
   },
   // One handler for every floor's desk, so choosing a list behaves the same
   // whichever department is looking. The choice is remembered per page.
@@ -23697,7 +23729,9 @@ const ACTIONS = {
     if (!S.workFilter) S.workFilter = {};
     S.workFilter[view] = el.dataset.filter === 'completed' ? 'completed' : 'active';
     render();
+    if (view === 'design' && S.workFilter[view] === 'completed') void loadMyDesignHistory();
   },
+  'design-history-retry': () => { void loadMyDesignHistory(); },
   // The drawing, on screen, with the decision under it.
   'look': (el) => {
     lookOpen(el.dataset.id, el.dataset.file || '');

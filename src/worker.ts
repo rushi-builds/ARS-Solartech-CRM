@@ -11836,6 +11836,36 @@ app.post('/api/customers/backfill', async (c) => {
   return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
+// Own Design submissions, including work later reassigned or reopened. This
+// endpoint returns only the signed-in person's recorded participation, not the
+// company-wide activity log. Earlier missing history is never inferred.
+app.get('/api/design/my-submissions', async (c) => {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.page_design) return c.json({ error: 'forbidden', message: 'The Design desk is not one of your screens.' }, 403);
+  const user: User = c.get('user');
+  const { results } = await c.env.DB.prepare(`SELECT e.entity_id AS order_id,
+      json_extract(e.detail, '$.after') AS submitted_on, e.at, e.id
+    FROM events e JOIN orders o ON o.id = e.entity_id
+    WHERE e.entity = 'order' AND e.action = 'design_stage_history'
+      AND e.at >= o.created_at AND json_valid(e.detail)
+      AND json_extract(e.detail, '$.stage') = 'des'
+      AND json_extract(e.detail, '$.after') IS NOT NULL
+      AND (json_extract(e.detail, '$.assigned_sub') = ? OR EXISTS (
+        SELECT 1 FROM json_each(CASE
+          WHEN json_valid(json_extract(e.detail, '$.team')) THEN json_extract(e.detail, '$.team')
+          ELSE '[]' END) member WHERE json_extract(member.value, '$.sub') = ?
+      ) OR (json_extract(e.detail, '$.team') IS NULL
+          AND json_extract(e.detail, '$.assigned_sub') IS NULL AND e.actor_sub = ?))
+    ORDER BY e.id DESC`).bind(user.sub, user.sub, user.sub).all<any>();
+  const seen = new Set<string>();
+  const submissions = (results || []).filter((row: any) => {
+    const id = String(row.order_id || '');
+    if (!id || seen.has(id)) return false;
+    seen.add(id); return true;
+  }).map((row: any) => ({ orderId: String(row.order_id), submittedOn: String(row.submitted_on), recordedAt: String(row.at) }));
+  return c.json({ submissions });
+});
+
 // ---------------------------------------------------------------- order notes
 // Change requests are already written to the order's audit events. Present only
 // those order-specific messages alongside the shared notes, never the full audit
