@@ -267,6 +267,20 @@ try {
   await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: omSub });
   const matAfter = teamOn(orderFrom(await state(), orderId), 'mat');
   check(matAfter.length === 1 && matAfter[0] === 'Neha', 'and one can be taken off it again', matAfter.join(', '));
+  const ownerSub = (await state()).me.sub;
+  const purchaseAssign = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: ownerSub });
+  check(purchaseAssign.status === 200, 'owner joins material team');
+  const matDone = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date:'2026-12-05', force:true });
+  check(matDone.status === 200, 'material completion is recorded', String(matDone.status));
+  const matReopen = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date:null, reason:'Need to check again' });
+  check(matReopen.status === 200, 'material can reopen', String(matReopen.status));
+  const purchaseHistory = await owner('GET', '/api/work/purchase/my-submissions');
+  check((purchaseHistory.json.submissions || []).some((r) => r.orderId === orderId), 'completed material stays in personal history when reopened');
+  const invalidHistory = await owner('GET', '/api/work/unknown/my-submissions');
+  check(invalidHistory.status === 400, 'unknown desk is rejected');
+  const anonymousFloor = await fetch(`${BASE}/api/work/purchase/my-submissions`);
+  check(anonymousFloor.status === 401, 'floor history requires a session');
+
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 240));
 } finally {

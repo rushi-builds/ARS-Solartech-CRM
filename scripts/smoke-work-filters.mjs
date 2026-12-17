@@ -14,6 +14,7 @@ const result = w.eval(`(() => {
   const reopened = {id:'REOPENED-1', customer:'Old Client', sales_owner:'Ravi', status:'open', a:{}, asg:{}, apr:{}, live:{countdown:{},plan:{}}};
   S.d.orders.push(reopened);
   S.myDesignHistory = {sub:'me',loading:false,rows:[{orderId:'REOPENED-1',submittedOn:'2026-12-01'}],error:''};
+  S.floorHistory = Object.fromEntries(['purchase','production','qc','dispatch'].map(view => [view,{sub:'me',loading:false,rows:[{orderId:'REOPENED-1',submittedOn:'2026-12-01'}],error:''}]));
   S.designTab = 'mine'; S.workFilter = {design:'completed', purchase:'completed', production:'completed', qc:'completed', dispatch:'completed'};
   S.deskTab = {purchase:'mine', production:'mine', qc:'mine', dispatch:'mine'};
   return {design:viewDesign(),purchase:viewDesk('purchase'),production:viewDesk('production'),qc:viewDesk('qc'),dispatch:viewDesk('dispatch')};
@@ -26,7 +27,7 @@ for (const [view, html] of Object.entries(result)) {
   assert.match(container.textContent, /Asha/, `${view}: sales owner shown`);
   assert(!container.querySelector('.set-tab[data-tab="recorded"]'), `${view}: no extra main tab`);
   assert(container.querySelector('[data-act="open-order"][data-id="CLOSED-1"]'), `${view}: order opens`);
-  if (view === 'design') { assert.match(container.textContent, /REOPENED-1/); assert.match(container.textContent, /Previously submitted/); assert.match(container.textContent, /Reopened/); }
+  assert.match(container.textContent, /REOPENED-1/); assert.match(container.textContent, view === 'design' ? /Previously submitted/ : /Previously completed/); assert.match(container.textContent, /Reopened/);
 }
 dom.window.close();
 console.log('ok - all five desks show recorded completions under My Work without an extra main tab');

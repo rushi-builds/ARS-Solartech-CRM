@@ -1685,21 +1685,21 @@ export async function setStage(
          planned_date = excluded.planned_date, done_sub = excluded.done_sub,
          done_name = excluded.done_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     ).bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, at);
-  if (stage !== 'des' && stage !== 'apr') { await update.run(); return; }
+  const stageAction = stage === 'des' || stage === 'apr' ? 'design_stage_history' : 'work_stage_history';
   // Keep the last state before replacing it. Batch commits the audit entry and
   // the stage write together; a retry with no date change adds no duplicate.
   const history = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
-    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'design_stage_history',
-      json_object('stage', ?, 'before', actual_date, 'after', ?, 'team', assigned_list,
-                  'assigned_sub', assigned_sub, 'assigned_name', assigned_name)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', actual_date, 'after', ?, 'team', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_list END,
+                  'assigned_sub', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_sub END, 'assigned_name', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_name END)
     FROM order_stages WHERE order_id = ? AND stage = ? AND actual_date IS NOT ?`)
-    .bind(at, by, by, orderId, stage, actualDate, orderId, stage, actualDate);
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, orderId, stage, actualDate);
   // A first completion may have no stage row yet (e.g. legacy imports).
   const first = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
-    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'design_stage_history',
-      json_object('stage', ?, 'before', NULL, 'after', ?, 'team', NULL)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', NULL, 'after', ?, 'team', CASE WHEN ? = 'pf' THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_sub', CASE WHEN ? = 'pf' THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_name', CASE WHEN ? = 'pf' THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END)
     WHERE ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ?)`)
-    .bind(at, by, by, orderId, stage, actualDate, actualDate, orderId, stage);
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, actualDate, orderId, stage);
   await db.batch([history, first, update]);
 }
 
