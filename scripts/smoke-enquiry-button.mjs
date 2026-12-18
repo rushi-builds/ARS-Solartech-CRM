@@ -95,7 +95,7 @@ for (const tab of ['board', 'pipeline', 'members', 'desk']) {
   window.eval('render()');
   ok(d.querySelector('[data-lead-field="prospect"]')?.value === 'Unfinished enquiry', 'repainting preserves typed details');
   ok(d.querySelector('.enquiry-dialog') === dialog && dialog.scrollTop === 120, 'repainting preserves the dialog and its scroll position');
-  ok(['email', 'follow_up_on', 'follow_up_time', 'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'owner_sub', 'stage'].every((field) => d.querySelector(`[data-lead-field="${field}"]`)), 'the detailed enquiry fields are available');
+  ok(['email', 'follow_up_on', 'follow_up_time', 'whatsapp', 'city', 'campaign', 'segment', 'priority', 'mt', 'structure_type', 'owner_sub', 'stage'].every((field) => d.querySelector(`[data-lead-field="${field}"]`)), 'the detailed enquiry fields are available');
   ok(d.querySelector('[data-lead-field="source"]')?.value === '', 'source is not invented');
   d.querySelector('.lead-back')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait();
@@ -109,7 +109,7 @@ ok(!d.querySelector('#enquiry-portal'), 'leaving the Enquiries tab removes the f
 window.eval("S.dash = {...S.dash, tab:'board'}; render();");
 d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait();
-for (const [name, value] of Object.entries({ prospect: 'Test customer', phone: '+91 98200 11111', whatsapp: '+91 98200 22222', email: 'test@example.com', city: 'Pune', campaign: 'Search', segment: 'Commercial', priority: 'Warm', monthly_bill: '6500', follow_up_on: '2027-01-12', follow_up_time: '11:30', source: 'phone' })) {
+for (const [name, value] of Object.entries({ prospect: 'Test customer', phone: '+91 98200 11111', whatsapp: '+91 98200 22222', email: 'test@example.com', city: 'Pune', campaign: 'Search', segment: 'Commercial', priority: 'Warm', mt: '6.5', structure_type: 'Ground mount', follow_up_on: '2027-01-12', follow_up_time: '11:30', source: 'phone' })) {
   d.querySelector(`[data-lead-field="${name}"]`).value = value;
 }
 d.querySelector('[data-act="lead-create"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -120,7 +120,42 @@ ok(savedBody?.email === 'test@example.com' && savedBody?.follow_up_on === '2027-
 ok(savedBody?.source === 'phone', 'Save sends the chosen source');
 ok(savedBody?.whatsapp === '9820022222' && savedBody?.city === 'Pune', 'Save sends WhatsApp and city');
 ok(savedBody?.campaign === 'Search' && savedBody?.segment === 'Commercial' && savedBody?.priority === 'Warm', 'Save sends campaign, segment and priority');
-ok(savedBody?.monthly_bill === 6500 && savedBody?.follow_up_time === '11:30', 'Save sends bill and follow-up time');
+ok(savedBody?.mt === 6.5 && savedBody?.structure_type === 'Ground mount' && savedBody?.follow_up_time === '11:30', 'Save sends bill and follow-up time');
+
+// ── redesign: smart paste, duplicate warning, validation, discard guard, Esc ──
+const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
+const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const field = (n) => d.querySelector(`[data-lead-field="${n}"]`);
+window.eval("S.sales = {...S.sales, rows:[{id:'L1',no:'LD-1',prospect:'Existing Co',phone:'9820011111',stage:'new',owner_name:'Amol'}]}; S.lead={id:null,row:null,touches:[],loading:false,error:'',form:null}; S.dash={...S.dash,tab:'board'}; render();");
+click(d.querySelector('.dash-new')); await wait();
+const box = d.querySelector('#eqPaste');
+box.value = 'Name: Ravi Patil\nPhone: +91 98200 33333\nCity: Baramati\nNeed 500 kWp ground mount structure, about 28 MT\nravi@example.com';
+fire(box, 'paste'); await wait(60);
+ok(field('prospect').value === 'Ravi Patil' && field('contact').value === 'Ravi Patil', 'smart paste fills the name');
+ok(field('phone').value === '9820033333' && field('city').value === 'Baramati', 'smart paste fills phone (no +91) and city');
+ok(field('kwp').value === '500' && field('mt').value === '28' && field('structure_type').value === 'Ground mount' && field('email').value === 'ravi@example.com', 'smart paste fills kWp, MT, structure and email');
+ok(field('whatsapp').value === '' && /Will use the phone number/.test(d.querySelector('#eq-slot-whatsapp').textContent), 'empty WhatsApp says it will use the phone');
+field('phone').value = '+91 98200 11111'; fire(field('phone'), 'input');
+ok(field('phone').value === '9820011111', 'typing or pasting +91 is stripped to ten digits');
+ok(/Already on file/.test(d.querySelector('#eqDup').textContent), 'a number already on file is warned about');
+window.eval("S.d.orders = [1,2,3].map((i) => ({ id: 'O' + i, kwp: 100, mt: 4, structure_type: 'Ground mount' }))");
+field('mt').value = ''; fire(field('mt'), 'input');
+ok(d.querySelector('[data-act="lead-est"]')?.dataset.mt === '20', 'a size with no tonnage offers MT from the shop own past orders');
+window.eval("S.d.orders = []");   // stand-ins have no `live` block; the page behind must not see them
+field('prospect').value = ''; fire(field('prospect'), 'input'); savedBody = null;
+click(d.querySelector('[data-act="lead-create"]')); await wait(60);
+ok(savedBody === null && field('prospect').getAttribute('aria-invalid') === 'true', 'saving without a name is stopped, next to the field');
+field('prospect').value = 'Ravi'; fire(field('prospect'), 'input'); field('phone').value = '12345'; fire(field('phone'), 'input');
+click(d.querySelector('[data-act="lead-create"]')); await wait(60);
+ok(savedBody === null && /10-digit/.test(d.querySelector('#eq-slot-phone').textContent), 'a short phone number is stopped');
+window.confirm = () => false; click(d.querySelector('.lead-back')); await wait(60);
+ok(!!d.querySelector('#enquiry-portal'), 'closing a typed draft asks first, and Cancel keeps it');
+window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
+ok(!d.querySelector('#enquiry-portal'), 'and confirming closes it');
+click(d.querySelector('.dash-new')); await wait();
+d.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(60);
+ok(!d.querySelector('#enquiry-portal'), 'Esc closes a clean sheet');
+
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 dom.window.close();
 process.exit(fails ? 1 : 0);

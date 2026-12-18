@@ -5300,6 +5300,25 @@ app.post('/api/leads', async (c) => {
       (!Number.isFinite(Number(input.monthly_bill)) || Number(input.monthly_bill) < 0)) {
     return c.json({ error: 'invalid', message: 'Monthly bill must be zero or more.' }, 400);
   }
+  if (input.mt !== undefined && input.mt !== null && input.mt !== '' && (!Number.isFinite(Number(input.mt)) || Number(input.mt) < 0)) {
+    return c.json({ error: 'invalid', message: 'Steel tonnage must be a number, zero or more.' }, 400);
+  }
+  // The sheet checks these as the rep types; the route is the one place that cannot be
+  // skipped. New leads only: an old record with a landline or a foreign number must
+  // still be editable without being re-typed.
+  if (!input.id) {
+    const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+    for (const [k, label] of [['phone', 'Phone'], ['whatsapp', 'WhatsApp']] as const) {
+      const raw = (input as any)[k];
+      if (raw !== undefined && raw !== null && String(raw).trim() !== '' && tenDigits(raw).length !== 10) {
+        return c.json({ error: 'invalid', message: `${label} must be a 10-digit mobile number.` }, 400);
+      }
+    }
+    const mail = String((input as any).email ?? '').trim();
+    if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+      return c.json({ error: 'invalid', message: 'That email address looks incomplete.' }, 400);
+    }
+  }
   if (input.follow_up_time && (!input.follow_up_on || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.follow_up_time)))) {
     return c.json({ error: 'invalid', message: 'Choose a follow-up date and a valid time.' }, 400);
   }

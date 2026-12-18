@@ -3754,6 +3754,7 @@ const LEAD_COLS = [
   // Written by the intake route; a lead typed by hand leaves them null.
   'channel', 'external_id', 'last_inbound_at',
   'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'follow_up_time',
+  'structure_type', 'mt',
 ];
 
 /** Lead numbers are sequential and read as LD-001. */
@@ -3906,6 +3907,8 @@ export async function saveLead(
     segment: text(input.segment === undefined ? (existing as any)?.segment : input.segment, 80),
     priority: text(input.priority === undefined ? (existing as any)?.priority : input.priority, 40),
     monthly_bill: num(input.monthly_bill === undefined ? (existing as any)?.monthly_bill : input.monthly_bill),
+    structure_type: text(input.structure_type === undefined ? (existing as any)?.structure_type : input.structure_type, 80),
+    mt: num(input.mt === undefined ? (existing as any)?.mt : input.mt),
     follow_up_time: text(input.follow_up_time === undefined ? (existing as any)?.follow_up_time : input.follow_up_time, 5),
     closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
   };

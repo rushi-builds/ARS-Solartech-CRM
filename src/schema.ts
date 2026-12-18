@@ -985,6 +985,9 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN segment TEXT',
   'ALTER TABLE leads ADD COLUMN priority TEXT',
   'ALTER TABLE leads ADD COLUMN monthly_bill REAL',
+  // What the shop actually sells: a structure type and the steel it needs, in MT.
+  'ALTER TABLE leads ADD COLUMN structure_type TEXT',
+  'ALTER TABLE leads ADD COLUMN mt REAL',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [

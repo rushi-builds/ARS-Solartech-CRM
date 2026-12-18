@@ -459,8 +459,8 @@ console.log('\nthe wiring: schema, save path, routes');
   // nothing anybody could see and the shop reported being stuck on the form with
   // no way back to the list.
   ok((app.match(/lead-back/g) || []).length >= 3, 'a Back button sits on the sheet and on an open enquiry');
-  ok(/data-act="sales-open" title="Back to every enquiry"/.test(app),
-    'and on the sheet it goes back to the list, not merely away');
+  ok(/class="eq-x lead-back" data-act="lead-close"/.test(app),
+    'and the sheet has one close that asks before it drops a draft');
   ok(/Choosing a tab is leaving\s+\/\/ a tab is leaving the panel/.test(app.replace(/\n/g, '\n'))
     || (/An open enquiry is a panel over this page/.test(app)
       && /S\.lead = \{ id: null, row: null, touches: \[\], loading: false, error: '', form: null \};[\s\S]{0,40}render\(\);\n    \/\/ Enquiries is a request/.test(app)),
