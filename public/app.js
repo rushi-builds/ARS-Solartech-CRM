@@ -2658,7 +2658,7 @@ function render() {
     // A hand-typed hash, or a tick the admin took away while this tab was open.
     // Nothing behind it is drawn, and nothing is fetched for it.
     const was = VIEWS[S.view] ? VIEWS[S.view].title : 'That screen';
-    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'sales', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v));
     if (fallback) {
@@ -5171,6 +5171,100 @@ function refreshBlocks(html) {
   });
 }
 
+// Two parts of the same Design assignment. The server decides every action;
+// these buttons merely offer the actions the current account can ask for.
+function designPart(o, key) {
+  return (((o.design_workflow || {}).parts || {})[key]) || { status: 'not_submitted', revision: 0 };
+}
+function designPartLabel(p) {
+  return ({ not_submitted: 'Not submitted', pending: 'Waiting for approval', approved: 'Approved', changes_requested: 'Changes needed' })[p.status] || 'Not submitted';
+}
+function designPartCard(o, key) {
+  const p = designPart(o, key), title = key === 'tds_bom' ? 'TDS & BOM' : 'MF Design';
+  const assigned = designPeople(o).some(person => person.sub === (S.d.me || {}).sub);
+  const submit = assigned && cap('des') && ['not_submitted', 'changes_requested'].includes(p.status);
+  const review = key === 'mf_design' && cap('apr') && ['pending', 'approved'].includes(p.status);
+  return `<div class="dw-part"><div class="dsg-main">
+    <div class="dsg-line"><b>${title}</b><span class="badge grey">${esc(designPartLabel(p))}</span>${p.revision ? `<small>Revision ${Number(p.revision)}</small>` : ''}</div>
+    ${p.note && p.status === 'changes_requested' ? `<p style="white-space:pre-wrap;margin:8px 0">${esc(p.note)}</p><small>${esc(p.changedBy || '')}</small>` : ''}
+    ${p.attachmentId ? `<a class="btn ghost small" href="/api/attachments/${encodeURIComponent(p.attachmentId)}/file" target="_blank" rel="noopener">View file</a>` : ''}
+    ${submit ? `<button class="btn primary small" data-act="dw-submit" data-id="${esc(o.id)}" data-part="${key}">${p.revision ? 'Submit revision' : 'Submit'}</button>` : ''}
+    ${review && p.status === 'pending' ? `<button class="btn primary small" data-act="dw-decide" data-id="${esc(o.id)}" data-part="${key}" data-kind="approve">Approve</button>` : ''}
+    ${review ? `<button class="btn ghost small" data-act="dw-decide" data-id="${esc(o.id)}" data-part="${key}" data-kind="request_changes">Need changes</button>` : ''}
+  </div></div>`;
+}
+function lateDesignAlert(o) {
+  if (!Number(o.design_alert_count)) return '';
+  const canDecide = ['ps','pf','mat','qc','dsp','hold'].some(cap);
+  return `<div class="card tight" style="margin:12px 0;border-color:#d98d19"><b>Design changed after Production started</b>
+    <p class="sub-line">Review the change with the team. Existing Production and dispatch progress stays recorded; the order is not held automatically.</p>
+    ${canDecide ? `<button class="btn ghost small" data-act="dw-continue" data-id="${esc(o.id)}">Continue work</button>` : ''}
+    ${cap('hold') && !o.hold_at ? `<button class="btn ghost small" data-act="order-hold" data-id="${esc(o.id)}">Hold order</button>` : ''}
+  </div>`;
+}
+function designWorkflowCard(o) {
+  return `<div class="card tight" style="margin-bottom:14px"><div class="drawer-sec-head"><div><p class="h-eyebrow">Independent reviews</p><h3>Design submissions</h3></div></div>
+    ${designPartCard(o, 'tds_bom')}${designPartCard(o, 'mf_design')}
+    <small class="sub-line">Sales records the customer decision on TDS &amp; BOM. MF Design is reviewed by Design.</small></div>`;
+}
+async function designWorkflowSubmit(id, part) {
+  const order = (S.d.orders || []).find(o => o.id === id);
+  if (!order) return;
+  const version = (order.design_workflow || {}).version || 0;
+  const commandId = crypto.randomUUID();
+  let uploaded = null, previousFile = null;
+  modal({ title: part === 'tds_bom' ? 'Submit TDS & BOM' : 'Submit MF Design',
+    sub: 'The file is saved on this order as a new revision.',
+    body: `<label class="field"><span>${part === 'tds_bom' ? 'TDS & BOM PDF' : 'Design file'}</span><input type="file" name="file" ${part === 'tds_bom' ? 'accept=".pdf,application/pdf"' : ''} required /></label>`,
+    submit: 'Submit revision',
+    onSubmit: async (_data, form) => {
+      const file = form.querySelector('[name=file]').files[0];
+      if (!file) throw new Error('Choose a file first.');
+      if (!uploaded || previousFile !== file) {
+        const data = new FormData(); data.set('order_id', id); data.set('file', file);
+        const resp = await fetch('/api/attachments', { method:'POST', credentials:'same-origin', body:data });
+        const answer = await resp.json(); if (!resp.ok) throw new Error(answer.message || 'The file could not be uploaded.');
+        uploaded = answer.id; previousFile = file;
+      }
+      const result = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/design-workflow`, 'POST',
+        { commandId, expectedVersion: version, part, type:'submit', attachmentId:uploaded });
+      const current = (S.d.orders || []).find(o => o.id === id); if (current) current.design_workflow = result.workflow;
+      closeModal(); render(); if (S.open === id) openDrawer(id, true);
+      toast('Design revision submitted', 'ok');
+    }
+  });
+}
+function designWorkflowDecide(id, part, type) {
+  const order = (S.d.orders || []).find(o => o.id === id); if (!order) return;
+  const version = (order.design_workflow || {}).version || 0;
+  const commandId = crypto.randomUUID();
+  const changes = type === 'request_changes', sales = part === 'tds_bom';
+  modal({ title: changes ? 'Request changes' : 'Mark approved',
+    sub: sales ? 'Record the decision after speaking with the customer.' : 'Record the Design review decision.',
+    body: changes ? `<label class="field"><span>What needs to change?</span><textarea name="note" rows="4" required maxlength="4000"></textarea></label>
+      ${sales ? '<label class="field"><span>Extra working days (0 means no extra days)</span><input name="extraDays" type="number" min="0" step="1" value="0" required /></label><small>Days begin on the next working day; recorded order holds are not counted twice.</small>' : ''}` : '<p>Confirm this revision is approved.</p>',
+    submit: changes ? 'Send changes' : 'Done',
+    onSubmit: async (data) => {
+      const command = { commandId, expectedVersion:version, part, type };
+      if (changes) { command.note = data.note; if (sales) command.extraDays = Number(data.extraDays); }
+      const result = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/design-workflow`, 'POST', command);
+      const current = (S.d.orders || []).find(o => o.id === id); if (current) current.design_workflow = result.workflow;
+      closeModal(); render(); if (S.open === id) openDrawer(id, true);
+      toast(changes ? 'Changes sent to Design' : 'Approval recorded', 'ok');
+    }
+  });
+}
+function viewSalesApprovals() {
+  const orders = (S.d.orders || []).filter(o => o.status !== 'cancelled' && designPart(o, 'tds_bom').status !== 'not_submitted');
+  return `<div class="card flush"><div class="card-head"><div><p class="h-eyebrow">Sales &amp; CRM</p><h3>Approvals</h3><p class="sub-line">Speak with the customer, then record their TDS &amp; BOM decision.</p></div></div>
+    ${orders.length ? orders.map(o => { const p=designPart(o,'tds_bom'); return `<div class="dw-approval"><div class="dsg-main"><div class="dsg-line"><button class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(orderNo(o))}</button><b>${esc(o.customer || 'Customer')}</b><span class="badge grey">${esc(designPartLabel(p))}</span></div>
+      ${p.note && p.status==='changes_requested' ? `<p style="white-space:pre-wrap">${esc(p.note)}</p>` : ''}
+      ${p.attachmentId ? `<a class="btn ghost small" target="_blank" rel="noopener" href="/api/attachments/${encodeURIComponent(p.attachmentId)}/file">View PDF</a>` : ''}
+      ${cap('sales_tds_bom_decide') && p.status==='pending' ? `<button class="btn primary small" data-act="dw-decide" data-id="${esc(o.id)}" data-part="tds_bom" data-kind="approve">Done</button>` : ''}
+      ${cap('sales_tds_bom_decide') && ['pending','approved'].includes(p.status) ? `<button class="btn ghost small" data-act="dw-decide" data-id="${esc(o.id)}" data-part="tds_bom" data-kind="request_changes">Need changes</button>` : ''}
+      </div></div>`; }).join('') : '<div class="empty">No TDS &amp; BOM submissions yet.</div>'}</div>`;
+}
+
 function openDrawer(id, silent) {
   const o = S.d.orders.find((x) => x.id === id);
   if (!o) return;
@@ -5219,6 +5313,9 @@ function openDrawer(id, silent) {
         : `<span class="tag" title="${esc(t)}">${esc(t)}</span>`).join('')}
       ${writable ? `<button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>` : ''}
     </div>
+
+    ${lateDesignAlert(o)}
+    ${designWorkflowCard(o)}
 
     <div class="card tight note-card" style="margin-bottom:14px">
       <div class="drawer-sec-head">
@@ -5476,7 +5573,7 @@ function notesHtml(orderId) {
           <span>${esc(relTime(n.created_at))}</span>
           ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
-          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${n.kind === 'history' ? '<span class="note-kind">History</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
@@ -5698,7 +5795,7 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
   // every name is kept and the button says how many more there are.
   const all = (Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [])
     .filter((p) => p && p.sub);
-  const names = all.map((p) => p.name || p.sub).filter(Boolean);
+  const names = all.map((p) => p.name || 'Name unavailable').filter(Boolean);
   const label = names[0] || emptyLabel || 'Who works this?';
   const mine = all.some((p) => p.sub === S.d.me.sub);
   const full = FULL_ROLES.includes(S.d.me.role);
@@ -5863,7 +5960,7 @@ function stageRowHtml(o, m, plan) {
        ${signer ? `<span class="done-by" title="Done by ${esc(signer)}">by ${esc(signer)}</span>` : ''}`
     : '<span class="date-none">-</span>';
 
-  const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
+  const teamNames = onStage.map((p) => p.name || 'Name unavailable').filter(Boolean);
   // Everybody the step is on, one per line, the same structure on every row -
   // the picker when it may still be changed, the names when it may not.
   // Every name is written, so nothing is hidden from the markup; the row shows
@@ -7082,7 +7179,7 @@ function designChangeRequest(o) {
 
 /** Where this drawing has got to, in the words the desk uses. */
 function designState(o) {
-  if (designChangeRequest(o)) return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
+  if (designChangeRequest(o) || ['tds_bom','mf_design'].some(k => designPart(o,k).status === 'changes_requested')) return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
   if (o.a && o.a.apr) return { label: 'Approved', tone: 'done', icon: 'check' };
   if (o.a && o.a.des) return { label: 'With the TL', tone: 'wait', icon: 'clock' };
   if (designPeople(o).length) return { label: 'In progress', tone: 'on', icon: 'clock' };
@@ -7137,22 +7234,31 @@ function designBadge() {
  */
 // Current completion records only: a reopened stage no longer has a completion
 // date, so this is not an immutable assignment or revision history.
-function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
+function completionEntries(o, stages, sub) {
   if (!sub) return [];
-  return (orders || []).filter((o) => o && stages.some((stage) =>
-    (o.a || {})[stage] && ((((o.verif || {})[stage] || {}).sub === sub) ||
-      deskPeople(o, assignedStage).some((person) => person.sub === sub))));
+  const stored = (o.completion_history || []).filter(r => r.sub === sub && stages.includes(r.stage));
+  // A live completion may predate history recording. Only the stored closer is
+  // evidence; a current assignment is never proof of a past completion.
+  for (const stage of stages) {
+    const v = ((o.verif || {})[stage] || {}), date = (o.a || {})[stage];
+    if (date && v.sub === sub && !(stage === 'des' && o.design_ready === 'yes') &&
+        !stored.some(r => r.stage === stage && r.date === date))
+      stored.push({ stage, sub, name: v.name || null, date, at: v.at || null });
+  }
+  return stored;
 }
-
+function myRecordedCompletions(orders, stages, sub) {
+  return (orders || []).filter(o => o && completionEntries(o, stages, sub).length);
+}
 function recordedCompletionRows(orders, stages) {
-  return orders.map((o) => {
-    const stage = stages.find((key) => (o.a || {})[key]);
-    const date = (o.a || {})[stage];
+  const me = (S.d.me || {}).sub;
+  return orders.map(o => {
+    const entries = completionEntries(o, stages, me).sort((a,b) => String(b.at || b.date).localeCompare(String(a.at || a.date)));
     return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
       <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
       <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
-      <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
-      <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span></div></div></div>`;
+      ${entries.map(e => `<div class="dsg-meta"><span>Completed ${esc(fmt(e.date))}</span>${e.name ? `<span> · ${esc(e.name)}</span>` : ''}${e.at ? `<span> · recorded ${esc(String(e.at).replace('T',' ').slice(0,16))}</span>` : ''}</div>`).join('')}
+      <div class="dsg-meta"><span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span></div></div></div>`;
   }).join('');
 }
 
@@ -7173,11 +7279,11 @@ function viewDesign() {
   // A closed order has nothing left to draw, so it is not on this screen.
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
-  const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const mine = orders.filter((o) => (!o.a.des || ['tds_bom','mf_design'].some(k => designPart(o,k).status === 'changes_requested')) && designPeople(o).some((p) => p.sub === me));
   const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
-  const changes = orders.filter((o) => !!designChangeRequest(o));
+  const changes = (S.d.orders || []).filter((o) => o.status !== 'cancelled' && (!!designChangeRequest(o) || ['tds_bom','mf_design'].some(k => designPart(o,k).status === 'changes_requested')));
   const drawing = open.filter((o) => designPeople(o).length);
 
   // The tabs, in the order the work arrives: the pool first (work nobody has
@@ -7224,7 +7330,7 @@ function viewDesign() {
   const load = new Map();
   for (const o of open) {
     for (const p of designPeople(o)) {
-      const key = p.name || p.sub;
+      const key = p.name || 'Name unavailable';
       load.set(key, (load.get(key) || 0) + 1);
     }
   }
@@ -7255,7 +7361,7 @@ function viewDesign() {
     // Who made it, named on the queue rows: those rows carry the decision
     // instead of the picker, so the name has to live in the line above.
     const byLine = people.length
-      ? `<span class="dsg-by" title="Drawn by ${esc(people.map((p) => p.name || p.sub).join(', '))}">${icon('user')}${esc(people.map((p) => (p.name || p.sub || '').split(' ')[0]).filter(Boolean).join(', '))}</span>`
+      ? `<span class="dsg-by" title="Drawn by ${esc(people.map((p) => p.name || 'Name unavailable').join(', '))}">${icon('user')}${esc(people.map((p) => (p.name || 'Name unavailable').split(' ')[0]).filter(Boolean).join(', '))}</span>`
       : '';
     // A TL handing out a morning's drawings should not click ten times. The box
     // is on the rows he can move, and only when he can move them.
@@ -7295,6 +7401,7 @@ function viewDesign() {
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
         ${why}
+        ${tab === 'changes' ? ['tds_bom','mf_design'].map(k => { const p = designPart(o,k); return `<div class="dsg-why-txt"><b>${k === 'tds_bom' ? 'TDS &amp; BOM' : 'MF Design'}: ${esc(designPartLabel(p))}</b>${p.status === 'changes_requested' && p.note ? `<p style="white-space:pre-wrap">${esc(p.note)}</p>` : ''}</div>`; }).join('') : ''}
       </div>
       <div class="dsg-side">
         ${isApproval
@@ -7308,7 +7415,7 @@ function viewDesign() {
           : `${people.length || assignRight
               ? `<div class="dsg-who stage-who">${assignRight
                   ? stagePickHtml(o, m, team, (o.asg || {}).des || {}, 'Assign to')
-                  : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+                  : `<span class="who-stack">${whoLines(people.map((p) => p.name || 'Name unavailable'))}</span>`}</div>`
               : '<span class="dsg-none">Nobody yet</span>'}
             ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="des">${icon('user')} Accept</button>` : ''}`}
       </div>
@@ -7584,7 +7691,7 @@ function viewDesk(view) {
   const load = new Map();
   for (const o of live) {
     for (const p of deskPeople(o, stage)) {
-      const key = p.name || p.sub;
+      const key = p.name || 'Name unavailable';
       load.set(key, (load.get(key) || 0) + 1);
     }
   }
@@ -7631,7 +7738,7 @@ function viewDesk(view) {
         ${people.length || assignRight
           ? `<div class="dsg-who stage-who">${assignRight
               ? stagePickHtml(o, m, team, (o.asg || {})[stage] || {}, 'Assign to')
-              : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+              : `<span class="who-stack">${whoLines(people.map((p) => p.name || 'Name unavailable'))}</span>`}</div>`
           : '<span class="dsg-none">Nobody yet</span>'}
         ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${esc(stage)}">${icon('user')} Accept</button>` : ''}
       </div>
@@ -10113,6 +10220,7 @@ function viewSalesDash() {
   const tabs = [
     { key: 'board', label: 'Overview' },
     { key: 'desk', label: 'Enquiries' },
+    { key: 'approvals', label: 'Approvals', count: (S.d.orders || []).filter(o => designPart(o, 'tds_bom').status === 'pending').length },
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
@@ -10123,7 +10231,7 @@ function viewSalesDash() {
   return `<div class="dash-bar">
     <div class="dash-tabs">
       ${tabs.map((t) => `<button class="dash-tab${tab === t.key ? ' on' : ''}"
-        data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
+        data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}${t.count ? ` <b>${t.count}</b>` : ''}</button>`).join('')}
     </div>
     <div class="dash-bar-tools">
       ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
@@ -10131,6 +10239,7 @@ function viewSalesDash() {
   </div>
   <div class="dash-body">
     ${tab === 'desk' ? viewSales()
+      : tab === 'approvals' ? viewSalesApprovals()
       : tab === 'pipeline' ? dashPipelinePage()
         : tab === 'members' ? dashMembersPage(D)
           : dashBoard()}
@@ -11966,7 +12075,7 @@ const ACCESS_BASE = [
   // a next date, end it. Split from the screen for the reason spelled out in
   // `plan.ts`: reading the board and deciding a deal is dead are different
   // amounts of trust.
-  ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
+  ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'], ['sales_tds_bom_decide', 'Decide TDS & BOM approval'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
   // Settings is two ticks because it is two jobs: the shop's numbers, and the
   // channels that let the outside world write into the desk. `ovr` follows
@@ -12562,7 +12671,7 @@ const ACCESS_PAGE_FALLBACK = [
   // Its own screen, and its own controls: an enquiry is worked (logged, moved,
   // closed) but a lead never becomes an order from here - that act stays under
   // Orders, because putting work on the plant is a different promise.
-  { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon'] },
+  { key: 'page_sales', label: 'Sales & CRM', group: 'Work', controls: ['lead', 'lfup', 'lwon', 'sales_tds_bom_decide'] },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
   { key: 'page_production', label: 'Production floor', group: 'Work', controls: ['ps', 'pf', 'assign_production'] },
@@ -12642,6 +12751,7 @@ const POINT_LABEL = {
   lead: 'Record an enquiry',
   lfup: 'Set a follow-up',
   lwon: 'Close a deal won or lost',
+  sales_tds_bom_decide: 'Approve or request changes to TDS & BOM',
   users: 'Add people and change access',
   settings: 'Change the planning numbers',
   ovr: 'Override a step',
@@ -23897,6 +24007,22 @@ const ACTIONS = {
   },
   /* ── quotations ───────────────────────────────────────────── */
   /* ── the sales desk ───────────────────────────────────────── */
+  'dw-continue': (el) => {
+    const id = el.dataset.id;
+    modal({title:'Continue after Design change?', sub:'The current order hold, if any, is not released by this choice.',
+      body:'<p>The team will continue with the recorded Production progress.</p>', submit:'Continue work',
+      onSubmit: () => {
+        closeModal();
+        return paintThen(
+          () => { S.d.orders = (S.d.orders || []).map(o => o.id === id ? { ...o, design_alert_count: 0 } : o); },
+          () => apiWithDelta(`/api/orders/${encodeURIComponent(id)}/design-workflow/continue`, 'POST', {}),
+          () => { if (S.open === id) openDrawer(id, true); toast('Continue decision recorded','ok'); },
+        );
+      }
+    });
+  },
+  'dw-submit': (el) => designWorkflowSubmit(el.dataset.id, el.dataset.part),
+  'dw-decide': (el) => designWorkflowDecide(el.dataset.id, el.dataset.part, el.dataset.kind),
   'sales-reload': () => loadSales(true),
   'sales-tab': (el) => {
     S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
@@ -26730,7 +26856,7 @@ function routeFromHash() {
   // is even asked for. `render` checks again, because a tick can be taken away
   // while a tab is open.
   if (S.d && !canPage(want)) {
-    const fallback = ['dashboard', 'orders', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
+    const fallback = ['dashboard', 'orders', 'sales', 'design', 'purchase', 'production', 'qc', 'dispatchdesk', 'dispatch', 'reports', 'customers',
       'capacity', 'analytics', 'users', 'settings', 'activity', 'sessions']
       .find((v) => canPage(v)) || 'dashboard';
     S.view = fallback;

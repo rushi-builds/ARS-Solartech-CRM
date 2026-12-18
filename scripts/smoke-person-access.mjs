@@ -74,7 +74,8 @@ eq(salesCaps(user('sales rep', 'Design')).join(','), 'lead,lfup,lwon',
 eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
   'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
-ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
+const managerActions = actionsOnly(capabilities(user('manager', 'Design'), A));
+ok(Object.entries(managerActions).every(([key, value]) => key === 'sales_tds_bom_decide' ? !value : !!value), 'a manager holds ordinary actions, but not the explicit Sales-only decision');
 
 console.log('one person can differ from their role');
 const people = { u1: ['mat'] };

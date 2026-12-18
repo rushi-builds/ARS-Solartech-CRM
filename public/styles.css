@@ -9008,3 +9008,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Keep all delivery plan inputs aligned even when a setting has no note. */
 .imp-modal .imp-miss-three { align-items: start; }
 .imp-modal .imp-miss-three label { grid-template-rows: auto 40px auto; align-content: start; }
+
+/* Two independent Design revisions in the order and Sales approval desk. */
+.dw-part, .dw-approval { padding: 12px; border: 1px solid var(--line, #e4e7ec); border-radius: 10px; margin: 8px 0; min-width: 0; overflow-wrap: anywhere; }
+.dw-part .dsg-line, .dw-approval .dsg-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dw-part .btn, .dw-approval .btn { margin: 6px 6px 0 0; }
+.dw-approval { margin: 10px 14px; }

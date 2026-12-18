@@ -1,3 +1,5 @@
+import { extraDelayAfterHolds, endOfExtraWorkingDays } from './design-workflow-calendar.mjs';
+
 // Planning engine - single source of truth for schedule + status.
 // Mirrors the Excel workbook: working days, parallel approval/procurement,
 // production days = ceil(MT / capacity), QC and dispatch prep at the end.
@@ -16,6 +18,8 @@ export const ACCESS_ACTIONS = [
   // The sales desk's three acts, and they are three because they are three
   // different amounts of trust - see the note below on why they are not one.
   'lead', 'lfup', 'lwon',
+  // Opt-in only: deciding the customer's TDS & BOM must be granted explicitly.
+  'sales_tds_bom_decide',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
@@ -135,7 +139,7 @@ export const PAGES: PageDef[] = [
     // whole desk, and the shop does not make it that way - see the note on
     // `lead`/`lfup`/`lwon` above.
     key: 'page_sales', label: 'Sales & CRM', group: 'Work',
-    controls: ['lead', 'lfup', 'lwon'],
+    controls: ['lead', 'lfup', 'lwon', 'sales_tds_bom_decide'],
   },
   { key: 'page_design', label: 'Design desk', group: 'Work', controls: ['des', 'apr', 'das'] },
   { key: 'page_purchase', label: 'Purchase desk', group: 'Work', controls: ['mat', 'assign_purchase'] },
@@ -233,9 +237,9 @@ export const DEFAULT_ACCESS: AccessMap = {
   // backup route is gated on it, and the person who set the workspace up is
   // exactly who should be able to take a copy of it. The other three stay with
   // the admin, which is where this deliberately put them.
-  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'],
-  admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
-  manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
+  owner: [...ACCESS_ACTIONS.filter((a) => a !== 'sales_tds_bom_decide'), ...WORK_PAGES, 'page_settings', 'page_activity'],
+  admin: [...ACCESS_ACTIONS.filter((a) => a !== 'sales_tds_bom_decide'), ...PAGE_ACTIONS],
+  manager: [...ACCESS_ACTIONS.filter((a) => a !== 'sales_tds_bom_decide'), ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
@@ -1448,6 +1452,9 @@ export type PlanOrder = {
   hold_note?: string | null;
   /** Working days already spent on hold: the plan moves on by this much. */
   hold_days?: number | null;
+  // New workflow events only. Old unrecorded history is never inferred.
+  tds_changes_json?: string | null;
+  tds_holds_json?: string | null;
 };
 
 /** Stage keys in the order work flows through them, including the handover. */
@@ -1458,7 +1465,17 @@ export type Plan = {
   prodDays: number;
 };
 
-export function planOrder(o: PlanOrder, s: Settings): Plan | null {
+function designExtraDelay(o: PlanOrder, s: Settings, today: string): number {
+  const requests = JSON.parse(o.tds_changes_json || '[]');
+  const holds = o.tds_holds_json ? JSON.parse(o.tds_holds_json) : [];
+  if (!Array.isArray(requests) || !Array.isArray(holds)) throw new Error('invalid_design_schedule');
+  // A current hold is real only through today, never into the future.
+  const start = validDate(o.hold_at), through = validDate(today);
+  if (start && through && start <= through) holds.push({ start, end: through });
+  return extraDelayAfterHolds(requests, holds, s).extra;
+}
+
+export function planOrder(o: PlanOrder, s: Settings, actuals: Actuals = {}, today: string = todayISO()): Plan | null {
   if (!validDate(o.conf_date)) return null;
   const des = addWorkingDays(o.conf_date, o.o_des ?? s.dur.des, s);
   const apr = addWorkingDays(des, s.dur.apr, s);
@@ -1472,17 +1489,25 @@ export function planOrder(o: PlanOrder, s: Settings): Plan | null {
   // planned day moves on by the working days it spent stopped. Done steps keep
   // their real dates; what moves is what has not happened yet.
   const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0));
-  if (!pause) return { des, apr, mat, ps, pf, qc, dsp, prodDays };
-  return {
-    des: addWorkingDays(des, pause, s),
-    apr: addWorkingDays(apr, pause, s),
-    mat: addWorkingDays(mat, pause, s),
-    ps: addWorkingDays(ps, pause, s),
-    pf: addWorkingDays(pf, pause, s),
-    qc: addWorkingDays(qc, pause, s),
-    dsp: addWorkingDays(dsp, pause, s),
-    prodDays,
-  };
+  const base = pause ? {
+    des: addWorkingDays(des, pause, s), apr: addWorkingDays(apr, pause, s),
+    mat: addWorkingDays(mat, pause, s), ps: addWorkingDays(ps, pause, s),
+    pf: addWorkingDays(pf, pause, s), qc: addWorkingDays(qc, pause, s),
+    dsp: addWorkingDays(dsp, pause, s), prodDays,
+  } : { des, apr, mat, ps, pf, qc, dsp, prodDays };
+  if (!o.tds_changes_json) return base;
+  try {
+    const delay = designExtraDelay(o, s, today);
+    if (!delay) return base;
+    const out = { ...base };
+    for (const key of ['des','apr','mat','ps','pf','qc','dsp'] as const) {
+      if (!actuals[key]) out[key] = endOfExtraWorkingDays(base[key], delay, s) || base[key];
+    }
+    return out;
+  } catch {
+    // Invalid stored schedule data must not be disguised as a valid forecast.
+    return null;
+  }
 }
 
 // ---------- live status ----------
@@ -1557,7 +1582,7 @@ export function liveStatus(
   heads: Record<string, string> = {},
   today: string = todayISO(),
 ): Live {
-  const plan = planOrder(o, s);
+  const plan = planOrder(o, s, a, today);
   const idx = currentStageIndex(a);
   const stageNo = idx < 7 ? STAGE_META.filter((m) => STAGE_KEYS_FOR_INDEX[idx] === m.key)[0].no : 7;
   const stageName = NUMBERED_STAGES[Math.min(stageNo, 7)].name;
@@ -1578,9 +1603,33 @@ export function liveStatus(
   const overdue = held ? 0 : daysOverdue;
 
   const plannedDispatch = plan ? plan.dsp : null;
-  const forecastDispatch = plan
+  // A zero-day decision is not a new scheduling rule and must leave even an
+  // already-held order's forecast exactly as before this feature.
+  let hasExtra = false;
+  try {
+    const requests = o.tds_changes_json ? JSON.parse(o.tds_changes_json) : [];
+    hasExtra = Array.isArray(requests) && requests.some((r: any) => Number(r.days) > 0);
+  } catch { /* invalid data is already rejected by planOrder */ }
+  let forecastDispatch: string | null = plan
     ? (idx === 7 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue + holdDays))
     : null;
+  if (plan && idx !== 7 && hasExtra) {
+    // The extra days must extend the *remaining* forecast even when the
+    // current stage was already late. Recomputing lateness from the shifted
+    // stage due date would cancel out the requested extension entirely.
+    try {
+      const baseline = planOrder({ ...o, tds_changes_json: null }, s, a, today);
+      if (!baseline) forecastDispatch = null;
+      else {
+        const oldDue = dueKey === 'sal' ? validDate(o.conf_date) : dueKey ? (baseline as any)[dueKey] : null;
+        const oldOverdue = oldDue ? Math.max(0, dayDiff(today, oldDue)) : 0;
+        const heldBase = holdDays ? addWorkingDays(baseline.dsp, holdDays, s) : baseline.dsp;
+        const baseForecast = addDays(heldBase, oldOverdue);
+        const delay = designExtraDelay(o, s, today);
+        forecastDispatch = delay ? endOfExtraWorkingDays(baseForecast, delay, s) : baseForecast;
+      }
+    } catch { forecastDispatch = null; }
+  }
   // A due date that is not a calendar day is no due date; without this, a
   // hand-edited row would make bufferDays NaN and the RAG colour meaningless.
   const dueDate = validDate(o.due_date);
@@ -1677,7 +1726,7 @@ export function capacityPlan(
     let loadMt = 0;
     for (const { o, a, mt } of orders) {
       if ((a as any).pf) continue;                 // production done -> no remaining load
-      const p = planOrder(o, s);
+      const p = planOrder(o, s, a, today);
       if (!p || !mt) continue;
       const lo = p.ps > start ? p.ps : start;
       const hi = p.pf < end ? p.pf : end;

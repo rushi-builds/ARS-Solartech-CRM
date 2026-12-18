@@ -459,6 +459,8 @@ export function capabilities(
   const all: string[] = [...ACCESS_ACTIONS];
   const out: Record<string, boolean> = {};
   for (const a of all) out[a] = can(u, a, access, people, deptRules);
+  // This new power is opt-in and belongs to Sales, not to a title or role.
+  out.sales_tds_bom_decide = onSalesTeam(u) && can(u, 'sales_tds_bom_decide', access, people, deptRules);
   // The screens travel with the powers, so the browser never has to work out a
   // rule for itself: the nav is drawn from these the same way the buttons are.
   for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptRules);
@@ -579,7 +581,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
         const extras = (upgraded.accessCustom || []).map((entry) => entry.key);
         const hadAccessControl = canEditAccess(owner, upgraded.accessPeople, upgraded.accessDept);
         people[owner.sub] = [...new Set([...existing.filter((key) => !key.startsWith('page_')),
-          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users'), ...extras,
+          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users' && key !== 'sales_tds_bom_decide'), ...extras,
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
@@ -1270,14 +1272,40 @@ export type DispatchRow = {
   updated_at: string | null;
 };
 
-export async function listOrderRows(db: D1Database): Promise<OrderRow[]> {
-  const { results } = await db
-    .prepare('SELECT * FROM orders ORDER BY (status = \'open\') DESC, due_date IS NULL, due_date, id')
-    .all<OrderRow>();
+export async function listOrderRows(db: D1Database, ids?: string[]): Promise<OrderRow[]> {
+  const wanted = ids ? [...new Set(ids.filter(Boolean).map(String))].slice(0, 200) : null;
+  if (wanted && !wanted.length) return [];
+  const stmt = db.prepare(`SELECT orders.*,
+      (SELECT parts_json FROM design_workflow_state s WHERE s.order_id = orders.id) AS design_parts_json,
+      (SELECT version FROM design_workflow_state s WHERE s.order_id = orders.id) AS design_version,
+      (SELECT COUNT(*) FROM design_change_alerts c WHERE c.order_id = orders.id AND c.decision IS NULL) AS design_alert_count,
+      (SELECT json_group_array(json_object('stage', stage, 'sub', actor_sub, 'name', actor_name, 'date', actual_date, 'at', recorded_at))
+        FROM stage_completion_history h WHERE h.order_id = orders.id) AS completion_history_json,
+      (SELECT json_group_array(json_object('id', command_id, 'requestedOn', json_extract(event_json, '$.requestedOn'), 'days', json_extract(event_json, '$.extraDays')))
+         FROM design_workflow_events e WHERE e.order_id = orders.id AND json_extract(event_json, '$.part') = 'tds_bom'
+          AND json_extract(event_json, '$.type') = 'request_changes') AS tds_changes_json,
+      (SELECT json_group_array(json_object('start', start, 'end', end)) FROM design_hold_intervals h WHERE h.order_id = orders.id) AS tds_holds_json
+      FROM orders ${wanted ? `WHERE orders.id IN (${wanted.map(() => '?').join(',')})` : ''}
+      ORDER BY (status = 'open') DESC, due_date IS NULL, due_date, id`);
+  const { results } = await (wanted ? stmt.bind(...wanted) : stmt).all<OrderRow>();
   // Rows written before dates were validated can still hold "31/12/2026".
   // Reading is the right place to neutralise them: the planner then treats the
   // order as simply undated instead of throwing on somebody's dashboard.
-  return (results || []).map(scrubOrderDates);
+  return (results || []).map((value: any) => {
+    const row = scrubOrderDates(value) as any;
+    if (row.design_parts_json) {
+      try { row.design_workflow = { version: row.design_version, parts: JSON.parse(row.design_parts_json) }; } catch { /* do not guess */ }
+    }
+    delete row.design_parts_json;
+    delete row.design_version;
+    if (row.completion_history_json && row.completion_history_json !== '[]') {
+      try { row.completion_history = JSON.parse(row.completion_history_json); } catch { /* no invented records */ }
+    }
+    delete row.completion_history_json;
+    if (row.tds_changes_json === '[]') delete row.tds_changes_json;
+    if (row.tds_holds_json === '[]') delete row.tds_holds_json;
+    return row;
+  });
 }
 
 /**
@@ -1676,17 +1704,25 @@ export async function setStage(
   plannedDate: string | null,
   by: string,
   doneName: string | null = null,
+  recordCompletion = false,
 ) {
-  await db
-    .prepare(
+  const at = nowISO();
+  const update = db.prepare(
       `INSERT INTO order_stages (order_id, stage, actual_date, planned_date, done_sub, done_name, updated_by, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET actual_date = excluded.actual_date,
          planned_date = excluded.planned_date, done_sub = excluded.done_sub,
          done_name = excluded.done_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    )
-    .bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, nowISO())
-    .run();
+    ).bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, at);
+  if (actualDate && recordCompletion) {
+    await db.batch([
+      db.prepare(`INSERT INTO stage_completion_history (id, order_id, stage, actor_sub, actor_name, actual_date, recorded_at)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+          (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ? AND actual_date = ?)`)
+        .bind(crypto.randomUUID(), orderId, stage, by, doneName, actualDate, at, orderId, stage, actualDate),
+      update,
+    ]);
+  } else await update.run();
 }
 
 /**
@@ -1845,6 +1881,11 @@ export async function setOrderApproval(
  */
 export async function deleteOrder(db: D1Database, id: string) {
   await db.batch([
+    db.prepare('DELETE FROM design_change_alerts WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM stage_completion_history WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM design_hold_intervals WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM design_workflow_events WHERE order_id = ?').bind(id),
+    db.prepare('DELETE FROM design_workflow_state WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM order_stages WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM stage_requests WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM dispatches WHERE order_id = ?').bind(id),
@@ -2135,8 +2176,12 @@ export async function getAttachment(db: D1Database, id: string): Promise<(Attach
 }
 
 export async function deleteAttachment(db: D1Database, id: string) {
-  await db.prepare('DELETE FROM attachment_chunks WHERE attachment_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM attachments WHERE id = ?').bind(id).run();
+  // One transaction: the attachment protection trigger can veto the delete
+  // without losing its chunks to a simultaneous revision submission.
+  await db.batch([
+    db.prepare('DELETE FROM attachments WHERE id = ?').bind(id),
+    db.prepare('DELETE FROM attachment_chunks WHERE attachment_id = ?').bind(id),
+  ]);
 }
 
 /**

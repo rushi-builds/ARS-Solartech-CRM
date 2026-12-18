@@ -18,6 +18,16 @@ jobs:
       # The Worker is bundled by esbuild, so a build failure is a type/syntax
       # failure: this is the check that would have caught a broken deploy.
       - run: npm run build
+      - name: Verify independent Design and Sales approvals
+        run: |
+          node scripts/smoke-design-workflow-model.mjs
+          node scripts/smoke-design-workflow-calendar.mjs
+          node scripts/smoke-design-workflow-store.mjs
+          node scripts/smoke-tds-forecast.mjs
+          node scripts/smoke-design-workflow-ui.mjs
+          node scripts/smoke-recorded-completions.mjs
+          node scripts/smoke-tds-permission.mjs
+          node scripts/smoke-design-workflow-api.mjs
       - name: Fail on stray debug or test files
         run: |
           if git ls-files | grep -E '(^|/)(\.probe|probe[0-9]|uitest|team)\.mjs$'; then

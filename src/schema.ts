@@ -1,8 +1,17 @@
+import { DESIGN_WORKFLOW_DDL } from './design-workflow-store.mjs';
 // ARS Solartech - Order to Dispatch Management System
 // Idempotent D1 bootstrap. Mirrors schema.sql; every statement is IF NOT EXISTS
 // so it is safe to run on every cold isolate (and on an already-populated DB).
 // Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
 export const DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS stage_completion_history (
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL, stage TEXT NOT NULL, actor_sub TEXT NOT NULL,
+    actor_name TEXT, actual_date TEXT NOT NULL, recorded_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_completion_history_order ON stage_completion_history(order_id)`,
+  `CREATE TABLE IF NOT EXISTS design_hold_intervals (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_design_holds_order ON design_hold_intervals(order_id)`,
+  ...DESIGN_WORKFLOW_DDL.filter((sql) => !sql.includes("design_workflow_protect_attachment")),
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -1044,7 +1053,7 @@ const REVISION_TABLES = [
   // A job going out or coming back changes what is in the shed, and the order
   // screen says so. It must wake the tabs the way a dispatch does.
   'outside_jobs',
-  'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
+  'design_workflow_state', 'settings', 'orders', 'order_stages', 'dispatches', 'users', 'dept_people',
   'access_requests', 'notifications', 'events', 'alerts', 'order_notes', 'order_tags',
   // These reach the snapshot or a screen, so a change must wake the tabs:
   'customers', 'attachments', 'saved_views', 'notification_reads',
@@ -1158,7 +1167,7 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 44;
+export const SCHEMA_VERSION = 45;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
@@ -1214,7 +1223,7 @@ const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
   `CREATE TRIGGER IF NOT EXISTS rev_${table}_del AFTER DELETE ON ${table} BEGIN
     UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
   END`,
-]);
+]).concat(DESIGN_WORKFLOW_DDL.filter((sql) => sql.includes('design_workflow_protect_attachment')));
 
 /**
  * Schema setup. Idempotent, and cheap to call repeatedly, but it used to be
