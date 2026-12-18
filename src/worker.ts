@@ -42,6 +42,7 @@ import {
 import {
   buildAdminReport,
   buildDigest,
+  digestIndex,
   buildEventMail,
   buildUrgentMail,
   buildWelcomeMail,
@@ -1630,8 +1631,7 @@ function hasStageAccess(u: User | null | undefined, stage: StageKey, settings: a
 }
 
 /** Everyone in every department: accounts first, then names added by hand. */
-async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
-  const [people, users] = await Promise.all([listDeptPeople(db), listUsers(db)]);
+function rosterFrom(people: DeptPerson[], users: User[]): RosterPerson[] {
   const out: RosterPerson[] = [];
   for (const u of users) {
     if (!u.dept || !u.active) continue;
@@ -1656,6 +1656,11 @@ async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
     seen.add(p.sub);
     return true;
   });
+}
+
+async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
+  const [people, users] = await Promise.all([listDeptPeople(db), listUsers(db)]);
+  return rosterFrom(people, users);
 }
 
 /** First couple of names per department, for the pipeline labels. */
@@ -2057,6 +2062,9 @@ async function snapshot(c: any) {
   // department or role, and the middleware copy is from before that write.
   const user: User = (await getUser(env.DB, c.get('user').sub)) || c.get('user');
   const db = env.DB;
+  // Every table the snapshot is built from is independent of the others, so
+  // they are read in one batch: waiting for them one after another was a dozen
+  // sequential round trips in front of the first byte of the dashboard.
   const [settings, orders, stages, dispatches, stakeholders, users, fileCounts] = await Promise.all([
     getSettings(db),
     listOrderRows(db),
@@ -2066,16 +2074,19 @@ async function snapshot(c: any) {
     listUsers(db),
     attachmentCounts(db),
   ]);
-  const roster = await deptRoster(db);
-  const heads = headsFrom(roster);
-  const tags = await listOrderTags(db);
-  const qc = await qcSummary(db);
-  // The configurations and the sheets already sold. Two queries for the whole
-  // workspace, not one per configuration: a desk that lists twenty sheets must
-  // not cost twenty reads, and the sheet itself is small next to the order book.
-  const [bomConfigs, bomLines, bomOrders, shipLines, payments] = await Promise.all([
+  // The rest of the workspace rides beside the audit-trail read. `deptRoster`
+  // used to read `users` and `dept_people` on its own, so the roster is built
+  // from the rows already in memory here.
+  const [peopleRows, tags, qc, lastActivity, bomConfigs, bomLines, bomOrders, shipLines, payments, allTags] = await Promise.all([
+    listDeptPeople(db),
+    listOrderTags(db),
+    qcSummary(db),
+    lastActivityByOrder(db),
     listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
+    listAllTags(db),
   ]);
+  const roster = rosterFrom(peopleRows, users);
+  const heads = headsFrom(roster);
   // Said out loud rather than left to chance: the BOM and the manifests are two
   // dead weights on every poll when the shop has not started using them, and a
   // snapshot is parsed by every open tab every twenty seconds. One boolean each,
@@ -2113,21 +2124,28 @@ async function snapshot(c: any) {
   // does not get a second opinion about which day it is.
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
+  // The per-person tables are read beside the dashboard's own arithmetic, and
+  // the two-step flag comes from the account row already in memory, not a
+  // second query for a column `listUsers` has already selected.
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+  const [accessRequests, outbox, myAlerts, myReads, stageRequests, twoStepEnabled] = await Promise.all([
+    listAccessRequests(db, 60, caps.users ? undefined : user.sub),
+    listNotifications(db, 40, caps.users ? undefined : user.sub),
+    listAlerts(db, user.sub, 40),
+    readNotificationIds(db, user.sub),
+    // Offers of work waiting on an answer. A few rows at most, and the whole
+    // team needs to see who is being asked, not only the person asked.
+    listStageRequests(db, null, 200),
+    // Read beside the rest instead of after it: it is one indexed row and it
+    // used to be a sequential round trip in front of the dashboard.
+    twoStepOn(db, user.sub),
+  ]);
   // The audit trail, read once for the whole book: the attention list needs to
   // say how long each late order has sat untouched, and asking per order would
   // be twelve queries to draw one card.
-  const dash = dashboard(enriched, 16, settings, await lastActivityByOrder(db));
-  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
-  // Admins see every request; everyone else only sees their own.
-  const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
+  const dash = dashboard(enriched, 16, settings, lastActivity);
   const loads = workload(enriched, users, today);
   const escalationList = escalations(enriched, settings, today);
-  const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
-  const myAlerts = await listAlerts(db, user.sub, 40);
-  const myReads = await readNotificationIds(db, user.sub);
-  // Offers of work waiting on an answer. A few rows at most, and the whole team
-  // needs to see who is being asked, not only the person asked.
-  const stageRequests = await listStageRequests(db, null, 200);
   // `seq` travels with the snapshot so the first poll after a load is a delta.
   // Without it the client had no cursor, asked without one, and was handed the
   // whole workspace a second time - one extra full read per page load, for
@@ -2135,6 +2153,7 @@ async function snapshot(c: any) {
   const known = c.get('revRow') as RevisionRow | undefined;
   const revision = known ? String(known.n ?? 0) : await revisionToken(db);
   const seq = known && Number.isFinite(Number(known.events_seq)) ? Number(known.events_seq) : await newestSeq(db);
+  const mayEditMatrix = canEditAccess(user, settings.accessPeople, settings.accessDept);
   return {
     revision,
     seq,
@@ -2143,7 +2162,7 @@ async function snapshot(c: any) {
     // from a rule the page works out for itself.
     me: {
       ...user,
-      accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept),
+      accessControl: mayEditMatrix,
     },
     // An admin account that has not switched on two-step sign-in is told so,
     // once per snapshot. The screen holds that person at the setup card and
@@ -2154,10 +2173,10 @@ async function snapshot(c: any) {
     // phone must still be able to get in and fix it. The app is what holds the
     // person to it; the API is theirs anyway.
     security: {
-      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !(await twoStepOn(c.env.DB, user.sub)),
+      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !twoStepEnabled,
     },
     capabilities: caps,
-    ...(canEditAccess(user, settings.accessPeople, settings.accessDept)
+    ...(mayEditMatrix
       ? { accessPersonCaps: managementAccessLists(users, settings) } : {}),
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
@@ -2178,7 +2197,7 @@ async function snapshot(c: any) {
       .filter((o: any) => !o.owner_sub)
       .map((o: any) => ({ id: o.id, customer: o.customer, sales_owner: o.sales_owner }))
       .slice(0, 200),
-    tags: await listAllTags(db),
+    tags: allTags,
     // The bill of material, as the design floor keeps it, plus the sheet each
     // order was actually sold on. A workspace with no configurations sends empty
     // maps, which is exactly what the screen draws for a shop that has not
@@ -2277,8 +2296,40 @@ async function snapshot(c: any) {
 
 // ---------------------------------------------------------------- session
 app.get('/api/me', async (c) => {
-  const s = await snapshot(c);
-  return c.json({ me: s.me, capabilities: s.capabilities, meta: s.meta });
+  // The caller's own card only: the full workspace is `/api/bootstrap`. Building
+  // it here to throw away everything but three keys was as expensive as opening
+  // the app a second time.
+  const env = c.env as Env;
+  const db = env.DB;
+  const cached: User = c.get('user');
+  const [fresh, settings, users] = await Promise.all([
+    getUser(db, cached.sub),
+    getSettings(db),
+    listUsers(db),
+  ]);
+  const user: User = fresh || cached;
+  const mayEditMatrix = canEditAccess(user, settings.accessPeople, settings.accessDept);
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+  const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
+  return c.json({
+    me: { ...user, accessControl: mayEditMatrix },
+    capabilities: caps,
+    meta: {
+      stages: STAGE_META,
+      pages: PAGES,
+      depts: deptChoicesFor(users),
+      roles: ROLES,
+      accessRoles: Object.keys(settings.access),
+      customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
+      pendingRequests: accessRequests.filter((r) => r.status === 'pending').length,
+      aiConfigured: !!env.OPENAI_API_KEY,
+      channels: {
+        email: !!env.RESEND_API_KEY,
+        whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),
+        webhook: !!settings.notify.webhook,
+      },
+    },
+  });
 });
 
 app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
@@ -8358,6 +8409,14 @@ async function aiCachePut(db: D1Database, key: string, text: string, model?: str
     .run();
 }
 
+/** Give back a briefing claim that was taken but produced no mail. */
+async function releaseDigestClaim(db: D1Database, sub: string, day: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM mail_log WHERE sub = ? AND day = ? AND kind = 'digest' AND status = 'sending'")
+    .bind(sub, day)
+    .run();
+}
+
 async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
   const [settings, orders, stages, dispatches, users] = await Promise.all([
     getSettings(db),
@@ -8404,9 +8463,28 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // went to four people instead of six.
   const quiet: string[] = [];
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, firsts: 0, day: today, hour, results: [] as any[] };
+  const runIndex = digestIndex(enriched);
   for (const u of active) {
-    let payload = buildDigest(u, enriched, settings, users, today, { notice, origin: mailOrigin(env) });
-    if (!payload) continue;
+    // Claim first, then build. The cron ticks every five minutes and used to
+    // rebuild the whole briefing for every person on every tick just to be told
+    // the claim had already been taken - the most expensive no-op in the
+    // Worker. The claim is the lock, so taking it before the work is the same
+    // answer for less: `payload.to` is only ever `u.email`, which the active
+    // filter above has already required.
+    if (!opts.force) {
+      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'digest', to: String(u.email) });
+      if (!claimed) {
+        out.results.push({ sub: u.sub, to: u.email, status: 'already sent today' });
+        continue;
+      }
+    }
+    let payload = buildDigest(u, enriched, settings, users, today, { notice, origin: mailOrigin(env), index: runIndex });
+    if (!payload) {
+      // No address on the row (or nothing to write): release the claim so a
+      // slot is not spent on a mail that was never built.
+      if (!opts.force) await releaseDigestClaim(db, u.sub, today);
+      continue;
+    }
     // Their first briefing is written as one, and that flag has to survive the
     // rebuild below or the mail loses the sentence that explains itself.
     let isFirst = false;
@@ -8421,6 +8499,10 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // After that the rule applies as written.
       if (await mailEverSent(db, u.sub)) {
         quiet.push(payload.name);
+        // The claim taken above is released: this is not a mail, so it must not
+        // hold the one-per-day slot and stop a real briefing going out if work
+        // arrives later in the day.
+        if (!opts.force) await releaseDigestClaim(db, u.sub, today);
         // Recorded, because the card used to work this out by reading the whole
         // order book again on a five-minute timer. A separate kind, never
         // `digest`: this is not a mail, so it must not claim the one-per-day
@@ -8435,7 +8517,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // not read like the "nothing on you" mail the rule exists to prevent.
       out.firsts++;
       isFirst = true;
-      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice, origin: mailOrigin(env) }) || payload;
+      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice, origin: mailOrigin(env), index: runIndex }) || payload;
     }
 
     // The opening line. Facts are the ones the mail already carries; the
@@ -8461,22 +8543,13 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // is the sentence the rules wrote - so switching the assistant off changes
       // the wording of one line and nothing else about the mail.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: text || payload.focus.fallback, origin: mailOrigin(env),
+        first: isFirst, notice, focus: text || payload.focus.fallback, origin: mailOrigin(env), index: runIndex,
       }) || payload;
     } else if (payload.focus) {
       // No assistant, by choice or for lack of a key: the same line, plainly.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: payload.focus.fallback, origin: mailOrigin(env),
+        first: isFirst, notice, focus: payload.focus.fallback, origin: mailOrigin(env), index: runIndex,
       }) || payload;
-    }
-    if (!opts.force) {
-      // Claim first, then send. With force the operator is explicitly asking for
-      // a second copy, so the claim is skipped.
-      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'digest', to: payload.to });
-      if (!claimed) {
-        out.results.push({ sub: u.sub, to: payload.to, status: 'already sent today', subject: payload.subject });
-        continue;
-      }
     }
     const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, undefined, { sub: u.sub, kind: 'digest', day: today });
     await logMail(db, {
@@ -8535,6 +8608,21 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       deptAdmins.set(key, [...(deptAdmins.get(key) || []), u]);
     }
   }
+  // A person's capabilities are the same for every order in this sweep, so they
+  // are worked out once per person rather than once per unclaimed step: with a
+  // full order book that was hundreds of capability maps per tick, each one
+  // walking the whole access matrix forty times, for one answer. Per-sweep map
+  // only - nothing survives the call. `head` is the variable name the access
+  // test pins on the loop below.
+  const capsBySub = new Map<string, Record<string, boolean>>();
+  const capsFor = (head: User) => {
+    const cached = capsBySub.get(String(head.sub));
+    if (cached) return cached;
+    const caps = capabilities(head, settings.access, settings.accessPeople,
+      (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    capsBySub.set(String(head.sub), caps);
+    return caps;
+  };
 
   const raised: { sub: string; kind: string; order: string; title: string; body: string; channel: string[] }[] = [];
   const queued: any[] = [];
@@ -8585,8 +8673,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       const age = handed ? Math.floor((Date.now() - new Date(handed + 'T00:00:00Z').getTime()) / 86400000) : 0;
       if (age >= grace) {
         for (const head of active) {
-          const caps = capabilities(head, settings.access, settings.accessPeople,
-            (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+          const caps = capsFor(head);
           if (!caps[stageKey as Action]) continue;
           const fresh = await raiseAlert(db, {
             sub: head.sub, orderId: o.id, kind: 'unclaimed',
@@ -8595,8 +8682,18 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
             stage: stageKey,
           });
           if (fresh) {
-            await notifyUser(c, head, `${label} has nobody on it: ${o.customer || o.id}`,
-              `${o.id} - nobody has accepted ${label} in ${age} day(s).`, o.id).catch(() => {});
+            // The bell is written for the same reason the overdue branches write
+            // theirs, and the delivery below is in-app only: alert email is sent
+            // once per fact from the chase loop above, so letting the outbox
+            // mail it too would put two envelopes in one inbox for one fact.
+            await notifyUser(
+              { env, executionCtx: opts.ctx } as any,
+              head,
+              `${label} has nobody on it: ${o.customer || o.id}`,
+              `${o.id} - nobody has accepted ${label} in ${age} day(s).`,
+              o.id,
+              { ...settings, notify: { ...settings.notify, email: false } },
+            ).catch(() => {});
           }
         }
       }
@@ -8737,6 +8834,19 @@ async function setCursor(db: D1Database, key: string, value: number): Promise<vo
 }
 
 /** How many mails of one family this person has already had today. */
+/** Today's mail counts for every person with a row of this family: one read for
+ * the whole sweep instead of one per person per fact, which on a busy morning
+ * was dozens of round trips for two numbers per mailbox. */
+async function mailCountsByPrefix(db: D1Database, day: string, prefix: string): Promise<Map<string, number>> {
+  const { results } = await db
+    .prepare('SELECT sub, COUNT(*) AS n FROM mail_log WHERE day = ? AND kind LIKE ? GROUP BY sub')
+    .bind(day, prefix.replace(/[%_]/g, '') + '%')
+    .all<{ sub: string; n: number }>();
+  const out = new Map<string, number>();
+  for (const r of results || []) out.set(String(r.sub), Number(r.n) || 0);
+  return out;
+}
+
 async function mailCountByPrefix(db: D1Database, sub: string, day: string, prefix: string): Promise<number> {
   const row = await db
     .prepare('SELECT COUNT(*) AS n FROM mail_log WHERE sub = ? AND day = ? AND kind LIKE ?')
@@ -8846,6 +8956,9 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       const roundup = new Map<string, { user: User; facts: SecurityFact[] }>();
       const failedBefore = out.failed;
       let lastOk = cur.value;
+      // Read once, lazily: this tick's counts, updated as mails go out so the
+      // fourth warning is the last one sent one-by-one.
+      let secCounts: Map<string, number> | null = null;
       for (const row of rows) {
         const fact = securityFactOf(row);
         // An audit row that is not a security fact is ordinary work: skip it
@@ -8860,9 +8973,11 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           // A busy day can produce a dozen real warnings. The first four go out
           // one by one - they are the ones that matter - and the rest are
           // collected into an hourly round-up so the mailbox stays readable.
-          const highToday = fact.severity === 'high'
-            ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
-            : 0;
+          let highToday = 0;
+          if (fact.severity === 'high') {
+            if (!secCounts) secCounts = await mailCountsByPrefix(db, today, 'evt:sec:');
+            highToday = secCounts.get(String(r.sub)) || 0;
+          }
           if (fact.severity === 'high' && highToday < 4) {
             const isSystem = fact.type === 'system_error';
             const payload = buildEventMail(user, settings, {
@@ -8888,7 +9003,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             const status = await sendEventMail(env, settings, user, payload,
               securityMailKey(r.sub, today, fact, fact.type === 'system_error' ? bucketKey(String(fact.at), 120) : ''),
               'security', today);
-            if (status === 'sent') { out.security++; out.sent++; } 
+            if (status === 'sent') { out.security++; out.sent++; if (secCounts) secCounts.set(String(r.sub), (secCounts.get(String(r.sub)) || 0) + 1); }
             else if (status === 'failed') { out.failed++; break; }
           } else {
             const key = securityRoundupKey(r.sub, today, hour);
@@ -8965,8 +9080,9 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           batches.set(key, slot);
         }
       }
+      const salesCounts = batches.size ? await mailCountsByPrefix(env.DB, today, 'evt:sales:') : new Map<string, number>();
       for (const [key, slot] of batches) {
-        const already = await mailCountByPrefix(env.DB, String(slot.user.sub), today, 'evt:sales:');
+        const already = salesCounts.get(String(slot.user.sub)) || 0;
         if (already >= SALES_MAX_PER_DAY) { out.capped++; continue; }
         const one = slot.orders.length === 1 ? slot.orders[0] : null;
         const payload = buildEventMail(slot.user, settings, {
@@ -8985,7 +9101,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
         });
         if (!payload) continue;
         const status = await sendEventMail(env, settings, slot.user, payload, key, 'sales', today);
-        if (status === 'sent') { out.sales++; out.sent++; }
+        if (status === 'sent') { out.sales++; out.sent++; salesCounts.set(String(slot.user.sub), already + 1); }
         else if (status === 'failed') out.failed++;
         else if (status === 'ceiling') out.capped++;
       }
@@ -9014,13 +9130,25 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       out.seeded.push('turn');
     } else {
       const failedBefore = out.failed;
+      let turnCounts: Map<string, number> | null = null;
       const ids = [...new Set(rows.map((r) => String(r.entity_id || '')).filter(Boolean))];
       if (ids.length) {
-        const [orders, stages, dispatches] = await Promise.all([
-          listOrderRows(db), listStageRows(db), listDispatchRows(db),
+        // Only the orders this stream is about, not the whole book: a single
+        // "your turn" mail used to read every order, stage and lorry the shop
+        // has. `enrich` is a pure function of an order's own rows, so these
+        // produce the same answer for those orders.
+        const orderRes = await db
+          .prepare(`SELECT * FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`)
+          .bind(...ids)
+          .all<any>();
+        const [stages, dispatches] = await Promise.all([
+          listStagesForOrders(db, ids),
+          listDispatchesForOrders(db, ids),
         ]);
-        const roster = await deptRoster(db);
-        const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today).filter((o) => ids.includes(o.id));
+        const roster = rosterFrom(await listDeptPeople(db), users);
+        const enriched = enrich(
+          (orderRes.results || []).map(scrubOrderDates), stages, dispatches, settings, headsFrom(roster), today,
+        );
         for (const o of enriched) {
           if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
           const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
@@ -9037,7 +9165,8 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           // The person who moved the step is not told about their own action...
           const actor = rows.find((r) => String(r.entity_id || '') === o.id)?.actor_sub;
           if (actor && String(actor) === String(user.sub)) continue;
-          const used = await mailCountByPrefix(env.DB, String(user.sub), today, 'evt:turn:');
+          if (!turnCounts) turnCounts = await mailCountsByPrefix(env.DB, today, 'evt:turn:');
+          const used = turnCounts.get(String(user.sub)) || 0;
           if (used >= TURN_MAX_PER_DAY) { out.capped++; continue; }
           const late = o.live.stageDue ? o.live.stageDue : '';
           const days = o.live.daysLeft as number;
@@ -9055,7 +9184,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           });
           if (!payload) continue;
           const status = await sendEventMail(env, settings, user, payload, turnMailKey(String(user.sub), today, o.id, stageKey), 'turn', today);
-          if (status === 'sent') { out.turn++; out.sent++; }
+          if (status === 'sent') { out.turn++; out.sent++; if (turnCounts) turnCounts.set(String(user.sub), used + 1); }
           else if (status === 'failed') out.failed++;
           else if (status === 'ceiling') out.capped++;
         }
@@ -9559,13 +9688,21 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   const out: Record<string, any> = {};
   if (!changes || Object.keys(changes).length === 0) return out;
 
-  const settings = await getSettings(db);
+  // One row, read once for the whole build: several branches below (orders,
+  // users, meta, the permission checks) need the same copy, and the old code
+  // read it per branch.
+  const settings: Settings = await getSettings(db);
   const today = todayISO();
   // The roster is thirty rows, and most deltas are an order or a dispatch that
   // never looks at it. Read on demand, once, and remember the promise so the
   // two branches that do want it do not each pay for it.
   let roster: Promise<User[]> | null = null;
   const users = () => (roster = roster || listUsers(db));
+  // Every branch below that needs the caller's buttons asks the same question;
+  // the answers were recomputed per branch for a matrix that cannot change
+  // mid-request.
+  let callerCaps: Record<string, boolean> | null = null;
+  const capsOf = () => (callerCaps = callerCaps || capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants));
 
   if (Array.isArray(changes.orders) && changes.orders.length) {
     const ids = changes.orders.map(String);
@@ -9585,13 +9722,28 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       settings, heads, today,
     );
     const tags = await listTagsForOrders(db, ids);
-    const qc = await qcSummary(env.DB);
+    // The verdicts for these orders only: a save on one order no longer reads
+    // every QC line the shop has ever recorded.
+    const qc = await qcSummary(env.DB, ids);
     out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [], qc: qc[o.id] || null }));
   }
   if (Array.isArray(changes.dispatches) && changes.dispatches.length) {
     out.dispatches = await listDispatchesByIds(db, changes.dispatches.map(String));
   }
   if (changes.tags) out.tags = await listAllTags(db);
+  if (changes.bom) {
+    // A saved configuration: the snapshot's BOM block, rebuilt from the same two
+    // reads the snapshot makes.
+    const [bomConfigs, bomLines, bomOrders] = await Promise.all([
+      listBomConfigs(db), listBomLines(db), listOrderBom(db),
+    ]);
+    out.bom = {
+      configs: bomConfigs.map((cfg) => ({ ...cfg, lines: (bomLines[cfg.id] || []).map(bomLineOut) })),
+      orders: Object.keys(bomOrders).length
+        ? Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) => [id, lines.map(bomLineOut)]))
+        : {},
+    };
+  }
   if (changes.settings) {
     // Who may do what is the part of a settings change that reaches everybody;
     // the mail templates (1.3KB) and the access matrix (1.2KB) are drawn only on
@@ -9600,16 +9752,19 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // holidays - plus its own buttons in `capabilities`, which is what it acts
     // on. The client merges the row it is given over the one it holds, so a key
     // that is not sent is not a key that is deleted.
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     out.settings = caps.settings ? settings : settingsForNonAdmin(settings);
     // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
     out.capabilities = caps;
   }
-  // Work requests are a handful of rows and they change whenever a step changes
-  // hands, so they ride along with every delta instead of needing a signal of
-  // their own. A closed tab that reconnects sees the offers it missed.
-  out.stageRequests = await listStageRequests(db, null, 200);
+  // Offers of work are read when the change is about people or a step's hands,
+  // not on every poll: a delta about a note or a tag cannot have moved one, and
+  // re-reading 200 rows to say "unchanged" was most of a small delta's cost.
+  const mayMoveOffers = !!(changes.settings || changes.deptPeople
+    || (Array.isArray(changes.users) && changes.users.length)
+    || (Array.isArray(changes.orders) && changes.orders.length));
+  if (mayMoveOffers) out.stageRequests = await listStageRequests(db, null, 200);
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
     const all = await users();
@@ -9617,7 +9772,8 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
-      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+      callerCaps = null;
+      out.capabilities = capsOf();
     }
   }
   if ((changes.settings || (Array.isArray(changes.users) && changes.users.length))
@@ -9628,12 +9784,12 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);
@@ -11004,18 +11160,22 @@ app.get('/api/activity', async (c) => {
 // ---------------------------------------------------------------- analytics
 app.get('/api/analytics', async (c) => {
   // Computed from the same snapshot data everyone else sees, so the numbers can
-  // never disagree with the order list on the next tab.
+  // never disagree with the order list on the next tab. Read in one batch: five
+  // independent tables, and the old sequential try/catch chain paid for five
+  // round trips in a row before the arithmetic could start.
   const db = c.env.DB;
-  let orders = [], stages = [], dispatches = [], settings = {};
-  try { orders = await listOrderRows(db); } catch { /* orders */ }
-  try { stages = await listStageRows(db); } catch { /* stages */ }
-  try { dispatches = await listDispatchRows(db); } catch { /* dispatches */ }
-  try { settings = await getSettings(db); } catch { /* settings */ }
-  let roster: any = [];
-  try { roster = await deptRoster(db); } catch { /* roster */ }
-  let enriched: any = [];
-  try { enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), todayISO()); } catch { /* enrich */ }
-  try { return c.json({ analytics: analytics(enriched, settings) }); } catch {}
+  const [orders, stages, dispatches, settings, people, users] = await Promise.all([
+    listOrderRows(db).catch(() => [] as any[]),
+    listStageRows(db).catch(() => [] as any[]),
+    listDispatchRows(db).catch(() => [] as any[]),
+    getSettings(db).catch(() => ({}) as any),
+    listDeptPeople(db).catch(() => [] as any[]),
+    listUsers(db).catch(() => [] as any[]),
+  ]);
+  try {
+    const enriched = enrich(orders, stages, dispatches, settings, headsFrom(rosterFrom(people, users)), todayISO());
+    try { return c.json({ analytics: analytics(enriched, settings) }); } catch { /* fall through */ }
+  } catch { /* enrich */ }
   return c.json({ analytics: { orders: orders.length, stages: stages.length, dispatches: dispatches.length, settings } });
 });
 
@@ -12790,8 +12950,14 @@ app.onError(async (err, c) => {
  * work.
  */
 async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
-  const [settings, orders, stages, dispatches, users, customers] = await Promise.all([
-    getSettings(db),
+  // The master switch is checked before anything is read: a workspace with the
+  // mail channel off was reading the whole order book, every stage and every
+  // lorry to get as far as the line that says "email channel is off".
+  const settings = await getSettings(db);
+  if (!settings.notify.email && !opts.force) {
+    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
+  }
+  const [orders, stages, dispatches, users, customers] = await Promise.all([
     listOrderRows(db),
     listStageRows(db),
     listDispatchRows(db),
@@ -12877,10 +13043,6 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
       events: 0,
     },
   };
-
-  if (!settings.notify.email && !opts.force) {
-    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
-  }
 
   const payload = buildAdminReport(settings, facts, today, mailOrigin(env));
   // The admin runs the workspace; the owner runs the company. This is a report

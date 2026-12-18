@@ -11259,9 +11259,16 @@ function viewAnalytics() {
   // frame as every other one instead of waiting on a request of its own. The
   // separate call still runs, but behind the paint: it refreshes what is on
   // screen and never holds it.
-  if (!A.data && S.d && S.d.analytics) {
+  if (S.d && S.d.analytics && (!A.data || !A.lastFetch || S.d.analytics !== A.data)) {
+    // The snapshot's own figures are the same pure function the route serves, on
+    // the same enriched rows. Adopting them stamps the cache so opening the tab
+    // does not also fire `/api/analytics` - another full order book read for a
+    // number that just arrived in this payload. `analytics-retry` still forces
+    // a fresh read when somebody wants one.
     A.data = S.d.analytics;
-    if (!A.loading) loadAnalytics();
+    A.lastFetch = Date.now();
+    A.failedAt = 0;
+    A.error = '';
   }
   if (!A.data && A.failedAt) {
     // An honest box with a way forward, instead of a spinner that never ends.

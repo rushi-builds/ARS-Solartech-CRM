@@ -315,6 +315,28 @@ export function can(
   deptAccess?: Record<string, string[]>,
 ): boolean {
   if (!u || !u.active) return false;
+  return canWithDepts(u, action, access, people, deptAccess, departmentsOf(u));
+}
+
+/**
+ * `can()` with the person's departments already read.
+ *
+ * `capabilities()` asks `can()` once per action - forty-odd questions about the
+ * same account in one breath - and each answer used to re-parse `users.depts`
+ * and re-walk the department rules. The rule itself is identical; the caller
+ * just hands in what it already knows. Read-only: nothing is cached between
+ * calls or requests.
+ */
+function canWithDepts(
+  u: User,
+  action: Action | string,
+  access: AccessMap | undefined,
+  people: PeopleAccess | undefined,
+  deptAccess: Record<string, string[]> | undefined,
+  mineDepts: string[],
+  foldedRules?: Map<string, string[]>,
+): boolean {
+  if (!u.active) return false;
   // A screen is not an action. Which pages a person may open is answered by the
   // matrix for everybody - the owner included, because "the owner runs the shop"
   // is not the same sentence as "the owner may read the admin's activity trail".
@@ -342,7 +364,6 @@ export function can(
   // Then the department's own rule, which is what the Access screen edits when
   // "All" is selected. It is a real answer - an empty list means "nobody in this
   // department" - so it must be checked by presence, not by truthiness.
-  const mineDepts = departmentsOf(u);
   /**
    * The rule written for one floor, or null when nobody has written one.
    *
@@ -352,14 +373,21 @@ export function can(
    * of multi-department access that neither widens nor narrows a rule an admin
    * wrote for a different floor.
    */
-  const ruleFor = (deptKey: string): string[] | null => {
-    if (!deptAccess) return null;
-    for (const [name, list] of Object.entries(deptAccess)) {
-      if (sameDept(name, deptKey) && Array.isArray(list)) return list;
-    }
-    return null;
-  };
-  if (mineDepts.length && deptAccess) {
+  // `foldedRules` is the same table folded once by a caller asking about many
+  // actions for one person. Built per call when absent - never cached.
+  const folded: Map<string, string[]> | null = deptAccess
+    ? (foldedRules || (() => {
+        const m = new Map<string, string[]>();
+        for (const [name, list] of Object.entries(deptAccess)) {
+          if (!Array.isArray(list)) continue;
+          const key = foldDept(name);
+          if (key && !m.has(key)) m.set(key, list);
+        }
+        return m;
+      })())
+    : null;
+  const ruleFor = (deptKey: string): string[] | null => (folded ? folded.get(deptKey) || null : null);
+  if (mineDepts.length && folded) {
     const rules = mineDepts.map(ruleFor);
     if (rules.some((list) => !!list && list.includes(action))) return true;
     // Every floor they work has a rule and none of them hands this out.
@@ -450,6 +478,18 @@ export function capabilities(
   // everybody. Everything else - the union across the departments he works - is
   // the same rule the multi-department screens already follow.
   const deptRules = grantsFor(u, deptAccess, grants);
+  // Read the account's departments once for the whole map: the questions below
+  // all concern the same person, and re-parsing `users.depts` forty times per
+  // capability map was a measurable slice of every snapshot.
+  const mineDepts = u ? departmentsOf(u) : [];
+  // The floor rules folded once, for the same reason: every `can()` answer used
+  // to walk the whole `deptAccess` object with `sameDept`.
+  const foldedRules = new Map<string, string[]>();
+  for (const [name, list] of Object.entries(deptRules || {})) {
+    if (!Array.isArray(list)) continue;
+    const key = foldDept(name);
+    if (key && !foldedRules.has(key)) foldedRules.set(key, list);
+  }
   // `das` taught this lesson once: a tick nobody can read is a tick that does
   // nothing. It shipped in the action list and in the Access screen, but not in
   // this map, so "Design reassign" was granted, stored, drawn, and then answered
@@ -458,10 +498,11 @@ export function capabilities(
   // the action list itself now, and a new tick cannot be born unreadable.
   const all: string[] = [...ACCESS_ACTIONS];
   const out: Record<string, boolean> = {};
-  for (const a of all) out[a] = can(u, a, access, people, deptRules);
+  const ask = (a: Action | string) => (u ? canWithDepts(u, a, access, people, deptRules, mineDepts, foldedRules) : false);
+  for (const a of all) out[a] = ask(a);
   // The screens travel with the powers, so the browser never has to work out a
   // rule for itself: the nav is drawn from these the same way the buttons are.
-  for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptRules);
+  for (const a of PAGE_ACTIONS) out[a] = ask(a);
   // Before the split a quotation required both Orders-page access and the Order
   // action. Migrated page/read ticks can come from different departments; the
   // read tick also makes a newly granted read-only quotation page explicit.
@@ -469,7 +510,7 @@ export function capabilities(
   // Access controls an admin invented behave like the built-in ones: the answer
   // for this account comes from their own list, else their department's, else
   // their role's.
-  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people, deptRules);
+  for (const a of custom || []) if (!(a in out)) out[a] = ask(a);
   return out;
 }
 
@@ -2313,20 +2354,42 @@ export interface QcSummary {
   by: string | null;
 }
 
-export async function qcSummary(db: D1Database): Promise<Record<string, QcSummary>> {
-  const { results } = await db
-    .prepare(
-      `SELECT order_id,
-              COUNT(*) AS n,
-              SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
-              GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
-              MAX(checked_at) AS at,
-              MAX(checked_name) AS by_name
-         FROM qc_checks WHERE result <> 'pending' GROUP BY order_id`,
-    )
-    .all<any>();
+export async function qcSummary(db: D1Database, ids?: string[]): Promise<Record<string, QcSummary>> {
+  // A delta about two orders needs the checks on those two, not the whole shop:
+  // the same `GROUP BY order_id` aggregate scoped by the ids it was given.
+  let rows: any[];
+  if (ids && ids.length) {
+    const wanted = [...new Set(ids.map(String).filter(Boolean))].slice(0, 200);
+    if (!wanted.length) return {};
+    const { results } = await db
+      .prepare(
+        `SELECT order_id,
+                COUNT(*) AS n,
+                SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+                GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+                MAX(checked_at) AS at,
+                MAX(checked_name) AS by_name
+           FROM qc_checks WHERE result <> 'pending' AND order_id IN (${inList(wanted)}) GROUP BY order_id`,
+      )
+      .bind(...wanted)
+      .all<any>();
+    rows = results || [];
+  } else {
+    const { results } = await db
+      .prepare(
+        `SELECT order_id,
+                COUNT(*) AS n,
+                SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+                GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+                MAX(checked_at) AS at,
+                MAX(checked_name) AS by_name
+           FROM qc_checks WHERE result <> 'pending' GROUP BY order_id`,
+      )
+      .all<any>();
+    rows = results || [];
+  }
   const out: Record<string, QcSummary> = {};
-  for (const r of results || []) {
+  for (const r of rows) {
     if (!r || !r.order_id || !r.n) continue;
     out[r.order_id] = {
       n: Number(r.n) || 0,

@@ -1147,6 +1147,20 @@ export const DEPT_ALIAS: Record<string, string> = {
   'Qc': 'QA / QC',
 };
 
+/**
+ * Case-blind lookup tables, built once from the two lists above.
+ *
+ * `foldDept` runs on every permission check, every order row and every mail
+ * recipient, so the old `Object.keys(DEPT_ALIAS).find(...)` (a fresh array plus
+ * a linear scan per call) was a measurable slice of a snapshot. A Map gives the
+ * same answer in one lookup, and `hasOwn` keeps a department named "toString"
+ * from picking up a method off the prototype.
+ */
+const DEPT_ALIAS_LOWER: Map<string, string> = new Map(
+  Object.keys(DEPT_ALIAS).map((k) => [k.toLowerCase(), DEPT_ALIAS[k]]),
+);
+const DEPTS_LOWER: Map<string, string> = new Map(DEPTS.map((d) => [d.toLowerCase(), d]));
+
 /** One spelling for a department, whichever era it was written in. */
 export function foldDept(name: string | null | undefined): string {
   const raw = String(name ?? '').trim();
@@ -1154,12 +1168,12 @@ export function foldDept(name: string | null | undefined): string {
   // Squash runs of spaces and slashes so "QA  /  QC" is the same place as "QA / QC".
   const tidy = raw.replace(/\s+/g, ' ');
   // Case-blind: a department typed "SALES AND COORDINATION" is the same place.
-  const alias = DEPT_ALIAS[tidy] || DEPT_ALIAS[raw]
-    || DEPT_ALIAS[Object.keys(DEPT_ALIAS).find((k) => k.toLowerCase() === tidy.toLowerCase()) || '']
+  const alias = (Object.prototype.hasOwnProperty.call(DEPT_ALIAS, tidy) ? DEPT_ALIAS[tidy] : '')
+    || (Object.prototype.hasOwnProperty.call(DEPT_ALIAS, raw) ? DEPT_ALIAS[raw] : '')
+    || DEPT_ALIAS_LOWER.get(tidy.toLowerCase())
     || '';
   if (alias) return alias;
-  const lower = tidy.toLowerCase();
-  const builtin = (DEPTS as readonly string[]).find((d) => d.toLowerCase() === lower);
+  const builtin = DEPTS_LOWER.get(tidy.toLowerCase());
   if (builtin) return builtin;
   // A department typed by hand keeps its spelling; matching is case-insensitive.
   return tidy;
@@ -1232,6 +1246,23 @@ export const todayISO = (now: Date = new Date(), tz = 'Asia/Kolkata'): string =>
  */
 export function zonedNow(tz: string, now: Date = new Date()): { date: string; hour: number; minute: number } {
   const zone = String(tz || '').trim() || 'UTC';
+  // The shop's own zone has no daylight saving, so its wall clock is the UTC
+  // clock plus a fixed offset and needs no Intl formatter at all - the formatter
+  // was ~80 microseconds per call and `todayISO()` is called all over a
+  // snapshot. Only zones with no DST since 1970 belong in this table; anything
+  // else (a workspace on another zone) takes the Intl path below unchanged.
+  const FIXED: Record<string, number> = {
+    'Asia/Kolkata': 330, 'Asia/Calcutta': 330, 'UTC': 0, 'Etc/UTC': 0, 'Etc/GMT': 0, 'GMT': 0,
+  };
+  const off = FIXED[zone];
+  if (off !== undefined && now.getTime() >= Date.UTC(1970, 0, 1)) {
+    const d = new Date(now.getTime() + off * 60000);
+    return {
+      date: d.toISOString().slice(0, 10),
+      hour: d.getUTCHours(),
+      minute: d.getUTCMinutes(),
+    };
+  }
   const fmt = (opts: Intl.DateTimeFormatOptions) => {
     const out: Record<string, string> = {};
     for (const part of new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: zone }).formatToParts(now)) {
@@ -1375,62 +1406,175 @@ export function noticeSignature(text: string): string {
     .trim();
 }
 
+/**
+ * Dates as day numbers, not Date objects.
+ *
+ * The planner asks "how many working days between these two dates" once per
+ * order per week of the capacity table, and the old loop walked a calendar day
+ * at a time with a `Date`, `toISOString()` and a fresh `Set` of holidays on
+ * every call - tens of milliseconds of CPU for one dashboard. A day is an
+ * integer here: `dayNumber` converts a validated YYYY-MM-DD with the proleptic
+ * Gregorian calendar (the same one `Date` uses) and `dayString` converts back,
+ * so the arithmetic is identical and allocates nothing.
+ */
+const DAY_MS = 86400000;
+
+/** Days since 1970-01-01 for a real calendar date, or null. */
+function dayNumber(v: unknown): number | null {
+  const s = validDate(v);
+  if (!s) return null;
+  const y = +s.slice(0, 4);
+  const m = +s.slice(5, 7);
+  const d = +s.slice(8, 10);
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/** The YYYY-MM-DD for a day number. */
+function dayString(n: number): string {
+  const z = n + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  const year = m <= 2 ? y + 1 : y;
+  // A date outside the four-digit calendar `validDate` accepts can only come
+  // from arithmetic that ran past it (a 9999 date plus days). Fall back to the
+  // old Date path so even that answer is the one the app always gave.
+  if (year < 0 || year > 9999) return iso(new Date(n * DAY_MS));
+  return `${String(year).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** 0 = Sunday .. 6 = Saturday, same as `Date.getUTCDay()`. 1970-01-01 was a Thursday. */
+const weekdayOf = (day: number): number => (((day + 4) % 7) + 7) % 7;
+
+/**
+ * The two things "is this a working day" depends on, read once per calculation.
+ *
+ * `offDays` is the distinct weekday numbers Settings switched off - only real
+ * numbers in 0..6 can ever equal `getUTCDay()`, which is the matching rule
+ * `s.off.includes(dow)` has always had. `holidays` is the declared list, parsed
+ * to day numbers so a range no longer walks a calendar to find it.
+ */
+type WorkCalendar = { offDays: Set<number>; holidays: Set<number> };
+
+function workCalendar(s: Settings): WorkCalendar {
+  const offDays = new Set<number>();
+  for (const d of s.off || []) {
+    if (typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6) offDays.add(d);
+  }
+  const holidays = new Set<number>();
+  for (const h of s.holidays || []) {
+    const day = dayNumber(h);
+    if (day !== null) holidays.add(day);
+  }
+  return { offDays, holidays };
+}
+
+const workingDay = (day: number, cal: WorkCalendar): boolean =>
+  !cal.offDays.has(weekdayOf(day)) && !cal.holidays.has(day);
+
+/** Add n working days from a day number on a calendar already read. */
+function addWorkDays(day: number, n: number, cal: WorkCalendar): number {
+  let left = Math.max(0, Math.trunc(n));
+  if (left === 0) {
+    let guard = 0;
+    let d = day;
+    while (!workingDay(d, cal) && guard++ < 400) d += 1;
+    return d;
+  }
+  const perWeek = 7 - cal.offDays.size;
+  // A calendar with every weekday switched off has no working day to count to:
+  // the old loop would spin until the Date overflowed. Return the start day.
+  if (perWeek === 0) return day;
+  let d = day;
+  // Whole weeks are arithmetic; only the declared holidays need a closer look.
+  if (cal.holidays.size === 0) {
+    const weeks = Math.floor(left / perWeek);
+    if (weeks > 0) { d += weeks * 7; left -= weeks * perWeek; }
+    if (left === 0) {
+      // The landing day can be one of the days off (the jump preserves the
+      // weekday of the start). The answer is the last working day at or before
+      // it - the day the last counted working day actually fell on.
+      while (!workingDay(d, cal) && d > day) d -= 1;
+      return d;
+    }
+  }
+  while (left > 0) {
+    d += 1;
+    if (workingDay(d, cal)) left--;
+  }
+  return d;
+}
+
+/** Working days in the inclusive window [from, to] on a calendar already read. */
+function countWorkDays(from: number, to: number, cal: WorkCalendar): number {
+  if (from > to) return 0;
+  const total = to - from + 1;
+  const perWeek = 7 - cal.offDays.size;
+  const weeks = Math.floor(total / 7);
+  let n = weeks * perWeek;
+  // The leftover days are the last `total % 7` of the window; walk just those.
+  for (let d = to - (total % 7) + 1; d <= to; d++) {
+    if (!cal.offDays.has(weekdayOf(d))) n++;
+  }
+  // A declared holiday only removes a day that was otherwise a working weekday.
+  for (const h of cal.holidays) {
+    if (h >= from && h <= to && !cal.offDays.has(weekdayOf(h))) n--;
+  }
+  return n;
+}
+
 export function addDays(s: string, n: number): string {
-  const d = parse(s);
-  if (Number.isNaN(d.getTime())) return s;
-  d.setUTCDate(d.getUTCDate() + n);
-  return iso(d);
+  const day = dayNumber(s);
+  if (day === null) return s;
+  // A fractional offset is not a date operation; keep the old Date arithmetic
+  // for it rather than quietly rounding a different way.
+  if (!Number.isInteger(n)) {
+    const d = parse(s);
+    d.setUTCDate(d.getUTCDate() + n);
+    return iso(d);
+  }
+  return dayString(day + n);
 }
 
 /** Days from b to a; NaN inputs would poison every comparison, so return 0. */
 export function dayDiff(a: string, b: string): number {
-  const diff = parse(a).getTime() - parse(b).getTime();
-  return Number.isFinite(diff) ? Math.round(diff / 86400000) : 0;
-}
-
-function isWorking(d: Date, s: Settings, hol: Set<string>): boolean {
-  return !s.off.includes(d.getUTCDay()) && !hol.has(iso(d));
+  const da = dayNumber(a);
+  const db = dayNumber(b);
+  if (da === null || db === null) return 0;
+  return da - db;
 }
 
 /** Add n working days (n = 0 returns the same date if it is a working day, else next working day). */
 export function addWorkingDays(start: string, n: number, s: Settings): string {
-  const hol = new Set(s.holidays);
-  const d = parse(start);
-  if (Number.isNaN(d.getTime())) return start;
-  let left = Math.max(0, Math.trunc(n));
-  if (left === 0) {
-    let guard = 0;
-    while (!isWorking(d, s, hol) && guard++ < 400) d.setUTCDate(d.getUTCDate() + 1);
-    return iso(d);
-  }
-  while (left > 0) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    if (isWorking(d, s, hol)) left--;
-  }
-  return iso(d);
+  const day = dayNumber(start);
+  if (day === null) return start;
+  return dayString(addWorkDays(day, n, workCalendar(s)));
 }
 
 /** Count working days in the inclusive window [a, b]. */
 export function workingDaysBetween(a: string, b: string, s: Settings): number {
   if (!a || !b || a > b) return 0;
-  const hol = new Set(s.holidays);
-  const d = parse(a);
-  const end = parse(b);
-  if (Number.isNaN(d.getTime()) || Number.isNaN(end.getTime())) return 0;
-  let n = 0;
-  while (d <= end) {
-    if (isWorking(d, s, hol)) n++;
-    d.setUTCDate(d.getUTCDate() + 1);
-  }
-  return n;
+  const from = dayNumber(a);
+  const to = dayNumber(b);
+  if (from === null || to === null) return 0;
+  return countWorkDays(from, to, workCalendar(s));
 }
 
 /** Monday of the week containing the given date. */
 export function weekStart(s: string): string {
-  const d = parse(s);
-  if (Number.isNaN(d.getTime())) return s;
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return iso(d);
+  const day = dayNumber(s);
+  if (day === null) return s;
+  return dayString(day - ((weekdayOf(day) + 6) % 7));
 }
 
 // ---------- plan ----------
@@ -1460,27 +1604,43 @@ export type Plan = {
 
 export function planOrder(o: PlanOrder, s: Settings): Plan | null {
   if (!validDate(o.conf_date)) return null;
-  const des = addWorkingDays(o.conf_date, o.o_des ?? s.dur.des, s);
-  const apr = addWorkingDays(des, s.dur.apr, s);
-  const mat = addWorkingDays(des, o.o_pro ?? s.dur.pro, s);
-  const ps = addWorkingDays(apr > mat ? apr : mat, 1, s);
+  const cal = workCalendar(s);
+  return planOrderOn(o, s, cal);
+}
+
+/**
+ * The planner's arithmetic on a calendar already read.
+ *
+ * `capacityPlan` asks for the same plan once per order per week, so it reads
+ * Settings' calendar once and hands it down; the public `planOrder` above is
+ * this with the calendar built for the call. Same numbers either way - this is
+ * the same code, without re-parsing the holiday list ten times per plan.
+ */
+function planOrderOn(o: PlanOrder, s: Settings, cal: WorkCalendar): Plan | null {
+  const conf = dayNumber(o.conf_date);
+  if (conf === null) return null;
+  const desDay = addWorkDays(conf, o.o_des ?? s.dur.des, cal);
+  const aprDay = addWorkDays(desDay, s.dur.apr, cal);
+  const matDay = addWorkDays(desDay, o.o_pro ?? s.dur.pro, cal);
+  const psDay = addWorkDays(aprDay > matDay ? aprDay : matDay, 1, cal);
   const prodDays = o.o_prd ?? Math.max(1, Math.ceil((o.mt || 0) / (s.cap || 1)));
-  const pf = addWorkingDays(ps, prodDays - 1, s);
-  const qc = addWorkingDays(pf, s.dur.qc, s);
-  const dsp = addWorkingDays(qc, s.dur.dsp, s);
+  const pfDay = addWorkDays(psDay, prodDays - 1, cal);
+  const qcDay = addWorkDays(pfDay, s.dur.qc, cal);
+  const dspDay = addWorkDays(qcDay, s.dur.dsp, cal);
   // An order that has been on hold once does not lose those days twice: every
   // planned day moves on by the working days it spent stopped. Done steps keep
   // their real dates; what moves is what has not happened yet.
   const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0));
-  if (!pause) return { des, apr, mat, ps, pf, qc, dsp, prodDays };
+  if (!pause) {
+    return {
+      des: dayString(desDay), apr: dayString(aprDay), mat: dayString(matDay), ps: dayString(psDay),
+      pf: dayString(pfDay), qc: dayString(qcDay), dsp: dayString(dspDay), prodDays,
+    };
+  }
+  const shift = (day: number) => dayString(addWorkDays(day, pause, cal));
   return {
-    des: addWorkingDays(des, pause, s),
-    apr: addWorkingDays(apr, pause, s),
-    mat: addWorkingDays(mat, pause, s),
-    ps: addWorkingDays(ps, pause, s),
-    pf: addWorkingDays(pf, pause, s),
-    qc: addWorkingDays(qc, pause, s),
-    dsp: addWorkingDays(dsp, pause, s),
+    des: shift(desDay), apr: shift(aprDay), mat: shift(matDay), ps: shift(psDay),
+    pf: shift(pfDay), qc: shift(qcDay), dsp: shift(dspDay),
     prodDays,
   };
 }
@@ -1548,6 +1708,10 @@ export function currentStageIndex(a: Actuals): number {
 }
 
 const STAGE_KEYS_FOR_INDEX: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+/** The stage number each pending-step key maps to - read once, not per order. */
+const STAGE_NO_FOR_INDEX: number[] = STAGE_KEYS_FOR_INDEX.map(
+  (key) => (STAGE_META.find((m) => m.key === key) as { no: number }).no,
+);
 
 export function liveStatus(
   o: PlanOrder,
@@ -1557,9 +1721,12 @@ export function liveStatus(
   heads: Record<string, string> = {},
   today: string = todayISO(),
 ): Live {
-  const plan = planOrder(o, s);
+  // The calendar is read once for both questions below - the plan and the days
+  // an order has spent on hold - instead of once more inside each.
+  const cal = workCalendar(s);
+  const plan = planOrderOn(o, s, cal);
   const idx = currentStageIndex(a);
-  const stageNo = idx < 7 ? STAGE_META.filter((m) => STAGE_KEYS_FOR_INDEX[idx] === m.key)[0].no : 7;
+  const stageNo = idx < 7 ? STAGE_NO_FOR_INDEX[idx] : 7;
   const stageName = NUMBERED_STAGES[Math.min(stageNo, 7)].name;
   const dept = NUMBERED_STAGES[Math.min(stageNo, 7)].dept;
 
@@ -1574,7 +1741,9 @@ export function liveStatus(
   // the release can put them back on the forecast rather than forgive them.
   const heldAt = validDate(o.hold_at || null);
   const held = !!heldAt && idx !== 7;
-  const holdDays = held && heldAt ? workingDaysBetween(heldAt, today, s) : 0;
+  const heldDay = held ? dayNumber(heldAt) : null;
+  const todayDay = held ? dayNumber(today) : null;
+  const holdDays = heldDay !== null && todayDay !== null ? countWorkDays(heldDay, todayDay, cal) : 0;
   const overdue = held ? 0 : daysOverdue;
 
   const plannedDispatch = plan ? plan.dsp : null;
@@ -1667,22 +1836,49 @@ export function capacityPlan(
   today: string = todayISO(),
 ): CapacityWeek[] {
   const first = weekStart(validDate(today) || todayISO());
+  const cal = workCalendar(s);
+  // The plan of an order does not depend on which week is being measured, so it
+  // is worked out once per order here instead of once per order per week: a
+  // fifteen-week table over a hundred and fifty orders used to plan every order
+  // sixteen times, and each plan re-read the holiday list ten times over.
+  const planned = orders.map(({ o, a, mt }) => ({
+    a,
+    mt,
+    p: (a as any).pf ? null : planOrderOn(o, s, cal),
+  }));
   const out: CapacityWeek[] = [];
-  for (let w = 0; w < weeks; w++) {
-    const start = addDays(first, w * 7);
-    const end = addDays(start, 6);
-    const workingDays = workingDaysBetween(start, end, s);
+  const firstDay = dayNumber(first);
+  // A plan's start and finish never move between weeks, so they are parsed out
+  // of the date strings once instead of once per week.
+  const spans = planned
+    .filter(({ a, mt, p }) => !(a as any).pf && p && mt)
+    .map(({ mt, p }) => {
+      const ps = dayNumber((p as Plan).ps);
+      const pf = dayNumber((p as Plan).pf);
+      return ps === null || pf === null ? null : {
+        ps, pf, rate: mt / Math.max(1, (p as Plan).prodDays),
+      };
+    })
+    .filter(Boolean) as { ps: number; pf: number; rate: number }[];
+  for (let w = 0; w < weeks && firstDay !== null; w++) {
+    const weekStartDay = firstDay + w * 7;
+    const weekEndDay = weekStartDay + 6;
+    const start = dayString(weekStartDay);
+    const end = dayString(weekEndDay);
+    // Working days at each day of this week, so the days an order's production
+    // overlaps the week is a subtraction instead of a calendar walk.
+    const prefix = [0];
+    for (let i = 0; i < 7; i++) prefix.push(prefix[i] + (workingDay(weekStartDay + i, cal) ? 1 : 0));
+    const workingDays = prefix[7];
     const capacityMt = workingDays * (s.cap || 0);
 
     let loadMt = 0;
-    for (const { o, a, mt } of orders) {
-      if ((a as any).pf) continue;                 // production done -> no remaining load
-      const p = planOrder(o, s);
-      if (!p || !mt) continue;
-      const lo = p.ps > start ? p.ps : start;
-      const hi = p.pf < end ? p.pf : end;
-      const wd = workingDaysBetween(lo, hi, s);     // working days of the window inside this week
-      if (wd > 0) loadMt += (mt / Math.max(1, p.prodDays)) * wd;
+    for (const { ps, pf, rate } of spans) {
+      if (pf < weekStartDay || ps > weekEndDay) continue;
+      const lo = ps > weekStartDay ? ps : weekStartDay;
+      const hi = pf < weekEndDay ? pf : weekEndDay;
+      const wd = prefix[hi - weekStartDay + 1] - prefix[lo - weekStartDay];
+      if (wd > 0) loadMt += rate * wd;
     }
 
     const utilisation = capacityMt ? loadMt / capacityMt : 0;

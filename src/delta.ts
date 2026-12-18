@@ -103,7 +103,39 @@ const ENTITY_SCOPE: Record<string, Scope[]> = {
   attachment: [],
   ai: [],
   session: [],
+
+  /* The same rule, applied to the rest of the audit vocabulary. Every one of
+   * these was falling through to "cannot describe this", so saving a product
+   * sheet, moving an enquiry, taking a backup, sharing a document or logging a
+   * server error each sent the whole workspace to every open tab.
+   *
+   *   · `bom`       - a saved configuration reaches the BOM block of the
+   *                   snapshot, so it is rebuilt whole (small: configs + sheets).
+   *   · `lead`      - the sales board is read from `/api/leads`, which is not in
+   *                   the snapshot at all; nothing a tab holds changes.
+   *   · `workspace` - a backup taken or verified writes no row the client holds.
+   *   · `document`  - edits and sends are read from `/api/docs/sends` when a
+   *                   sheet is opened; the snapshot carries neither.
+   *   · `system`    - a failed request is an audit row and nothing more. */
+  bom: [{ whole: 'bom' }],
+  lead: [],
+  workspace: [],
+  document: [],
+  system: [],
 };
+
+/**
+ * `order` audit rows with no order id that describe no row the client holds.
+ *
+ * Quoting, escalation runs and the like are filed under the order entity so the
+ * Activity screen filters them with the other sales work, but they carry a null
+ * id. Treating a null id as "cannot scope this" handed every tab a full snapshot
+ * each time somebody marked a quotation sent. A quote is not in the snapshot,
+ * and an escalation run changes no order - so there is nothing to send.
+ * Anything else with a null id (an import, a bulk edit) really does move the
+ * whole book and still asks for `full`.
+ */
+const NO_ORDER_ROW_ACTIONS = new Set(['quote', 'escalation', 'import_check']);
 
 /** Above this many distinct rows, a full snapshot is the cheaper payload. */
 const MAX_IDS = 120;
@@ -175,9 +207,9 @@ export async function buildDelta(
   }
 
   const { results: events } = await db
-    .prepare('SELECT entity, entity_id FROM events WHERE id > ? ORDER BY id LIMIT 2000')
+    .prepare('SELECT entity, entity_id, action FROM events WHERE id > ? ORDER BY id LIMIT 2000')
     .bind(startSeq)
-    .all<{ entity: string; entity_id: string | null }>();
+    .all<{ entity: string; entity_id: string | null; action?: string | null }>();
   const rows = events || [];
 
 
@@ -194,6 +226,9 @@ export async function buildDelta(
   const wanted: Record<string, Set<string>> = {};
   const whole: Set<string> = new Set();
   for (const r of rows) {
+    // An order audit row with no order id: a quotation, an escalation run, a
+    // dry-run import check. None of those moves a row this client holds.
+    if (r.entity === 'order' && !r.entity_id && r.action && NO_ORDER_ROW_ACTIONS.has(String(r.action))) continue;
     for (const scope of ENTITY_SCOPE[r.entity] || []) {
       if ('whole' in scope) { whole.add(scope.whole); continue; }
       // An id-scoped table without an id cannot be scoped at all.
@@ -240,7 +275,7 @@ export async function buildDelta(
   }
 
   // Small tables: the presence of the key means "recompute this".
-  for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta']) {
+  for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta', 'bom']) {
     if (whole.has(key)) changes[key] = true;
   }
   if (whole.has('notifications') || whole.has('alerts')) {
