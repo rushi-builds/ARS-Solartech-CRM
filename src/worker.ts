@@ -1,3 +1,6 @@
+import { readDesignWorkflow, writeDesignWorkflow } from './design-workflow-store.mjs';
+import { DesignTransitionError } from './design-workflow-model.mjs';
+import { endOfExtraWorkingDays } from './design-workflow-calendar.mjs';
 // ARS Solartech - Order to Dispatch Management System
 // Cloudflare Worker: email + password auth, role-based JSON API and the SPA.
 import { Hono } from 'hono';
@@ -1433,7 +1436,7 @@ function guardWrite(c: any) {
   const caps: Record<string, boolean> = c.get('caps') || {};
   // A quotation-only or assignment-only grant is not permission to change the
   // order book's notes and tags.
-  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch'].includes(a) && caps[a])) return null;
+  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch', 'sales_tds_bom_decide'].includes(a) && caps[a])) return null;
   return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
 }
 
@@ -2586,7 +2589,7 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   if (denied) return denied;
 
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  const order = (await listOrderRows(c.env.DB, [id]))[0];
   if (!order) return c.json({ error: 'not_found' }, 404);
 
   const body = await jsonBody(c);
@@ -2669,7 +2672,7 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
         `${STAGE_META.find((m) => m.key === stage)?.label || stage} reopened: ${reason.trim().slice(0, 200)}`);
     }
   }
-  await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name);
+  await setStage(c.env.DB, id, stage, d, planned ?? null, u.sub, u.name || u.email || null, true);
   // Whoever closes a step was on it: marking a stage done by hand is also the
   // act of accepting it, so the name the shop reads afterwards is a real one
   // rather than "the department".
@@ -2854,10 +2857,12 @@ app.post('/api/orders/:id/hold', async (c) => {
       // nothing: the first reason stands and nobody is mailed twice.
       return c.json({ ok: true, held: true, since: order.hold_at, ...await receipt(c) });
     }
-    await c.env.DB
-      .prepare('UPDATE orders SET hold_at = ?, hold_by = ?, hold_note = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-      .bind(today, u.sub, note.trim(), nowISO(), u.sub, id)
-      .run();
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE orders SET hold_at = ?, hold_by = ?, hold_note = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+        .bind(today, u.sub, note.trim(), nowISO(), u.sub, id),
+      c.env.DB.prepare(`UPDATE design_change_alerts SET decision = 'hold', decided_by = ?, decided_name = ?, decided_at = ?
+        WHERE order_id = ? AND decision IS NULL`).bind(u.sub, u.name || u.email || null, nowISO(), id),
+    ]);
     await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'order_hold',
       `Order on hold: ${note.trim().slice(0, 160)}`);
   } else {
@@ -2867,10 +2872,15 @@ app.post('/api/orders/:id/hold', async (c) => {
     // that spans a Sunday and a holiday costs the shop neither.
     const lost = since ? Math.max(0, workingDaysBetween(since, today, settings)) : 0;
     const ahead = Math.max(0, Math.trunc(Number(order.hold_days) || 0)) + lost;
-    await c.env.DB
-      .prepare('UPDATE orders SET hold_at = NULL, hold_by = NULL, hold_note = NULL, hold_days = ?, updated_at = ?, updated_by = ? WHERE id = ?')
-      .bind(ahead, nowISO(), u.sub, id)
-      .run();
+    // Real hold dates only; the guarded batch makes a repeated release a no-op.
+    if (since) await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO design_hold_intervals (id, order_id, start, end)
+        SELECT ?, id, hold_at, ? FROM orders WHERE id = ? AND hold_at = ? AND COALESCE(hold_days,0) = ?`)
+        .bind(crypto.randomUUID(), today, id, since, Math.max(0, Math.trunc(Number(order.hold_days) || 0))),
+      c.env.DB.prepare(`UPDATE orders SET hold_at = NULL, hold_by = NULL, hold_note = NULL, hold_days = ?, updated_at = ?, updated_by = ?
+        WHERE id = ? AND hold_at = ? AND COALESCE(hold_days,0) = ?`)
+        .bind(ahead, nowISO(), u.sub, id, since, Math.max(0, Math.trunc(Number(order.hold_days) || 0))),
+    ]);
     await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'order_resume',
       since ? `Order off hold after ${lost} working day(s); the plan moves on by ${ahead}` : 'Order off hold');
   }
@@ -9106,6 +9116,7 @@ function salesOrderLine(o: any): string {
  */
 const BACKUP_TABLES = [
   'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
+  'design_workflow_state', 'design_workflow_events', 'design_hold_intervals', 'stage_completion_history', 'design_change_alerts',
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
@@ -9569,10 +9580,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
 
   if (Array.isArray(changes.orders) && changes.orders.length) {
     const ids = changes.orders.map(String);
-    const { results } = await db
-      .prepare(`SELECT * FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`)
-      .bind(...ids)
-      .all<any>();
+    const results = await listOrderRows(db, ids);
     const heads = headsFrom(await deptRoster(db));
     // Only the rows belonging to the orders in this payload. `enrich` is a pure
     // function of (orders, their stages, their dispatches), so a change to one
@@ -10625,7 +10633,7 @@ app.post('/api/ai/act', async (c) => {
         if (!caps[stage as Action]) throw new Error(`You cannot set ${stage}`);
         const id = str(p.id, 40);
         if (!id) throw new Error('Order id required');
-        const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+        const order = (await listOrderRows(c.env.DB, [id]))[0];
         if (!order) return { ok: false, id };
         const d = p.date === null || p.date === '' ? null : validDate(p.date) || todayISO();
         const settings = await getSettings(c.env.DB);
@@ -11309,6 +11317,10 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
 async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Record<string, boolean>) {
   const seen = new Map<string, string | null>();
   const out: any[] = [];
+  const ids = [...new Set(rows.map(r => String(r.order_id || '')).filter(Boolean))];
+  const used = ids.length ? await db.prepare(`SELECT DISTINCT json_extract(event_json, '$.attachmentId') AS id
+    FROM design_workflow_events WHERE order_id IN (${ids.map(() => '?').join(',')}) AND json_extract(event_json, '$.type') = 'submit'`).bind(...ids).all<any>() : {results: []};
+  const reserved = new Set((used.results || []).map((r: any) => String(r.id)));
   for (const r of rows) {
     let dept: string | null = null;
     if (r.order_id) {
@@ -11322,7 +11334,7 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
       // `uploaded` is what a new file is written as; the three older states are
       // the same thing by another name, so they stay verifiable rather than
       // being stranded by a rename.
-      can_review: AWAITING_VERIFY.has(String(r.status || ''))
+      can_review: !reserved.has(String(r.id)) && AWAITING_VERIFY.has(String(r.status || ''))
         && (!!caps.approve || (!!dept && departmentsOf(u).some((d) => sameDept(dept, d)))),
     });
   }
@@ -11347,7 +11359,7 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
 async function tickDrawingApproval(db: D1Database, row: Attachment, u: User): Promise<string | null> {
   if (!row.order_id) return null;
   if (!['pdf', 'cad'].includes(String(row.kind || ''))) return null;
-  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(row.order_id).first<any>();
+  const order = (await listOrderRows(db, [row.order_id]))[0];
   if (!order) return null;
   const done = await db
     .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'apr'")
@@ -11639,7 +11651,11 @@ app.post('/api/attachments/:id/review', async (c) => {
     );
   }
 
-  await reviewAttachment(c.env.DB, row.id, verdict, u.sub, u.name || u.email || '', note);
+  try { await reviewAttachment(c.env.DB, row.id, verdict, u.sub, u.name || u.email || '', note); }
+  catch (e: any) {
+    if (String(e?.message || e).includes('design_attachment_in_use')) return c.json({error:'design_attachment_in_use',message:'Decide this revision in its Design or Sales approval view.'},409);
+    throw e;
+  }
   const who = u.name || u.email || 'a team member';
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id,
     verdict === 'approved' ? 'file_approved' : 'file_rejected',
@@ -11694,6 +11710,8 @@ app.delete('/api/attachments/:id', async (c) => {
   if (row.uploaded_by !== u.sub && !caps.delete) {
     return c.json({ error: 'forbidden', message: 'Only the uploader or an admin can remove a file' }, 403);
   }
+  const used = await c.env.DB.prepare("SELECT 1 FROM design_workflow_events WHERE json_extract(event_json, '$.attachmentId') = ? LIMIT 1").bind(row.id).first();
+  if (used) return c.json({ error: 'design_attachment_in_use', message: 'This file belongs to a recorded Design revision and cannot be removed.' }, 409);
   const body = await c.req.json().catch(() => ({})) as { password?: string };
   const password = String(body?.password || '');
   if (!password) {
@@ -11703,12 +11721,18 @@ app.delete('/api/attachments/:id', async (c) => {
   if (!mine || !(await verifyPassword(password, mine.pass_hash))) {
     return c.json({ error: 'bad_password', message: 'That password is not right' }, 403);
   }
+  // Delete the database record first: a concurrent Design submit may have
+  // claimed it since the pre-check. Never remove R2 bytes before that guard.
+  try { await deleteAttachment(c.env.DB, row.id); }
+  catch (e: any) {
+    if (String(e?.message || e).includes('design_attachment_in_use'))
+      return c.json({ error: 'design_attachment_in_use', message: 'This file belongs to a recorded Design revision and cannot be removed.' }, 409);
+    throw e;
+  }
   if (row.storage === 'r2' && row.r2_key && c.env.FILES) {
     try { await c.env.FILES.delete(row.r2_key); } catch { /* the row still goes */ }
   }
-  // 'gdrive' is deliberately absent from the calls above: the archived copy
-  // stays, which is the point of the archive.
-  await deleteAttachment(c.env.DB, row.id);
+  // Drive archive intentionally remains.
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'attachment', row.order_id || row.customer_id, 'delete',
     `${row.filename} removed by ${u.name || u.email || 'a team member'}`
     + (row.drive_file_id ? ` - kept in the Drive archive (${row.drive_file_id})` : row.storage === 'gdrive' ? ' - kept in the Drive archive' : ''));
@@ -11836,6 +11860,78 @@ app.post('/api/customers/backfill', async (c) => {
   return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
+// EXPERIMENT: NOT READY TO SHIP WITHOUT FORECAST / UI / NOTIFICATION INTEGRATION.
+app.get('/api/orders/:id/design-workflow', async (c) => {
+  try { return c.json({ workflow: await readDesignWorkflow(c.env.DB, c.req.param('id')) }); }
+  catch (e: any) { if (e?.message === 'order_not_found') return c.json({error:'not_found'},404); throw e; }
+});
+app.post('/api/orders/:id/design-workflow', async (c) => {
+  const id = c.req.param('id');
+  const body = await jsonBody(c);
+  const user: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const part = body?.part;
+  const type = body?.type;
+  if (!['tds_bom','mf_design'].includes(part) || !['submit','approve','request_changes'].includes(type))
+    return c.json({error:'bad_request'},400);
+  if (type === 'submit') {
+    if (!caps.des) return c.json({error:'forbidden'},403);
+    const assigned = await c.env.DB.prepare("SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = 'des'").bind(id).first<any>();
+    if (!readAssignees(assigned).some((p) => p.sub === user.sub)) return c.json({error:'not_assigned'},403);
+    const file = await getAttachment(c.env.DB, String(body.attachmentId || ''));
+    if (!file || file.order_id !== id || file.status !== 'uploaded' || (part === 'tds_bom' && file.mime !== 'application/pdf')) return c.json({error:'attachment_required'},400);
+  } else if (!(part === 'tds_bom' ? caps.sales_tds_bom_decide : caps.apr)) {
+    return c.json({error:'forbidden'},403);
+  }
+  const order = await c.env.DB.prepare('SELECT id, status FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({error:'not_found'},404);
+  if (order.status === 'cancelled') return c.json({error:'order_cancelled'},409);
+  if (typeof body.commandId !== 'string' || !body.commandId.trim() || body.commandId.length > 128 || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 0)
+    return c.json({error:'invalid_command'},400);
+  if (type === 'request_changes' && (typeof body.note !== 'string' || !body.note.trim() || body.note.length > 4000))
+    return c.json({error:'note_required'},400);
+  const extraDays = body.extraDays == null || body.extraDays === '' ? 0 : body.extraDays;
+  if (part === 'tds_bom' && type === 'request_changes') {
+    try { endOfExtraWorkingDays(todayISO(), extraDays, await getSettings(c.env.DB)); }
+    catch { return c.json({error:'invalid_extra_days'},400); }
+  }
+  try {
+    const result = await writeDesignWorkflow(c.env.DB, id, {
+      part, type, commandId: body.commandId, expectedVersion: body.expectedVersion,
+      attachmentId: body.attachmentId, note: body.note, extraDays,
+      actor: user.sub, actorName: user.name || user.email || null, at: nowISO(), requestedOn: todayISO(),
+    });
+    if (type === 'request_changes') {
+      const alert = await c.env.DB.prepare('SELECT 1 FROM design_change_alerts WHERE order_id = ? AND command_id = ?').bind(id, body.commandId).first();
+      if (alert) {
+        const people = await listUsers(c.env.DB);
+        const affected = people.filter(p => p.active && departmentsOf(p).some(d => ['Design','Sales','Purchase','Production','QA / QC','Dispatch'].some(x => sameDept(d,x))));
+        const kind = 'design_change:' + body.commandId;
+        if (affected.length) await c.env.DB.batch(affected.map(p => c.env.DB.prepare(`INSERT OR IGNORE INTO alerts
+          (id, sub, order_id, kind, title, body, due_on, stage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(crypto.randomUUID(), p.sub, id, kind, 'Design changed after Production started',
+            'Review the change and decide whether to hold or continue. Existing progress stays recorded.', todayISO(new Date(result.events.find((event: any) => event.commandId === body.commandId)?.at || Date.now())), 'ps', nowISO())));
+      }
+    }
+    return c.json({ok:true,workflow:result,...await receipt(c)});
+  } catch (e: any) {
+    if (e instanceof DesignTransitionError) return c.json({error:e.code}, e.code === 'version_conflict' || e.code === 'command_id_conflict' || e.code.endsWith('_not_allowed') ? 409 : 400);
+    if (String(e?.message || e).includes('design_pdf_not_found')) return c.json({error:'pdf_required'},400);
+    throw e;
+  }
+});
+
+// A late change is a warning and a choice, never a new production gate.
+app.post('/api/orders/:id/design-workflow/continue', async (c) => {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!['ps','pf','mat','qc','dsp','hold'].some(key => caps[key])) return c.json({error:'forbidden'},403);
+  const id = c.req.param('id'), u: User = c.get('user'), at = nowISO();
+  const result = await c.env.DB.prepare(`UPDATE design_change_alerts SET decision = 'continue', decided_by = ?, decided_name = ?, decided_at = ? WHERE order_id = ? AND decision IS NULL`)
+    .bind(u.sub, u.name || u.email || null, at, id).run();
+  if (Number(result.meta?.changes || 0)) await logEvent(c.env.DB, {sub:u.sub,name:u.name || u.email || null}, 'order', id, 'design_decision', 'Team chose to continue after a Design change; existing progress was retained.');
+  return c.json({ok:true,...await receipt(c)});
+});
+
 // ---------------------------------------------------------------- order notes
 // Change requests are already written to the order's audit events. Present only
 // those order-specific messages alongside the shared notes, never the full audit
@@ -11846,7 +11942,9 @@ async function orderConversation(db: D1Database, orderId: string) {
     listOrderNotes(db, orderId),
     db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
       FROM events e JOIN orders o ON o.id = e.entity_id
-      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
+      WHERE e.entity_id = ? AND ((e.entity = 'order' AND e.action IN
+        ('create','update','changes_requested','design_workflow','assign','stage_auto_assign','stage_done','stage_reopen','stage_reopen_reason','order_hold','order_resume','stage_hold','stage_resume','approved','design_decision'))
+        OR (e.entity = 'attachment' AND e.action IN ('upload','delete','file_approved','file_rejected')))
         AND e.at >= o.created_at ORDER BY e.id DESC`)
       .bind(orderId).all<any>(),
   ]);
@@ -11856,7 +11954,7 @@ async function orderConversation(db: D1Database, orderId: string) {
     kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
   }));
   return [...notes, ...changes].sort((a, b) =>
-    Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
+    String(b.created_at).localeCompare(String(a.created_at)));
 }
 
 app.get('/api/orders/:id/notes', async (c) => {

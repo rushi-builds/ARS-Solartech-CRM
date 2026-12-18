@@ -6457,6 +6457,10 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .dsg-why-txt small { font-size: 11px; color: var(--text-3); }
+.dsg-why-detail { font-size: 12px; line-height: 1.5; min-width: 0; }
+.dsg-why-detail summary { cursor: pointer; color: var(--accent-text); font-weight: 600; }
+.dsg-why-detail summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dsg-why-detail p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; color: var(--text); }
 
 /* ── a card that opens the list it counts ─────────────────────────
    The figure and the rows behind it are one thing: "Delayed 6" over a list
@@ -9004,3 +9008,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Keep all delivery plan inputs aligned even when a setting has no note. */
 .imp-modal .imp-miss-three { align-items: start; }
 .imp-modal .imp-miss-three label { grid-template-rows: auto 40px auto; align-content: start; }
+
+/* Two independent Design revisions in the order and Sales approval desk. */
+.dw-part, .dw-approval { padding: 12px; border: 1px solid var(--line, #e4e7ec); border-radius: 10px; margin: 8px 0; min-width: 0; overflow-wrap: anywhere; }
+.dw-part .dsg-line, .dw-approval .dsg-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dw-part .btn, .dw-approval .btn { margin: 6px 6px 0 0; }
+.dw-approval { margin: 10px 14px; }

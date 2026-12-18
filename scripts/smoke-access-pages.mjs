@@ -262,7 +262,7 @@ console.log('\nevery page that grew a point is named too');
   // sentence that is supposed to be checkable is not.
   await openPage('page_sales');
   const labels = allBoxes().map((b) => b.parentElement.querySelector('span').childNodes[0].textContent.trim());
-  ok(labels.join(' | ') === 'Open Sales & CRM | Record an enquiry | Set a follow-up | Close a deal won or lost',
+  ok(labels.join(' | ') === 'Open Sales & CRM | Record an enquiry | Set a follow-up | Close a deal won or lost | Approve or request changes to TDS & BOM',
     'the new board says its acts in words', labels.join(' · '));
   const won = tickBoxes().find((b) => b.dataset.accessTick === 'lwon');
   ok(!!won, 'and the act that decides a deal is a point of its own');

@@ -10,7 +10,7 @@ w.document.body.appendChild(script);
 const result = w.eval(`(() => {
   const base = { id:'ORDER-1', customer:'Client', status:'open', kwp:10, mt:1, a:{},
     asg:{des:{all:[{sub:'me',name:'Designer'}]}},
-    apr:{apr:{state:'changes',note:'Correct the row',by:'tl',at:'2026-12-05T09:00:00Z'}},
+    apr:{apr:{state:'changes',note:'Correct the row\\nSecond line with <details> & measurements\\nThird line\\nLast detail must stay visible',by:'tl',at:'2026-12-05T09:00:00Z'}},
     live:{countdown:{},plan:{}} };
   S.d = { me:{sub:'me',role:'editor'}, orders:[base], deptPeople:[{sub:'tl',name:'Reviewer'}], users:[], meta:{stages:[]}, stageRequests:[] };
   cap = (key) => key === 'des'; S.dsgPicked = new Set(); S.designLate = false;
@@ -27,6 +27,18 @@ for (const html of [result.mine, result.changes]) {
   assert.match(root.textContent, /Changes needed/);
   assert.match(root.textContent, /Correct the row/);
   assert.match(root.textContent, /Reviewer/);
+  const details = root.querySelector('.dsg-why-detail');
+  assert(details && !details.open, 'full note starts collapsed');
+  assert.equal(details.querySelector('summary').textContent, 'View full note');
+  assert.match(details.querySelector('p').textContent, /Last detail must stay visible/);
+  assert.match(details.querySelector('p').textContent, /<details> & measurements/);
+  assert.equal(details.querySelectorAll('p details').length, 0, 'note markup is escaped');
+  root.querySelector('summary').click();
+  assert(details.open, 'native disclosure can be opened');
+  w.__noteHost = root;
+  w.eval(`patchHtml(window.__noteHost, window.__noteHost.innerHTML.replace('Client', 'Updated client'))`);
+  assert(root.querySelector('.dsg-why-detail').open, 'an unrelated repaint keeps the note open');
+  assert.match(root.querySelector('.dsg-why-detail p').textContent, /Last detail must stay visible/);
 }
 assert.equal(result.oldNote, 'Older rework');
 assert.equal(result.resubmitted, null);
