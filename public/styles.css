@@ -9008,3 +9008,19 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Keep all delivery plan inputs aligned even when a setting has no note. */
 .imp-modal .imp-miss-three { align-items: start; }
 .imp-modal .imp-miss-three label { grid-template-rows: auto 40px auto; align-content: start; }
+
+/* Profile activity is a private estimate, not a measure of attendance. */
+.prof2 .prof-link { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: 0 12px; gap: 7px; border-radius: 22px; font-size: 12px; text-decoration: none; }
+.prof2 .prof-links { flex-wrap: wrap; }
+.prof2 .profile-usage, .prof2 .profile-work { border: 1px solid var(--line-2); border-radius: 12px; padding: 12px; background: var(--panel); }
+.profile-usage > div, .profile-usage details p { display: flex; justify-content: space-between; gap: 10px; }
+.profile-usage small, .profile-work > p { color: var(--text-3); font-size: 11px; }
+.profile-usage summary, .profile-work-list summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+.profile-usage p { margin: 6px 0; }
+.profile-work h4 { margin: 0 0 4px; }
+.profile-work > p { margin: 0 0 6px; }
+.profile-work-list button { display: flex; justify-content: space-between; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 7px 0; cursor: pointer; }
+.profile-work-list p { font-size: 12px; color: var(--text-3); }
+.prof2-actions > strong { flex-basis: 100%; color: var(--text-2); font-size: 12px; }
+
+.profile-loading { color: var(--text-3); font-size: 11px; margin: 4px 0; }

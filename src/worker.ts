@@ -1433,7 +1433,7 @@ function guardWrite(c: any) {
   const caps: Record<string, boolean> = c.get('caps') || {};
   // A quotation-only or assignment-only grant is not permission to change the
   // order book's notes and tags.
-  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch'].includes(a) && caps[a])) return null;
+  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch', 'profile_activity'].includes(a) && caps[a])) return null;
   return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
 }
 
@@ -2282,6 +2282,62 @@ app.get('/api/me', async (c) => {
 });
 
 app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
+
+// A visible, active browser marks the current quarter-minute. The key is per
+// user and UTC minute, not tab or device, so concurrent tabs cannot double count.
+// Client activity is an estimate, not attendance or evidence of productivity.
+app.post('/api/me/active-usage', async (c) => {
+  const me: User = c.get('user');
+  const slot = Math.floor(Date.now() / 15000);
+  const minute = Math.floor(slot / 4);
+  const bit = 1 << (slot % 4);
+  await c.env.DB.prepare(`INSERT INTO profile_usage (sub, minute, slots) VALUES (?, ?, ?)
+    ON CONFLICT(sub, minute) DO UPDATE SET slots = profile_usage.slots | excluded.slots`)
+    .bind(me.sub, minute, bit).run();
+  return c.json({ ok: true });
+});
+
+// Recorded completions for the floors the viewer may open. Never infer a
+// previous team from today's assignment and never expose another floor's work.
+app.get('/api/users/:sub/profile-work-history', async (c) => {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const allowed = [
+    ['des', 'page_design'], ['mat', 'page_purchase'], ['ps', 'page_production'],
+    ['pf', 'page_production'], ['qc', 'page_qc'], ['dsp', 'page_dispatchdesk'],
+  ].filter((pair) => caps.page_orders || caps[pair[1]]).map((pair) => pair[0]);
+  if (!allowed.length && !caps.page_sales) return c.json({ error: 'forbidden' }, 403);
+  const sub = c.req.param('sub');
+  if (!(await getUser(c.env.DB, sub))) return c.json({ error: 'not_found' }, 404);
+  const marks = (allowed.length ? allowed : ['']).map(() => '?').join(',');
+  const rows = await c.env.DB.prepare(`SELECT e.entity_id AS orderId, json_extract(e.detail, '$.stage') AS stage
+    FROM events e JOIN orders o ON o.id = e.entity_id
+    WHERE e.entity = 'order' AND e.action IN ('design_stage_history', 'work_stage_history')
+      AND e.at >= o.created_at AND json_valid(e.detail)
+      AND json_extract(e.detail, '$.stage') IN (${marks})
+      AND json_extract(e.detail, '$.after') IS NOT NULL
+      AND (json_extract(e.detail, '$.assigned_sub') = ? OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(e.detail, '$.team'))
+          THEN json_extract(e.detail, '$.team') ELSE '[]' END) member
+        WHERE json_extract(member.value, '$.sub') = ?
+      ) OR (json_extract(e.detail, '$.team') IS NULL AND json_extract(e.detail, '$.assigned_sub') IS NULL AND e.actor_sub = ?))
+    GROUP BY e.entity_id, stage`).bind(...(allowed.length ? allowed : ['']), sub, sub, sub).all<any>();
+  const leads = caps.page_sales ? await c.env.DB.prepare('SELECT id, no, prospect, stage FROM leads WHERE owner_sub = ? ORDER BY updated_at DESC').bind(sub).all<any>() : { results: [] };
+  return c.json({ completions: rows.results || [], leads: (leads.results || []).map((l: any) => ({ ...l, open: leadIsOpen(l.stage) })) });
+});
+
+app.get('/api/users/:sub/profile-activity', async (c) => {
+  const denied = guard(c, 'profile_activity');
+  if (denied) return denied;
+  const sub = c.req.param('sub');
+  const login = await c.env.DB.prepare('SELECT first_login_at, last_login_at FROM users WHERE sub = ?').bind(sub).first<any>();
+  if (!login) return c.json({ error: 'not_found' }, 404);
+  const rows = await c.env.DB.prepare(`SELECT date(minute * 60, 'unixepoch', '+05:30') AS day,
+    SUM(((slots & 1) != 0) + ((slots & 2) != 0) + ((slots & 4) != 0) + ((slots & 8) != 0)) * 15 AS seconds
+    FROM profile_usage WHERE sub = ? GROUP BY day ORDER BY day DESC`).bind(sub).all<any>();
+  const days = rows.results || [];
+  return c.json({ firstSignIn: login.first_login_at || null, lastSignIn: login.last_login_at || null,
+    today: todayISO(), days, totalSeconds: days.reduce((n: number, r: any) => n + Number(r.seconds || 0), 0) });
+});
 
 /**
  * One person's photograph.
@@ -9109,7 +9165,7 @@ const BACKUP_TABLES = [
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
-  'doc_links', 'user_likes', 'notification_reads',
+  'doc_links', 'user_likes', 'notification_reads', 'profile_usage',
   // The bill of material: the configurations the design floor maintains, and the
   // sheet as it was sold on each order.
   'bom_configs', 'bom_config_lines', 'order_bom',
@@ -9176,6 +9232,7 @@ app.get('/api/backup', async (c) => {
     `${u.name || 'user'} took a full backup`);
   const data: Record<string, Array<Record<string, unknown>>> = {};
   for (const table of BACKUP_TABLES) {
+    if (table === 'profile_usage' && !caps.profile_activity) continue;
     let res: any;
     try {
       res = await db.prepare(`SELECT * FROM ${table}`).all();
@@ -9188,6 +9245,7 @@ app.get('/api/backup', async (c) => {
     data[table] = ((res.results || []) as Array<Record<string, unknown>>).map((row) => {
       const copy: Record<string, unknown> = { ...row };
       for (const k of hidden) delete copy[k];
+      if (table === 'users' && !caps.profile_activity) { delete copy.first_login_at; delete copy.last_login_at; }
       return copy;
     });
   }
@@ -9209,6 +9267,7 @@ app.get('/api/backup', async (c) => {
     'same rows in a form Excel and Sheets open directly.',
     '',
     'Not included, deliberately:',
+    ...(caps.profile_activity ? [] : ['  · private profile sign-in dates and usage history (access not granted)']),
     '  · passwords (accounts are given a new one when restored)',
     '  · uploaded drawings, PDFs and photographs - the attachment list in',
     '    data.json names each file, its order and its customer; the bytes are in',

@@ -94,10 +94,9 @@ export type User = {
 };
 
 /** Every column a User row is built from, so the selects cannot drift apart. */
-// `created_at`, `first_login_at` and `last_login_at` travel with the row so the
-// profile card has its dates without a second request; they are three short
-// strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
+// Sign-in dates are deliberately excluded from general user rows. The protected
+// profile-activity endpoint fetches them only for authorized viewers.
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -327,7 +326,7 @@ export function can(
   } else {
     // The administrative recovery account retains its connection settings.
     // Owner actions, like everybody else's, follow the stored matrix.
-    if (u.role === 'admin' && ['conn', 'settings', 'users'].includes(String(action))) return true;
+    if (u.role === 'admin' && ['conn', 'settings', 'users', 'profile_activity'].includes(String(action))) return true;
   }
   // Legacy: an account whose department was named "Super Admin" (or ticked
   // dept_admin before roles did this job) still opens the backend Settings, so
@@ -579,7 +578,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
         const extras = (upgraded.accessCustom || []).map((entry) => entry.key);
         const hadAccessControl = canEditAccess(owner, upgraded.accessPeople, upgraded.accessDept);
         people[owner.sub] = [...new Set([...existing.filter((key) => !key.startsWith('page_')),
-          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users'), ...extras,
+          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users' && key !== 'profile_activity'), ...extras,
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
@@ -1068,6 +1067,7 @@ export async function updateUser(
 export async function deleteUserAccount(db: D1Database, sub: string): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM profile_usage WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM user_likes WHERE from_sub = ? OR to_sub = ?').bind(sub, sub),
     db.prepare('DELETE FROM notification_reads WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM alerts WHERE sub = ?').bind(sub),

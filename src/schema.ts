@@ -3,6 +3,7 @@
 // so it is safe to run on every cold isolate (and on an already-populated DB).
 // Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
 export const DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS profile_usage (sub TEXT NOT NULL, minute INTEGER NOT NULL, slots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -65,6 +66,7 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_stage_order ON order_stages(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_disp_order ON dispatches(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_events_profile_work ON events(entity, action, entity_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
   // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
   // The one row the whole live-sync path reads. `n` is the change counter,
@@ -1158,7 +1160,7 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 44;
+export const SCHEMA_VERSION = 45;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

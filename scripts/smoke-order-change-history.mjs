@@ -245,6 +245,10 @@ try {
   const omPast = await api('om')('GET', '/api/design/my-submissions');
   const ownerPast = await owner('GET', '/api/design/my-submissions');
   check((nehaPast.json.submissions || []).some((r) => r.orderId === orderId), 'original designer retains past submissions after reassignment');
+  const profilePast = await owner('GET', `/api/users/${encodeURIComponent(nehaSub)}/profile-work-history`);
+  check(profilePast.status === 200 && (profilePast.json.completions || []).some((r) => r.orderId === orderId && r.stage === 'des'), 'profile work history retains original designer after reassignment');
+  const noProfile = await fetch(`${BASE}/api/users/${encodeURIComponent(nehaSub)}/profile-work-history`);
+  check(noProfile.status === 401, 'profile work history requires a signed-in viewer');
   check((omPast.json.submissions || []).some((r) => r.orderId === orderId), 'shared designer retains past submissions');
   check(!(ownerPast.json.submissions || []).some((r) => r.orderId === orderId), 'unassigned approver does not inherit designer history');
   const anonHistory = await fetch(`${BASE}/api/design/my-submissions`);

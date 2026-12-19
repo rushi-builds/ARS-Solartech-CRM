@@ -74,7 +74,11 @@ eq(salesCaps(user('sales rep', 'Design')).join(','), 'lead,lfup,lwon',
 eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
   'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
-ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
+const managerCaps = actionsOnly(capabilities(user('manager', 'Design'), A));
+ok(Object.entries(managerCaps).every(([key, value]) => key === 'profile_activity' ? !value : value), 'manager holds existing actions, but private profile activity needs a grant');
+ok(can(user('admin', null), 'profile_activity', A, {u1: []}), 'admin retains private profile access');
+ok(!can(user('owner', null), 'profile_activity', A), 'owner does not get private profile activity by default');
+ok(can(user('editor', 'Design'), 'profile_activity', A, {u1: ['profile_activity']}), 'an explicit personal grant works');
 
 console.log('one person can differ from their role');
 const people = { u1: ['mat'] };

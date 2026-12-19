@@ -12029,6 +12029,7 @@ const ACCESS_BASE = [
   // amounts of trust.
   ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+  ['profile_activity', 'View sign-in and usage history'],
   // Settings is two ticks because it is two jobs: the shop's numbers, and the
   // channels that let the outside world write into the desk. `ovr` follows
   // `settings` in the same tab, so it is listed once, above, where it was.
@@ -12143,7 +12144,7 @@ function accessKeys() {
  */
 function pagePoints(p) {
   const acts = Array.isArray(p.controls) ? p.controls : [];
-  return p.key === 'page_workspace' ? acts.slice() : [p.key, ...acts];
+  return ['page_workspace', 'profile_card'].includes(p.key) ? acts.slice() : [p.key, ...acts];
 }
 
 function accessRoles() {
@@ -12635,6 +12636,7 @@ const ACCESS_PAGE_FALLBACK = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'profile_card', label: 'Profile card', group: 'Administration', controls: ['profile_activity'] },
   { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'conn', 'ovr'] },
   { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
   { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
@@ -12704,6 +12706,7 @@ const POINT_LABEL = {
   lfup: 'Set a follow-up',
   lwon: 'Close a deal won or lost',
   users: 'Add people and change access',
+  profile_activity: 'View sign-in and active usage history',
   settings: 'Change the planning numbers',
   ovr: 'Override a step',
   login: 'Sign in',
@@ -12820,7 +12823,7 @@ function accessCardHtml(canEdit, canPower) {
 
   const pages = accessPages();
   const page = accessPageNow(pages);
-  const isScreen = page.key !== 'page_workspace';
+  const isScreen = !['page_workspace', 'profile_card'].includes(page.key);
   const points = pagePoints(page);
   const held = points.filter((k) => body.includes(k)).length;
 
@@ -13773,9 +13776,10 @@ function personLinks(u) {
   const asLink = (raw, build) => (/^https?:\/\//i.test(String(raw).trim()) ? String(raw).trim() : build(String(raw).trim()));
   const out = [];
   if (u.phone) {
-    const digits = String(u.phone).replace(/[^0-9]/g, '');
+    const rawDigits = String(u.phone).replace(/[^0-9]/g, '');
+    const digits = rawDigits.length === 10 ? '91' + rawDigits : rawDigits;
     out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
-      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}</a>`);
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}<span>WhatsApp</span></a>`);
   }
   if (u.instagram) {
     // `@handle`, `handle` or a full profile link - all three end up at the same
@@ -13785,16 +13789,16 @@ function personLinks(u) {
     const handle = raw.replace(/^@+/, '');
     const href = asLink(raw, (h) => `https://instagram.com/${h.replace(/^@+/, '')}`);
     out.push(`<a class="prof-link ig" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${icon('instagram')}</a>`);
+      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${icon('instagram')}<span>Instagram</span></a>`);
   }
   if (u.linkedin) {
     const href = asLink(u.linkedin, (h) => `https://linkedin.com/in/${h.replace(/^\/+/, '')}`);
     out.push(`<a class="prof-link li" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(href)}" aria-label="LinkedIn">${icon('linkedin')}</a>`);
+      title="${esc(href)}" aria-label="LinkedIn">${icon('linkedin')}<span>LinkedIn</span></a>`);
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${icon('mail')}</a>`);
+      aria-label="Email ${esc(u.name || '')}">${icon('mail')}<span>Email</span></a>`);
   }
   if (u.custom_url) {
     const href = asLink(u.custom_url, (h) => `https://${h}`);
@@ -13805,7 +13809,7 @@ function personLinks(u) {
     // A full chat link wins; a work email or a handle opens a chat with them.
     const href = asLink(u.teams, (h) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(h)}`);
     out.push(`<a class="prof-link teams" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}</a>`);
+      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}<span>Teams</span></a>`);
   }
   return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
 }
@@ -13823,11 +13827,84 @@ function personLinks(u) {
  * photo and links are yours to correct, and the dialog behind the pencil is the
  * same one Settings → Edit profile opens.
  */
+// Only current stored assignments and completions; legacy history is not inferred.
+function profileWorkHtml(u, history = [], failed = false, leads = []) {
+  const ds = deptListOf(u).map((d) => d.toLowerCase());
+  const choices = [
+    { dept: 'design', stages: ['des'], page: 'page_design' },
+    { dept: 'purchase', stages: ['mat'], page: 'page_purchase' },
+    { dept: 'production', stages: ['ps', 'pf'], page: 'page_production' },
+    { dept: 'qc', stages: ['qc'], page: 'page_qc' },
+    { dept: 'dispatch', stages: ['dsp'], page: 'page_dispatchdesk' },
+  ].filter((x) => ds.includes(x.dept) && (cap(x.page) || cap('page_orders')));
+  const sales = ds.includes('sales') && cap('page_orders');
+  const salesLeads = ds.includes('sales') && cap('page_sales');
+  if (!choices.length && !sales && !salesLeads) return '';
+  const entries = (S.d.orders || []).map((o) => {
+    let active = sales && String(o.owner_sub || '') === String(u.sub) && o.status === 'open';
+    let done = sales && String(o.owner_sub || '') === String(u.sub) && o.status === 'closed';
+    for (const c of choices) for (const stage of c.stages) {
+      const assigned = deskPeople(o, stage).some((p) => String(p.sub) === String(u.sub));
+      const by = String((((o.verif || {})[stage]) || {}).sub || '') === String(u.sub);
+      if (assigned && o.status === 'open' && (!(o.a || {})[stage] || (c.dept === 'production' && stage === 'ps' && !(o.a || {}).pf))) active = true;
+      if (((o.a || {})[stage] && by) || history.some((h) => h.orderId === o.id && h.stage === stage)) done = true;
+    }
+    return { o, active, done };
+  });
+  const section = (title, list) => `<details class="profile-work-list"><summary>${esc(title)} <b>${list.length}</b></summary>
+    ${list.length ? list.map(({o}) => `<button type="button" data-act="profile-order" data-id="${esc(o.id)}">${esc(o.id)} <span>${esc(o.customer || 'Customer')}</span></button>`).join('') : '<p>No recorded orders.</p>'}</details>`;
+  const leadSection = (title, list) => `<details class="profile-work-list"><summary>${esc(title)} <b>${list.length}</b></summary>
+    ${list.length ? list.map((l) => `<button type="button" data-act="profile-lead" data-id="${esc(l.id)}">${esc(l.no)} <span>${esc(l.prospect)}</span></button>`).join('') : '<p>No recorded enquiries.</p>'}</details>`;
+  return `<section class="profile-work"><h4>Work overview</h4><p>${failed ? 'Past completion history could not be loaded. Reopen the profile to retry.' : 'Current assignments and recorded completions; earlier history may be incomplete.'}</p>
+    ${choices.length || sales ? section('Active orders', entries.filter((x) => x.active)) + section('Completed orders', entries.filter((x) => x.done)) : ''}
+    ${salesLeads && !failed ? leadSection('Open enquiries', leads.filter((l) => l.open)) + leadSection('Closed enquiries', leads.filter((l) => !l.open)) : ''}</section>`;
+}
+
+async function loadProfileWork(u) {
+  const host = document.querySelector('[data-profile-work]');
+  if (!host || host.dataset.profileWork !== String(u.sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(u.sub)}/profile-work-history`);
+    if (host.isConnected && host.dataset.profileWork === String(u.sub)) host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || []);
+  } catch {
+    if (host.isConnected && host.dataset.profileWork === String(u.sub)) host.innerHTML = profileWorkHtml(u, [], true);
+  }
+}
+
+function usageTime(seconds) {
+  const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60);
+  return `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+}
+async function loadProfileActivity(sub) {
+  const host = document.querySelector('[data-profile-activity]');
+  if (!host || host.dataset.profileActivity !== String(sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(sub)}/profile-activity`);
+    if (!host.isConnected || host.dataset.profileActivity !== String(sub)) return;
+    const today = (data.days || []).find((d) => d.day === data.today);
+    host.innerHTML = `<div><b>Today: ${esc(usageTime(today && today.seconds))}</b><small>Active CRM use, estimated</small></div>
+      <details><summary>Usage history</summary><p><b>Total ${esc(usageTime(data.totalSeconds))}</b></p>
+      ${(data.days || []).length ? data.days.map((d) => `<p>${esc(fmt(d.day))} <b>${esc(usageTime(d.seconds))}</b></p>`).join('') : '<p>No recorded usage yet.</p>'}
+      <small>Recorded from rollout in 15-second intervals. Unfocused or hidden tabs and time after 2 minutes without interaction are excluded.</small></details>`;
+    const card = host.closest('.prof2');
+    const first = card && card.querySelector('[data-profile-first]');
+    const last = card && card.querySelector('[data-profile-last]');
+    if (first) first.textContent = data.firstSignIn ? stampLong(data.firstSignIn) : 'never';
+    if (last) last.textContent = `Last sign-in ${data.lastSignIn ? stampLong(data.lastSignIn) : 'never'}`;
+  } catch (e) {
+    if (!host.isConnected) return;
+    host.textContent = 'Could not load private activity. Close and reopen to try again.';
+    const card = host.closest('.prof2');
+    for (const el of card ? card.querySelectorAll('[data-profile-first], [data-profile-last]') : []) el.textContent = 'Unavailable';
+  }
+}
+
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
   const canEdit = canManage || isMe;
+  const canActivity = cap('profile_activity');
   // One labelled strip per fact, in the order the card was asked for: reach them
   // (email, number), place them (department, then the role inside it), and when
   // they first signed in. A job title used to sit between department and role -
@@ -13840,7 +13917,6 @@ function personCardModal(u) {
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
     row('Department', deptListOf(u).length ? profileDeptTagsOf(u) : 'none', !deptListOf(u).length),
     row('Role', roleCell, false),
-    row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
   // Department first, then role - the order the card reads in.
   // "Welcome pending" belongs on this line with the rest of the facts about the
@@ -13849,7 +13925,6 @@ function personCardModal(u) {
   const meta = [profileDeptTagsOf(u), esc(roleLabel(u.role)), u.active ? '' : 'Disabled',
     u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
     .filter(Boolean).join(' · ');
-  const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
   // The heart is a shape, not a paragraph: filled when it is on, an outline when
   // it is not, and the number beside it is the whole count. Nothing flies out of
   // it - the click already answered, instantly, in the button itself.
@@ -13860,7 +13935,7 @@ function personCardModal(u) {
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
         <div class="prof2-id">
           <div class="prof2-meta">${meta}</div>
-          <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
+          ${canActivity ? '<div class="prof2-last" data-profile-last>Loading sign-in...</div>' : ''}
         </div>
         <div class="prof2-tools">
           <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}"
@@ -13870,9 +13945,11 @@ function personCardModal(u) {
           ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
         </div>
       </div>
+      ${canActivity ? `<div class="profile-usage" data-profile-activity="${esc(u.sub)}">Loading active usage...</div>` : ''}
       ${personLinks(u)}
-      <div class="prof-rows prof2-fields">${rows.join('')}</div>
-      ${canManage ? `<div class="prof2-actions">
+      <div class="prof-rows prof2-fields">${rows.join('')}${canActivity ? '<div class="prof-row"><span>First sign-in</span><b data-profile-first>Loading...</b></div>' : ''}</div>
+      <div data-profile-work="${esc(u.sub)}">${profileWorkHtml(u)}${['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap) ? '<p class="profile-loading">Loading recorded history...</p>' : ''}</div>
+      ${canManage ? `<div class="prof2-actions"><strong>Account actions</strong>
         ${u.email && u.active ? `<button type="button" class="btn ghost" data-act="welcome-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Send welcome</button>` : ''}
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
         ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
@@ -13889,6 +13966,8 @@ function personCardModal(u) {
     onSubmit() { closeModal(); },
   });
   wirePersonLikes(u.sub);
+  if (canActivity) void loadProfileActivity(u.sub);
+  if (['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap)) void loadProfileWork(u);
 }
 
 /**
@@ -23649,6 +23728,8 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'open-order': (el) => openDrawer(el.dataset.id),
+  'profile-order': (el) => { const id = el.dataset.id; closeModal(); openDrawer(id); },
+  'profile-lead': (el) => { const id = el.dataset.id; closeModal(); location.hash = '#/sales'; void loadLead(id); },
   // The attention card opens six rows by default: a dashboard is read standing
   // up, and twelve rows push the shortcuts off the screen. Anyone who wants the
   // rest asks for it.
@@ -26940,6 +27021,15 @@ async function boot() {
 }
 
 if (typeof window !== 'undefined' && document.getElementById('shell')) {
+  let profileLastInteraction = 0;
+  const noteProfileInteraction = () => { if (document.visibilityState === 'visible' && document.hasFocus()) profileLastInteraction = Date.now(); };
+  for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(kind, noteProfileInteraction, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') profileLastInteraction = 0; });
+  window.addEventListener('blur', () => { profileLastInteraction = 0; });
+  setInterval(() => {
+    if (!S.d || !S.d.me || document.visibilityState !== 'visible' || !document.hasFocus() || !profileLastInteraction || Date.now() - profileLastInteraction > 120000) return;
+    void api('/api/me/active-usage', 'POST', {}).catch(() => {});
+  }, 15000);
   try {
     boot().catch((e) => {
       if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');

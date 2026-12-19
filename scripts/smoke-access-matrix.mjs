@@ -163,8 +163,35 @@ ok(!(pAfter.settings.access.viewer || []).includes('users'),
   'a viewer cannot be handed the Users power by someone without it', JSON.stringify(pAfter.settings.access.viewer));
 ok(escalate.status === 200 || escalate.status === 403, 'the save is answered, not dropped', String(escalate.status));
 
+console.log('private profile activity is server-authorized');
+const rawSales = await bootOf(sc);
+ok(!('first_login_at' in rawSales.me) && rawSales.users.every((x) => !('first_login_at' in x) && !('last_login_at' in x)), 'ordinary snapshot excludes all private login dates');
+const privatePath = `/api/users/${encodeURIComponent(sales.sub)}/profile-activity`;
+const asSales = () => fetch(BASE + privatePath, { headers: { cookie: sc } });
+ok((await asSales()).status === 403, 'ordinary user cannot read even their own activity without a grant');
+ok((await fetch(BASE + privatePath, {headers:{cookie:oc}})).status === 403, 'owner is not implicitly granted activity');
+const privateAdmin = await fetch(BASE + privatePath, {headers:{cookie:ac}});
+ok(privateAdmin.status === 200, 'admin can read activity');
+const adminData = await privateAdmin.json();
+ok(!!adminData.firstSignIn && !!adminData.lastSignIn, 'admin sees actual recorded sign-in timestamps');
+await Promise.all(Array.from({length: 8}, () => fetch(`${BASE}/api/me/active-usage`, {method:'POST', headers:{...H,cookie:sc}, body:'{}'})));
+const afterUsage = await (await fetch(BASE + privatePath, {headers:{cookie:ac}})).json();
+ok(afterUsage.totalSeconds >= 15 && afterUsage.totalSeconds <= 30, 'overlapping concurrent tabs do not multiply one interval', String(afterUsage.totalSeconds));
+const adminBoot = await bootOf(ac);
+const peopleGrant = { ...adminBoot.settings.accessPeople, [sales.sub]: ['page_sales', 'profile_activity'] };
+const grant = await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:ac}, body:JSON.stringify({...adminBoot.settings, accessPeople:peopleGrant})});
+ok(grant.status === 200, 'admin can grant private profile access', String(grant.status));
+ok((await asSales()).status === 200, 'granted user can read activity');
+const latestAdmin = await bootOf(ac);
+const revoke = {...latestAdmin.settings.accessPeople, [sales.sub]: ['page_sales']};
+await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:ac}, body:JSON.stringify({...latestAdmin.settings, accessPeople:revoke})});
+ok((await asSales()).status === 403, 'revocation immediately removes access');
+const salesOnly = await (await fetch(`${BASE}/api/users/${encodeURIComponent(design.sub)}/profile-work-history`, {headers:{cookie:sc}})).json();
+ok(Array.isArray(salesOnly.completions) && salesOnly.completions.length === 0 && Array.isArray(salesOnly.leads), 'sales-only viewer receives no floor completion history');
+ok((await fetch(BASE + privatePath)).status === 401, 'private activity requires sign-in');
+
 if (fail.length) {
-  console.error(`\n${fail.length} check(s) failed`);
+  console.error(`${fail.length} check(s) failed`);
   process.exit(1);
 }
 console.log('\nall checks passed');

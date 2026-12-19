@@ -142,8 +142,8 @@ ok(result.profiles.join(',') === 'purchase,production,qc,dispatch',
   'the four floors do not each have a profile: ' + result.profiles.join(','));
 // The engine is written once. A second copy of the desk would show up as a
 // second definition of the row markup.
-const rowDefs = (source.match(/class="dsg-row/g) || []).length;
-ok(rowDefs === 3, 'expected both desks and the shared completion row (' + rowDefs + ')');
+const rowDefs = (source.match(/const rowHtml = \(o\) =>/g) || []).length;
+ok(rowDefs === 2, 'Design and floor desks each have one shared row renderer (' + rowDefs + ')');
 
 /* ── every tab a floor has is a question it asks ─────────────── */
 ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
