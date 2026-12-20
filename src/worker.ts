@@ -8500,6 +8500,67 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
 
 // ---------------------------------------------------------------- the daily sweep
 /**
+ * When the five-minute tick may run the full alert sweep.
+ *
+ * The sweep loads every order, stage and user, so on the free plan its 7ms of
+ * CPU sits close to the 10ms limit. Running it 288 times a day turned that into
+ * Cloudflare's "Workers CPU limit exceeded" mail. The sweep's answer depends
+ * only on the shop day and on the stored workspace (every watched table bumps
+ * `revision.n`), so an unchanged workspace on the same day skips it. A change,
+ * a new day, or an hour passing for a failed-mail retry runs it again.
+ */
+const ALERT_SWEEP_RETRY_MS = 60 * 60 * 1000;
+
+async function alertSweepDue(db: D1Database, rev: RevisionRow | null, day: string): Promise<boolean> {
+  const { results } = await db
+    .prepare("SELECT key, value FROM mail_cursor WHERE key IN ('sweep_day','sweep_rev','sweep_at')")
+    .all<{ key: string; value: number }>();
+  const seen = new Map<string, number>();
+  for (const row of results || []) seen.set(String(row.key), Number(row.value) || 0);
+  const dayKey = Number(String(day || '').replace(/-/g, ''));
+  const revNow = Number(rev?.n ?? -1);
+  const sameDay = dayKey > 0 && seen.get('sweep_day') === dayKey;
+  const sameRev = seen.get('sweep_rev') === revNow;
+  const lastAt = seen.get('sweep_at') || 0;
+  if (sameDay && sameRev && Date.now() - lastAt < ALERT_SWEEP_RETRY_MS) return false;
+  return true;
+}
+
+async function markAlertSwept(db: D1Database, rev: number, day: string): Promise<void> {
+  const dayKey = Number(String(day || '').replace(/-/g, '')) || 0;
+  const at = new Date().toISOString();
+  const upsert = db.prepare(
+    'INSERT INTO mail_cursor (key, value, at) VALUES (?, ?, ?) ' +
+    'ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at',
+  );
+  await db.batch([
+    upsert.bind('sweep_day', dayKey, at),
+    upsert.bind('sweep_rev', Math.max(0, Math.round(Number(rev) || 0)), at),
+    upsert.bind('sweep_at', Date.now(), at),
+  ]);
+}
+
+/** True when an event stream has rows to read or a disabled cursor to move. */
+async function eventSweepNeedsRun(db: D1Database, settings: Settings): Promise<boolean> {
+  if (!settings.notify.email) return false;
+  const topRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').first<{ id: number }>();
+  const topId = Number(topRow?.id) || 0;
+  const { results } = await db
+    .prepare("SELECT key, value FROM mail_cursor WHERE key IN ('security','sales','turn')")
+    .all<{ key: string; value: number }>();
+  const cur = new Map<string, number>();
+  for (const row of results || []) cur.set(String(row.key), Number(row.value) || 0);
+  const need = (key: string, on: boolean) => {
+    if (!cur.has(key)) return true; // seed the stream on its first run
+    const value = cur.get(key) || 0;
+    return on ? value < topId : value !== topId;
+  };
+  return need('security', !!settings.notify.adminInstant)
+    || need('sales', !!settings.notify.salesMail)
+    || need('turn', !!settings.notify.turnMail);
+}
+
+/**
  * Works out who needs chasing today and raises exactly one alert per person per
  * order per day. Runs from the cron trigger, and can be run by hand from the
  * Settings screen so nobody has to wait for midnight to test it.
@@ -12935,18 +12996,22 @@ export default {
     ctx.waitUntil(
       (async () => {
         try {
-          await ensureSchemaOnce(env.DB);
+          const rev = await ensureSchemaOnce(env.DB);
           const settings = await getSettings(env.DB);
           const { due, date, hour, minute } = digestIsDue(settings);
 
-          const sweep = await runAlertSweep(env, env.DB);
-          console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+          if (await alertSweepDue(env.DB, rev, date)) {
+            const sweep = await runAlertSweep(env, env.DB);
+            console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+            const after = await env.DB.prepare('SELECT n FROM revision WHERE id = 1').first<{ n: number }>();
+            await markAlertSwept(env.DB, Number(after?.n ?? rev?.n ?? 0), date);
+          }
 
           // Event mail rides the same tick: a security fact or a new order is
           // mailed within five minutes, and the claim rules make a repeated tick
           // harmless. It is skipped entirely when the master switch is off, so a
           // paused workspace writes nothing to the audit log it does not need.
-          if (settings.notify.email) {
+          if (settings.notify.email && await eventSweepNeedsRun(env.DB, settings)) {
             const events = await runEventSweep(env, env.DB);
             console.log('event mail', JSON.stringify({ cron: event.cron, ...events }));
           }

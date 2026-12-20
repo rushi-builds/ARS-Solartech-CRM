@@ -2918,11 +2918,16 @@ export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
  * to remember to update. One grouped query, not one per order.
  */
 export async function lastActivityByOrder(db: D1Database): Promise<Map<string, string>> {
+  // One index seek per order, not a GROUP BY over the whole audit trail. The
+  // old query read every event row on every snapshot (1,000+ rows at 17 orders),
+  // so a burst of snapshots could spend the whole daily D1 row budget in an
+  // afternoon. (entity, entity_id, at) makes each order's newest event a seek.
   const { results } = await db
     .prepare(
-      `SELECT entity_id, MAX(at) AS at FROM events
-       WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
-       GROUP BY entity_id`,
+      `SELECT o.id AS entity_id,
+              (SELECT MAX(e.at) FROM events e
+                WHERE e.entity = 'order' AND e.entity_id = o.id AND e.at IS NOT NULL) AS at
+         FROM orders o`,
     )
     .all<{ entity_id: string; at: string }>();
   const out = new Map<string, string>();

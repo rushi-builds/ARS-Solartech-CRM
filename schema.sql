@@ -204,6 +204,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_due      ON orders(due_date);
 CREATE INDEX IF NOT EXISTS idx_stage_order     ON order_stages(order_id);
 CREATE INDEX IF NOT EXISTS idx_disp_order      ON dispatches(order_id);
 CREATE INDEX IF NOT EXISTS idx_events_at       ON events(at DESC);
+CREATE INDEX IF NOT EXISTS idx_events_order_activity ON events(entity, entity_id, at);
 
 -- A like on a person's profile card. One row per (viewer, profile) pair.
 -- The QC inspection: one row per checklist line per order. A line is either

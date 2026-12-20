@@ -377,10 +377,7 @@ async function syncFetchDelta(signal) {
   const empty = !data.expanded || Object.keys(data.expanded).length === 0;
   if (empty && !(data.deleted || []).length) {
     // Nothing moved; still record where the server is so the next check is cheap.
-    SYNC.token = String(data.revision);
-    SYNC.seq = Number(data.seq);
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
+    markDeltaSynced(data);
     return null;
   }
   return data;
@@ -500,7 +497,17 @@ async function syncTick() {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }
     const held = S.d.__pending;
-    if (held) { delete S.d.__pending; }
+    if (held) {
+      delete S.d.__pending;
+      applyDelta(held);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      render();
+      SYNC.pending = false;
+      syncPaint(true);
+      SYNC.timer = setTimeout(syncTick, nextPollDelay());
+      return;
+    }
     await syncPull();
     SYNC.timer = setTimeout(syncTick, nextPollDelay());
     return;
@@ -1485,6 +1492,28 @@ function mergeMeta(next) {
 }
 
 /**
+ * Move the sync cursor to the server position carried by a payload.
+ *
+ * Every applied answer - a delta, a full snapshot, or the empty poll - has to
+ * advance the cursor. Without this the next poll asked for the same change
+ * again, applied it again, and (for an order change) pulled a full bootstrap
+ * each time: a refresh loop that read the whole workspace and the audit log
+ * every few seconds from one open tab.
+ */
+function markDeltaSynced(payload) {
+  if (!payload) return;
+  if (payload.revision !== undefined && payload.revision !== null && payload.revision !== '') {
+    SYNC.token = String(payload.revision);
+  }
+  if (payload.seq !== undefined && payload.seq !== null && Number.isFinite(Number(payload.seq))) {
+    SYNC.seq = Number(payload.seq);
+  }
+  SYNC.lastSync = Date.now();
+  SYNC.lastError = null;
+  SYNC.failures = 0;
+}
+
+/**
  * Applies a delta payload to the workspace in place.
  *
  * Every key is optional: a missing key means "unchanged", which is what keeps
@@ -1492,12 +1521,11 @@ function mergeMeta(next) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
+  markDeltaSynced(payload);
   if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
     const dayChanged = S.d && S.d.today !== payload.snapshot.today;
     S.d = payload.snapshot;
     S.fresh = true;
-    SYNC.token = String(payload.revision);
-    SYNC.seq = Number(payload.seq);
     if (dayChanged && S.sales) {
       S.sales.today = S.d.today;
       S.sales.fresh = false;

@@ -210,7 +210,59 @@ console.log('\nonly an unscopable change costs a full snapshot');
   ok(many.note === 'full', 'and so does a change list too big to describe', many.note);
 }
 
-/* ── 5. the browser's poll interval follows the socket ──────────────────── */
+/* ── 5. a delta advances the cursor, so the next poll is free ───────────── */
+console.log('\nan applied delta advances the sync cursor');
+{
+  const app = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
+  const from = app.indexOf('function markDeltaSynced');
+  const to = app.indexOf('function refreshDerived', from);
+  ok(from >= 0 && to > from, 'the cursor helper sits beside applyDelta');
+  const deltaBody = from >= 0 && to > from ? app.slice(from, to) : '';
+  ok(/function applyDelta\(payload\) \{\s*markDeltaSynced\(payload\);/.test(deltaBody),
+    'every applied delta records its revision and event cursor');
+  ok(/SYNC\.token = String\(payload\.revision\)/.test(deltaBody) && /SYNC\.seq = Number\(payload\.seq\)/.test(deltaBody),
+    'both the change token and the newest event id move');
+  ok(/SYNC\.failures = 0/.test(deltaBody), 'and a good answer clears the backoff');
+  const tick = app.slice(app.indexOf('async function syncTick'), app.indexOf('function stopSync'));
+  ok(/const held = S\.d\.__pending;/.test(tick) && /applyDelta\(held\)/.test(tick),
+    'a delta held during typing is applied, not fetched again');
+  ok(/markDeltaSynced\(data\);/.test(app), 'an empty poll records the cursor too');
+}
+
+/* ── 6. the snapshot's last-activity query follows an index ─────────────── */
+console.log('\nthe last-activity lookup does not scan the audit trail');
+{
+  const fs = await import('node:fs');
+  const db = fs.readFileSync('src/db.ts', 'utf8');
+  const start = db.indexOf('export async function lastActivityByOrder');
+  const end = db.indexOf('export function dashboard', start);
+  const body = start >= 0 && end > start ? db.slice(start, end) : '';
+  ok(/FROM orders o/.test(body), 'it walks the orders');
+  ok(/WHERE e\.entity = 'order' AND e\.entity_id = o\.id/.test(body),
+    'and asks each order for its own newest event');
+  ok(!/GROUP BY entity_id/.test(body), 'not a GROUP BY over every event row');
+  const schema = fs.readFileSync('src/schema.ts', 'utf8');
+  const schemaSql = fs.readFileSync('schema.sql', 'utf8');
+  ok(/idx_events_order_activity ON events\(entity, entity_id, at\)/.test(schema), 'backed by a covering index');
+  ok(/idx_events_order_activity ON events\(entity, entity_id, at\)/.test(schemaSql), 'and the reference schema carries it');
+}
+
+/* ── 7. the five-minute tick skips heavy sweeps when nothing moved ──────── */
+console.log('\nthe idle five-minute tick stays below the CPU limit');
+{
+  const worker = (await import('node:fs')).readFileSync('src/worker.ts', 'utf8');
+  const sched = worker.slice(worker.indexOf('async scheduled('));
+  ok(/alertSweepDue\(env\.DB, rev, date\)/.test(sched), 'the alert sweep is gated on a new day, a change, or an hour');
+  ok(/markAlertSwept\(env\.DB/.test(sched), 'and records what it swept');
+  ok(/eventSweepNeedsRun\(env\.DB, settings\)/.test(sched), 'event mail skips when all cursors are at the audit head');
+  const gate = worker.slice(worker.indexOf('async function alertSweepDue'), worker.indexOf('async function runAlertSweep'));
+  ok(/sameDay && sameRev && Date\.now\(\) - lastAt < ALERT_SWEEP_RETRY_MS/.test(gate),
+    'a quiet workspace on the same day skips the sweep');
+  ok(/eventSweepNeedsRun/.test(worker) && /value < topId/.test(gate),
+    'an event stream with a new audit row still runs');
+}
+
+/* ── 8. the browser's poll interval follows the socket ──────────────────── */
 console.log('\nthe browser polls once a minute while its socket is open');
 {
   const app = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
