@@ -9037,3 +9037,39 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .prof2 .profile-work { padding: 16px; }
 .prof2 .profile-work-list + .profile-work-list { border-top: 1px solid var(--line); }
 @media (max-width: 520px) { .prof2 .usage-today b { font-size: 18px; } }
+
+/* Profile overview: compact, colourful summaries with room for real records. */
+.prof2 .profile-usage {
+  border-color: var(--accent-line);
+  background: radial-gradient(circle at 94% 0%, var(--accent-soft), transparent 54%), var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.prof2 .usage-today small { color: var(--accent-text); }
+.prof2 .usage-today b { line-height: 1.2; }
+.prof2 .usage-pulse { background: var(--accent-soft); color: var(--accent-text); }
+.prof2 .profile-usage details { border-color: var(--accent-line); }
+.prof2 .profile-usage summary { color: var(--text-2); font-size: 12px; }
+.prof2 .profile-usage details p { margin: 5px 0; }
+.prof2 .profile-work { border: 0; padding: 0; background: transparent; }
+.prof2 .profile-work-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.prof2 .profile-work-head h4 { font-size: 15px; margin: 0; }
+.prof2 .profile-work-head small { color: var(--text-3); font-size: 11px; }
+.prof2 .profile-work > p { margin: 4px 0 10px; }
+.prof2 .profile-work-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.prof2 .profile-work-list { min-width: 0; border: 1px solid var(--t-blue-line); border-radius: 13px; background: var(--t-blue-soft); overflow: hidden; }
+.prof2 .profile-work-list + .profile-work-list { border-top: 1px solid var(--t-blue-line); }
+.prof2 .profile-work-list.is-complete { border-color: var(--ok-line); background: var(--ok-soft); }
+.prof2 .profile-work-list.is-enquiries { border-color: var(--t-violet-line); background: var(--t-violet-soft); }
+.prof2 .profile-work-list.is-closed { border-color: var(--accent-line); background: var(--accent-soft); }
+.prof2 .profile-work-list summary { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; list-style: none; padding: 12px; font-size: 12px; line-height: 1.3; }
+.prof2 .profile-work-list summary::-webkit-details-marker { display: none; }
+.prof2 .profile-work-list summary b { font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
+.prof2 .profile-work-list summary i { font-style: normal; font-size: 16px; color: var(--text-3); }
+.prof2 .profile-work-items { padding: 0 10px 8px; }
+.prof2 .profile-work-list button { gap: 8px; align-items: center; border-top: 1px solid var(--line-2); padding: 9px 1px; font-size: 12px; }
+.prof2 .profile-work-list button b { flex: 0 0 auto; }
+.prof2 .profile-work-list button span { min-width: 0; overflow-wrap: anywhere; text-align: right; color: var(--text-2); }
+.prof2 .profile-work-list button i { font-style: normal; color: var(--text-3); }
+.prof2 .profile-work-list p { margin: 2px 0 5px; }
+.prof2 [data-usage-history] > small { display: block; line-height: 1.5; margin-top: 10px; }
+@media (max-width: 520px) { .prof2 .profile-work-grid { grid-template-columns: 1fr; } }
