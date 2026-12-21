@@ -13818,7 +13818,7 @@ function profileWorkHtml(u, history = [], failed = false, leads = []) {
     ${list.length ? list.map(({o}) => `<button type="button" data-act="profile-order" data-id="${esc(o.id)}">${esc(o.id)} <span>${esc(o.customer || 'Customer')}</span></button>`).join('') : '<p>No recorded orders.</p>'}</details>`;
   const leadSection = (title, list) => `<details class="profile-work-list"><summary>${esc(title)} <b>${list.length}</b></summary>
     ${list.length ? list.map((l) => `<button type="button" data-act="profile-lead" data-id="${esc(l.id)}">${esc(l.no)} <span>${esc(l.prospect)}</span></button>`).join('') : '<p>No recorded enquiries.</p>'}</details>`;
-  return `<section class="profile-work"><h4>Work overview</h4><p>${failed ? 'Past completion history could not be loaded. Reopen the profile to retry.' : 'Current assignments and recorded completions; earlier history may be incomplete.'}</p>
+  return `<section class="profile-work"><h4>Work overview</h4><p>${failed ? 'History unavailable. Reopen to retry.' : 'Recorded work; earlier history may be incomplete.'}</p>
     ${choices.length || sales ? section('Active orders', entries.filter((x) => x.active)) + section('Completed orders', entries.filter((x) => x.done)) : ''}
     ${salesLeads && !failed ? leadSection('Open enquiries', leads.filter((l) => l.open)) + leadSection('Closed enquiries', leads.filter((l) => !l.open)) : ''}</section>`;
 }
@@ -13835,8 +13835,8 @@ async function loadProfileWork(u) {
 }
 
 function usageTime(seconds) {
-  const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60);
-  return `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+  const total = Math.floor(Math.max(0, Number(seconds) || 0));
+  return `${Math.floor(total / 3600)} hr ${Math.floor(total / 60) % 60} min ${total % 60} sec`;
 }
 async function loadProfileActivity(sub) {
   const host = document.querySelector('[data-profile-activity]');
@@ -13845,10 +13845,11 @@ async function loadProfileActivity(sub) {
     const data = await api(`/api/users/${encodeURIComponent(sub)}/profile-activity`);
     if (!host.isConnected || host.dataset.profileActivity !== String(sub)) return;
     const today = (data.days || []).find((d) => d.day === data.today);
-    host.innerHTML = `<div><b>Today: ${esc(usageTime(today && today.seconds))}</b><small>Active CRM use, estimated</small></div>
-      <details><summary>Usage history</summary><p><b>Total ${esc(usageTime(data.totalSeconds))}</b></p>
-      ${(data.days || []).length ? data.days.map((d) => `<p>${esc(fmt(d.day))} <b>${esc(usageTime(d.seconds))}</b></p>`).join('') : '<p>No recorded usage yet.</p>'}
-      <small>Recorded from rollout in 15-second intervals. Unfocused or hidden tabs and time after 2 minutes without interaction are excluded.</small></details>`;
+    const expanded = !!host.querySelector('details[open]');
+    host.innerHTML = `<div class="usage-today"><span><small>ACTIVE TIME · TODAY</small><b>${today ? esc(usageTime(today.seconds)) : 'No time recorded yet'}</b></span><span class="usage-pulse" aria-hidden="true">◷</span></div>
+      <details ${expanded ? 'open' : ''}><summary>Usage history</summary><p><span>Total</span><b>${esc(usageTime(data.totalSeconds))}</b></p>
+      ${(data.days || []).length ? data.days.map((d) => `<p><span>${esc(fmt(d.day))}</span><b>${esc(usageTime(d.seconds))}</b></p>`).join('') : '<p>No recorded usage yet.</p>'}
+      <small>Visible, focused activity only. Pauses after 2 minutes idle. Older usage is estimated in 15-second intervals; recent usage updates about every 15 seconds.</small></details>`;
     const card = host.closest('.prof2');
     const first = card && card.querySelector('[data-profile-first]');
     const last = card && card.querySelector('[data-profile-last]');
@@ -13917,7 +13918,6 @@ function personCardModal(u) {
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
         ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
-      ${canManage ? '<p class="prof2-note">Only an admin or manager can manage members. Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
     </div>`;
 
   modal({
@@ -13929,7 +13929,16 @@ function personCardModal(u) {
     onSubmit() { closeModal(); },
   });
   wirePersonLikes(u.sub);
-  if (canActivity) void loadProfileActivity(u.sub);
+  if (canActivity) {
+    void loadProfileActivity(u.sub);
+    const activityHost = document.querySelector('[data-profile-activity]');
+    const refreshActivity = () => {
+      if (!activityHost || !activityHost.isConnected) return;
+      if (!activityHost.contains(document.activeElement)) void loadProfileActivity(u.sub);
+      setTimeout(refreshActivity, 15000);
+    };
+    setTimeout(refreshActivity, 15000);
+  }
   if (['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap)) void loadProfileWork(u);
 }
 
@@ -26976,15 +26985,51 @@ async function boot() {
 }
 
 if (typeof window !== 'undefined' && document.getElementById('shell')) {
-  let profileLastInteraction = 0;
-  const noteProfileInteraction = () => { if (document.visibilityState === 'visible' && document.hasFocus()) profileLastInteraction = Date.now(); };
-  for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(kind, noteProfileInteraction, { passive: true });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') profileLastInteraction = 0; });
-  window.addEventListener('blur', () => { profileLastInteraction = 0; });
+  let profileLastInteraction = 0, profilePreviousTick = 0, profileSending = false, profileOwner = '';
+  const profilePending = new Map();
+  const profileEligible = (now) => !!(S.d && S.d.me && document.visibilityState === 'visible' && document.hasFocus() && profileLastInteraction && now - profileLastInteraction <= 120000);
+  const syncProfileOwner = () => {
+    const owner = String((S.d && S.d.me && S.d.me.sub) || '');
+    if (owner !== profileOwner) { profilePending.clear(); profilePreviousTick = 0; profileLastInteraction = 0; profileOwner = owner; }
+  };
+  const noteProfileInteraction = () => { syncProfileOwner(); if (document.visibilityState === 'visible' && document.hasFocus()) profileLastInteraction = Date.now(); };
+  const flushProfileUsage = async () => {
+    if (profileSending || !profilePending.size) return;
+    if (!S.d || !S.d.me || String(S.d.me.sub) !== profileOwner) { profilePending.clear(); return; }
+    const nowMinute = Math.floor(Date.now() / 60000);
+    for (const minute of profilePending.keys()) if (minute < nowMinute - 2 || minute > nowMinute) profilePending.delete(minute);
+    const minutes = [...profilePending].map(([minute, bits]) => ({ minute, low: bits.low, high: bits.high }));
+    if (!minutes.length) return;
+    const sentOwner = profileOwner;
+    profileSending = true;
+    try {
+      await api('/api/me/active-usage-seconds', 'POST', { minutes });
+      if (profileOwner !== sentOwner) return;
+      for (const sent of minutes) {
+        const bits = profilePending.get(sent.minute);
+        if (!bits) continue;
+        bits.low &= ~sent.low; bits.high &= ~sent.high;
+        if (!bits.low && !bits.high) profilePending.delete(sent.minute);
+      }
+    } catch { /* Retain recent seconds for the next retry, never manufacture missing time. */ }
+    finally { profileSending = false; }
+  };
+  for (const kind of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(kind, noteProfileInteraction, { passive: true });
+  const pauseProfile = () => { profileLastInteraction = 0; profilePreviousTick = 0; void flushProfileUsage(); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') pauseProfile(); });
+  window.addEventListener('blur', pauseProfile);
   setInterval(() => {
-    if (!S.d || !S.d.me || document.visibilityState !== 'visible' || !document.hasFocus() || !profileLastInteraction || Date.now() - profileLastInteraction > 120000) return;
-    void api('/api/me/active-usage', 'POST', {}).catch(() => {});
-  }, 15000);
+    const now = Date.now();
+    syncProfileOwner();
+    if (profileEligible(now) && profilePreviousTick && now - profilePreviousTick >= 800 && now - profilePreviousTick <= 1500) {
+      const second = Math.floor(now / 1000) - 1, minute = Math.floor(second / 60), index = second % 60;
+      const bits = profilePending.get(minute) || { low: 0, high: 0 };
+      if (index < 30) bits.low |= 1 << index; else bits.high |= 1 << (index - 30);
+      profilePending.set(minute, bits);
+    }
+    profilePreviousTick = profileEligible(now) ? now : 0;
+  }, 1000);
+  setInterval(() => { void flushProfileUsage(); }, 15000);
   try {
     boot().catch((e) => {
       if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');

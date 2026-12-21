@@ -523,4 +523,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_outside_once ON outside_jobs(order_id, ven
 
 -- Private active-usage estimate; one bit per 15-second slot.
 CREATE TABLE IF NOT EXISTS profile_usage (sub TEXT NOT NULL, minute INTEGER NOT NULL, slots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute));
+-- Second-resolution usage from the new tracker; legacy estimates remain separate.
+CREATE TABLE IF NOT EXISTS profile_usage_seconds (sub TEXT NOT NULL, minute INTEGER NOT NULL, low INTEGER NOT NULL DEFAULT 0, high INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute));
 CREATE INDEX IF NOT EXISTS idx_events_profile_work ON events(entity, action, entity_id, id);

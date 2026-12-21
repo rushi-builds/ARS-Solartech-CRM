@@ -1068,6 +1068,7 @@ export async function deleteUserAccount(db: D1Database, sub: string): Promise<vo
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM profile_usage WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM profile_usage_seconds WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM user_likes WHERE from_sub = ? OR to_sub = ?').bind(sub, sub),
     db.prepare('DELETE FROM notification_reads WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM alerts WHERE sub = ?').bind(sub),
