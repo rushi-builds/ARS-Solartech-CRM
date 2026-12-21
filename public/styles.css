@@ -3172,6 +3172,13 @@ th.pick input, td.pick input { cursor: pointer; }
   margin: 0; font-size: 13px; line-height: 1.55; color: var(--text);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* An @mention in a saved note: the person named in the words, not a dead @. */
+.note-body .note-at-tag {
+  color: var(--accent-ink, var(--accent));
+  background: var(--accent-soft);
+  border-radius: 5px; padding: 0 3px;
+  font-weight: 600;
+}
 /* The @ list, in the flow between the box and its toolbar so it can never be
    clipped by the card and never covers the line being typed. */
 .note-mentions {
