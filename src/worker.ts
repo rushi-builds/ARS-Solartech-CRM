@@ -2297,6 +2297,33 @@ app.post('/api/me/active-usage', async (c) => {
   return c.json({ ok: true });
 });
 
+// Up to 30 one-second bits in each half-minute. OR makes retries, tabs and
+// devices idempotent. Reject stale/future seconds rather than inventing time.
+app.post('/api/me/active-usage-seconds', async (c) => {
+  const me: User = c.get('user');
+  const body = await c.req.json().catch(() => ({})) as { minutes?: unknown };
+  if (!body || !Array.isArray(body.minutes) || body.minutes.length > 4) return c.json({ error: 'invalid_usage' }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const writes = [];
+  for (const item of body.minutes) {
+    const { minute, low, high } = item || {};
+    if (![minute, low, high].every(Number.isSafeInteger) || low < 0 || high < 0 || low >= 2 ** 30 || high >= 2 ** 30) return c.json({ error: 'invalid_usage' }, 400);
+    if (minute < Math.floor((now - 180) / 60) || minute > Math.floor(now / 60)) continue;
+    let validLow = 0, validHigh = 0;
+    for (let i = 0; i < 60; i++) {
+      const second = minute * 60 + i;
+      if (second < now - 180 || second >= now) continue;
+      if (i < 30 && (low & (1 << i))) validLow |= 1 << i;
+      if (i >= 30 && (high & (1 << (i - 30)))) validHigh |= 1 << (i - 30);
+    }
+    if (validLow || validHigh) writes.push(c.env.DB.prepare(`INSERT INTO profile_usage_seconds (sub, minute, low, high) VALUES (?, ?, ?, ?)
+      ON CONFLICT(sub, minute) DO UPDATE SET low = profile_usage_seconds.low | excluded.low, high = profile_usage_seconds.high | excluded.high`)
+      .bind(me.sub, minute, validLow, validHigh));
+  }
+  if (writes.length) await c.env.DB.batch(writes);
+  return c.json({ ok: true });
+});
+
 // Recorded completions for the floors the viewer may open. Never infer a
 // previous team from today's assignment and never expose another floor's work.
 app.get('/api/users/:sub/profile-work-history', async (c) => {
@@ -2331,9 +2358,20 @@ app.get('/api/users/:sub/profile-activity', async (c) => {
   const sub = c.req.param('sub');
   const login = await c.env.DB.prepare('SELECT first_login_at, last_login_at FROM users WHERE sub = ?').bind(sub).first<any>();
   if (!login) return c.json({ error: 'not_found' }, 404);
-  const rows = await c.env.DB.prepare(`SELECT date(minute * 60, 'unixepoch', '+05:30') AS day,
-    SUM(((slots & 1) != 0) + ((slots & 2) != 0) + ((slots & 4) != 0) + ((slots & 8) != 0)) * 15 AS seconds
-    FROM profile_usage WHERE sub = ? GROUP BY day ORDER BY day DESC`).bind(sub).all<any>();
+  // Expand legacy 15-second estimates into the same bitmap before unioning,
+  // so overlapping old and new clients cannot count a second twice.
+  // Aggregate in D1, returning one row per day rather than every active minute.
+  const bitCount = (column: string) => Array.from({ length: 30 }, (_, i) => `(((${column}) & ${2 ** i}) != 0)`).join(' + ');
+  const low = `(low | CASE WHEN (slots & 1) != 0 THEN 32767 ELSE 0 END | CASE WHEN (slots & 2) != 0 THEN 1073709056 ELSE 0 END)`;
+  const high = `(high | CASE WHEN (slots & 4) != 0 THEN 32767 ELSE 0 END | CASE WHEN (slots & 8) != 0 THEN 1073709056 ELSE 0 END)`;
+  const rows = await c.env.DB.prepare(`WITH minutes AS (
+      SELECT minute, slots, 0 AS low, 0 AS high FROM profile_usage WHERE sub = ?
+      UNION ALL SELECT minute, 0 AS slots, low, high FROM profile_usage_seconds WHERE sub = ?
+    ), combined AS (
+      SELECT minute, MAX(slots) AS slots, MAX(low) AS low, MAX(high) AS high FROM minutes GROUP BY minute
+    ) SELECT date(minute * 60, 'unixepoch', '+05:30') AS day,
+      SUM(${bitCount(low)} + ${bitCount(high)}) AS seconds
+    FROM combined GROUP BY day ORDER BY day DESC`).bind(sub, sub).all<any>();
   const days = rows.results || [];
   return c.json({ firstSignIn: login.first_login_at || null, lastSignIn: login.last_login_at || null,
     today: todayISO(), days, totalSeconds: days.reduce((n: number, r: any) => n + Number(r.seconds || 0), 0) });
@@ -9226,7 +9264,7 @@ const BACKUP_TABLES = [
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
-  'doc_links', 'user_likes', 'notification_reads', 'profile_usage',
+  'doc_links', 'user_likes', 'notification_reads', 'profile_usage', 'profile_usage_seconds',
   // The bill of material: the configurations the design floor maintains, and the
   // sheet as it was sold on each order.
   'bom_configs', 'bom_config_lines', 'order_bom',
@@ -9293,7 +9331,7 @@ app.get('/api/backup', async (c) => {
     `${u.name || 'user'} took a full backup`);
   const data: Record<string, Array<Record<string, unknown>>> = {};
   for (const table of BACKUP_TABLES) {
-    if (table === 'profile_usage' && !caps.profile_activity) continue;
+    if ((table === 'profile_usage' || table === 'profile_usage_seconds') && !caps.profile_activity) continue;
     let res: any;
     try {
       res = await db.prepare(`SELECT * FROM ${table}`).all();

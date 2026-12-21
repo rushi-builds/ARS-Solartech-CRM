@@ -81,7 +81,8 @@ async function buildPage(me, capabilities, likes = 3) {
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   const originalInterval = window.setInterval.bind(window);
   window.setInterval = (fn, ms, ...args) => {
-    if (ms === 15000) { window.__profileTick = fn; return 912345; }
+    if (ms === 1000) { window.__profileTick = fn; return 912344; }
+    if (ms === 15000) { window.__profileFlush = fn; return 912345; }
     return originalInterval(fn, ms, ...args);
   };
   window.open = () => ({});
@@ -166,7 +167,7 @@ console.log('a person tile opens that person');
   ok(!/prof-row[^>]*>.{0,80}Last sign-in/i.test(modal.innerHTML),
     'and is not repeated as a row of its own');
   ok(/First sign-in/i.test(text), 'and when they first signed in');
-  ok(/Today: 1 hr 20 min/.test(text) && /Total 1 hr 20 min/.test(text), 'today and total are visible from recorded usage');
+  ok(/ACTIVE TIME · TODAY\s*1 hr 20 min 0 sec/.test(text) && /Total\s*1 hr 20 min 0 sec/.test(text), 'today and total are visible from recorded usage');
   ok(!!modal.querySelector('.profile-usage details'), 'usage history is an expandable dropdown');
   ok(!/Member since/i.test(text), 'member since is not a row on this card');
   ok(!!modal.querySelector('.prof2-like'), 'the heart and its count are drawn');
@@ -321,27 +322,28 @@ console.log('only recent interaction in a visible tab reports active usage');
   window.Date.now = () => now;
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
   window.document.hasFocus = () => true;
-  const count = () => writes.filter((w) => w.url.endsWith('/api/me/active-usage')).length;
-  window.__profileTick(); await wait(10);
+  const count = () => writes.filter((w) => w.url.endsWith('/api/me/active-usage-seconds')).length;
+  window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 0, 'no usage before a user interaction');
   window.document.dispatchEvent(new window.Event('pointerdown', {bubbles:true}));
-  now += 15000; window.__profileTick(); await wait(10);
-  ok(count() === 1, 'recent visible interaction reports a usage interval');
+  window.__profileTick(); now += 1000; window.__profileTick();
+  window.__profileFlush(); await wait(10);
+  ok(count() === 1 && writes.at(-1).body.minutes.length === 1, 'visible interaction records real elapsed seconds');
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'hidden'});
   window.document.dispatchEvent(new window.Event('visibilitychange'));
-  now += 15000; window.__profileTick(); await wait(10);
+  now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 1, 'hidden tab reports no usage');
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
-  window.__profileTick(); await wait(10);
+  window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 1, 'returning to tab alone does not count without interaction');
   window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
   window.document.hasFocus = () => false;
   window.dispatchEvent(new window.Event('blur'));
-  now += 15000; window.__profileTick(); await wait(10);
+  now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 1, 'unfocused window reports no usage');
   window.document.hasFocus = () => true;
   window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
-  now += 120001; window.__profileTick(); await wait(10);
+  now += 120001; window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 1, 'idle beyond two minutes reports no usage');
 }
 

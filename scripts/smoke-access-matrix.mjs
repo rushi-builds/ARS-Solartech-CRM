@@ -177,6 +177,15 @@ ok(!!adminData.firstSignIn && !!adminData.lastSignIn, 'admin sees actual recorde
 await Promise.all(Array.from({length: 8}, () => fetch(`${BASE}/api/me/active-usage`, {method:'POST', headers:{...H,cookie:sc}, body:'{}'})));
 const afterUsage = await (await fetch(BASE + privatePath, {headers:{cookie:ac}})).json();
 ok(afterUsage.totalSeconds >= 15 && afterUsage.totalSeconds <= 30, 'overlapping concurrent tabs do not multiply one interval', String(afterUsage.totalSeconds));
+const second = Math.floor(Date.now() / 1000) - 3;
+const minute = Math.floor(second / 60), idx = second % 60;
+const payload = JSON.stringify({ minutes: [{ minute, low: idx < 30 ? 1 << idx : 0, high: idx >= 30 ? 1 << (idx - 30) : 0 }] });
+const writes = await Promise.all(Array.from({length: 8}, () => fetch(`${BASE}/api/me/active-usage-seconds`, {method:'POST', headers:{...H,cookie:dc}, body:payload})));
+ok(writes.every(r => r.status === 200), 'concurrent second-resolution reports succeed');
+const designPath = `/api/users/${encodeURIComponent(design.sub)}/profile-activity`;
+const exact = await (await fetch(BASE + designPath, {headers:{cookie:ac}})).json();
+ok(exact.totalSeconds === 1, 'duplicate reports for one second count exactly once', String(exact.totalSeconds));
+ok((await fetch(`${BASE}/api/me/active-usage-seconds`, {method:'POST', headers:{...H,cookie:dc}, body:JSON.stringify({minutes:[{minute,low:-1,high:0}]})})).status === 400, 'malformed bitmap is rejected');
 const adminBoot = await bootOf(ac);
 const peopleGrant = { ...adminBoot.settings.accessPeople, [sales.sub]: ['page_sales', 'profile_activity'] };
 const grant = await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:ac}, body:JSON.stringify({...adminBoot.settings, accessPeople:peopleGrant})});

@@ -4,6 +4,7 @@
 // Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
 export const DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS profile_usage (sub TEXT NOT NULL, minute INTEGER NOT NULL, slots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
+  `CREATE TABLE IF NOT EXISTS profile_usage_seconds (sub TEXT NOT NULL, minute INTEGER NOT NULL, low INTEGER NOT NULL DEFAULT 0, high INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -1166,7 +1167,7 @@ const REVISION_TABLES = [
 //
 // 45: `idx_events_order_activity` - the snapshot's last-activity lookup was
 // grouping the whole audit log. The index lets each order seek its newest event.
-export const SCHEMA_VERSION = 46;
+export const SCHEMA_VERSION = 47;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

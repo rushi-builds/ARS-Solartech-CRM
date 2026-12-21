@@ -9020,3 +9020,20 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .prof2-actions > strong { flex-basis: 100%; color: var(--text-2); font-size: 12px; }
 
 .profile-loading { color: var(--text-3); font-size: 11px; margin: 4px 0; }
+
+/* Profile: calm, compact surfaces and a clear activity focal point. */
+.prof2 { gap: 16px; }
+.prof2 .prof2-top { align-items: center; padding: 4px 2px; }
+.prof2 .profile-usage { padding: 17px; border-color: var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--panel) 70%); }
+.prof2 .usage-today { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.prof2 .usage-today > span:first-child { display: grid; gap: 7px; }
+.prof2 .usage-today small { color: var(--text-2); font-weight: 700; letter-spacing: .08em; }
+.prof2 .usage-today b { font-size: 21px; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.prof2 .usage-pulse { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 14px; color: var(--accent); background: var(--panel); font-size: 24px; }
+.prof2 .profile-usage details { border-top: 1px solid var(--line-2); margin-top: 15px; padding-top: 2px; }
+.prof2 .profile-usage details p { font-variant-numeric: tabular-nums; color: var(--text-2); padding: 4px 0; }
+.prof2 .profile-usage details p b { color: var(--text); }
+.prof2 .profile-usage details > small { display: block; line-height: 1.5; margin-top: 10px; }
+.prof2 .profile-work { padding: 16px; }
+.prof2 .profile-work-list + .profile-work-list { border-top: 1px solid var(--line); }
+@media (max-width: 520px) { .prof2 .usage-today b { font-size: 18px; } }
