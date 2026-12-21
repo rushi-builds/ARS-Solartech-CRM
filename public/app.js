@@ -13814,13 +13814,17 @@ function profileWorkHtml(u, history = [], failed = false, leads = []) {
     }
     return { o, active, done };
   });
-  const section = (title, list) => `<details class="profile-work-list"><summary>${esc(title)} <b>${list.length}</b></summary>
-    ${list.length ? list.map(({o}) => `<button type="button" data-act="profile-order" data-id="${esc(o.id)}">${esc(o.id)} <span>${esc(o.customer || 'Customer')}</span></button>`).join('') : '<p>No recorded orders.</p>'}</details>`;
-  const leadSection = (title, list) => `<details class="profile-work-list"><summary>${esc(title)} <b>${list.length}</b></summary>
-    ${list.length ? list.map((l) => `<button type="button" data-act="profile-lead" data-id="${esc(l.id)}">${esc(l.no)} <span>${esc(l.prospect)}</span></button>`).join('') : '<p>No recorded enquiries.</p>'}</details>`;
-  return `<section class="profile-work"><h4>Work overview</h4><p>${failed ? 'History unavailable. Reopen to retry.' : 'Recorded work; earlier history may be incomplete.'}</p>
-    ${choices.length || sales ? section('Active orders', entries.filter((x) => x.active)) + section('Completed orders', entries.filter((x) => x.done)) : ''}
-    ${salesLeads && !failed ? leadSection('Open enquiries', leads.filter((l) => l.open)) + leadSection('Closed enquiries', leads.filter((l) => !l.open)) : ''}</section>`;
+  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><i aria-hidden="true">⌄</i></summary>
+    <div class="profile-work-items">${list.length ? list.map((item) => {
+      const id = type === 'order' ? item.o.id : item.id;
+      const label = type === 'order' ? item.o.id : item.no;
+      const name = type === 'order' ? (item.o.customer || 'Customer') : item.prospect;
+      return `<button type="button" data-act="profile-${type}" data-id="${esc(id)}"><b>${esc(label)}</b><span>${esc(name)}</span><i aria-hidden="true">›</i></button>`;
+    }).join('') : `<p>No recorded ${type === 'order' ? 'orders' : 'enquiries'}.</p>`}</div></details>`;
+  return `<section class="profile-work"><div class="profile-work-head"><h4>Work overview</h4><small>${failed ? 'History unavailable' : 'Recorded work'}</small></div>
+    ${failed ? '<p>History unavailable. Reopen to retry.</p>' : '<p>Earlier history may be incomplete.</p>'}<div class="profile-work-grid">
+    ${choices.length || sales ? section('Active orders', entries.filter((x) => x.active), 'order', 'is-active') + (!failed ? section('Completed orders', entries.filter((x) => x.done), 'order', 'is-complete') : '') : ''}
+    ${salesLeads && !failed ? section('Open enquiries', leads.filter((l) => l.open), 'lead', 'is-enquiries') + section('Closed enquiries', leads.filter((l) => !l.open), 'lead', 'is-closed') : ''}</div></section>`;
 }
 
 async function loadProfileWork(u) {
@@ -13845,11 +13849,15 @@ async function loadProfileActivity(sub) {
     const data = await api(`/api/users/${encodeURIComponent(sub)}/profile-activity`);
     if (!host.isConnected || host.dataset.profileActivity !== String(sub)) return;
     const today = (data.days || []).find((d) => d.day === data.today);
-    const expanded = !!host.querySelector('details[open]');
-    host.innerHTML = `<div class="usage-today"><span><small>ACTIVE TIME · TODAY</small><b>${today ? esc(usageTime(today.seconds)) : 'No time recorded yet'}</b></span><span class="usage-pulse" aria-hidden="true">◷</span></div>
-      <details ${expanded ? 'open' : ''}><summary>Usage history</summary><p><span>Total</span><b>${esc(usageTime(data.totalSeconds))}</b></p>
-      ${(data.days || []).length ? data.days.map((d) => `<p><span>${esc(fmt(d.day))}</span><b>${esc(usageTime(d.seconds))}</b></p>`).join('') : '<p>No recorded usage yet.</p>'}
-      <small>Visible, focused activity only. Pauses after 2 minutes idle. Older usage is estimated in 15-second intervals; recent usage updates about every 15 seconds.</small></details>`;
+    // Keep the details and its focused summary in the DOM while refreshing.
+    // A focused history must not freeze the displayed number indefinitely.
+    if (!host.querySelector('[data-usage-value]')) {
+      host.innerHTML = `<div class="usage-today"><span><small>ACTIVE TIME · TODAY</small><b data-usage-value></b></span><span class="usage-pulse" aria-hidden="true">◷</span></div>
+        <details><summary>Usage history</summary><div data-usage-history></div></details>`;
+    }
+    host.querySelector('[data-usage-value]').textContent = today ? usageTime(today.seconds) : 'No time recorded today';
+    host.querySelector('[data-usage-history]').innerHTML = `${(data.days || []).length ? `<p><span>Total</span><b>${esc(usageTime(data.totalSeconds))}</b></p>${data.days.map((d) => `<p><span>${esc(fmt(d.day))}</span><b>${esc(usageTime(d.seconds))}</b></p>`).join('')}` : '<p>No usage recorded yet.</p>'}
+      <small>Visible and focused · pauses after 2 min idle · older time is estimated.</small>`;
     const card = host.closest('.prof2');
     const first = card && card.querySelector('[data-profile-first]');
     const last = card && card.querySelector('[data-profile-last]');
@@ -13912,7 +13920,7 @@ function personCardModal(u) {
       ${canActivity ? `<div class="profile-usage" data-profile-activity="${esc(u.sub)}">Loading active usage...</div>` : ''}
       ${personLinks(u)}
       <div class="prof-rows prof2-fields">${rows.join('')}${canActivity ? '<div class="prof-row"><span>First sign-in</span><b data-profile-first>Loading...</b></div>' : ''}</div>
-      <div data-profile-work="${esc(u.sub)}">${profileWorkHtml(u)}${['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap) ? '<p class="profile-loading">Loading recorded history...</p>' : ''}</div>
+      <div data-profile-work="${esc(u.sub)}">${['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap) ? '<p class="profile-loading">Loading work overview...</p>' : ''}</div>
       ${canManage ? `<div class="prof2-actions"><strong>Account actions</strong>
         ${u.email && u.active ? `<button type="button" class="btn ghost" data-act="welcome-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Send welcome</button>` : ''}
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
@@ -13934,7 +13942,7 @@ function personCardModal(u) {
     const activityHost = document.querySelector('[data-profile-activity]');
     const refreshActivity = () => {
       if (!activityHost || !activityHost.isConnected) return;
-      if (!activityHost.contains(document.activeElement)) void loadProfileActivity(u.sub);
+      void loadProfileActivity(u.sub);
       setTimeout(refreshActivity, 15000);
     };
     setTimeout(refreshActivity, 15000);

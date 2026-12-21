@@ -79,6 +79,11 @@ async function buildPage(me, capabilities, likes = 3) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  const originalTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 15000 && fn.name === 'refreshActivity') { window.__refreshProfile = fn; return 912343; }
+    return originalTimeout(fn, ms, ...args);
+  };
   const originalInterval = window.setInterval.bind(window);
   window.setInterval = (fn, ms, ...args) => {
     if (ms === 1000) { window.__profileTick = fn; return 912344; }
@@ -100,7 +105,7 @@ async function buildPage(me, capabilities, likes = 3) {
       return { ok:true, status:200, json:async () => ({completions: [], leads: [{id:'lead-1', no:'ENQ-1', prospect:'Mohan', open:true}]}) };
     }
     if (url.endsWith('/profile-activity') && method === 'GET') {
-      return { ok: true, status: 200, json: async () => ({ firstSignIn: OWNER.first_login_at, lastSignIn: OWNER.last_login_at, today: '2026-11-27', days: [{day:'2026-11-27',seconds:4800}], totalSeconds:4800 }) };
+      return { ok: true, status: 200, json: async () => ({ firstSignIn: OWNER.first_login_at, lastSignIn: OWNER.last_login_at, today: '2026-11-27', days: [{day:'2026-11-27',seconds:window.__activitySeconds ?? 4800}], totalSeconds:window.__activitySeconds ?? 4800 }) };
     }
     if (url.endsWith('/likes') && method === 'GET') {
       return { ok: true, status: 200, json: async () => ({ ok: true, likes, liked: false }) };
@@ -169,6 +174,14 @@ console.log('a person tile opens that person');
   ok(/First sign-in/i.test(text), 'and when they first signed in');
   ok(/ACTIVE TIME · TODAY\s*1 hr 20 min 0 sec/.test(text) && /Total\s*1 hr 20 min 0 sec/.test(text), 'today and total are visible from recorded usage');
   ok(!!modal.querySelector('.profile-usage details'), 'usage history is an expandable dropdown');
+  const history = modal.querySelector('.profile-usage details');
+  const summary = history.querySelector('summary');
+  history.open = true; summary.focus();
+  window.__activitySeconds = 4807;
+  window.__refreshProfile(); await wait(20);
+  ok(/1 hr 20 min 7 sec/.test(modal.querySelector('[data-usage-value]').textContent), 'focused history does not freeze today’s usage');
+  ok(history.open && doc.activeElement === summary && summary.isConnected, 'refresh preserves the expanded history and keyboard focus');
+
   ok(!/Member since/i.test(text), 'member since is not a row on this card');
   ok(!!modal.querySelector('.prof2-like'), 'the heart and its count are drawn');
   ok(!!modal.querySelector('.modal-x'), 'and the card closes from a corner X');
