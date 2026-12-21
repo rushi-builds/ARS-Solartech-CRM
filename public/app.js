@@ -13790,49 +13790,120 @@ function personLinks(u) {
  * photo and links are yours to correct, and the dialog behind the pencil is the
  * same one Settings → Edit profile opens.
  */
-// Only current stored assignments and completions; legacy history is not inferred.
-function profileWorkHtml(u, history = [], failed = false, leads = []) {
-  const ds = deptListOf(u).map((d) => d.toLowerCase());
-  const choices = [
-    { dept: 'design', stages: ['des'], page: 'page_design' },
-    { dept: 'purchase', stages: ['mat'], page: 'page_purchase' },
-    { dept: 'production', stages: ['ps', 'pf'], page: 'page_production' },
-    { dept: 'qc', stages: ['qc'], page: 'page_qc' },
-    { dept: 'dispatch', stages: ['dsp'], page: 'page_dispatchdesk' },
-  ].filter((x) => ds.includes(x.dept) && (cap(x.page) || cap('page_orders')));
-  const sales = ds.includes('sales') && cap('page_orders');
-  const salesLeads = ds.includes('sales') && cap('page_sales');
-  if (!choices.length && !sales && !salesLeads) return '';
-  const entries = (S.d.orders || []).map((o) => {
-    let active = sales && String(o.owner_sub || '') === String(u.sub) && o.status === 'open';
-    let done = sales && String(o.owner_sub || '') === String(u.sub) && o.status === 'closed';
-    for (const c of choices) for (const stage of c.stages) {
-      const assigned = deskPeople(o, stage).some((p) => String(p.sub) === String(u.sub));
-      const by = String((((o.verif || {})[stage]) || {}).sub || '') === String(u.sub);
-      if (assigned && o.status === 'open' && (!(o.a || {})[stage] || (c.dept === 'production' && stage === 'ps' && !(o.a || {}).pf))) active = true;
-      if (((o.a || {})[stage] && by) || history.some((h) => h.orderId === o.id && h.stage === stage)) done = true;
-    }
-    return { o, active, done };
-  });
-  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><svg class="profile-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
-    <div class="profile-work-items">${list.length ? list.map((item) => {
-      const id = type === 'order' ? item.o.id : item.id;
-      const label = type === 'order' ? item.o.id : item.no;
-      const name = type === 'order' ? (item.o.customer || 'Customer') : item.prospect;
-      return `<button type="button" data-act="profile-${type}" data-id="${esc(id)}" title="${esc(name)}"><b>${esc(label)}</b><span>${esc(name)}</span><i aria-hidden="true">›</i></button>`;
-    }).join('') : `<p>No recorded ${type === 'order' ? 'orders' : 'enquiries'}.</p>`}</div></details>`;
-  return `<section class="profile-work"><div class="profile-work-head"><h4>Work overview</h4><small>${failed ? 'History unavailable' : 'Recorded work'}</small></div>
-    ${failed ? '<p>History unavailable. Reopen to retry.</p>' : '<p>Earlier history may be incomplete.</p>'}<div class="profile-work-grid">
-    ${choices.length || sales ? section('Active orders', entries.filter((x) => x.active), 'order', 'is-active') + (!failed ? section('Completed orders', entries.filter((x) => x.done), 'order', 'is-complete') : '') : ''}
-    ${salesLeads && !failed ? section('Open enquiries', leads.filter((l) => l.open), 'lead', 'is-enquiries') + section('Closed enquiries', leads.filter((l) => !l.open), 'lead', 'is-closed') : ''}</div></section>`;
+// A timestamp uses the viewer's local day and time; a date-only value stays a date.
+function profileWorkDate(v) {
+  if (!v) return 'Not recorded';
+  const raw = String(v);
+  if (!raw.includes('T')) return fmt(raw);
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return 'Not recorded';
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${fmt(day)} · ${clockOf(raw)}`;
 }
-
+// Only current stored assignments and completions; legacy history is not inferred.
+function profileWorkHtml(u, history = [], failed = false, leads = [], assignments = []) {
+  const sub = String(u.sub), departments = deptListOf(u).map((d) => d.toLowerCase());
+  const choices = [
+    { stage: 'sal', page: 'page_orders', dept: 'Sales', arrived: () => false },
+    { stage: 'des', page: 'page_design', dept: 'Design', arrived: () => true },
+    { stage: 'apr', page: 'page_design', dept: 'Design', arrived: (o) => !!(o.a || {}).des },
+    { stage: 'mat', page: 'page_purchase', dept: 'Purchase', arrived: (o) => !!(o.a || {}).des },
+    { stage: 'pf', page: 'page_production', dept: 'Production', assignedStage: 'ps', arrived: (o) => !!(o.a || {}).mat },
+    { stage: 'qc', page: 'page_qc', dept: 'QA / QC', arrived: (o) => !!(o.a || {}).pf },
+    { stage: 'dsp', page: 'page_dispatchdesk', dept: 'Dispatch', arrived: (o) => !!(o.a || {}).qc },
+  ].filter((x) => cap(x.page) || cap('page_orders'));
+  const orders = S.d.orders || [], ongoing = [], completed = [];
+  const stageName = (stage) => (((S.d.meta || {}).stages || []).find((x) => x.key === stage) || {}).label || stage;
+  const teamHas = (team, fallback) => {
+    try { return (JSON.parse(team || '[]') || []).some((p) => String(p.sub) === sub); } catch { return String(fallback || '') === sub; }
+  };
+  const assignedFor = (orderId, stage, beforeId = Infinity) => {
+    const events = assignments.filter((x) => x.orderId === orderId && x.stage === stage && Number(x.id) <= beforeId)
+      .sort((a, b) => Number(b.id) - Number(a.id));
+    if (!events.length || !teamHas(events[0].afterTeam)) return null;
+    for (const event of events) {
+      if (!teamHas(event.afterTeam)) break;
+      if (!teamHas(event.beforeTeam, event.beforeSub) && String(event.beforeSub || '') !== sub) return event;
+    }
+    return null;
+  };
+  for (const o of orders) for (const c of choices) {
+    const assignmentStage = c.assignedStage && deskPeople(o, c.stage).length === 0 ? c.assignedStage : c.stage;
+    const assigned = deskPeople(o, assignmentStage).some((p) => String(p.sub) === sub);
+    const doneDate = (o.a || {})[c.stage];
+    const by = ((o.verif || {})[c.stage]) || {};
+    if (assigned && o.status === 'open' && !doneDate && c.arrived(o)) ongoing.push({ o, stage:c.stage, dept:c.dept, assignment:assignedFor(o.id, assignmentStage) });
+    if (doneDate && String(by.sub || '') === sub && (assigned || !deskPeople(o, assignmentStage).length) && !history.some((h) => h.orderId === o.id && h.stage === c.stage && (!h.doneOn || h.doneOn === doneDate))) {
+      completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:doneDate, actor:by.name || '', assignment:assignedFor(o.id, c.stage) });
+    }
+  }
+  for (const event of history) {
+    const o = orders.find((x) => x.id === event.orderId), c = choices.find((x) => x.stage === event.stage);
+    if (o && c) completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:event.doneOn, recordedAt:event.at, actor:event.actor, assignment:assignedFor(o.id, c.stage, Number(event.id) || Infinity) });
+  }
+  const salesLeads = cap('page_sales') && (departments.includes('sales') || leads.length > 0);
+  const relevant = choices.some((x) => departments.includes(x.dept.toLowerCase())) || ongoing.length || completed.length || salesLeads;
+  if (!relevant) return '';
+  const dateText = profileWorkDate;
+  const field = (label, value) => `<div><span>${esc(label)}</span><b>${esc(value || 'Not recorded')}</b></div>`;
+  const orderEntry = (x) => {
+    const o = x.o, ass = x.assignment, knownOwner = ((S.d.users || []).find((p) => String(p.sub) === String(o.owner_sub)) || {}).name;
+    const rawOwner = String(o.sales_owner || '').trim();
+    const owner = knownOwner || (rawOwner && rawOwner !== String(o.owner_sub || '') && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawOwner) ? rawOwner : 'Unassigned');
+    const stage = x.stage === 'pf' ? 'Production' : `${x.dept} · ${stageName(x.stage)}`;
+    const change = x.stage === 'des' ? designChangeRequest(o) : (((o.apr || {})[x.stage] || {}).state === 'changes' ? (o.apr || {})[x.stage] : null);
+    const note = change && change.note || '';
+    return `<details class="profile-entry"><summary><span><b>${esc(o.id)}</b><small>${esc(stage)}</small></span><span>${esc(o.customer || 'Customer')}</span><i aria-hidden="true">⌄</i></summary>
+      <div class="profile-entry-body"><div class="profile-facts">
+      ${ass && ass.offeredAt ? field('Offered by', ass.offeredBy) + field('Offered on', dateText(ass.offeredAt)) : ''}${field('Assignment recorded by', ass && ass.actor)}${field('Assigned on', ass && dateText(ass.at))}
+      ${x.finished ? field('Completed on', x.doneOn && dateText(x.doneOn)) + field('Recorded by', x.actor) + (x.recordedAt ? field('Recorded at', dateText(x.recordedAt)) : '') : ''}${field('Sales owner', owner)}</div>
+      ${note && !x.doneOn ? `<p class="profile-entry-note"><b>Current update</b> ${esc(note)}</p>` : ''}
+      <details class="profile-entry-notes" data-profile-notes="order" data-id="${esc(o.id)}"><summary>Notes &amp; updates</summary><div class="profile-entry-timeline">Open to load.</div></details>
+      <button type="button" class="profile-view" data-act="profile-order" data-id="${esc(o.id)}">View order <span aria-hidden="true">↗</span></button></div></details>`;
+  };
+  const leadEntry = (l) => `<details class="profile-entry"><summary><span><b>${esc(l.no)}</b><small>${esc(l.stage === 'won' ? 'Won' : l.stage === 'lost' ? 'Lost' : 'Open enquiry')}</small></span><span>${esc(l.prospect)}</span><i aria-hidden="true">⌄</i></summary>
+    <div class="profile-entry-body"><div class="profile-facts">${field('Recorded on', dateText(l.created_at))}${field('Recorded by', l.recorded_by)}${field('Sales owner', u.name || 'Unassigned')}${field('Stage', l.stage_label)}${l.source_label ? field('Source', l.source_label) : ''}${!l.open ? field('Outcome on', l.closed_at && dateText(l.closed_at)) : ''}${l.lost_label ? field('Lost reason', l.lost_label) : ''}</div>
+    ${l.lost_note ? `<p class="profile-entry-note"><b>Outcome note</b> ${esc(l.lost_note)}</p>` : ''}
+    <details class="profile-entry-notes" data-profile-notes="lead" data-id="${esc(l.id)}"><summary>Notes &amp; updates</summary><div class="profile-entry-timeline">Open to load.</div></details>
+    <button type="button" class="profile-view" data-act="profile-lead" data-id="${esc(l.id)}">View enquiry <span aria-hidden="true">↗</span></button></div></details>`;
+  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><svg class="profile-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+    <div class="profile-work-items">${list.length ? list.map(type === 'order' ? orderEntry : leadEntry).join('') : '<p>Nothing recorded yet.</p>'}</div></details>`;
+  return `<section class="profile-work"><div class="profile-work-head"><h4>Work overview</h4><small>Recorded work</small></div>
+    <p>${failed ? 'History unavailable. Reopen to retry.' : 'Earlier history may be incomplete.'}</p><div class="profile-work-grid">
+    ${choices.length ? section('Ongoing work', ongoing, 'order', 'is-active') + (!failed ? section('Completed work', completed, 'order', 'is-complete') : '') : ''}
+    ${salesLeads && !failed ? section('Open enquiries', leads.filter((l) => l.open), 'lead', 'is-enquiries') + section('Won enquiries', leads.filter((l) => l.stage === 'won'), 'lead', 'is-complete') + section('Lost enquiries', leads.filter((l) => l.stage === 'lost'), 'lead', 'is-closed') : ''}</div></section>`;
+}
 async function loadProfileWork(u) {
   const host = document.querySelector('[data-profile-work]');
   if (!host || host.dataset.profileWork !== String(u.sub)) return;
   try {
     const data = await api(`/api/users/${encodeURIComponent(u.sub)}/profile-work-history`);
-    if (host.isConnected && host.dataset.profileWork === String(u.sub)) host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || []);
+    if (host.isConnected && host.dataset.profileWork === String(u.sub)) {
+      host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || [], data.assignments || []);
+      host.addEventListener('toggle', async (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLDetailsElement) || !target.open || !target.dataset.profileNotes || target.dataset.loaded) return;
+        const box = target.querySelector('.profile-entry-timeline');
+        if (!box) return;
+        target.dataset.loaded = 'loading'; box.textContent = 'Loading...';
+        try {
+          const type = target.dataset.profileNotes, id = encodeURIComponent(target.dataset.id);
+          const result = await api(type === 'order' ? `/api/orders/${id}/notes` : `/api/leads/${id}`);
+          const entries = type === 'order' ? result.notes || [] : result.touches || [];
+          entries.sort((a, b) => String(a.created_at || a.at || '').localeCompare(String(b.created_at || b.at || '')));
+          if (!target.isConnected) return;
+          box.innerHTML = entries.length ? entries.map((entry) => {
+            const at = entry.created_at || entry.at, name = entry.author_name || entry.by_name || '';
+            const body = entry.body || entry.note || entry.stage || entry.kind || '';
+            return `<div class="profile-timeline-item"><small>${esc(at ? profileWorkDate(at) : '')}${name ? ` · ${esc(name)}` : ''}</small><p>${esc(body)}</p></div>`;
+          }).join('') : '<p>No recorded updates.</p>';
+          target.dataset.loaded = 'yes';
+        } catch {
+          if (!target.isConnected) return;
+          box.textContent = 'Could not load updates. Close and reopen to retry.'; delete target.dataset.loaded;
+        }
+      }, true);
+    }
   } catch {
     if (host.isConnected && host.dataset.profileWork === String(u.sub)) host.innerHTML = profileWorkHtml(u, [], true);
   }

@@ -2329,14 +2329,15 @@ app.post('/api/me/active-usage-seconds', async (c) => {
 app.get('/api/users/:sub/profile-work-history', async (c) => {
   const caps: Record<string, boolean> = c.get('caps') || {};
   const allowed = [
-    ['des', 'page_design'], ['mat', 'page_purchase'], ['ps', 'page_production'],
+    ['sal', 'page_orders'], ['des', 'page_design'], ['apr', 'page_design'], ['mat', 'page_purchase'],
     ['pf', 'page_production'], ['qc', 'page_qc'], ['dsp', 'page_dispatchdesk'],
   ].filter((pair) => caps.page_orders || caps[pair[1]]).map((pair) => pair[0]);
   if (!allowed.length && !caps.page_sales) return c.json({ error: 'forbidden' }, 403);
   const sub = c.req.param('sub');
   if (!(await getUser(c.env.DB, sub))) return c.json({ error: 'not_found' }, 404);
   const marks = (allowed.length ? allowed : ['']).map(() => '?').join(',');
-  const rows = await c.env.DB.prepare(`SELECT e.entity_id AS orderId, json_extract(e.detail, '$.stage') AS stage
+  const rows = await c.env.DB.prepare(`SELECT e.id, e.entity_id AS orderId, e.at, e.actor_name AS actor,
+      json_extract(e.detail, '$.stage') AS stage, json_extract(e.detail, '$.after') AS doneOn
     FROM events e JOIN orders o ON o.id = e.entity_id
     WHERE e.entity = 'order' AND e.action IN ('design_stage_history', 'work_stage_history')
       AND e.at >= o.created_at AND json_valid(e.detail)
@@ -2345,11 +2346,30 @@ app.get('/api/users/:sub/profile-work-history', async (c) => {
       AND (json_extract(e.detail, '$.assigned_sub') = ? OR EXISTS (
         SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(e.detail, '$.team'))
           THEN json_extract(e.detail, '$.team') ELSE '[]' END) member
-        WHERE json_extract(member.value, '$.sub') = ?
+        WHERE CASE WHEN json_valid(member.value) THEN json_extract(member.value, '$.sub') ELSE NULL END = ?
       ) OR (json_extract(e.detail, '$.team') IS NULL AND json_extract(e.detail, '$.assigned_sub') IS NULL AND e.actor_sub = ?))
-    GROUP BY e.entity_id, stage`).bind(...(allowed.length ? allowed : ['']), sub, sub, sub).all<any>();
-  const leads = caps.page_sales ? await c.env.DB.prepare('SELECT id, no, prospect, stage FROM leads WHERE owner_sub = ? ORDER BY updated_at DESC').bind(sub).all<any>() : { results: [] };
-  return c.json({ completions: rows.results || [], leads: (leads.results || []).map((l: any) => ({ ...l, open: leadIsOpen(l.stage) })) });
+    ORDER BY e.id DESC`).bind(...(allowed.length ? allowed : ['']), sub, sub, sub).all<any>();
+  // Assignment snapshots contain only stages this viewer can open and only
+  // entries involving the requested person. They are evidence, not backfill.
+  const assigned = await c.env.DB.prepare(`SELECT e.id, e.entity_id AS orderId, e.at, e.actor_name AS actor,
+      json_extract(e.detail, '$.stage') AS stage, json_extract(e.detail, '$.before') AS beforeTeam,
+      json_extract(e.detail, '$.before_sub') AS beforeSub, json_extract(e.detail, '$.after') AS afterTeam,
+      json_extract(e.detail, '$.offered_at') AS offeredAt, json_extract(e.detail, '$.offered_by') AS offeredBy
+    FROM events e JOIN orders o ON o.id = e.entity_id
+    WHERE e.entity = 'order' AND e.action = 'work_team_history' AND e.at >= o.created_at
+      AND json_valid(e.detail) AND json_extract(e.detail, '$.stage') IN (${marks})
+      AND (json_extract(e.detail, '$.before_sub') = ? OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(e.detail, '$.before')) THEN json_extract(e.detail, '$.before') ELSE '[]' END) member
+        WHERE CASE WHEN json_valid(member.value) THEN json_extract(member.value, '$.sub') ELSE NULL END = ?) OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(e.detail, '$.after')) THEN json_extract(e.detail, '$.after') ELSE '[]' END) member
+        WHERE CASE WHEN json_valid(member.value) THEN json_extract(member.value, '$.sub') ELSE NULL END = ?)) ORDER BY e.id DESC`)
+    .bind(...(allowed.length ? allowed : ['']), sub, sub, sub).all<any>();
+  const leads = caps.page_sales ? await c.env.DB.prepare(`SELECT l.id, l.no, l.prospect, l.stage, l.source, l.owner_name,
+      l.created_at, l.closed_at, l.lost_reason, l.lost_note, u.name AS recorded_by
+    FROM leads l LEFT JOIN users u ON u.sub = l.created_by WHERE l.owner_sub = ? ORDER BY l.updated_at DESC`).bind(sub).all<any>() : { results: [] };
+  return c.json({ completions: rows.results || [], assignments: assigned.results || [],
+    leads: (leads.results || []).map((l: any) => ({ ...l, open: leadIsOpen(l.stage), stage_label: leadStageLabel(l.stage),
+      source_label: l.source ? leadSourceLabel(l.source) : null, lost_label: l.lost_reason ? lostReasonLabel(l.lost_reason) : null })) });
 });
 
 app.get('/api/users/:sub/profile-activity', async (c) => {
@@ -3324,7 +3344,7 @@ async function answerStageRequest(c: any, yes: boolean) {
     // A transfer moves the work: the hand that let go is taken off the step.
     if (req.kind === 'transfer' && req.from_sub) list = list.filter((p) => p.sub !== req.from_sub);
     if (!list.some((p) => p.sub === req.to_sub)) list.push({ sub: req.to_sub, name: req.to_name || me.name || null });
-    await assignStage(c.env.DB, req.order_id, req.stage, list, me.sub);
+    await assignStage(c.env.DB, req.order_id, req.stage, list, me.sub, { offeredAt: req.created_at, offeredBy: req.created_by });
   }
 
   await decideStageRequest(c.env.DB, req.id, yes ? 'accepted' : 'declined', me.sub);

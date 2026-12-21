@@ -102,7 +102,10 @@ async function buildPage(me, capabilities, likes = 3) {
       return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
     }
     if (url.endsWith('/profile-work-history') && method === 'GET') {
-      return { ok:true, status:200, json:async () => ({completions: [], leads: [{id:'lead-1', no:'ENQ-1', prospect:'Mohan', open:true}]}) };
+      return { ok:true, status:200, json:async () => window.__workData || ({completions: [], leads: [{id:'lead-1', no:'ENQ-1', prospect:'Mohan', open:true}]}) };
+    }
+    if (url.endsWith('/api/orders/P-1/notes') && method === 'GET') {
+      return {ok:true,status:200,json:async () => ({notes:[{created_at:'2026-11-03T12:00:00Z',author_name:'B',body:'second update'},{created_at:'2026-11-01T12:00:00Z',author_name:'A',body:'<unsafe> first update'}]})};
     }
     if (url.endsWith('/profile-activity') && method === 'GET') {
       return { ok: true, status: 200, json: async () => ({ firstSignIn: OWNER.first_login_at, lastSignIn: OWNER.last_login_at, today: '2026-11-27', days: [{day:'2026-11-27',seconds:window.__activitySeconds ?? 4800}], totalSeconds:window.__activitySeconds ?? 4800 }) };
@@ -313,24 +316,58 @@ console.log('\nsomebody without the Users power can look, not edit');
 
 console.log('profile work uses stored ownership and opens the real list');
 {
-  base.orders.push({id:'ORD-A',customer:'Swayamurja Renewable Energy Private Limited',owner_sub:'u2',status:'open',a:{},asg:{},verif:{},live:{rag:'GREEN',plan:{},countdown:{}}});
-  base.orders.push({id:'ORD-B',customer:'Beta',owner_sub:'u2',status:'closed',a:{},asg:{},verif:{},live:{rag:'CLOSED',plan:{},countdown:{}}});
+  base.orders.push({id:'ORD-A',customer:'Swayamurja Renewable Energy Private Limited',owner_sub:'u2',status:'open',a:{},asg:{des:{sub:'u2',name:'Ravi Kumar'}},verif:{},live:{rag:'GREEN',plan:{},countdown:{}}});
+  base.orders.push({id:'ORD-B',customer:'Beta',owner_sub:'u2',status:'closed',a:{des:'2026-11-27'},asg:{},verif:{des:{sub:'u2',name:'Ravi Kumar'}},live:{rag:'CLOSED',plan:{},countdown:{}}});
   const {window} = await buildPage(OWNER, {users:true, settings:true, page_orders:true, page_sales:true});
   await wait(150); await go(window, '#/settings');
   const doc = window.document;
   click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
   await wait(120);
   const form = doc.querySelector('#modalForm');
-  ok(/Active orders\s*1/.test(form.textContent) && /Completed orders\s*1/.test(form.textContent), 'active and closed order counts come from actual ownership');
+  ok(/Ongoing work\s*1/.test(form.textContent) && /Completed work\s*1/.test(form.textContent), 'ongoing and completed work counts come from assignment and recorded completion');
   ok(!!form.querySelector('[data-act="profile-order"][data-id="ORD-A"]'), 'active count expands to the order');
   const workList = form.querySelector('.profile-work-list.is-active');
   const orderLink = form.querySelector('[data-act="profile-order"][data-id="ORD-A"]');
   ok(!!workList.querySelector('summary .profile-chevron path'), 'work cards have a centred chevron icon');
-  ok(orderLink.title === 'Swayamurja Renewable Energy Private Limited' && /Swayamurja Renewable Energy Private Limited/.test(orderLink.textContent), 'long customer names remain complete and accessible');
+  ok(/Swayamurja Renewable Energy Private Limited/.test(orderLink.closest('.profile-entry').textContent), 'long customer names remain complete and accessible');
   ok(/\.prof2 \.profile-work-list\[open\]\s*\{\s*grid-column:\s*1\s*\/\s*-1/.test(css), 'an expanded card uses the full work grid width');
   ok(/white-space:\s*normal;\s*overflow:\s*visible/.test(css), 'narrow layouts can show long names without clipping');
 
   ok(!!form.querySelector('[data-act="profile-lead"][data-id="lead-1"]'), 'sales enquiries are listed from authorized records');
+  ok(/Won enquiries/.test(form.textContent) && /Lost enquiries/.test(form.textContent), 'won and lost enquiries are separate');
+  ok(/Sales owner/.test(form.textContent) && /Not recorded/.test(form.textContent), 'work summary uses recorded fields and honest missing values');
+  base.orders.length = 0;
+}
+
+console.log('profile summaries keep stages, history, outcomes and missing facts honest');
+{
+  const {window} = await buildPage(OWNER, {users:true, settings:true, page_orders:true, page_sales:true, page_production:true, page_qc:true});
+  const person = USERS.find((x) => x.sub === 'u2');
+  base.orders.push({id:'P-1', customer:'Production Client', owner_sub:'u2', status:'open', a:{mat:'2026-11-01',ps:'2026-11-02'}, asg:{ps:{sub:'u2',name:'Ravi Kumar'}}, verif:{ps:{sub:'u2',name:'Ravi Kumar'}}, apr:{}, live:{rag:'GREEN',plan:{},countdown:{}}});
+  window.__workData = {
+    completions: [{id:20,orderId:'P-1',stage:'pf',doneOn:'2026-11-03',at:'2026-11-03T10:00:00Z',actor:'Operator'}],
+    assignments: [{id:10,orderId:'P-1',stage:'ps',at:'2026-11-02T10:00:00Z',actor:'Manager',afterTeam:JSON.stringify([{sub:'u2'}]),beforeTeam:null}],
+    leads: [{id:'LW',no:'ENQ-W',prospect:'Won Customer',stage:'won',open:false,created_at:'2026-11-01T10:00:00Z',closed_at:'2026-11-03'}, {id:'LL',no:'ENQ-L',prospect:'Lost Customer',stage:'lost',open:false,created_at:'2026-11-02T10:00:00Z'}]
+  };
+  await wait(150); await go(window, '#/settings');
+  click(window, [...window.document.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(120);
+  const form = window.document.querySelector('#modalForm');
+  const active = form.querySelector('.profile-work-list.is-active');
+  const done = form.querySelector('.profile-work-list.is-complete');
+  ok(/Ongoing work\s*1/.test(active.textContent) && /Completed work\s*1/.test(done.textContent), 'production start is not a second completed task, and a real completion survives a return');
+  ok(/Assignment recorded by\s*Manager/.test(active.textContent) && /Assigned on/.test(active.textContent), 'ongoing work uses the actual assignment event');
+  ok(/Completed on/.test(done.textContent) && /Recorded by\s*Operator/.test(done.textContent), 'completed work exposes the recorded date and actor');
+  ok(/Won enquiries\s*1/.test(form.textContent) && /Lost enquiries\s*1/.test(form.textContent), 'won and lost enquiry outcomes stay separate');
+  ok(!!form.querySelector('[data-profile-notes="order"]') && !!form.querySelector('[data-profile-notes="lead"]'), 'work and enquiries expose notes on demand');
+  const updates = form.querySelector('[data-profile-notes="order"]');
+  updates.open = true;
+  updates.dispatchEvent(new window.Event('toggle')); await wait(30);
+  const timeline = updates.querySelector('.profile-entry-timeline');
+  ok(timeline.textContent.indexOf('first update') < timeline.textContent.indexOf('second update'), 'notes are chronological');
+  ok(timeline.textContent.includes('<unsafe>') && !timeline.querySelector('unsafe'), 'notes are escaped as text');
+
+  ok(/Not recorded/.test(done.textContent), 'missing historical assignment remains unknown');
   base.orders.length = 0;
 }
 

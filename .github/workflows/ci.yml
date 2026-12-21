@@ -32,6 +32,10 @@ jobs:
         run: npm run smoke:page
       - name: Profile usage counts across days and tabs
         run: npm run smoke:profile-usage
+      - name: Profile work summaries and permissions
+        run: npm run smoke:person-card
+      - name: Work assignment and completion history in the real Worker
+        run: node scripts/smoke-order-change-history.mjs
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
       # The gate and the shell both start hidden, so a boot that never finished

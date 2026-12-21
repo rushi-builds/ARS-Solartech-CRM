@@ -9096,3 +9096,29 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .prof2 .usage-today b { font-size: 15px; }
   .prof2 .profile-work-list button span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
+
+/* Compact person-work drilldown: real facts, one expandable entry at a time. */
+.prof2 .profile-entry { border-top: 1px solid var(--line-2); }
+.prof2 .profile-entry > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px; gap: 10px; padding: 10px 1px; align-items: center; font-size: 12px; }
+.prof2 .profile-entry > summary > span:first-child { display: grid; gap: 3px; min-width: 0; }
+.prof2 .profile-entry > summary small { color: var(--text-3); font-size: 11px; font-weight: 500; }
+.prof2 .profile-entry > summary > span:nth-child(2) { text-align: right; font-weight: 500; color: var(--text-2); overflow-wrap: anywhere; }
+.prof2 .profile-entry > summary i { color: var(--text-3); font-style: normal; text-align: center; }
+.prof2 .profile-entry[open] > summary i { transform: rotate(180deg); }
+.prof2 .profile-entry-body { background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px; margin: 0 0 8px; }
+.prof2 .profile-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 14px; }
+.prof2 .profile-facts > div { display: grid; gap: 2px; min-width: 0; }
+.prof2 .profile-facts span { font-size: 11px; color: var(--text-3); }
+.prof2 .profile-facts b { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.prof2 .profile-entry-note { margin: 10px 0 0; padding: 8px; border-radius: 8px; background: var(--warn-soft); color: var(--text-2); line-height: 1.4; }
+.prof2 .profile-entry-note b { display: block; color: var(--text); }
+.prof2 .profile-entry-body button.profile-view { display: inline-flex; width: auto; gap: 8px; justify-content: center; border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px; margin-top: 10px; color: var(--text); font-weight: 650; }
+@media (max-width: 520px) { .prof2 .profile-entry > summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 14px; } }
+
+.prof2 .profile-entry > summary b { font-size: 12px; line-height: 1.3; }
+
+.prof2 .profile-entry-notes { margin-top: 10px; border-top: 1px solid var(--line); }
+.prof2 .profile-entry-notes > summary { display: block; padding: 8px 0; font-size: 12px; color: var(--text-2); }
+.prof2 .profile-timeline-item { padding: 7px 0; border-top: 1px solid var(--line); }
+.prof2 .profile-timeline-item small { color: var(--text-3); font-size: 11px; }
+.prof2 .profile-timeline-item p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 3px 0 0; font-size: 12px; }
