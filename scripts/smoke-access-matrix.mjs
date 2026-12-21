@@ -163,6 +163,19 @@ ok(!(pAfter.settings.access.viewer || []).includes('users'),
   'a viewer cannot be handed the Users power by someone without it', JSON.stringify(pAfter.settings.access.viewer));
 ok(escalate.status === 200 || escalate.status === 403, 'the save is answered, not dropped', String(escalate.status));
 
+console.log('profile enquiry outcomes use the sales owner and recorded facts');
+const makeLead = async (body) => fetch(`${BASE}/api/leads`, {method:'POST', headers:{...H,cookie:oc}, body:JSON.stringify({...body, owner_sub:sales.sub})});
+const wonLead = await makeLead({prospect:'Won Customer',stage:'won'});
+const lostLead = await makeLead({prospect:'Lost Customer',stage:'lost',lost_reason:'rate'});
+ok(wonLead.status === 200 && lostLead.status === 200, 'real won and lost enquiries are recorded', `${wonLead.status}/${lostLead.status}`);
+const salesHistory = await (await fetch(`${BASE}/api/users/${encodeURIComponent(sales.sub)}/profile-work-history`, {headers:{cookie:ac}})).json();
+const won = (salesHistory.leads || []).find((l) => l.prospect === 'Won Customer');
+const lost = (salesHistory.leads || []).find((l) => l.prospect === 'Lost Customer');
+ok(won && won.stage === 'won' && won.closed_at && won.created_at, 'won enquiry includes its own recorded dates');
+ok(lost && lost.stage === 'lost' && lost.lost_label && lost.closed_at, 'lost enquiry retains its reason and recorded outcome date');
+const designView = await (await fetch(`${BASE}/api/users/${encodeURIComponent(design.sub)}/profile-work-history`, {headers:{cookie:ac}})).json();
+ok(!(designView.leads || []).some((l) => l.prospect === 'Won Customer'), 'another person is not credited for this enquiry');
+
 console.log('private profile activity is server-authorized');
 const rawSales = await bootOf(sc);
 ok(!('first_login_at' in rawSales.me) && rawSales.users.every((x) => !('first_login_at' in x) && !('last_login_at' in x)), 'ordinary snapshot excludes all private login dates');
@@ -196,7 +209,7 @@ const revoke = {...latestAdmin.settings.accessPeople, [sales.sub]: ['page_sales'
 await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:ac}, body:JSON.stringify({...latestAdmin.settings, accessPeople:revoke})});
 ok((await asSales()).status === 403, 'revocation immediately removes access');
 const salesOnly = await (await fetch(`${BASE}/api/users/${encodeURIComponent(design.sub)}/profile-work-history`, {headers:{cookie:sc}})).json();
-ok(Array.isArray(salesOnly.completions) && salesOnly.completions.length === 0 && Array.isArray(salesOnly.leads), 'sales-only viewer receives no floor completion history');
+ok(Array.isArray(salesOnly.completions) && salesOnly.completions.length === 0 && Array.isArray(salesOnly.assignments) && salesOnly.assignments.length === 0 && Array.isArray(salesOnly.leads), 'sales-only viewer receives no floor completion or assignment history');
 ok((await fetch(BASE + privatePath)).status === 401, 'private activity requires sign-in');
 
 if (fail.length) {

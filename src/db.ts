@@ -1678,16 +1678,30 @@ export async function setStage(
   by: string,
   doneName: string | null = null,
 ) {
-  await db
-    .prepare(
+  const at = nowISO();
+  const update = db.prepare(
       `INSERT INTO order_stages (order_id, stage, actual_date, planned_date, done_sub, done_name, updated_by, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET actual_date = excluded.actual_date,
          planned_date = excluded.planned_date, done_sub = excluded.done_sub,
          done_name = excluded.done_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    )
-    .bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, nowISO())
-    .run();
+    ).bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, at);
+  const stageAction = stage === 'des' || stage === 'apr' ? 'design_stage_history' : 'work_stage_history';
+  // Keep the last state before replacing it. Batch commits the audit entry and
+  // the stage write together; a retry with no date change adds no duplicate.
+  const history = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', actual_date, 'after', ?, 'team', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_list END,
+                  'assigned_sub', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_sub END, 'assigned_name', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_name END)
+    FROM order_stages WHERE order_id = ? AND stage = ? AND actual_date IS NOT ?`)
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, orderId, stage, actualDate);
+  // A first completion may have no stage row yet (e.g. legacy imports).
+  const first = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', NULL, 'after', ?, 'team', CASE WHEN ? = 'pf' THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_sub', CASE WHEN ? = 'pf' THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_name', CASE WHEN ? = 'pf' THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END)
+    WHERE ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ?)`)
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, actualDate, orderId, stage);
+  await db.batch([history, first, update]);
 }
 
 /**
@@ -1703,6 +1717,7 @@ export async function assignStage(
   stage: StageKey,
   people: StageAssignee[],
   by?: string | null,
+  source?: { offeredAt: string | null; offeredBy: string | null },
 ) {
   const list: StageAssignee[] = [];
   for (const p of people || []) {
@@ -1710,24 +1725,29 @@ export async function assignStage(
     list.push({ sub: p.sub, name: p.name || null });
   }
   const first = list[0] || null;
-  await db
-    .prepare(
+  const at = nowISO();
+  const next = list.length ? JSON.stringify(list) : null;
+  const update = db.prepare(
       `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, assigned_list, updated_by, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET assigned_sub = excluded.assigned_sub,
          assigned_name = excluded.assigned_name, assigned_list = excluded.assigned_list,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    )
-    .bind(
-      orderId,
-      stage,
-      first ? first.sub : null,
-      first ? first.name : null,
-      list.length ? JSON.stringify(list) : null,
-      by || null,
-      nowISO(),
-    )
-    .run();
+    ).bind(orderId, stage, first ? first.sub : null, first ? first.name : null, next, by || null, at);
+  // Record old and new assignment identities, not just a display name, before
+  // replacing the current team. This includes intake, transfer and auto-assign.
+  const history = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'work_team_history',
+      json_object('stage', ?, 'before', assigned_list, 'before_sub', assigned_sub, 'before_name', assigned_name, 'after', ?, 'offered_at', ?, 'offered_by', (SELECT name FROM users WHERE sub = ?))
+    FROM order_stages WHERE order_id = ? AND stage = ?
+      AND (assigned_list IS NOT ? OR assigned_sub IS NOT ?)`)
+    .bind(at, by || null, by || null, orderId, stage, next, source?.offeredAt || null, source?.offeredBy || null, orderId, stage, next, first ? first.sub : null);
+  const firstHistory = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'work_team_history',
+      json_object('stage', ?, 'before', NULL, 'after', ?, 'offered_at', ?, 'offered_by', (SELECT name FROM users WHERE sub = ?))
+    WHERE ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ?)`)
+    .bind(at, by || null, by || null, orderId, stage, next, source?.offeredAt || null, source?.offeredBy || null, next, orderId, stage);
+  await db.batch([history, firstHistory, update]);
 }
 
 // ------------------------------------------------------- work requests
@@ -2446,7 +2466,8 @@ export type EventFilter = {
 export async function listEvents(db: D1Database, limitOrFilter: number | EventFilter = 200) {
   const f: EventFilter = typeof limitOrFilter === 'number' ? { limit: limitOrFilter } : limitOrFilter || {};
   const limit = Math.min(500, Math.max(1, Number(f.limit) || 200));
-  const where: string[] = [];
+  // Structured profile snapshots are internal evidence, not duplicate activity cards.
+  const where: string[] = ["action NOT IN ('work_team_history', 'work_stage_history', 'design_stage_history')"];
   const args: any[] = [];
   if (f.entity) { where.push('entity = ?'); args.push(f.entity); }
   if (f.actor) { where.push('actor_sub = ?'); args.push(f.actor); }
