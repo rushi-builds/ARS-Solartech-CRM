@@ -293,6 +293,32 @@ export const ALTERS: string[] = [
   // keeps a hold from eating the shop's promise: every planned day moves on by
   // the days the order was stopped, and "kitne din bache" counts from there.
   `ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0`,
+  // The two-part Design workflow: TDS & BOM first, MF & Design after the
+  // customer passes it. The phase lives on the order, not on a stage - the
+  // stage table keeps its eight steps, and this says which part of Design the
+  // order is in: null (never started / predates the flow), 'building', 'sales'
+  // (designer done, sales verifying), 'customer' (with the customer), 'changes'
+  // (sent back - the designer redoes it) and 'passed' (drawing may start).
+  // `tds_revision` counts the need-changes loop (1, 2, 3, 4...); `tds_days` is
+  // the sum of the working days the customer's change rounds asked for, fed
+  // into the plan beside `hold_days` so every future date moves with it.
+  `ALTER TABLE orders ADD COLUMN tds_state TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_revision INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE orders ADD COLUMN tds_note TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_days INTEGER NOT NULL DEFAULT 0`,
+  // The designer who makes the TDS & BOM is the designer who makes MF & Design
+  // - one drawing hand from paper to floor, so the answer to "who knows this
+  // order" is one name. The history below records every hand and verdict.
+  `ALTER TABLE orders ADD COLUMN tds_sub TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_name TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_at TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_by TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_history TEXT`,
+  // A design change that lands after Production has started is a different
+  // problem from one that lands before it: the shed is already cutting. The
+  // pending ask and Production's decision (who, when, why) live here as JSON
+  // so the drawer can show the alert and the answer together.
+  `ALTER TABLE orders ADD COLUMN late_change TEXT`,
   // A person's own link - a portfolio, a shop page, a folder of drawings. Label
   // and URL, because "https://…" on a card tells nobody what is on the other
   // side of it.
@@ -1167,7 +1193,17 @@ const REVISION_TABLES = [
 //
 // 45: `idx_events_order_activity` - the snapshot's last-activity lookup was
 // grouping the whole audit log. The index lets each order seek its newest event.
-export const SCHEMA_VERSION = 47;
+//
+// 48: the two-part Design workflow. TDS & BOM is made first, verified by sales,
+// then shown to the customer; only when the customer passes it does MF & Design
+// begin. Ten columns on `orders` hold the phase, the revision count of the
+// need-changes loop, the working days each round asked for (added to the plan
+// beside hold_days), the designer who must carry the order through both parts,
+// a JSON timeline of every hand, and the pending late-change decision when a
+// design change reaches the shop after Production has started. An order with
+// tds_state NULL is untouched by all of it - no gate, no plan shift, exactly
+// the behaviour it had before.
+export const SCHEMA_VERSION = 48;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

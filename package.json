@@ -47,6 +47,8 @@
     "smoke:signin-hardening": "node scripts/smoke-signin-hardening.mjs",
     "smoke:https": "node scripts/smoke-https.mjs",
     "smoke:stage-workflow": "node scripts/smoke-stage-workflow.mjs",
+    "smoke:tds-bom": "node scripts/smoke-tds-bom.mjs",
+    "smoke:tds-ui": "node scripts/smoke-tds-ui.mjs",
     "smoke:stage-team": "node scripts/smoke-stage-team.mjs",
     "smoke:stage-team-api": "node scripts/smoke-stage-team-api.mjs",
     "smoke:auto-assign": "node scripts/smoke-auto-assign.mjs",

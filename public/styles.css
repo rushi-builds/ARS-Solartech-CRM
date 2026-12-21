@@ -9166,3 +9166,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .gate-card:has(.gate-denied:not([hidden])) { min-height: 500px; }
   .gate-card:has(.gate-denied:not([hidden])) .gate-brand-top { transform: translateY(-64px); }
 }
+/* ── the TDS & BOM card in the order drawer, and the late-change banner ── */
+.tds-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+.tds-history summary { cursor: pointer; font-weight: 650; font-size: 12px; margin-top: 10px; }
+.tds-history p { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; margin: 4px 0; }
+.tds-history p span { color: var(--text-3); font-size: 11.5px; }
+.tds-history p b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }

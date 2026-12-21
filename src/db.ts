@@ -1231,6 +1231,22 @@ export type OrderRow = {
   approval?: string | null;
   approved_by?: string | null;
   approved_at?: string | null;
+  /**
+   * The two-part Design workflow. See schema.ts 46. `tds_state` NULL means the
+   * order never entered the phase (or predates it) and the rest is absent from
+   * the snapshot; `enrich` drops them the way it drops an order's hold.
+   */
+  tds_state?: string | null;
+  tds_revision?: number | null;
+  tds_note?: string | null;
+  tds_days?: number | null;
+  tds_sub?: string | null;
+  tds_name?: string | null;
+  tds_at?: string | null;
+  tds_by?: string | null;
+  tds_history?: string | null;
+  /** Pending or decided late design change after Production started. JSON. */
+  late_change?: string | null;
   created_at: string;
   created_by: string | null;
   updated_at: string;
@@ -1557,6 +1573,31 @@ export function enrich(
       delete row.hold_note;
     }
     if (!row.hold_days) delete row.hold_days;
+    // The TDS & BOM phase travels only when there is one. An order that never
+    // entered it (or predates the flow) pays nothing for its ten columns in a
+    // snapshot that carries the whole book - tds_state is the anchor, the way
+    // hold_at is for a hold. A pending late change likewise rides only while
+    // it is pending or decided; a row that has never had one carries none.
+    if (!row.tds_state) {
+      delete row.tds_state;
+      delete row.tds_revision;
+      delete row.tds_note;
+      delete row.tds_days;
+      delete row.tds_sub;
+      delete row.tds_name;
+      delete row.tds_at;
+      delete row.tds_by;
+      delete row.tds_history;
+    } else {
+      if (!row.tds_note) delete row.tds_note;
+      if (!row.tds_sub) delete row.tds_sub;
+      if (!row.tds_name) delete row.tds_name;
+      if (!row.tds_at) delete row.tds_at;
+      if (!row.tds_by) delete row.tds_by;
+      if (!row.tds_history) delete row.tds_history;
+      if (!row.tds_days) delete row.tds_days;
+    }
+    if (!row.late_change) delete row.late_change;
     return {
       ...row,
       a,

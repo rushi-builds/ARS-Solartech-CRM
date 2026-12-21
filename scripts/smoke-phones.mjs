@@ -125,7 +125,12 @@ console.log('a notch and a home bar do not sit on top of anything');
 
 console.log('nothing is nailed to a desktop width');
 {
-  const fixed = [...css.matchAll(/[^-]min-width:\s*([4-9]\d{2}|1\d{3})px/g)].map((m) => m[0].trim());
+  // A media QUERY condition (`@media (min-width: 901px)`) asks "when is this
+  // layout allowed" - the opposite of nailing an element to a desktop width.
+  // Only declarations inside a block count against the budget.
+  const fixed = [...css.matchAll(/[^-]min-width:\s*([4-9]\d{2}|1\d{3})px/g)]
+    .filter((m) => !/@media/.test(css.slice(Math.max(0, m.index - 10), m.index + 1)))
+    .map((m) => m[0].trim());
   const live = fixed.filter((rule) => !/stage-head|stage-wrap|min-width: 0/.test(rule));
   ok(live.length <= 1, 'only the stage board keeps a desktop minimum', live.join(' | ') || 'none');
   ok(/\.drawer-panel \{[\s\S]{0,200}width: min\(1080px, 100%\)/.test(css),
