@@ -46,7 +46,7 @@ const { PAGES, PAGE_ACTIONS, ACCESS_ACTIONS, DEFAULT_ACCESS } = plan;
 console.log('\nthe catalogue is the permission list, page by page');
 {
   const pageKeys = PAGES.map((p) => p.key);
-  ok(pageKeys.every((k) => PAGE_ACTIONS.includes(k)),
+  ok(pageKeys.every((k) => k === 'profile_card' || PAGE_ACTIONS.includes(k)),
     'every page is a page tick the Worker knows', pageKeys.length + ' pages');
   const missing = PAGE_ACTIONS.filter((k) => !pageKeys.includes(k));
   ok(missing.length === 0, 'and no page tick is left without a tab', missing.join(', ') || 'none missing');
@@ -74,8 +74,8 @@ console.log('\nthe catalogue is the permission list, page by page');
   ok(!orders.controls.includes('send') && PAGES.find((p) => p.key === 'page_dispatch').controls.includes('send'),
     'send documents belongs to Dispatch, where the challan is made');
   ok(PAGES.filter((p) => p.group === 'Administration').map((p) => p.key).join(',')
-    === 'page_users,page_settings,page_activity,page_sessions',
-  'four Administration screens, named one by one');
+    === 'page_users,profile_card,page_settings,page_activity,page_sessions',
+  'Administration screens and the Profile card permission group');
   ok(['Purchase desk', 'Production floor', 'QC desk', 'Dispatch desk'].every((l) => PAGES.some((p) => p.label === l)),
     'one desk per floor, each its own screen');
   ok(DEFAULT_ACCESS.owner.concat(DEFAULT_ACCESS.admin).every((k) => k === 'page_*' || true),

@@ -88,6 +88,7 @@
     "smoke:schema": "node scripts/smoke-schema.mjs",
     "smoke:password-reset": "node scripts/smoke-password-reset.mjs",
     "smoke:person-card": "node scripts/smoke-person-card.mjs",
+    "smoke:profile-usage": "node scripts/smoke-profile-usage.mjs",
     "smoke:order-drawer": "node scripts/smoke-order-drawer.mjs",
     "smoke:reports": "node scripts/smoke-reports.mjs",
     "smoke:money": "node scripts/smoke-money.mjs",

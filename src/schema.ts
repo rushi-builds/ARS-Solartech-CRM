@@ -3,6 +3,7 @@
 // so it is safe to run on every cold isolate (and on an already-populated DB).
 // Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
 export const DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS profile_usage (sub TEXT NOT NULL, minute INTEGER NOT NULL, slots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -65,6 +66,7 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_stage_order ON order_stages(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_disp_order ON dispatches(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_events_profile_work ON events(entity, action, entity_id, id)`,
   // The dashboard asks each order for its newest audit row on every snapshot.
   // Without this index that was a GROUP BY over the whole events table.
   `CREATE INDEX IF NOT EXISTS idx_events_order_activity ON events(entity, entity_id, at)`,
@@ -1164,7 +1166,7 @@ const REVISION_TABLES = [
 //
 // 45: `idx_events_order_activity` - the snapshot's last-activity lookup was
 // grouping the whole audit log. The index lets each order seek its newest event.
-export const SCHEMA_VERSION = 45;
+export const SCHEMA_VERSION = 46;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

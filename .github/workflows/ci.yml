@@ -30,6 +30,8 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      - name: Profile usage counts across days and tabs
+        run: npm run smoke:profile-usage
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
       # The gate and the shell both start hidden, so a boot that never finished

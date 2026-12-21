@@ -16,6 +16,8 @@ export const ACCESS_ACTIONS = [
   // The sales desk's three acts, and they are three because they are three
   // different amounts of trust - see the note below on why they are not one.
   'lead', 'lfup', 'lwon',
+  // Sensitive profile login and usage data, deliberately granted separately.
+  'profile_activity',
   // Sending a document out of the building: a mail to a customer, a share link,
   // a WhatsApp hand-off. It is deliberately its own tick rather than part of
   // `disp`: recording that a lorry left and telling the customer about it are
@@ -148,6 +150,7 @@ export const PAGES: PageDef[] = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'profile_card', label: 'Profile card', group: 'Administration', controls: ['profile_activity'] },
   {
     // Two powers, because the Settings screen holds two different things: the
     // planning numbers and the mail server, and - last tab - where enquiries
@@ -233,9 +236,9 @@ export const DEFAULT_ACCESS: AccessMap = {
   // backup route is gated on it, and the person who set the workspace up is
   // exactly who should be able to take a copy of it. The other three stay with
   // the admin, which is where this deliberately put them.
-  owner: [...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'],
+  owner: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity'), ...WORK_PAGES, 'page_settings', 'page_activity'],
   admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
-  manager: [...ACCESS_ACTIONS, ...STAFF_PAGES],
+  manager: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity'), ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
