@@ -8556,6 +8556,67 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
 
 // ---------------------------------------------------------------- the daily sweep
 /**
+ * When the five-minute tick may run the full alert sweep.
+ *
+ * The sweep loads every order, stage and user, so on the free plan its 7ms of
+ * CPU sits close to the 10ms limit. Running it 288 times a day turned that into
+ * Cloudflare's "Workers CPU limit exceeded" mail. The sweep's answer depends
+ * only on the shop day and on the stored workspace (every watched table bumps
+ * `revision.n`), so an unchanged workspace on the same day skips it. A change,
+ * a new day, or an hour passing for a failed-mail retry runs it again.
+ */
+const ALERT_SWEEP_RETRY_MS = 60 * 60 * 1000;
+
+async function alertSweepDue(db: D1Database, rev: RevisionRow | null, day: string): Promise<boolean> {
+  const { results } = await db
+    .prepare("SELECT key, value FROM mail_cursor WHERE key IN ('sweep_day','sweep_rev','sweep_at')")
+    .all<{ key: string; value: number }>();
+  const seen = new Map<string, number>();
+  for (const row of results || []) seen.set(String(row.key), Number(row.value) || 0);
+  const dayKey = Number(String(day || '').replace(/-/g, ''));
+  const revNow = Number(rev?.n ?? -1);
+  const sameDay = dayKey > 0 && seen.get('sweep_day') === dayKey;
+  const sameRev = seen.get('sweep_rev') === revNow;
+  const lastAt = seen.get('sweep_at') || 0;
+  if (sameDay && sameRev && Date.now() - lastAt < ALERT_SWEEP_RETRY_MS) return false;
+  return true;
+}
+
+async function markAlertSwept(db: D1Database, rev: number, day: string): Promise<void> {
+  const dayKey = Number(String(day || '').replace(/-/g, '')) || 0;
+  const at = new Date().toISOString();
+  const upsert = db.prepare(
+    'INSERT INTO mail_cursor (key, value, at) VALUES (?, ?, ?) ' +
+    'ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at',
+  );
+  await db.batch([
+    upsert.bind('sweep_day', dayKey, at),
+    upsert.bind('sweep_rev', Math.max(0, Math.round(Number(rev) || 0)), at),
+    upsert.bind('sweep_at', Date.now(), at),
+  ]);
+}
+
+/** True when an event stream has rows to read or a disabled cursor to move. */
+async function eventSweepNeedsRun(db: D1Database, settings: Settings): Promise<boolean> {
+  if (!settings.notify.email) return false;
+  const topRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').first<{ id: number }>();
+  const topId = Number(topRow?.id) || 0;
+  const { results } = await db
+    .prepare("SELECT key, value FROM mail_cursor WHERE key IN ('security','sales','turn')")
+    .all<{ key: string; value: number }>();
+  const cur = new Map<string, number>();
+  for (const row of results || []) cur.set(String(row.key), Number(row.value) || 0);
+  const need = (key: string, on: boolean) => {
+    if (!cur.has(key)) return true; // seed the stream on its first run
+    const value = cur.get(key) || 0;
+    return on ? value < topId : value !== topId;
+  };
+  return need('security', !!settings.notify.adminInstant)
+    || need('sales', !!settings.notify.salesMail)
+    || need('turn', !!settings.notify.turnMail);
+}
+
+/**
  * Works out who needs chasing today and raises exactly one alert per person per
  * order per day. Runs from the cron trigger, and can be run by hand from the
  * Settings screen so nobody has to wait for midnight to test it.
@@ -11895,45 +11956,6 @@ app.post('/api/customers/backfill', async (c) => {
   return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
-// Own Design submissions, including work later reassigned or reopened. This
-// endpoint returns only the signed-in person's recorded participation, not the
-// company-wide activity log. Earlier missing history is never inferred.
-async function myWorkSubmissions(c: any, desk: string) {
-  const map: Record<string, { page: string; stage: string }> = {
-    design: { page: 'page_design', stage: 'des' }, purchase: { page: 'page_purchase', stage: 'mat' },
-    production: { page: 'page_production', stage: 'pf' }, qc: { page: 'page_qc', stage: 'qc' },
-    dispatch: { page: 'page_dispatchdesk', stage: 'dsp' },
-  };
-  const entry = map[desk];
-  if (!entry) return c.json({ error: 'bad_desk' }, 400);
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  if (!caps[entry.page]) return c.json({ error: 'forbidden', message: 'This desk is not one of your screens.' }, 403);
-  const user: User = c.get('user');
-  const { results } = await c.env.DB.prepare(`SELECT e.entity_id AS order_id,
-      json_extract(e.detail, '$.after') AS submitted_on, e.at, e.id
-    FROM events e JOIN orders o ON o.id = e.entity_id
-    WHERE e.entity = 'order' AND e.action IN ('design_stage_history', 'work_stage_history')
-      AND e.at >= o.created_at AND json_valid(e.detail)
-      AND json_extract(e.detail, '$.stage') = ?
-      AND json_extract(e.detail, '$.after') IS NOT NULL
-      AND (json_extract(e.detail, '$.assigned_sub') = ? OR EXISTS (
-        SELECT 1 FROM json_each(CASE
-          WHEN json_valid(json_extract(e.detail, '$.team')) THEN json_extract(e.detail, '$.team')
-          ELSE '[]' END) member WHERE json_extract(member.value, '$.sub') = ?
-      ) OR (json_extract(e.detail, '$.team') IS NULL
-          AND json_extract(e.detail, '$.assigned_sub') IS NULL AND e.actor_sub = ?))
-    ORDER BY e.id DESC`).bind(entry.stage, user.sub, user.sub, user.sub).all<any>();
-  const seen = new Set<string>();
-  const submissions = (results || []).filter((row: any) => {
-    const id = String(row.order_id || '');
-    if (!id || seen.has(id)) return false;
-    seen.add(id); return true;
-  }).map((row: any) => ({ orderId: String(row.order_id), submittedOn: String(row.submitted_on), recordedAt: String(row.at) }));
-  return c.json({ submissions });
-}
-app.get('/api/design/my-submissions', (c) => myWorkSubmissions(c, 'design'));
-app.get('/api/work/:desk/my-submissions', (c) => myWorkSubmissions(c, c.req.param('desk')));
-
 // ---------------------------------------------------------------- order notes
 // Change requests are already written to the order's audit events. Present only
 // those order-specific messages alongside the shared notes, never the full audit
@@ -11942,39 +11964,17 @@ app.get('/api/work/:desk/my-submissions', (c) => myWorkSubmissions(c, c.req.para
 async function orderConversation(db: D1Database, orderId: string) {
   const [notes, history] = await Promise.all([
     listOrderNotes(db, orderId),
-    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.action, e.detail
+    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
       FROM events e JOIN orders o ON o.id = e.entity_id
-      WHERE e.entity = 'order' AND e.entity_id = ?
-        AND e.action IN ('changes_requested', 'design_team_history', 'design_stage_history')
+      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
         AND e.at >= o.created_at ORDER BY e.id DESC`)
       .bind(orderId).all<any>(),
   ]);
-  const teamNames = (raw: any, fallback: any) => {
-    try {
-      const team = JSON.parse(String(raw || '[]'));
-      if (Array.isArray(team) && team.length) return team.map((p: any) => String(p?.name || 'Unassigned')).join(', ');
-    } catch { /* legacy row */ }
-    return String(fallback || 'Unassigned');
-  };
-  const changes = (history.results || []).map((e: any) => {
-    let body = String(e.detail || '');
-    const isChange = e.action === 'changes_requested';
-    if (!isChange) {
-      try {
-        const d = JSON.parse(body);
-        if (e.action === 'design_team_history') {
-          body = `Design assignment: ${teamNames(d.before, d.before_name)} → ${teamNames(d.after, null)}`;
-        } else {
-          const label = d.stage === 'apr' ? 'Design approval' : 'Design';
-          body = d.after ? `${label} marked done · ${d.after}` : `${label} reopened`;
-          if (d.stage === 'des') body += ` · Team: ${teamNames(d.team, d.assigned_name)}`;
-        }
-      } catch { body = 'Design update recorded'; }
-    }
-    return { id: `event:${e.id}`, order_id: orderId, body,
-      author_sub: e.actor_sub || null, author_name: e.actor_name || null,
-      kind: isChange ? 'history' : 'design_history', pinned: 0, created_at: e.at, edited_at: null, verdict: null };
-  });
+  const changes = (history.results || []).map((e: any) => ({
+    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
+    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
+    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
+  }));
   return [...notes, ...changes].sort((a, b) =>
     Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
 }
@@ -13055,18 +13055,22 @@ export default {
     ctx.waitUntil(
       (async () => {
         try {
-          await ensureSchemaOnce(env.DB);
+          const rev = await ensureSchemaOnce(env.DB);
           const settings = await getSettings(env.DB);
           const { due, date, hour, minute } = digestIsDue(settings);
 
-          const sweep = await runAlertSweep(env, env.DB);
-          console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+          if (await alertSweepDue(env.DB, rev, date)) {
+            const sweep = await runAlertSweep(env, env.DB);
+            console.log('alert sweep', JSON.stringify({ cron: event.cron, ...sweep, alerts: undefined }));
+            const after = await env.DB.prepare('SELECT n FROM revision WHERE id = 1').first<{ n: number }>();
+            await markAlertSwept(env.DB, Number(after?.n ?? rev?.n ?? 0), date);
+          }
 
           // Event mail rides the same tick: a security fact or a new order is
           // mailed within five minutes, and the claim rules make a repeated tick
           // harmless. It is skipped entirely when the master switch is off, so a
           // paused workspace writes nothing to the audit log it does not need.
-          if (settings.notify.email) {
+          if (settings.notify.email && await eventSweepNeedsRun(env.DB, settings)) {
             const events = await runEventSweep(env, env.DB);
             console.log('event mail', JSON.stringify({ cron: event.cron, ...events }));
           }

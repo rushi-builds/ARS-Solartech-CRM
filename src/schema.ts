@@ -67,6 +67,9 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_disp_order ON dispatches(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_events_profile_work ON events(entity, action, entity_id, id)`,
+  // The dashboard asks each order for its newest audit row on every snapshot.
+  // Without this index that was a GROUP BY over the whole events table.
+  `CREATE INDEX IF NOT EXISTS idx_events_order_activity ON events(entity, entity_id, at)`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
   // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
   // The one row the whole live-sync path reads. `n` is the change counter,
@@ -1160,7 +1163,10 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 45;
+//
+// 45: `idx_events_order_activity` - the snapshot's last-activity lookup was
+// grouping the whole audit log. The index lets each order seek its newest event.
+export const SCHEMA_VERSION = 46;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

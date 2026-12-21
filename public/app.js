@@ -377,10 +377,7 @@ async function syncFetchDelta(signal) {
   const empty = !data.expanded || Object.keys(data.expanded).length === 0;
   if (empty && !(data.deleted || []).length) {
     // Nothing moved; still record where the server is so the next check is cheap.
-    SYNC.token = String(data.revision);
-    SYNC.seq = Number(data.seq);
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
+    markDeltaSynced(data);
     return null;
   }
   return data;
@@ -500,7 +497,17 @@ async function syncTick() {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }
     const held = S.d.__pending;
-    if (held) { delete S.d.__pending; }
+    if (held) {
+      delete S.d.__pending;
+      applyDelta(held);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      render();
+      SYNC.pending = false;
+      syncPaint(true);
+      SYNC.timer = setTimeout(syncTick, nextPollDelay());
+      return;
+    }
     await syncPull();
     SYNC.timer = setTimeout(syncTick, nextPollDelay());
     return;
@@ -1485,6 +1492,28 @@ function mergeMeta(next) {
 }
 
 /**
+ * Move the sync cursor to the server position carried by a payload.
+ *
+ * Every applied answer - a delta, a full snapshot, or the empty poll - has to
+ * advance the cursor. Without this the next poll asked for the same change
+ * again, applied it again, and (for an order change) pulled a full bootstrap
+ * each time: a refresh loop that read the whole workspace and the audit log
+ * every few seconds from one open tab.
+ */
+function markDeltaSynced(payload) {
+  if (!payload) return;
+  if (payload.revision !== undefined && payload.revision !== null && payload.revision !== '') {
+    SYNC.token = String(payload.revision);
+  }
+  if (payload.seq !== undefined && payload.seq !== null && Number.isFinite(Number(payload.seq))) {
+    SYNC.seq = Number(payload.seq);
+  }
+  SYNC.lastSync = Date.now();
+  SYNC.lastError = null;
+  SYNC.failures = 0;
+}
+
+/**
  * Applies a delta payload to the workspace in place.
  *
  * Every key is optional: a missing key means "unchanged", which is what keeps
@@ -1492,12 +1521,11 @@ function mergeMeta(next) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
+  markDeltaSynced(payload);
   if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
     const dayChanged = S.d && S.d.today !== payload.snapshot.today;
     S.d = payload.snapshot;
     S.fresh = true;
-    SYNC.token = String(payload.revision);
-    SYNC.seq = Number(payload.seq);
     if (dayChanged && S.sales) {
       S.sales.today = S.d.today;
       S.sales.fresh = false;
@@ -5473,11 +5501,11 @@ function notesHtml(orderId) {
           <span>${esc(relTime(n.created_at))}</span>
           ${dept ? `<span class="note-dept">${esc(dept)}</span>` : ''}
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
-          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'design_history' ? '<span class="note-kind">Design history</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
+          ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
         <p>${esc(n.body)}</p>
       </div>
-      ${cap('delete') && n.kind !== 'history' && n.kind !== 'design_history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
+      ${cap('delete') && n.kind !== 'history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
@@ -7153,42 +7181,6 @@ function recordedCompletionRows(orders, stages) {
   }).join('');
 }
 
-async function loadMyDesignHistory() {
-  const sub = (S.d && S.d.me || {}).sub;
-  if (!sub || (S.myDesignHistory && S.myDesignHistory.loading)) return;
-  const previous = S.myDesignHistory && S.myDesignHistory.sub === sub ? S.myDesignHistory.rows || [] : [];
-  S.myDesignHistory = { sub, loading: true, rows: previous, error: '' };
-  if (S.view === 'design') render();
-  try {
-    const result = await api('/api/design/my-submissions');
-    if ((S.d && S.d.me || {}).sub !== sub) return;
-    S.myDesignHistory = { sub, loading: false, rows: result.submissions || [], error: '' };
-  } catch (e) {
-    if ((S.d && S.d.me || {}).sub !== sub) return;
-    S.myDesignHistory = { sub, loading: false, rows: [], error: e.message || 'Please try again.' };
-  }
-  if (S.view === 'design') render();
-}
-
-async function loadFloorHistory(view) {
-  const sub = (S.d && S.d.me || {}).sub;
-  if (!sub || !['purchase', 'production', 'qc', 'dispatch'].includes(view)) return;
-  if (!S.floorHistory) S.floorHistory = {};
-  const old = S.floorHistory[view];
-  if (old && old.loading) return;
-  S.floorHistory[view] = { sub, loading: true, rows: old && old.sub === sub ? old.rows : [], error: '' };
-  if (S.view === view) render();
-  try {
-    const result = await api(`/api/work/${encodeURIComponent(view)}/my-submissions`);
-    if ((S.d && S.d.me || {}).sub !== sub) return;
-    S.floorHistory[view] = { sub, loading: false, rows: result.submissions || [], error: '' };
-  } catch (e) {
-    if ((S.d && S.d.me || {}).sub !== sub) return;
-    S.floorHistory[view] = { sub, loading: false, rows: [], error: e.message || 'Please try again.' };
-  }
-  if (S.view === view) render();
-}
-
 function myWorkFilter(view, completed, activeCount, completedCount) {
   return `<div class="work-filter" role="group" aria-label="My work status">
     <button type="button" class="work-filter-option${!completed ? ' on' : ''}" aria-pressed="${!completed}" data-act="work-filter" data-view="${esc(view)}" data-filter="active">Active <b>${activeCount}</b></button>
@@ -7207,10 +7199,7 @@ function viewDesign() {
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
   const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
-  const currentRecorded = myRecordedCompletions(S.d.orders, ['des'], me);
-  const history = S.myDesignHistory && S.myDesignHistory.sub === me ? S.myDesignHistory : null;
-  const historyById = new Map(((history && history.rows) || []).map((row) => [row.orderId, row]));
-  const recorded = (S.d.orders || []).filter((o) => o && (currentRecorded.includes(o) || historyById.has(o.id)));
+  const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
   const changes = orders.filter((o) => !!designChangeRequest(o));
@@ -7302,9 +7291,8 @@ function viewDesign() {
     const why = !isApproval && apr.note
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
-            <b>${esc(apr.note)}</b>
+            <b title="${esc(apr.note)}">${esc(apr.note)}</b>
             <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
-            <details class="dsg-why-detail"><summary>View full note</summary><p>${esc(apr.note)}</p></details>
           </div>
         </div>`
       : '';
@@ -7405,20 +7393,9 @@ function viewDesign() {
       </button>` : ''}
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
-    ${isRecorded ? `<p class="work-history-note">Current completions and recorded past submissions. Earlier missing history is not inferred.</p>
-      ${history && history.loading ? '<p class="work-history-note">Loading submission history...</p>' : ''}
-      ${history && history.error ? `<p class="work-history-note">Could not load submission history. <button type="button" data-act="design-history-retry">Try again</button></p>` : ''}` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${shown.length
-      ? `<div class="dsg-list">${isRecorded ? shown.map((o) => {
-          const previous = historyById.get(o.id);
-          const date = (o.a || {}).des || (previous && previous.submittedOn);
-          const reopened = !(o.a || {}).des;
-          return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
-            <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
-            <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
-            <div class="dsg-meta"><span>${reopened ? 'Previously submitted' : 'Completed'} ${esc(date ? fmt(date) : '-')}</span><span class="dot">·</span>
-            <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>${reopened ? '<span class="stage-chip wait">Reopened</span>' : ''}</div></div></div>`;
-        }).join('') : shown.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(shown, ['des']) : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
@@ -7611,10 +7588,7 @@ function viewDesk(view) {
   const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
 
   const completionStages = view === 'production' ? ['pf'] : [stage];
-  const currentRecorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
-  const history = S.floorHistory && S.floorHistory[view] && S.floorHistory[view].sub === me ? S.floorHistory[view] : null;
-  const historyById = new Map(((history && history.rows) || []).map((row) => [row.orderId, row]));
-  const recorded = (S.d.orders || []).filter((o) => o && (currentRecorded.includes(o) || historyById.has(o.id)));
+  const recorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
   const wanted = (S.deskTab || {})[view];
   const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
     .filter((id) => P.labels[id]
@@ -7713,20 +7687,9 @@ function viewDesk(view) {
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
     ${tab === 'mine' ? `<div class="dsg-bar">${myWorkFilter(view, isRecorded, mine.length, recorded.length)}</div>` : ''}
-    ${isRecorded ? `<p class="work-history-note">Current completions and recorded past completions. Earlier missing history is not inferred.</p>
-      ${history && history.loading ? '<p class="work-history-note">Loading completion history...</p>' : ''}
-      ${history && history.error ? `<p class="work-history-note">Could not load completion history. <button type="button" data-act="floor-history-retry" data-view="${esc(view)}">Try again</button></p>` : ''}` : ''}
+    ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${ordered.length
-      ? `<div class="dsg-list">${isRecorded ? ordered.map((o) => {
-        const old = historyById.get(o.id);
-        const date = (o.a || {})[completionStages[0]] || (old && old.submittedOn);
-        const reopened = !(o.a || {})[completionStages[0]];
-        return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
-          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
-          <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
-          <div class="dsg-meta"><span>${reopened ? 'Previously completed' : 'Completed'} ${esc(date ? fmt(date) : '-')}</span><span class="dot">·</span>
-          <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>${reopened ? '<span class="stage-chip wait">Reopened</span>' : ''}</div></div></div>`;
-      }).join('') : ordered.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(ordered, completionStages) : ordered.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
   </div>`;
 }
@@ -23827,7 +23790,6 @@ const ACTIONS = {
   'dsg-tab': (el) => {
     S.designTab = el.dataset.tab || 'pool';
     render();
-    if (S.designTab === 'mine' && (S.workFilter || {}).design === 'completed') void loadMyDesignHistory();
   },
   // One handler for every floor's desk, so choosing a list behaves the same
   // whichever department is looking. The choice is remembered per page.
@@ -23836,7 +23798,6 @@ const ACTIONS = {
     if (!S.deskTab) S.deskTab = {};
     S.deskTab[view] = el.dataset.tab || 'pool';
     render();
-    if (S.deskTab[view] === 'mine' && (S.workFilter || {})[view] === 'completed') void loadFloorHistory(view);
   },
   'work-filter': (el) => {
     const view = el.dataset.view;
@@ -23844,13 +23805,7 @@ const ACTIONS = {
     if (!S.workFilter) S.workFilter = {};
     S.workFilter[view] = el.dataset.filter === 'completed' ? 'completed' : 'active';
     render();
-    if (S.workFilter[view] === 'completed') {
-      if (view === 'design') void loadMyDesignHistory();
-      else void loadFloorHistory(view);
-    }
   },
-  'design-history-retry': () => { void loadMyDesignHistory(); },
-  'floor-history-retry': (el) => { void loadFloorHistory(el.dataset.view); },
   // The drawing, on screen, with the decision under it.
   'look': (el) => {
     lookOpen(el.dataset.id, el.dataset.file || '');

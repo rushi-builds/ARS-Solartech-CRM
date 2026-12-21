@@ -6457,10 +6457,6 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .dsg-why-txt small { font-size: 11px; color: var(--text-3); }
-.dsg-why-detail { font-size: 12px; line-height: 1.5; color: var(--text-2); }
-.dsg-why-detail summary { cursor: pointer; color: var(--accent); font-weight: 600; }
-.dsg-why-detail summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dsg-why-detail p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; color: var(--text); }
 
 /* ── a card that opens the list it counts ─────────────────────────
    The figure and the rows behind it are one thing: "Delayed 6" over a list

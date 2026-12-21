@@ -58,7 +58,7 @@ const mailKinds = new Set([
 const kinds = [...worker.matchAll(/kind:\s*'([a-z_]+)'/g)].map((m) => m[1]);
 const unique = [...new Set([...kinds, 'overdue', 'due_today'])]
   .filter((k) => !mailKinds.has(k))
-  .filter((k) => !['mail', 'mail-on', 'digest_quiet', 'file_approved', 'file_rejected', 'history', 'design_history'].includes(k)); // history is an order conversation entry, not an alert
+  .filter((k) => !['mail', 'mail-on', 'digest_quiet', 'file_approved', 'file_rejected', 'history'].includes(k)); // history is an order conversation entry, not an alert
 
 console.log('\nthe two vocabularies are read, not guessed');
 ok(mailKinds.has('security') && mailKinds.has('sales') && mailKinds.has('turn') && mailKinds.has('digest'),
