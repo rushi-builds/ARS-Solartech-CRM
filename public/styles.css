@@ -9073,3 +9073,26 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .prof2 .profile-work-list p { margin: 2px 0 5px; }
 .prof2 [data-usage-history] > small { display: block; line-height: 1.5; margin-top: 10px; }
 @media (max-width: 520px) { .prof2 .profile-work-grid { grid-template-columns: 1fr; } }
+
+/* Profile: align the affordance and let opened work use the full card width. */
+.prof2 .profile-work-list[open] { grid-column: 1 / -1; }
+.prof2 .profile-work-list summary { grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; }
+.prof2 .profile-work-list summary .profile-chevron { display: block; width: 16px; height: 16px; color: var(--text-2); align-self: center; transition: transform .16s ease; }
+.prof2 .profile-work-list[open] summary .profile-chevron { transform: rotate(180deg); }
+.prof2 .profile-work-list button { display: grid; grid-template-columns: max-content minmax(0, 1fr) 12px; gap: 12px; align-items: center; }
+.prof2 .profile-work-list button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof2 .profile-work-list button i { text-align: center; }
+.prof2 .profile-usage { padding: 12px 14px; }
+.prof2 .usage-today { gap: 10px; }
+.prof2 .usage-today > span:first-child { gap: 3px; min-width: 0; }
+.prof2 .usage-today small { font-size: 11px; }
+.prof2 .usage-today b { font-size: 16px; line-height: 1.3; }
+.prof2 .usage-pulse { width: 32px; height: 32px; border-radius: 10px; font-size: 19px; flex: none; }
+.prof2 .profile-usage details { margin-top: 9px; padding-top: 0; }
+.prof2 .profile-usage summary { padding: 7px 0; }
+.prof2 .profile-usage details p { margin: 2px 0; padding: 2px 0; font-size: 12px; }
+.prof2 [data-usage-history] > small { margin-top: 5px; font-size: 11px; }
+@media (max-width: 520px) {
+  .prof2 .usage-today b { font-size: 15px; }
+  .prof2 .profile-work-list button span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+}
