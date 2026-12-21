@@ -313,7 +313,7 @@ console.log('\nsomebody without the Users power can look, not edit');
 
 console.log('profile work uses stored ownership and opens the real list');
 {
-  base.orders.push({id:'ORD-A',customer:'Acme',owner_sub:'u2',status:'open',a:{},asg:{},verif:{},live:{rag:'GREEN',plan:{},countdown:{}}});
+  base.orders.push({id:'ORD-A',customer:'Swayamurja Renewable Energy Private Limited',owner_sub:'u2',status:'open',a:{},asg:{},verif:{},live:{rag:'GREEN',plan:{},countdown:{}}});
   base.orders.push({id:'ORD-B',customer:'Beta',owner_sub:'u2',status:'closed',a:{},asg:{},verif:{},live:{rag:'CLOSED',plan:{},countdown:{}}});
   const {window} = await buildPage(OWNER, {users:true, settings:true, page_orders:true, page_sales:true});
   await wait(150); await go(window, '#/settings');
@@ -323,6 +323,13 @@ console.log('profile work uses stored ownership and opens the real list');
   const form = doc.querySelector('#modalForm');
   ok(/Active orders\s*1/.test(form.textContent) && /Completed orders\s*1/.test(form.textContent), 'active and closed order counts come from actual ownership');
   ok(!!form.querySelector('[data-act="profile-order"][data-id="ORD-A"]'), 'active count expands to the order');
+  const workList = form.querySelector('.profile-work-list.is-active');
+  const orderLink = form.querySelector('[data-act="profile-order"][data-id="ORD-A"]');
+  ok(!!workList.querySelector('summary .profile-chevron path'), 'work cards have a centred chevron icon');
+  ok(orderLink.title === 'Swayamurja Renewable Energy Private Limited' && /Swayamurja Renewable Energy Private Limited/.test(orderLink.textContent), 'long customer names remain complete and accessible');
+  ok(/\.prof2 \.profile-work-list\[open\]\s*\{\s*grid-column:\s*1\s*\/\s*-1/.test(css), 'an expanded card uses the full work grid width');
+  ok(/white-space:\s*normal;\s*overflow:\s*visible/.test(css), 'narrow layouts can show long names without clipping');
+
   ok(!!form.querySelector('[data-act="profile-lead"][data-id="lead-1"]'), 'sales enquiries are listed from authorized records');
   base.orders.length = 0;
 }

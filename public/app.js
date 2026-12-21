@@ -13814,12 +13814,12 @@ function profileWorkHtml(u, history = [], failed = false, leads = []) {
     }
     return { o, active, done };
   });
-  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><i aria-hidden="true">⌄</i></summary>
+  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><svg class="profile-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
     <div class="profile-work-items">${list.length ? list.map((item) => {
       const id = type === 'order' ? item.o.id : item.id;
       const label = type === 'order' ? item.o.id : item.no;
       const name = type === 'order' ? (item.o.customer || 'Customer') : item.prospect;
-      return `<button type="button" data-act="profile-${type}" data-id="${esc(id)}"><b>${esc(label)}</b><span>${esc(name)}</span><i aria-hidden="true">›</i></button>`;
+      return `<button type="button" data-act="profile-${type}" data-id="${esc(id)}" title="${esc(name)}"><b>${esc(label)}</b><span>${esc(name)}</span><i aria-hidden="true">›</i></button>`;
     }).join('') : `<p>No recorded ${type === 'order' ? 'orders' : 'enquiries'}.</p>`}</div></details>`;
   return `<section class="profile-work"><div class="profile-work-head"><h4>Work overview</h4><small>${failed ? 'History unavailable' : 'Recorded work'}</small></div>
     ${failed ? '<p>History unavailable. Reopen to retry.</p>' : '<p>Earlier history may be incomplete.</p>'}<div class="profile-work-grid">
