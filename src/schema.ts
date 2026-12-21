@@ -988,6 +988,7 @@ ALTERS.push(
   // What the shop actually sells: a structure type and the steel it needs, in MT.
   'ALTER TABLE leads ADD COLUMN structure_type TEXT',
   'ALTER TABLE leads ADD COLUMN mt REAL',
+  'ALTER TABLE leads ADD COLUMN coating TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [

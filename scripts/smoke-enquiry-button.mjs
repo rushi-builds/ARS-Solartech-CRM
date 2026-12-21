@@ -62,11 +62,12 @@ const { window } = dom;
 const d = window.document;
 window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
 window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-let savedBody;
+let savedBody; let parseCalls = 0;
 window.fetch = async (p, options = {}) => {
   const url = String(p);
   const json = (b) => ({ ok: true, status: 200, json: async () => b });
   if (url.includes('/api/bootstrap')) return json(boot);
+  if (url.includes('/api/leads/parse')) { parseCalls++; return window.__parse ? window.__parse() : { ok: false, status: 400, headers: { get: () => null }, text: async () => '', json: async () => ({ error: 'ai_not_configured', message: 'The assistant is not switched on.' }) }; }
   if (url.includes('/api/leads') && options.method === 'POST') { savedBody = JSON.parse(options.body); return json({ ok:true, no:'LD-test' }); }
   if (url.includes('/api/leads')) return json({ leads: [], stages: [], sources: [{key:'phone',label:'Phone'}], reps: [] });
   if (url.includes('/api/delta')) return json({ revision: '5', seq: 5, changes: {} });
@@ -129,11 +130,12 @@ const field = (n) => d.querySelector(`[data-lead-field="${n}"]`);
 window.eval("S.sales = {...S.sales, rows:[{id:'L1',no:'LD-1',prospect:'Existing Co',phone:'9820011111',stage:'new',owner_name:'Amol'}]}; S.lead={id:null,row:null,touches:[],loading:false,error:'',form:null}; S.dash={...S.dash,tab:'board'}; render();");
 click(d.querySelector('.dash-new')); await wait();
 const box = d.querySelector('#eqPaste');
-box.value = 'Name: Ravi Patil\nPhone: +91 98200 33333\nCity: Baramati\nNeed 500 kWp ground mount structure, about 28 MT\nravi@example.com';
+box.value = 'Name: Ravi Patil\nPhone: +91 98200 33333\nCity: Baramati\nNeed 500 kWp ground mount structure, HDG, about 28 MT\nravi@example.com';
 fire(box, 'paste'); await wait(60);
 ok(field('prospect').value === 'Ravi Patil' && field('contact').value === 'Ravi Patil', 'smart paste fills the name');
 ok(field('phone').value === '9820033333' && field('city').value === 'Baramati', 'smart paste fills phone (no +91) and city');
 ok(field('kwp').value === '500' && field('mt').value === '28' && field('structure_type').value === 'Ground mount' && field('email').value === 'ravi@example.com', 'smart paste fills kWp, MT, structure and email');
+ok(field('coating').value === 'HDG', 'smart paste reads HDG as the coating');
 ok(field('whatsapp').value === '' && /Will use the phone number/.test(d.querySelector('#eq-slot-whatsapp').textContent), 'empty WhatsApp says it will use the phone');
 field('phone').value = '+91 98200 11111'; fire(field('phone'), 'input');
 ok(field('phone').value === '9820011111', 'typing or pasting +91 is stripped to ten digits');
@@ -155,6 +157,44 @@ ok(!d.querySelector('#enquiry-portal'), 'and confirming closes it');
 click(d.querySelector('.dash-new')); await wait();
 d.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(60);
 ok(!d.querySelector('#enquiry-portal'), 'Esc closes a clean sheet');
+
+
+// ── live brief, repeat customer, suggestions, assistant fill ──
+const jsonOk = (b) => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '', json: async () => b });
+click(d.querySelector('.dash-new')); await wait();
+ok(parseCalls >= 1, 'a paste asks the assistant as well as the quick reader');
+window.eval("S.sales.rate = 50000; S.d.orders = Array.from({ length: 9 }, (_, i) => ({ id: 'O' + i, customer: 'Sunrise EPC Pvt Ltd', kwp: 100 * (i + 1), mt: 4 * (i + 1), structure_type: 'Ground mount', po_date: '2026-11-1' + (i % 9) }))");
+field('prospect').value = 'Sunrise EPC Private Limited'; fire(field('prospect'), 'input');
+const brief = () => d.querySelector('#eqBriefBody').textContent;
+ok(/Known customer/.test(brief()) && /9 orders/.test(brief()), 'a company in the order book is recognised however it is spelled');
+ok(!!d.querySelector('[data-act="lead-suggest"][data-field="priority"][data-value="Hot"]'), 'a repeat customer gets a priority suggestion with its reason');
+click(d.querySelector('[data-act="lead-suggest"][data-field="priority"]'));
+ok(field('priority').value === 'Hot', 'tapping the suggestion sets it');
+click(d.querySelector('[data-act="lead-suggest"][data-field="follow_up_on"]'));
+ok(field('follow_up_on').value.length === 10, 'and the suggested call date');
+field('kwp').value = '500'; fire(field('kwp'), 'input');
+ok(/₹2\.50 Cr/.test(brief()) && /size × shop rate/.test(brief()), 'value is size times the shop rate, and says so');
+ok(/from your last 9 orders/.test(brief()), 'steel is guessed from past orders, and says so');
+field('phone').value = '9820099999'; fire(field('phone'), 'input');
+field('city').value = 'Pune'; fire(field('city'), 'input');
+click(d.querySelector('[data-act="lead-pick"][data-field="structure_type"][data-value="Ground mount"]'));
+click(d.querySelector('[data-act="lead-pick"][data-field="segment"][data-value="EPC contractor"]'));
+click(d.querySelector('[data-act="lead-pick"][data-field="coating"][data-value="HDG"]'));
+ok(d.querySelector('#eqScoreNum').textContent === '100' && /Complete/.test(d.querySelector('#eqTier').textContent), 'a complete enquiry reads 100, Complete');
+window.eval("S.d.orders = []");   // stand-ins have no `live` block; the page behind must not see them
+window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
+window.eval("S.sales.rate = 0");
+click(d.querySelector('.dash-new')); await wait();
+field('prospect').value = 'Typed Co'; fire(field('prospect'), 'input');
+window.__parse = async () => jsonOk({ fields: { prospect: 'AI Co', city: 'Pune', contact: 'Amit', follow_up_days: '1', structure_type: 'Carport' }, source: 'ai' });
+const box2 = d.querySelector('#eqPaste'); box2.value = 'bhai 100kw carport chahiye pune me kal call karna'; fire(box2, 'paste'); await wait(250);
+ok(field('prospect').value === 'Typed Co', 'the assistant never overwrites what the rep typed');
+ok(field('city').value === 'Pune' && field('contact').value === 'Amit' && field('structure_type').value === 'Carport', 'it fills what the pattern reader could not');
+ok(field('follow_up_on').value.length === 10, 'a "call tomorrow" in the message sets the call date');
+window.__parse = async () => ({ ok: false, status: 502, headers: { get: () => null }, text: async () => '', json: async () => ({ error: 'ai_failed', message: 'down' }) });
+click(d.querySelector('[data-act="lead-parse"]')); await wait(60);
+ok(!!d.querySelector('#enquiry-portal') && field('prospect').value === 'Typed Co', 'an assistant that is down leaves the sheet as it was');
+window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
 
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 dom.window.close();

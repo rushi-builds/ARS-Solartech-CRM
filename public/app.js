@@ -10417,6 +10417,7 @@ function leadDrawerHtml() {
       ${leadField('segment', 'Customer type', v('segment'), 'text')}
       ${leadField('priority', 'Priority', v('priority'), 'text')}
       ${leadField('structure_type', 'Structure type', v('structure_type'), 'text')}
+      ${leadField('coating', 'Coating', v('coating'), 'text')}
       ${leadField('follow_up_time', 'Follow-up time', v('follow_up_time'), 'time')}
       ${leadField('kwp', 'Project size (kWp)', v('kwp'), 'number')}
       ${leadField('mt', 'Steel needed (MT)', v('mt'), 'number')}
@@ -10490,27 +10491,49 @@ function leadSelect(name, label, value, opts) {
 
 /* ═══ The new-enquiry sheet ═══════════════════════════════════════════════
  *
- * Built for the call that has just ended: paste the message and the sheet
- * fills itself, type a name and a number and it is done, everything else is
- * one tap or folded away. The draft lives in `S.lead.form`, so a repaint, a
- * poll or a reopened tab never loses what was typed, and the same object tells
- * us whether closing needs a "discard?" question.
+ * Built for the call that has just ended. Three ideas, in this order:
  *
- * Everything here is namespaced `eq*` / `.eq-*` on purpose. The sheet used to
- * share the global `.field` rules, which belong to the sign-in page - that is
- * what pushed the labels off their boxes and collapsed the phone number box.
+ *  1. Type less. Paste the message and the sheet fills itself (a pattern reader
+ *     first, instantly; the assistant after it for Hindi, Marathi and chat
+ *     shorthand). A company already in the books brings its contact, phone and
+ *     city back with one tap.
+ *  2. See what the enquiry is worth while it is being typed. The right-hand
+ *     brief shows steel, value, the customer's history and how complete the
+ *     record is - every number comes from this shop's own orders and rate, and
+ *     says where it came from.
+ *  3. Never decide for the rep. Priority and the next call are *suggested* with
+ *     the reason beside them; nothing is written until it is tapped.
+ *
+ * The draft lives in `S.lead.form`, so a repaint, a poll or a reopened tab never
+ * loses what was typed, and the same object tells us whether closing needs a
+ * "discard?" question. `S.lead.auto` remembers which boxes the readers filled, so
+ * a better reading may replace those - and never anything the rep typed.
+ *
+ * Everything is namespaced `eq*` / `.eq-*`: the sheet used to share the global
+ * `.field` rules of the sign-in page, which is what pushed its labels off their
+ * boxes and collapsed the phone number box.
  */
 
 const EQ_TYPES = [['EPC contractor'], ['Developer / IPP'], ['Dealer'], ['Industrial end-user'], ['Government / PSU'], ['Other']];
 const EQ_STRUCTURES = [['MMS'], ['Rooftop'], ['Ground mount'], ['RCC'], ['Elevated'], ['Carport'], ['Canopy']];
+const EQ_COATINGS = [['HDG'], ['Pre-galvanised'], ['Painted']];
 const EQ_PRIORITIES = [['Hot', 'bad'], ['Warm', 'warn'], ['Cold', 'cool']];
 const EQ_FOLLOW = [[0, 'Today'], [1, 'Tomorrow'], [3, 'In 3 days'], [7, 'Next week']];
 const EQ_DIRTY_KEYS = ['prospect', 'contact', 'phone', 'whatsapp', 'email', 'city', 'site', 'source', 'campaign',
-  'project', 'segment', 'structure_type', 'priority', 'kwp', 'mt', 'value', 'follow_up_on', 'follow_up_time', 'notes', 'paste'];
+  'project', 'segment', 'structure_type', 'coating', 'priority', 'kwp', 'mt', 'value', 'follow_up_on', 'follow_up_time', 'notes', 'paste'];
+const EQ_PARSED = { prospect: 'company', contact: 'contact', phone: 'phone', email: 'email', city: 'city', site: 'address',
+  kwp: 'kWp', mt: 'MT', structure_type: 'structure', coating: 'coating', project: 'project', segment: 'customer type', priority: 'priority' };
 let EQ_OPENER = null;
+
+const eqIcon = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const EQ_X = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const EQ_CHEV = '<svg class="eq-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-const EQ_SPARK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>';
+const EQ_SPARK = eqIcon('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>');
+const EQ_ICO = {
+  user: eqIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.5-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
+  box: eqIcon('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
+  clock: eqIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+};
 
 const eqBlank = (carry) => ({ stage: 'new', more: false, ...(carry || {}) });
 const eqForm = () => (S.lead && S.lead.form) || {};
@@ -10525,6 +10548,57 @@ function eqDigits(v) {
 const eqToday = () => (S.sales && S.sales.today) || todayLocal();
 function eqFuDate(days) {
   return new Date(Date.parse(eqToday() + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+}
+/** Rupees the way the office says them: lakh and crore, not a row of digits. */
+function eqMoney(n) {
+  if (!(n > 0)) return '-';
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return `₹${Math.round(n).toLocaleString('en-IN')}`;
+}
+
+/* ── what the books already know ── */
+
+/** "Sunrise EPC Pvt. Ltd." and "sunrise epc private limited" are one company. */
+const eqNorm = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
+  .replace(/\b(pvt|private|ltd|limited|llp|co|company|corp|inc)\b/g, ' ').replace(/\s+/g, ' ').trim();
+function eqNameMatch(a, b) {
+  const x = eqNorm(a);
+  const y = eqNorm(b);
+  if (!x || !y) return false;
+  return x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x)));
+}
+
+/** Every company the shop has met, for the company box to complete. */
+function eqKnown() {
+  const names = new Map();
+  const add = (n) => { const t = String(n || '').trim(); if (t) names.set(eqNorm(t) || t.toLowerCase(), t); };
+  ((S.customers && S.customers.rows) || []).forEach((c) => add(c.name));
+  ((S.d && S.d.orders) || []).forEach((o) => add(o.customer));
+  ((S.sales && S.sales.rows) || []).forEach((l) => add(l.prospect));
+  return [...names.values()].sort((a, b) => a.localeCompare(b)).slice(0, 400);
+}
+
+/** The company being typed, found in the customer master, the order book and the enquiries. */
+function eqMatch(F) {
+  const name = eqVal(F, 'prospect').trim();
+  if (name.length < 3) return null;
+  const orders = ((S.d && S.d.orders) || []).filter((o) => eqNameMatch(o.customer, name));
+  const leads = ((S.sales && S.sales.rows) || []).filter((l) => eqNameMatch(l.prospect, name));
+  const cust = ((S.customers && S.customers.rows) || []).find((c) => eqNameMatch(c.name, name));
+  if (!orders.length && !leads.length && !cust) return null;
+  const src = cust || leads.find((l) => l.phone || l.contact || l.city) || {};
+  const reuse = {};
+  for (const k of ['contact', 'phone', 'email', 'city']) if (src[k]) reuse[k] = k === 'phone' ? eqDigits(src[k]) : String(src[k]);
+  for (const k of Object.keys(reuse)) if (!reuse[k] || eqVal(F, k).trim() !== '') delete reuse[k];   // only what would fill an empty box
+  return {
+    name: (cust && cust.name) || (orders[0] && orders[0].customer) || (leads[0] && leads[0].prospect) || name,
+    orders: orders.length,
+    mt: Math.round(orders.reduce((s, o) => s + (Number(o.mt) || 0), 0) * 10) / 10,
+    last: orders.map((o) => o.po_date || o.conf_date || '').filter(Boolean).sort().pop() || '',
+    leads: leads.length,
+    reuse,
+  };
 }
 
 /** The same number already on file: say so before a second record is made. */
@@ -10561,6 +10635,79 @@ function eqEstimate(F) {
     <span>Your last ${g.n} ${g.same ? esc(eqVal(F, 'structure_type')) + ' ' : ''}orders suggest about <b>${g.mt} MT</b> - use it</span></button>`;
 }
 
+/** Priority and the next call, offered with the reason. Size is judged against this shop's own
+ * order book (needs eight orders to mean anything); a repeat customer needs no history of size. */
+function eqSuggest(F, match) {
+  const kwp = Number(F.kwp) || 0;
+  const sizes = ((S.d && S.d.orders) || []).map((o) => Number(o.kwp)).filter((n) => n > 0).sort((a, b) => a - b);
+  let priority = null;
+  if (match && match.orders >= 2) priority = { label: 'Hot', why: `Repeat customer, ${match.orders} orders` };
+  else if (kwp > 0 && sizes.length >= 8) {
+    const q = (p) => sizes[Math.min(sizes.length - 1, Math.floor(sizes.length * p))];
+    if (kwp >= q(0.75)) priority = { label: 'Hot', why: `Bigger than three in four of your orders` };
+    else if (kwp >= q(0.5)) priority = { label: 'Warm', why: 'Above your usual order size' };
+  }
+  if (priority && eqVal(F, 'priority') === priority.label) priority = null;   // already chosen
+  const p = eqVal(F, 'priority') || (priority && priority.label) || '';
+  const days = p === 'Hot' ? 1 : p === 'Warm' ? 3 : p === 'Cold' ? 7 : null;
+  const follow = days !== null && eqVal(F, 'follow_up_on') === ''
+    ? { days, label: days === 1 ? 'Tomorrow' : days === 3 ? 'In 3 days' : 'Next week', why: `For ${p} priority` } : null;
+  return { priority, follow };
+}
+
+/** Everything the brief shows, worked out once. */
+function eqIntel(F) {
+  const kwp = Number(F.kwp) > 0 ? Number(F.kwp) : 0;
+  const mt = Number(F.mt) > 0 ? Number(F.mt) : 0;
+  const checks = [
+    ['prospect', 'Company name', 15, eqVal(F, 'prospect').trim() !== ''],
+    ['phone', 'Phone number', 20, eqDigits(F.phone).length === 10],
+    ['kwp', 'Project size', 20, kwp > 0 || mt > 0],
+    ['structure_type', 'Structure type', 10, eqVal(F, 'structure_type') !== ''],
+    ['coating', 'Coating', 5, eqVal(F, 'coating') !== ''],
+    ['segment', 'Customer type', 5, eqVal(F, 'segment') !== ''],
+    ['city', 'City / location', 10, eqVal(F, 'city').trim() !== ''],
+    ['follow_up_on', 'Next call date', 15, eqVal(F, 'follow_up_on') !== ''],
+  ];
+  const typed = Number(F.value);
+  const rate = Number(S.sales && S.sales.rate) || 0;
+  const guess = eqMtGuess(F);
+  const match = eqMatch(F);
+  return {
+    score: checks.reduce((s, c) => s + (c[3] ? c[2] : 0), 0),
+    checks,
+    value: typed > 0 ? { amount: typed, how: 'as typed' } : (kwp > 0 && rate > 0 ? { amount: kwp * rate, how: 'size × shop rate' } : null),
+    steel: mt > 0 ? { mt, how: 'as typed' } : (guess ? { mt: guess.mt, how: `from your last ${guess.n} orders` } : null),
+    match,
+    ...eqSuggest(F, match),
+  };
+}
+const eqTier = (score) => (score >= 90 ? 'Complete' : score >= 70 ? 'Strong' : score >= 40 ? 'Good start' : 'Just started');
+const eqMini = (I) => `<b>${I.score}</b>% ready${I.value ? ` · ${eqMoney(I.value.amount)}` : ''}`;
+
+/** The right-hand brief, below the ring: numbers, the customer, suggestions, what is left. */
+function eqBriefBody(I) {
+  const m = I.match;
+  const missing = I.checks.filter((c) => !c[3]);
+  const sug = [];
+  if (I.priority) sug.push(`<button type="button" class="eq-sug" data-act="lead-suggest" data-field="priority" data-value="${esc(I.priority.label)}"><b>Priority: ${esc(I.priority.label)}</b><small>${esc(I.priority.why)}</small></button>`);
+  if (I.follow) sug.push(`<button type="button" class="eq-sug" data-act="lead-suggest" data-field="follow_up_on" data-days="${I.follow.days}"><b>Call: ${esc(I.follow.label)}</b><small>${esc(I.follow.why)}</small></button>`);
+  return `<div class="eq-stats">
+      <div><span>Steel</span><b>${I.steel ? `${I.steel.mt} MT` : '-'}</b><small>${I.steel ? esc(I.steel.how) : 'Add a size'}</small></div>
+      <div><span>Value</span><b>${I.value ? eqMoney(I.value.amount) : '-'}</b><small>${I.value ? esc(I.value.how) : 'Add a size'}</small></div>
+    </div>
+    ${m ? `<div class="eq-card eq-known"><h4>Known customer</h4>
+      <p class="eq-known-name">${esc(m.name)}</p>
+      <p>${[m.orders ? `${m.orders} order${m.orders > 1 ? 's' : ''}` : '', m.mt ? `${m.mt} MT` : '', m.last ? `last ${esc(m.last)}` : '', m.leads ? `${m.leads} enquir${m.leads > 1 ? 'ies' : 'y'}` : ''].filter(Boolean).join(' · ')}</p>
+      ${Object.keys(m.reuse).length ? `<button type="button" class="eq-link2" data-act="lead-reuse">Use saved ${Object.keys(m.reuse).map((k) => k === 'contact' ? 'contact' : k).join(', ')}</button>` : ''}</div>` : ''}
+    ${sug.length ? `<div class="eq-card"><h4>Suggested</h4><div class="eq-sugs">${sug.join('')}</div></div>` : ''}
+    ${missing.length ? `<div class="eq-card"><h4>To complete</h4><ul class="eq-todo">${missing.map((c) =>
+      `<li><button type="button" data-act="lead-focus" data-field="${c[0]}"><span>${esc(c[1])}</span><i>+${c[2]}</i></button></li>`).join('')}</ul></div>`
+      : '<p class="eq-done">Everything the sales desk needs is here.</p>'}`;
+}
+
+/* ── the sheet ── */
+
 /** The line under a box: an error first, else the useful hint, else nothing. */
 function eqHint(name, F, base) {
   const err = ((S.lead && S.lead.errors) || {})[name];
@@ -10582,7 +10729,6 @@ function eqHint(name, F, base) {
   }
   return base ? `<small class="eq-hint">${esc(base)}</small>` : '';
 }
-
 function eqSlot(name, F, base) {
   return `<span class="eq-slot" id="eq-slot-${esc(name)}"${base ? ` data-base="${esc(base)}"` : ''}>${eqHint(name, F, base)}</span>`;
 }
@@ -10592,10 +10738,9 @@ function eqField(F, name, label, o = {}) {
   return `<div class="eq-field${o.wide ? ' eq-wide' : ''}">
     <label class="eq-label" for="eq-${esc(name)}">${esc(label)}${o.req ? ' <i class="eq-req" aria-hidden="true">*</i>' : ''}</label>
     <input class="eq-input" id="eq-${esc(name)}" data-lead-field="${esc(name)}" type="${esc(o.type || 'text')}"${o.type === 'number' ? ' step="any"' : ''}
-      value="${esc(eqVal(F, name))}"${o.ph ? ` placeholder="${esc(o.ph)}"` : ''}${o.mode ? ` inputmode="${o.mode}"` : ''}${o.auto ? ` autocomplete="${o.auto}"` : ''}${o.req ? ' aria-required="true"' : ''}${eqInvalid(name)} aria-describedby="eq-slot-${esc(name)}" />
+      value="${esc(eqVal(F, name))}"${o.ph ? ` placeholder="${esc(o.ph)}"` : ''}${o.mode ? ` inputmode="${o.mode}"` : ''} autocomplete="${esc(o.auto || 'off')}"${o.list ? ` list="${o.list}"` : ''}${o.req ? ' aria-required="true"' : ''}${eqInvalid(name)} aria-describedby="eq-slot-${esc(name)}" />
     ${eqSlot(name, F, o.hint)}</div>`;
 }
-
 function eqPhone(F, name, label, ph) {
   return `<div class="eq-field">
     <label class="eq-label" for="eq-${esc(name)}">${esc(label)}</label>
@@ -10605,7 +10750,6 @@ function eqPhone(F, name, label, ph) {
         value="${esc(eqVal(F, name))}"${eqInvalid(name)} aria-describedby="eq-slot-${esc(name)}" /></div>
     ${eqSlot(name, F)}</div>`;
 }
-
 function eqSelect(F, name, label, opts) {
   const cur = eqVal(F, name);
   return `<div class="eq-field">
@@ -10614,7 +10758,6 @@ function eqSelect(F, name, label, opts) {
       ${opts.map((o) => `<option value="${esc(o.key)}"${cur === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
     </select></span></div>`;
 }
-
 /** A choice of a few words is a row of buttons, not a dropdown: one tap, and tap again to clear. */
 function eqChips(F, name, label, items) {
   const cur = eqVal(F, name);
@@ -10657,6 +10800,7 @@ function syncEnquiryDialog() {
 function leadNewHtml() {
   const F = eqForm();
   const L = S.lead || {};
+  const I = eqIntel(F);
   const sources = S.sales.sources || [];
   const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
   const stages = [{ key: 'new', label: 'New' }, ...(cap('lfup') ? (S.sales.stages || []).filter((st) => ['contacted', 'measured', 'quoted'].includes(st.key)) : [])];
@@ -10665,22 +10809,23 @@ function leadNewHtml() {
   return `<div class="enquiry-overlay"><section class="enquiry-dialog eq" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" aria-describedby="eqSub">
     <header class="eq-head">
       <div><p class="eq-eyebrow">Sales &amp; CRM</p><h3 id="enquiry-title">New enquiry</h3>
-        <p class="eq-sub" id="eqSub">Only the name is required. Paste a message and the rest fills itself.</p></div>
+        <p class="eq-sub" id="eqSub">Only the company name is required. Paste a message and the rest fills itself.</p></div>
       <button type="button" class="eq-x lead-back" data-act="lead-close" aria-label="Close enquiry form">${EQ_X}</button>
     </header>
+    <div class="eq-main">
     <div class="eq-body">
       <div class="eq-paste">
-        <label class="eq-label" for="eqPaste">Quick fill</label>
+        <label class="eq-label" for="eqPaste">${EQ_SPARK}<span>Quick fill</span></label>
         <div class="eq-paste-row">
-          <textarea class="eq-input" id="eqPaste" rows="2" placeholder="Paste the WhatsApp, IndiaMART or call note here - name, phone, city, kWp, MT and structure fill themselves in.">${esc(eqVal(F, 'paste'))}</textarea>
-          <button type="button" class="btn small eq-fill" data-act="lead-parse">${EQ_SPARK}<span>Auto-fill</span></button>
+          <textarea class="eq-input" id="eqPaste" rows="2" placeholder="Paste the WhatsApp, IndiaMART or call note here - Hindi and Marathi are fine. Name, phone, city, kWp, MT and structure fill themselves in.">${esc(eqVal(F, 'paste'))}</textarea>
+          <button type="button" class="btn small eq-fill" data-act="lead-parse"><span>Auto-fill</span></button>
         </div>
         <div class="eq-hint" id="eqPasteMsg" role="status" aria-live="polite"></div>
       </div>
 
-      <section class="eq-sec"><h4 class="eq-sec-title">Customer</h4>
+      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.user}</span>Customer</h4>
         <div class="eq-grid">
-          ${eqField(F, 'prospect', 'Company / customer', { req: true, auto: 'organization' })}
+          ${eqField(F, 'prospect', 'Company / customer', { req: true, list: 'eqCustomers' })}
           ${eqField(F, 'contact', 'Contact person', { auto: 'name' })}
           ${eqPhone(F, 'phone', 'Phone / mobile')}
           ${eqPhone(F, 'whatsapp', 'WhatsApp', 'Same as phone')}
@@ -10690,10 +10835,11 @@ function leadNewHtml() {
         </div>
       </section>
 
-      <section class="eq-sec"><h4 class="eq-sec-title">Requirement</h4>
+      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.box}</span>Requirement</h4>
         <div class="eq-grid">
           ${eqChips(F, 'segment', 'Customer type', EQ_TYPES)}
           ${eqChips(F, 'structure_type', 'Structure', EQ_STRUCTURES)}
+          ${eqChips(F, 'coating', 'Coating', EQ_COATINGS)}
           ${eqField(F, 'kwp', 'Project size (kWp)', { type: 'number', mode: 'decimal', ph: 'e.g. 500' })}
           ${eqField(F, 'mt', 'Steel needed (MT)', { type: 'number', mode: 'decimal', ph: 'e.g. 28' })}
           <div class="eq-wide" id="eqEst">${eqEstimate(F)}</div>
@@ -10701,7 +10847,7 @@ function leadNewHtml() {
         </div>
       </section>
 
-      <section class="eq-sec"><h4 class="eq-sec-title">Follow-up</h4>
+      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.clock}</span>Follow-up</h4>
         <div class="eq-grid">
           <div class="eq-field eq-wide" role="group" aria-labelledby="eq-lbl-fu"><span class="eq-label" id="eq-lbl-fu">Next call</span>
             <div class="eq-chips">${EQ_FOLLOW.map(([d, label]) => `<button type="button" class="eq-chip" data-act="lead-fu" data-fu="${d}"
@@ -10726,12 +10872,22 @@ function leadNewHtml() {
         </div>
       </details>
     </div>
+    <aside class="eq-brief" aria-label="Live brief">
+      <div class="eq-score">
+        <div class="eq-ring" id="eqRing" style="--p:${I.score}" role="img" aria-label="Readiness ${I.score} out of 100"><b id="eqScoreNum">${I.score}</b></div>
+        <div><span class="eq-tier" id="eqTier">${eqTier(I.score)}</span><small>Readiness</small></div>
+      </div>
+      <div id="eqBriefBody">${eqBriefBody(I)}</div>
+    </aside>
+    </div>
     <footer class="eq-foot">
+      <span class="eq-mini" id="eqMini">${eqMini(I)}</span>
       <span class="eq-keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save</span>
       <button type="button" class="btn ghost" data-act="lead-close">Cancel</button>
       <button type="button" class="btn" data-act="lead-create-more"${dis}>Save &amp; add another</button>
       <button type="button" class="btn primary" data-act="lead-create"${dis}>${L.saving ? 'Saving…' : `${icon('plus')} Save enquiry`}</button>
     </footer>
+    <datalist id="eqCustomers">${eqKnown().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
   </section></div>`;
 }
 
@@ -10747,6 +10903,15 @@ function eqRefresh() {
   for (const name of ['phone', 'whatsapp', 'follow_up_on']) put('eq-slot-' + name, eqHint(name, F));
   host.querySelectorAll('[data-act="lead-fu"]').forEach((b) =>
     b.setAttribute('aria-pressed', String(eqVal(F, 'follow_up_on') === eqFuDate(Number(b.dataset.fu)))));
+  const I = eqIntel(F);
+  const ring = host.querySelector('#eqRing');
+  if (ring) { ring.style.setProperty('--p', String(I.score)); ring.setAttribute('aria-label', `Readiness ${I.score} out of 100`); }
+  const num = host.querySelector('#eqScoreNum');
+  if (num) num.textContent = String(I.score);
+  const tier = host.querySelector('#eqTier');
+  if (tier) tier.textContent = eqTier(I.score);
+  put('eqBriefBody', eqBriefBody(I));
+  put('eqMini', eqMini(I));
 }
 
 /** Write one value into the draft and into the box (and chips) that show it. */
@@ -10783,6 +10948,10 @@ function eqParse(text) {
   if (mt && Number(mt[1]) > 0) out.mt = mt[1];
   const st = structureType(t);   // the same short names the order book uses
   if (st) out.structure_type = st;
+  // HDG is hot-dip galvanised; GI is pre-galvanised. Say HDG and it is HDG.
+  if (/\bhdg\b|hot[\s-]*dip/i.test(t)) out.coating = 'HDG';
+  else if (/pre[\s-]*galv|\bgi\b/i.test(t)) out.coating = 'Pre-galvanised';
+  else if (/\b(painted|paint|epoxy|powder[\s-]*coat\w*)\b/i.test(t)) out.coating = 'Painted';
   const project = line('project name|project');
   if (project) out.project = project;
   const contact = line('sender name|contact person|contact name|customer name|name');
@@ -10805,34 +10974,91 @@ function eqParse(text) {
   return out;
 }
 
+function eqSayPaste(text) {
+  const n = document.querySelector('#enquiry-portal #eqPasteMsg');
+  if (n) n.textContent = text;
+}
+
+/** The assistant's reading of the same text. It only ever fills boxes that are empty or that a
+ * reader filled; whatever the rep typed stays. It is optional: with no key, no network, or a
+ * limit reached, the pattern reader's result simply stands. */
+async function eqAiParse(raw) {
+  const L = S.lead;
+  if (!L || L.id !== '__new__' || L.aiOff || raw.trim().length < 12) return;
+  const wrap = document.querySelector('#enquiry-portal .eq-paste');
+  if (wrap) wrap.setAttribute('data-busy', '1');
+  eqSayPaste('Reading it with the assistant…');
+  let res = null;
+  let failed = false;
+  try {
+    res = await api('/api/leads/parse', 'POST', { text: raw }, { timeout: 20000 });
+  } catch (e) {
+    failed = true;
+    if (e && (e.code === 'ai_not_configured' || /not switched on/i.test(String(e.message || '')))) L.aiOff = true;
+  }
+  if (wrap) wrap.removeAttribute('data-busy');
+  if (S.lead !== L || !document.getElementById('enquiry-portal')) return;   // closed while it was reading
+  const f = (res && res.fields) || {};
+  const auto = L.auto || (L.auto = {});
+  const filled = [];
+  for (const k of Object.keys(EQ_PARSED)) {
+    if (!f[k]) continue;
+    const cur = eqVal(eqForm(), k).trim();
+    if (cur === String(f[k])) continue;
+    if (cur !== '' && !auto[k]) continue;   // typed by the rep: never overwritten
+    eqWrite(k, String(f[k]));
+    auto[k] = true;
+    filled.push(EQ_PARSED[k]);
+  }
+  if (f.follow_up_days !== undefined && eqVal(eqForm(), 'follow_up_on') === '') {
+    eqWrite('follow_up_on', eqFuDate(Number(f.follow_up_days)));
+    filled.push('call date');
+  }
+  if (f.notes && (eqVal(eqForm(), 'notes').trim() === '' || auto.notes)) {
+    eqWrite('notes', `${f.notes}\n\n${raw.trim().slice(0, 1200)}`);   // a one-line summary, with the original kept under it
+    auto.notes = true;
+  }
+  if (f.email || f.site || f.project) { eqSet({ more: true }); const d = document.querySelector('#enquiry-portal #eqMore'); if (d) d.open = true; }
+  eqSayPaste(res
+    ? (filled.length ? `Assistant read it too: ${filled.join(', ')}. Check it, then save.` : 'Assistant agrees with the quick reader.')
+    : (L.aiOff ? '' : (failed ? 'The assistant was unavailable - the quick reader filled what it could.' : '')));
+  eqRefresh();
+}
+
 function eqRunParse() {
   const host = document.getElementById('enquiry-portal');
   if (!host) return;
   const box = host.querySelector('#eqPaste');
-  const msg = host.querySelector('#eqPasteMsg');
   const raw = String(box ? box.value : eqVal(eqForm(), 'paste'));
-  if (!raw.trim()) { if (msg) msg.textContent = 'Paste a message first.'; return; }
+  if (!raw.trim()) { eqSayPaste('Paste a message first.'); return; }
   const found = eqParse(raw);
-  const names = { prospect: 'name', contact: 'contact', phone: 'phone', email: 'email', city: 'city', site: 'site',
-    kwp: 'kWp', mt: 'MT', structure_type: 'structure', project: 'project', segment: 'customer type' };
+  const auto = S.lead.auto || (S.lead.auto = {});
   const filled = [];
-  for (const [k, label] of Object.entries(names)) {
+  for (const [k, label] of Object.entries(EQ_PARSED)) {
     if (!found[k] || eqVal(eqForm(), k).trim() !== '') continue;   // never overwrite what the rep typed
     eqWrite(k, String(found[k]));
+    auto[k] = true;
     filled.push(label);
   }
   if (filled.length) {
-    if (!eqVal(eqForm(), 'notes').trim()) eqWrite('notes', raw.trim().slice(0, 1500));   // the original stays on the record
+    if (!eqVal(eqForm(), 'notes').trim()) { eqWrite('notes', raw.trim().slice(0, 1500)); auto.notes = true; }   // the original stays on the record
     if (found.email || found.site || found.project) { eqSet({ more: true }); const d = host.querySelector('#eqMore'); if (d) d.open = true; }
     eqSet({ paste: '' });
     if (box) box.value = '';
   }
-  if (msg) {
-    msg.textContent = filled.length ? `Filled: ${filled.join(', ')}. Check it, then save.`
-      : 'Nothing recognisable in that text - fill the boxes below.';
-  }
+  eqSayPaste(filled.length ? `Filled: ${filled.join(', ')}. Check it, then save.` : 'Nothing recognisable in that text - fill the boxes below.');
   eqRefresh();
   if (!eqVal(eqForm(), 'prospect').trim()) { const f = host.querySelector('[data-lead-field="prospect"]'); if (f) f.focus(); }
+  eqAiParse(raw);   // fire and forget: improves the reading when the assistant is on
+}
+
+/** One tap: the saved contact, phone, email and city of a company already in the books. */
+function eqReuse() {
+  const m = eqMatch(eqForm());
+  if (!m) return;
+  const auto = S.lead.auto || (S.lead.auto = {});
+  for (const [k, v] of Object.entries(m.reuse)) { eqWrite(k, v); auto[k] = true; }
+  eqRefresh();
 }
 
 /* ── validate, save, close ── */
@@ -10900,7 +11126,7 @@ async function eqSubmit(more) {
         // run of calls from one campaign should not have to be re-told each time.
         const F = eqForm();
         const carry = { source: F.source, campaign: F.campaign, owner_sub: F.owner_sub };
-        S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: eqBlank(carry), errors: {}, saving: false };
+        S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: eqBlank(carry), errors: {}, saving: false, auto: {} };
         const old = document.getElementById('enquiry-portal');
         if (old) old.remove();   // a clean sheet, not a repaint over typed boxes
       } else {
@@ -10922,7 +11148,7 @@ function eqOnInput(ev) {
   const el = ev.target;
   if (!eqOpen() || !el.closest || !el.closest('#enquiry-portal')) return;
   if (el.id === 'eqPaste') { eqSet({ paste: el.value }); return; }
-  if (el.id === 'leadNotesField') { eqSet({ notes: el.value }); return; }
+  if (el.id === 'leadNotesField') { eqSet({ notes: el.value }); if (S.lead.auto) delete S.lead.auto.notes; eqRefresh(); return; }
   const name = el.dataset && el.dataset.leadField;
   if (!name) return;
   let v = el.value;
@@ -10930,12 +11156,25 @@ function eqOnInput(ev) {
     v = eqDigits(v);
     if (el.value !== v) el.value = v;   // +91, spaces and a leading 0 are stripped as they are typed or pasted
   }
+  if (S.lead.auto) delete S.lead.auto[name];   // typed by the rep from here on
   if (S.lead.errors && S.lead.errors[name]) {
     delete S.lead.errors[name];
     el.removeAttribute('aria-invalid');
   }
   eqSet({ [name]: v });
   eqRefresh();
+}
+
+/** Check a box as the rep leaves it, not only at Save. */
+function eqOnBlur(ev) {
+  const el = ev.target;
+  const name = el && el.dataset && el.dataset.leadField;
+  if (!eqOpen() || !['phone', 'whatsapp', 'email'].includes(name)) return;
+  const err = eqValidate(readLeadForm())[name];
+  const errors = S.lead.errors || (S.lead.errors = {});
+  if (err) { errors[name] = err; el.setAttribute('aria-invalid', 'true'); } else { delete errors[name]; el.removeAttribute('aria-invalid'); }
+  const slot = document.querySelector('#enquiry-portal #eq-slot-' + name);
+  if (slot) slot.innerHTML = eqHint(name, eqForm(), slot.dataset.base);
 }
 
 function eqOnKey(ev) {
@@ -10965,6 +11204,7 @@ let EQ_DOWN = null;
   window.__eqInit = true;
   document.addEventListener('input', eqOnInput);
   document.addEventListener('change', eqOnInput);
+  document.addEventListener('focusout', eqOnBlur);
   document.addEventListener('keydown', eqOnKey, true);
   document.addEventListener('paste', (ev) => {
     if (ev.target && ev.target.id === 'eqPaste') setTimeout(eqRunParse, 0);   // pasting is the request: fill straight away
@@ -24532,6 +24772,7 @@ const ACTIONS = {
   'lead-pick': (el) => {
     const cur = eqVal(eqForm(), el.dataset.field);
     eqWrite(el.dataset.field, cur === el.dataset.value ? '' : el.dataset.value);   // tap again to clear
+    eqRefresh();
   },
   'lead-fu': (el) => {
     const day = eqFuDate(Number(el.dataset.fu));
@@ -24540,6 +24781,24 @@ const ACTIONS = {
   },
   'lead-est': (el) => { eqWrite('mt', el.dataset.mt); eqRefresh(); },
   'lead-parse': () => eqRunParse(),
+  'lead-focus': (el) => {
+    const host = document.getElementById('enquiry-portal');
+    if (!host) return;
+    const f = el.dataset.field;
+    let t = host.querySelector(`[data-lead-field="${f}"]`);
+    if (t && t.type === 'hidden') t = host.querySelector(`[data-act="lead-pick"][data-field="${f}"]`);
+    if (!t) return;
+    const more = t.closest('details');
+    if (more) { more.open = true; eqSet({ more: true }); }
+    t.focus();
+    if (t.scrollIntoView) t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  },
+  'lead-suggest': (el) => {
+    if (el.dataset.field === 'priority') eqWrite('priority', el.dataset.value);
+    else eqWrite('follow_up_on', eqFuDate(Number(el.dataset.days)));
+    eqRefresh();
+  },
+  'lead-reuse': () => eqReuse(),
   'lead-create-more': () => eqSubmit(true),
   'lead-date': (el) => {
     // The three buttons under the follow-up box write straight into it. They do
