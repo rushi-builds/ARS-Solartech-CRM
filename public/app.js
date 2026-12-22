@@ -6128,16 +6128,20 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) tdsActs.push({ act: 'tds-submit', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayApprove) tdsActs.push({ act: 'tds-approve', label: 'Approve', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayChanges) tdsActs.push({ act: 'tds-changes', label: 'Need changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-  const { stateChip, actual, mayMark, doneOpt, act = [] } = ctx;
+  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false } = ctx;
   // The phase carries its own "Need changes" when Sales is reading; the step's
   // line would say the same thing twice, so one ask is enough.
   const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
-  const tdsItems = [...tdsActs, ...stageRest];
+  // Quiet until it is this row's turn, exactly like every other Mark Done on
+  // the page: grey while a step above is still open, green when the step in
+  // front of you is the one being asked for.
+  const headTone = gatedAbove ? 'ok blocked' : (tdsActs[0] ? tdsActs[0].tone : 'ok');
+  const tdsItems = [...tdsActs, ...stageRest].map((a, i) => (i === 0 ? { ...a, tone: headTone } : a));
   const tdsBtn = tdsActs.length
     ? (() => {
         const head = tdsActs[0];
         return `<div class="act-menu">
-          <button type="button" class="act-btn ${esc(head.tone)}" data-act="act-menu-open"
+          <button type="button" class="act-btn ${esc(headTone)}" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc(tdsItems.map((a) => a.label).join(' / '))}">${icon(head.icon)}<span>${esc(head.label)}</span>${icon('chevron')}</button>
           <div class="act-list" role="menu" hidden>${tdsItems.map((a) => `
             <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
@@ -6149,13 +6153,19 @@ function tdsPartsHtml(o, m, ctx) {
   // The part's own Mark Done wears the caret too - the mock's grey button.
   // One control on the box, and the step's choices (On Hold, Need Changes)
   // sit behind the same click as the header's tally.
+  // The MF half goes green only once the TDS half has passed (or the design
+  // came ready-made): its turn is the second half of the step, so until then
+  // the control wears the same quiet grey the other rows wear while waiting.
+  const phaseReady = state === 'passed' || String(o.design_ready || '') === 'yes';
+  const mfTone = gatedAbove || !phaseReady ? 'ok blocked' : 'ok';
   const mfBtn = !actual && mayMark && act.length
     ? (() => {
         const d = doneOpt('Mark Done', 'ok');
+        const items = [{ ...act[0], tone: mfTone }, ...act.slice(1)];
         return `<div class="act-menu">
-          <button type="button" class="act-btn ${esc(d.tone)}" data-act="act-menu-open"
-            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${icon(d.icon)}<span>${esc(d.label)}</span>${icon('chevron')}</button>
-          <div class="act-list" role="menu" hidden>${act.map((a) => `
+          <button type="button" class="act-btn ${esc(mfTone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(items.map((a) => a.label).join(' / '))}">${icon(d.icon)}<span>${esc(d.label)}</span>${icon('chevron')}</button>
+          <div class="act-list" role="menu" hidden>${items.map((a) => `
             <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
               ${icon(a.icon)}<span>${esc(a.label)}</span>
             </button>`).join('')}</div>
@@ -6348,7 +6358,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove })}</div>`
     : row;
 }
 
