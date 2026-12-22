@@ -68,6 +68,7 @@ const render = (opts = {}) => window.eval(`(() => {
     dispatches: [],
     orders: [{
       id: 'A-1', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, tags: [],
+      status: 'open',
       a: ${JSON.stringify(Object.assign({ sal: '2026-11-10' }, opts.a || {}))},
       asg: ${JSON.stringify(opts.asg || {})},
       verif: {}, apr: {}, hold: {}, remarks: '',
@@ -108,6 +109,14 @@ const render = (opts = {}) => window.eval(`(() => {
       const card = cards.find((c) => (c.querySelector('h3') || {}).textContent === 'TDS & BOM');
       return card ? card.outerHTML : '';
     })(),
+    // The stage's two parts sit as siblings after the Design & BOM row:
+    // TDS & BOM first, MF & Design under it.
+    desParts: (() => {
+      const p = box.querySelector('.stage-parts');
+      return p ? p.textContent : '';
+    })(),
+    desPartsBtns: [...box.querySelectorAll('.stage-parts [data-act]')].map((b) => b.dataset.act),
+    queue: (() => { try { return window.eval('dashTdsPage()'); } catch { return ''; } })(),
     desPrimary: desRow ? (desRow.querySelector('.act-btn') || {}).className || '' : null,
     desFirstOpt: desRow && desRow.querySelector('.act-opt')
       ? { act: desRow.querySelector('.act-opt').dataset.act, wait: desRow.querySelector('.act-opt').dataset.wait || '' }
@@ -131,7 +140,11 @@ console.log('\nthe phase has a card of its own, between Details and Stages');
     'and sits between Details and Stages, where it gates the drawing', r.heads.join(' | '));
   ok(/Sales opens it when the order is confirmed/.test(r.tdsCard),
     'with the sentence that says what the phase is for');
-  ok(/Start TDS & BOM/.test(r.tdsCard), 'and the button that starts it');
+  ok(!/Start TDS|Hand to Sales|Approve|Need changes/.test(r.tdsCard),
+    'the card itself offers no buttons now - it reads');
+  ok(/Start TDS & BOM/.test(r.desParts),
+    'the start button sits on the stage TDS & BOM part', r.desParts);
+  ok(/MF Design/.test(r.desParts), 'and the MF Design part sits under it', r.desParts);
 }
 
 console.log('\na viewer with no power at all does not see it');
@@ -148,23 +161,28 @@ console.log('\nthe card says which part of the argument the shop is on');
   });
   ok(/being made by the designer/.test(r.tdsCard), 'building reads in words', r.tdsCard.slice(0, 200));
   ok(/Amol Sonar/.test(r.tdsCard), 'with the designer who carries both parts');
-  ok(/Hand to Sales/.test(r.tdsCard), 'and the hand-off for the designer or the TL');
-  ok(!/Start TDS & BOM/.test(r.tdsCard), 'but no second Start');
+  ok(/Hand to Sales/.test(r.desParts), 'and the hand-off sits on the stage TDS & BOM part');
+  ok(!/Start TDS & BOM/.test(r.tdsCard) && !/Start TDS & BOM/.test(r.desParts),
+    'but no second Start anywhere');
   ok(/Revision history/.test(r.tdsCard), 'the timeline of the argument is on the card');
 
   const s = render({ tds: 'sales' });
   ok(/with Sales to verify/.test(s.tdsCard), 'sales reads as waiting on Sales');
-  ok(/Verified - send to customer/.test(s.tdsCard), 'with the verify button');
-  ok(/Need changes/.test(s.tdsCard), 'and the need-changes ask');
-  ok(!/Hand to Sales/.test(s.tdsCard), 'and nothing to hand over while it is with Sales');
+  ok(/Approve/.test(s.desParts) && /Need changes/.test(s.desParts),
+    'the stage part offers approve and the changes ask');
+  ok(/Approve/.test(s.queue) && /Need changes/.test(s.queue),
+    'and the Sales TDS Approval queue carries both', s.queue.slice(0, 200));
+  ok(!/Hand to Sales/.test(s.tdsCard) && !/Hand to Sales/.test(s.desParts),
+    'and nothing to hand over while it is with Sales');
 
   const c = render({ tds: 'customer' });
-  ok(/Customer passed it/.test(c.tdsCard), 'customer offers the pass');
-  ok(/Need changes/.test(c.tdsCard), 'and still the changes ask');
+  ok(/Approve/.test(c.queue), 'the queue still answers the legacy middle state');
+  ok(/Need changes/.test(c.queue), 'and still the changes ask');
 
   const ch = render({ tds: 'changes', rev: 2, days: 3, note: '6 purlins in the drawing, 7 in the quote' });
   ok(/being redone after changes/.test(ch.tdsCard), 'changes reads as the redo');
-  ok(/Hand to Sales/.test(ch.tdsCard), 'the designer hands the revision back');
+  ok(/Hand to Sales/.test(ch.desParts), 'the designer hands the revision back from the part');
+  ok(/Revision 2/.test(ch.desParts), 'and the part names the revision');
   ok(/6 purlins in the drawing/.test(ch.tdsCard), 'the note travels with it');
   ok(/3/.test(ch.tdsCard), 'and the days already promised');
 
@@ -172,6 +190,9 @@ console.log('\nthe card says which part of the argument the shop is on');
   ok(/MF & Design follows/.test(p.tdsCard), 'passed says MF & Design follows');
   ok(!/Hand to Sales|Verified - send|Customer passed it|Need changes|Start TDS/.test(p.tdsCard),
     'and offers no more buttons - the phase is finished');
+  ok(/Passed/.test(p.desParts), 'the stage part reads Passed', p.desParts);
+  ok(!/Waiting for the TDS & BOM/.test(p.desParts),
+    'and the MF part no longer waits once it passed');
 }
 
 console.log('\nthe Design row cannot be signed off while the phase is open');

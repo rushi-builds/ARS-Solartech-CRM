@@ -1811,7 +1811,7 @@ function tdsEntryLine(e) {
     pass: 'customer passed', changes: 'changes asked',
   };
   const what = words[e.action] || e.action || '';
-  const rev = e.revision ? ` · rev ${e.revision}` : '';
+  const rev = e.revision ? ` · Revision ${e.revision}` : '';
   const days = e.days ? ` · +${e.days}d` : '';
   return `${what}${rev}${days}`;
 }
@@ -1843,11 +1843,9 @@ function tdsCardHtml(o) {
   const mayVerify = sales && state === 'sales';
   const mayPass = sales && state === 'customer';
   const mayChanges = sales && (state === 'sales' || state === 'customer');
-  const actions = [];
-  if (maySubmit) actions.push(`<button type="button" class="btn primary small" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`);
-  if (mayVerify) actions.push(`<button type="button" class="btn primary small" data-act="tds-verify" data-id="${esc(o.id)}">${icon('check')}<span>Verified - send to customer</span></button>`);
-  if (mayPass) actions.push(`<button type="button" class="btn primary small" data-act="tds-pass" data-id="${esc(o.id)}">${icon('check')}<span>Customer passed it</span></button>`);
-  if (mayChanges) actions.push(`<button type="button" class="btn ghost small" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
+  // The buttons live where the work lives: the Design & BOM stage's two
+  // parts and the TDS Approval queue on the Sales desk. This card reads -
+  // who has it, which revision, the days in the plan and the history.
   let hist = [];
   try {
     // The Worker sends the column as JSON text; a snapshot that has already
@@ -1879,10 +1877,8 @@ function tdsCardHtml(o) {
     </div>
     ${fields}
     ${note}
-    ${actions.length ? `<div class="tds-actions">${actions.join('')}</div>` : ''}
     ${afterPass}
     ${history}
-    ${canStart ? `<div class="tds-actions"><button type="button" class="btn primary small" data-act="tds-start" data-id="${esc(o.id)}">${icon('play')}<span>Start TDS &amp; BOM</span></button></div>` : ''}
   </div>`;
 }
 
@@ -6064,6 +6060,68 @@ async function answerWork(el, yes) {
  * content, and a row with two names stood taller than the row above it - a
  * table that changes step as you read it is not a table.
  */
+/**
+ * The two parts inside the Design & BOM stage: TDS & BOM first, MF & Design
+ * under it. The row above keeps the one Planned Date, the one assignee and the
+ * stage menu; these are the shop's two buttons - one per part - sharing that
+ * date and that team.
+ */
+function tdsPartsHtml(o, m, ctx) {
+  const me = S.d.me || {};
+  const full = FULL_ROLES.includes(me.role);
+  const state = o.tds_state || null;
+  const sales = tdsSalesCap();
+  const desDone = !!(o.a || {}).des;
+  const canStart = sales && !state && !desDone;
+  const dasg = (o.asg || {}).des || {};
+  const onDes = (Array.isArray(dasg.all) ? dasg.all : dasg.sub ? [{ sub: dasg.sub }] : [])
+    .some((p) => p && p.sub === me.sub);
+  const isDesigner = !!(o.tds_sub && o.tds_sub === me.sub);
+  const maySubmit = (state === 'building' || state === 'changes') && (full || isDesigner || onDes);
+  const mayApprove = sales && (state === 'sales' || state === 'customer');
+  const mayChanges = sales && (state === 'sales' || state === 'customer');
+  const chip = (label, tone, ico) =>
+    `<span class="stage-chip ${tone}">${icon(ico)}<span>${esc(label)}</span></span>`;
+  const tdsChip = !state
+    ? chip('Not started', '', 'clock')
+    : state === 'passed' ? chip('Passed', 'done', 'check')
+      : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
+        : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
+  const rev = Number(o.tds_revision) || 1;
+  const days = Number(o.tds_days) || 0;
+  const tdsMeta = state
+    ? `<span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) in the plan` : ''}</span>`
+    : '<span class="part-meta">Sales opens it - the same designer carries both parts</span>';
+  const tdsNote = state === 'changes' && o.tds_note
+    ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+  const acts = [];
+  if (canStart) acts.push(`<button type="button" class="btn primary small" data-act="tds-start" data-id="${esc(o.id)}">${icon('play')}<span>Start TDS &amp; BOM</span></button>`);
+  if (maySubmit) acts.push(`<button type="button" class="btn primary small" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`);
+  if (mayApprove) acts.push(`<button type="button" class="btn primary small" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
+  if (mayChanges) acts.push(`<button type="button" class="btn ghost small" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
+  const { stateChip, actual, mayMark, doneOpt, tdsBlocks } = ctx;
+  const mfBtn = !actual && mayMark
+    ? (() => {
+        const d = doneOpt('Mark Done', 'ok');
+        return `<button type="button" class="act-btn ${d.tone}" data-act="${d.act}" ${d.extra}>${icon(d.icon)}<span>${esc(d.label)}</span></button>`;
+      })()
+    : '';
+  const mfWait = !actual && tdsBlocks
+    ? '<span class="part-meta">Waiting for the TDS &amp; BOM to pass</span>' : '';
+  return `<div class="stage-parts">
+    <div class="stage-part">
+      <div class="part-head"><span class="part-name">TDS &amp; BOM</span>${tdsChip}${tdsMeta}</div>
+      ${tdsNote}
+      ${acts.length ? `<div class="tds-actions">${acts.join('')}</div>` : ''}
+    </div>
+    <div class="stage-part">
+      <div class="part-head"><span class="part-name">MF Design</span>${stateChip}</div>
+      ${mfWait}
+      ${mfBtn ? `<div class="tds-actions">${mfBtn}</div>` : ''}
+    </div>
+  </div>`;
+}
+
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
   // The hand-over is due the moment the order is confirmed; every other stage
@@ -6139,7 +6197,7 @@ function stageRowHtml(o, m, plan) {
       ? '<span class="cd hold">paused</span>'
       : stageCountdown(o, m.key)}`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
-    ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
+    ? `<span class="stage-note" title="${esc(verdict.note)}">${verdict.rev ? `Revision ${verdict.rev} · ` : ''}"${esc(verdict.note)}"</span>`
     : '';
 
   // There is no progress bar on a step. The percentage it used to show was not
@@ -6228,7 +6286,7 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-act">${actCell}</div>
-  </div>`;
+  </div>${m.key === 'des' ? tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, tdsBlocks }) : ''}`;
 }
 
 /**
@@ -7515,12 +7573,37 @@ function viewDesign() {
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
             <b title="${esc(apr.note)}">${esc(apr.note)}</b>
-            <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <small>${apr.rev ? `Revision ${apr.rev} · ` : ''}${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
           </div>
         </div>`
       : '';
     const pickable = assignRight && !isApproval;
     const isPicked = (S.dsgPicked || new Set()).has(o.id);
+    // The order's two design parts, side by side: TDS & BOM first, MF Design
+    // under it - each with its own state and its own revision, so "where are
+    // the changes" answers per part instead of in one lump.
+    const tdsState2 = o.tds_state || null;
+    const tdsTone = tdsState2 === 'passed' ? 'done' : tdsState2 === 'changes' ? 'bad' : '';
+    const tdsIco = tdsState2 === 'passed' ? 'check' : tdsState2 === 'changes' ? 'warn' : 'clock';
+    const tdsLabel = !tdsState2 ? 'Not started'
+      : tdsState2 === 'passed' ? 'Passed'
+        : tdsState2 === 'changes' ? 'Changes needed'
+          : TDS_HUMAN_UI[tdsState2] || tdsState2;
+    const tdsRev2 = Number(o.tds_revision) || 1;
+    const tdsSub2 = !tdsState2 ? 'Sales opens it'
+      : tdsState2 === 'changes'
+        ? `Revision ${tdsRev2}${o.tds_note ? ` · ${String(o.tds_note).slice(0, 90)}` : ''}`
+        : `Revision ${tdsRev2}`;
+    const dasg2 = (o.asg || {}).des || {};
+    const onDes2 = (Array.isArray(dasg2.all) ? dasg2.all : dasg2.sub ? [{ sub: dasg2.sub }] : [])
+      .some((p) => p && p.sub === me);
+    const maySubmit2 = (tdsState2 === 'building' || tdsState2 === 'changes')
+      && (full || o.tds_sub === me || onDes2);
+    const tdsAct2 = maySubmit2
+      ? `<button type="button" class="btn small primary" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`
+      : '';
+    const dcr2 = designChangeRequest(o);
+    const mfSub2 = dcr2 && dcr2.rev ? `Revision ${dcr2.rev}` : '';
     return `<div class="dsg-row${pickable ? ' pickable' : ''}">
       ${pickable ? `<label class="dsg-check" title="Select ${esc(o.id)}">
         <input type="checkbox" data-dsg-pick="${esc(o.id)}" ${isPicked ? 'checked' : ''} />
@@ -7542,6 +7625,19 @@ function viewDesign() {
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
         ${why}
+        <div class="dsg-parts">
+          <div class="dsg-part">
+            <div class="part-head"><span class="part-name">TDS &amp; BOM</span>
+              <span class="stage-chip ${tdsTone}">${icon(tdsIco)}<span>${esc(tdsLabel)}</span></span></div>
+            <span class="part-meta">${esc(tdsSub2)}</span>
+            ${tdsAct2 ? `<div class="tds-actions">${tdsAct2}</div>` : ''}
+          </div>
+          <div class="dsg-part">
+            <div class="part-head"><span class="part-name">MF Design</span>
+              <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span></div>
+            ${mfSub2 ? `<span class="part-meta">${esc(mfSub2)}</span>` : ''}
+          </div>
+        </div>
       </div>
       <div class="dsg-side">
         ${isApproval
@@ -10166,6 +10262,51 @@ function fmtMonth(key) {
  * A board needs width and the dashboard needs air, so they are two places. The
  * forecast sits on top because it is the number the pipeline exists to produce.
  */
+/**
+ * The TDS Approval queue, on the Sales desk as its own tab: what the
+ * designers have handed over and Sales has to answer. Approve and MF &
+ * Design begins with the same designer; need-changes opens the note-and-days
+ * dialog, and the days join the plan beside hold_days.
+ */
+function dashTdsPage() {
+  const pending = (S.d.orders || [])
+    .filter((o) => o.status === 'open' && (o.tds_state === 'sales' || o.tds_state === 'customer'))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (!pending.length) {
+    return `<div class="tds-queue-empty">${icon('check')}
+      <p><b>Nothing is waiting on Sales</b>
+      <span>Every TDS &amp; BOM handed over has been answered. The next one lands here the moment a designer marks it done.</span></p></div>`;
+  }
+  return `<div class="tds-queue">
+    <div class="tds-q-head">
+      <p class="sc-eyebrow">TDS Approvals</p>
+      <h3>${pending.length} waiting on Sales</h3>
+      <p class="sub-line">Approve and MF &amp; Design begins with the same designer. Need changes sends it back with the days you name - every round is Revision 1, 2, 3...</p>
+    </div>
+    ${pending.map((o) => {
+      const rev = Number(o.tds_revision) || 1;
+      const days = Number(o.tds_days) || 0;
+      const note = o.tds_state === 'changes' && o.tds_note
+        ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+      return `<div class="tds-q-row">
+        <div class="tds-q-main">
+          <div class="tds-q-line">
+            <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+            <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+            <span class="dsg-by">${icon('user')}${esc(o.tds_name || 'designer not named')}</span>
+            <span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) added to the plan` : ''}</span>
+          </div>
+          ${note}
+        </div>
+        <div class="tds-q-acts">
+          <button type="button" class="btn small primary" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>
+          <button type="button" class="btn small ghost" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
 function dashPipelinePage() {
   const D = S.dash;
   const d = D.data;
@@ -10363,6 +10504,10 @@ function viewSalesDash() {
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
+  // The queue of TDS & BOMs the designers have handed over. It is Sales's
+  // screen - the people who answer it - so the tab is there for them and not
+  // for everybody who can read the desk.
+  if (tdsSalesCap()) tabs.push({ key: 'tds', label: 'TDS Approvals' });
   // 'desk' is also still a place a link can land on - a funnel row opens the
   // list filtered to its stage - so it is a valid state even though the tab bar
   // now names it outright.
@@ -10380,7 +10525,8 @@ function viewSalesDash() {
     ${tab === 'desk' ? viewSales()
       : tab === 'pipeline' ? dashPipelinePage()
         : tab === 'members' ? dashMembersPage(D)
-          : dashBoard()}
+          : tab === 'tds' ? dashTdsPage()
+            : dashBoard()}
   </div>`;
 }
 
@@ -24971,6 +25117,31 @@ const ACTIONS = {
       apply(res); render();
       if (S.open === id) openDrawer(id, true);
       toast('Customer passed - MF & Design begins', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  // Sales answers the queue in one click: the verdict records, the middle
+  // step is answered with it, and MF & Design unlocks - two calls, one
+  // decision, the same designer carries on.
+  'tds-approve': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const o = (S.d.orders || []).find((x) => x.id === id);
+    const fromSales = !!o && o.tds_state === 'sales';
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'passed', tds_at: S.d.today }); });
+    try {
+      if (fromSales) {
+        const v = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/verify`, 'POST', {});
+        apply(v);
+      }
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/pass`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('TDS & BOM approved - MF & Design begins', 'ok');
     } catch (e) {
       preview.rollback();
       toast(e.message, 'err');
