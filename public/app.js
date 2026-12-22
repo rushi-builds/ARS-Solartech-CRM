@@ -6265,11 +6265,13 @@ function stageRowHtml(o, m, plan) {
   // Always a menu, and the menu repeats the button's own choice first: the three
   // lines the shop asked for are the same three lines on every row.
   const actCell = act.length
-    ? `<div class="act-menu">
-        <button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
-          aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">
-          ${icon(act[0].icon)}<span>${esc(act[0].label)}</span>${icon('chevron')}
-        </button>
+    ? `<div class="act-menu">${m.key === 'des'
+        // The Design step shows its real tally - the two parts done - as the
+        // one control on the row; the actions stay behind the same click.
+        ? `<button type="button" class="stage-tally" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(o.tds_state === 'passed' ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
+        : `<button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${icon(act[0].icon)}<span>${esc(act[0].label)}</span>${icon('chevron')}</button>`}
         <div class="act-list" role="menu" hidden>${act.map((a) => `
           <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
             ${icon(a.icon)}<span>${esc(a.label)}</span>

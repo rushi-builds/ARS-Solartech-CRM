@@ -1646,15 +1646,15 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-block {
   grid-column: 1 / -1;
   background: var(--surface);
-  border: 1px solid #e8ece9;
+  border: 1px solid #e4e4e6;
   border-radius: 11px;
   overflow: hidden;
 }
-/* The whole card wears the step's colour - the mock is tinted edge to edge,
-   with the two parts as white boxes sitting on it. */
+/* The whole card wears one warm colour, edge to edge - the mock is a solid
+   cream, with the two parts as white boxes sitting on it. */
 .stage-block.current {
-  background: linear-gradient(90deg, #fffaf1, #fffdf9 55%, var(--surface));
-  box-shadow: 0 1px 0 #fdf3e2;
+  background: #fff6ed;
+  box-shadow: none;
 }
 .stage-block.done { background: var(--panel-2); }
 .stage-block .stage-row {
@@ -1673,17 +1673,38 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   margin-top: 0;
   background: transparent;
   border-top: 0;
-  padding: 2px 8px 8px;
+  /* Indented past the rail, so the boxes line up with the step's name and
+     the rail line runs down the cream strip to their left. */
+  padding: 4px 8px 8px 41px;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+.stage-block .stage-parts::before {
+  content: '';
+  position: absolute;
+  left: 16px; top: 0; bottom: 0;
+  width: 2px;
+  background: var(--line-2);
 }
 .stage-block .stage-part {
-  background: var(--surface);
-  border: 1px solid #e8ece9;
+  background: #ffffff;
+  border: 1px solid #e4e4e6;
   border-radius: 10px;
+  padding: 13px 16px;
 }
-.stage-block .stage-parts .stage-part + .stage-part { border-top: 1px solid #e8ece9; }
+.stage-block .stage-parts .stage-part + .stage-part { border-top: 1px solid #e4e4e6; }
+/* The Design row's one control: its real tally, white on the cream, with
+   the step's actions behind the same click. */
+.stage-tally {
+  font: inherit; font-size: 12px; font-weight: 650; color: var(--text);
+  background: #ffffff; border: 1px solid #e0e0e0; border-radius: 8px;
+  padding: 6px 12px; cursor: pointer; white-space: nowrap;
+  transition: border-color .16s;
+}
+.stage-tally:hover { border-color: var(--line-2); }
+.stage-tally:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .stage-dot {
   position: relative; z-index: 1;
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -1736,7 +1757,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-chip.done { color: #207d4c; background: #e9f7ef; }
 .stage-chip.bad { color: #b04a2b; background: #fdf0eb; }
 .stage-chip.wait { color: #a8701a; background: #fdf4e4; }
-.stage-chip.on { color: #1f6f8b; background: #e9f4f8; }
+.stage-chip.on { color: #2849a8; background: #e8f0f8; }
 .stage-chip.idle { color: #6f7a74; background: #f3f5f4; }
 .stage-chip.hold { color: #9a6a12; background: #fbf3e2; }
 
@@ -3423,7 +3444,11 @@ kbd {
   color: var(--text-3); background: var(--surface-2); border: 1px solid var(--line-2, var(--line));
 }
 .cd.today { color: var(--amber, #fbbf24); border-color: currentColor; }
-.cd.late { color: var(--red, #f87171); border-color: currentColor; }
+/* The late line is read at a glance: the red word alone, no pill around it. */
+.cd.late {
+  color: var(--red, #f87171); background: transparent; border-color: transparent;
+  text-transform: uppercase; letter-spacing: .4px;
+}
 .dleft {
   display: block; margin-top: 3px; font-size: 11px; font-weight: 600;
   color: var(--text-3); letter-spacing: .2px;

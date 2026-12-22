@@ -210,7 +210,13 @@ else {
 // One control per row: the label says the one thing this row is asking for, and
 // the rest of the step's actions live behind its caret.
 const doneBtn = row.querySelector('.stage-act .act-btn');
-if (!doneBtn) problems.push('Mark done control missing');
+const tally = row.querySelector('.stage-act .stage-tally');
+if (tally) {
+  // The Design step's control is its real tally - the two parts done - and
+  // the step's actions stay behind the same click, in the menu.
+  if (!/^\d+ \/ 2 Done$/.test(tally.textContent.trim())) problems.push('the tally does not read N / 2 Done (' + tally.textContent.trim() + ')');
+  if (tally.dataset.act !== 'act-menu-open') problems.push('the tally is not a menu');
+} else if (!doneBtn) problems.push('Mark done control missing');
 else {
   if (!doneBtn.classList.contains('ok')) problems.push('Mark done is not in the green style');
   if (!doneBtn.querySelector('svg')) problems.push('Mark done has no icon');
@@ -259,8 +265,11 @@ if (doneBy?.textContent.trim() !== 'by R. Checker') problems.push('the signer is
 // A finished step is reopened by an admin, with a reason - never by a stray
 // Undo beside the tick.
 const undo = doneRow.querySelector('.stage-act .act-btn');
-if (/Undo/.test(undo?.textContent || '')) problems.push('the Undo button is back beside a done step');
-if (!/Reopen/.test(undo?.textContent || '')) problems.push('an admin has no Reopen on a done step');
+const undoTally = doneRow.querySelector('.stage-act .stage-tally');
+if (undo) {
+  if (/Undo/.test(undo.textContent || '')) problems.push('the Undo button is back beside a done step');
+  if (!/Reopen/.test(undo.textContent || '')) problems.push('an admin has no Reopen on a done step');
+} else if (!undoTally) problems.push('the done step has no action control');
 const undoList = doneRow.querySelector('.stage-act .act-list');
 if (!undoList) problems.push('the done step has no action menu');
 else if (!undoList.querySelector('.act-opt')) problems.push('the action menu has no options');
