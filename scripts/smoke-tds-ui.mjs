@@ -142,9 +142,11 @@ console.log('\nthe phase has a card of its own, between Details and Stages');
     'with the sentence that says what the phase is for');
   ok(!/Start TDS|Hand to Sales|Approve|Need changes/.test(r.tdsCard),
     'the card itself offers no buttons now - it reads');
-  ok(/Start TDS & BOM/.test(r.desParts),
-    'the start button sits on the stage TDS & BOM part', r.desParts);
-  ok(/MF Design/.test(r.desParts), 'and the MF Design part sits under it', r.desParts);
+  ok(/Mark Done/.test(r.desParts) && r.desPartsBtns.includes('tds-start'),
+    'the part wears the one Mark Done, which opens the phase', r.desPartsBtns.join(','));
+  ok(/Sales opens it/.test(r.desParts), 'with the line that says who opens it', r.desParts);
+  ok(/MF Design/.test(r.desParts) && /Manufacturing drawings/.test(r.desParts),
+    'and the MF Design part sits under it with its own line', r.desParts);
 }
 
 console.log('\na viewer with no power at all does not see it');
@@ -161,9 +163,10 @@ console.log('\nthe card says which part of the argument the shop is on');
   });
   ok(/being made by the designer/.test(r.tdsCard), 'building reads in words', r.tdsCard.slice(0, 200));
   ok(/Amol Sonar/.test(r.tdsCard), 'with the designer who carries both parts');
-  ok(/Hand to Sales/.test(r.desParts), 'and the hand-off sits on the stage TDS & BOM part');
-  ok(!/Start TDS & BOM/.test(r.tdsCard) && !/Start TDS & BOM/.test(r.desParts),
-    'but no second Start anywhere');
+  ok(/Mark Done/.test(r.desParts) && r.desPartsBtns.includes('tds-submit'),
+    'and its Mark Done hands the finished TDS to Sales', r.desPartsBtns.join(','));
+  ok(!/Start TDS|Hand to Sales/.test(r.tdsCard) && !/Start TDS|Hand to Sales/.test(r.desParts),
+    'and no start or hand-off wording anywhere - Mark Done says it');
   ok(/Revision history/.test(r.tdsCard), 'the timeline of the argument is on the card');
 
   const s = render({ tds: 'sales' });
@@ -181,7 +184,8 @@ console.log('\nthe card says which part of the argument the shop is on');
 
   const ch = render({ tds: 'changes', rev: 2, days: 3, note: '6 purlins in the drawing, 7 in the quote' });
   ok(/being redone after changes/.test(ch.tdsCard), 'changes reads as the redo');
-  ok(/Hand to Sales/.test(ch.desParts), 'the designer hands the revision back from the part');
+  ok(/Mark Done/.test(ch.desParts) && ch.desPartsBtns.includes('tds-submit'),
+    'the designer hands the revision back with the same Mark Done');
   ok(/Revision 2/.test(ch.desParts), 'and the part names the revision');
   ok(/6 purlins in the drawing/.test(ch.tdsCard), 'the note travels with it');
   ok(/3/.test(ch.tdsCard), 'and the days already promised');

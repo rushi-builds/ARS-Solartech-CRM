@@ -9220,20 +9220,27 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* ═══ TDS rework: the Design & BOM stage's two parts (TDS & BOM first, MF &
    Design under it) sharing the row's Planned Date and team; the design-desk
    twin of the same pair; and the Sales desk's TDS Approval queue. ═══ */
+/* One card, two rows: name + chip + a line of description on the left, the
+   one green Mark Done on the right - the shop's clean block. */
 .stage-parts {
   grid-column: 1 / -1;
   margin-top: -6px;               /* the stage-list grid gaps 6px - pull flush */
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 4px 8px 6px;
-}
-.stage-parts .stage-part {
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 10px;
   background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
 }
+.stage-part {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 11px 14px;
+}
+.stage-part + .stage-part { border-top: 1px solid var(--line); }
+.part-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.part-info .stage-note { flex-basis: 100%; margin: 0; }
+.part-desc { font-style: italic; font-size: 12px; color: var(--text-3); }
+.part-act { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .part-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.part-name { font-size: 12.5px; font-weight: 750; letter-spacing: .2px; color: var(--text); }
+.part-name { font-size: 13px; font-weight: 750; letter-spacing: .2px; color: var(--text); }
 .part-meta { font-size: 11px; color: var(--text-3); }
 
 /* The design desk shows the same pair under the change note. */
