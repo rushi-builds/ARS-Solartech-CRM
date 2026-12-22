@@ -1021,6 +1021,10 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN segment TEXT',
   'ALTER TABLE leads ADD COLUMN priority TEXT',
   'ALTER TABLE leads ADD COLUMN monthly_bill REAL',
+  // What the shop actually sells: a structure type and the steel it needs, in MT.
+  'ALTER TABLE leads ADD COLUMN structure_type TEXT',
+  'ALTER TABLE leads ADD COLUMN mt REAL',
+  'ALTER TABLE leads ADD COLUMN coating TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [
@@ -1212,7 +1216,7 @@ const REVISION_TABLES = [
 // (1, 2, 3...) so the desk, the stage row and the drawer can each say
 // "Revision 2" instead of making the reader count the notes. Additive, only
 // written when a verdict lands.
-export const SCHEMA_VERSION = 49;
+export const SCHEMA_VERSION = 50;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

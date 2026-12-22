@@ -459,8 +459,8 @@ console.log('\nthe wiring: schema, save path, routes');
   // nothing anybody could see and the shop reported being stuck on the form with
   // no way back to the list.
   ok((app.match(/lead-back/g) || []).length >= 3, 'a Back button sits on the sheet and on an open enquiry');
-  ok(/data-act="sales-open" title="Back to every enquiry"/.test(app),
-    'and on the sheet it goes back to the list, not merely away');
+  ok(/class="eq-x lead-back" data-act="lead-close"/.test(app),
+    'and the sheet has one close that asks before it drops a draft');
   ok(/Choosing a tab is leaving\s+\/\/ a tab is leaving the panel/.test(app.replace(/\n/g, '\n'))
     || (/An open enquiry is a panel over this page/.test(app)
       && /S\.lead = \{ id: null, row: null, touches: \[\], loading: false, error: '', form: null \};[\s\S]{0,40}render\(\);\n    \/\/ Enquiries is a request/.test(app)),
@@ -748,7 +748,13 @@ console.log('\nthe wiring: schema, save path, routes');
 
   // One accent, and the semantic three. A raw hex in a block means the tokens
   // were bypassed, which is how the last build ended up with six blues.
-  const salesCss = css.slice(css.indexOf('Sales & CRM - the screen'));
+  // Later blocks include unrelated sign-in and reset styles. Stop at the first
+  // non-sales section, and separately include the enquiry sheet and TDS queue.
+  const salesCss = [
+    css.slice(css.indexOf('New enquiry sheet'), css.indexOf('Sales & CRM - the screen')),
+    css.slice(css.indexOf('Sales & CRM - the screen'), css.indexOf('Quantity is entered in either unit')),
+    css.slice(css.indexOf('Sales > TDS Approvals:'), css.indexOf('The first reset step')),
+  ].join('\n');
   ok(salesCss.length > 4000, 'and the screen block is one block, so it can be read against the rules');
   ok(!/#[0-9a-f]{3,6}\b/i.test(salesCss.replace(/--s-[a-z]+:[^;]+;/g, '')),
     'and the screen uses the tokens, not its own hex colours');
