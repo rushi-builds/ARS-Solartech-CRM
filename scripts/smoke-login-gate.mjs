@@ -431,6 +431,7 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!hint.querySelector('strong, b'), 'the administration line uses consistent weight');
   ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
   const login = d.getElementById('loginForm');
+  ok(!/Continue to the operations workspace/i.test(login?.textContent || ''), 'the unnecessary sign-in subtitle stays removed');
   ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
   ok(!!login.querySelector('.gate-login-footer [data-build-stamp]'), 'the real build stamp sits beside the login note');
   ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');

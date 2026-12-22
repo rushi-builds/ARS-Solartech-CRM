@@ -6036,6 +6036,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   font-family: inherit; font-weight: 800; font-size: 34px; line-height: 1.1;
   letter-spacing: -1.2px; color: #071e43; margin: 8px 0 4px;
 }
+#loginForm h1 { margin-bottom: 18px; }
 .gate-sub { margin: 0 0 18px; color: #536584; font-size: 12.5px; }
 
 /* Sign-in fields alone use this two-column icon grid. App-wide fields keep
