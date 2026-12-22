@@ -150,6 +150,15 @@ try {
   check(desTeam.length === 2, 'both intake designers are on the Design step', desTeam.join(', '));
   check(desTeam.includes('Neha') && desTeam.includes('Om'), 'by name, not just an id', desTeam.join(', '));
 
+  console.log('Production start assignments are visible in the profile history');
+  const productionMade = await mk('production@test.local', 'Production Person', 'Production');
+  const productionSub = productionMade.json.user && productionMade.json.user.sub;
+  check(productionMade.status === 200 && !!productionSub, 'Production member exists');
+  const productionAssigned = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/ps/assign`, { add: productionSub });
+  check(productionAssigned.status === 200, 'Production member is assigned to the start stage', `HTTP ${productionAssigned.status}`);
+  const productionHistory = await owner('GET', `/api/users/${encodeURIComponent(productionSub)}/profile-work-history`);
+  check((productionHistory.json.assignments || []).some((x) => x.orderId === orderId && x.stage === 'ps' && x.actor === 'Amol'), 'profile API returns the real Production start assignment');
+
   console.log('one of them closes the step: the list is the permission');
   const nehaIn = await signIn('neha', 'neha@test.local', 'TestPass123!');
   check(nehaIn.status === 200, 'Neha signs in', `HTTP ${nehaIn.status}`);
@@ -219,6 +228,7 @@ try {
   const offeredAssignment = (acceptedHistory.json.assignments || []).find((x) => x.orderId === orderId && x.stage === 'apr');
   check(offeredAssignment && offeredAssignment.actor === 'Om' && offeredAssignment.offeredBy === 'Amol' && !!offeredAssignment.offeredAt,
     'the offerer and the person accepting are recorded separately');
+  check((acceptedHistory.json.offers || []).some((x) => x.orderId === orderId && x.stage === 'apr' && x.offeredBy === 'Amol' && !!x.acceptedAt), 'accepted offers remain available as separately labelled historical evidence');
 
   const left = (await state('om')).stageRequests || [];
   check(!left.some((r) => r.id === asks[0].id), 'the answered request is gone from his list', String(left.length));

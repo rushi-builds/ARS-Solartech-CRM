@@ -195,6 +195,13 @@ const minute = Math.floor(second / 60), idx = second % 60;
 const payload = JSON.stringify({ minutes: [{ minute, low: idx < 30 ? 1 << idx : 0, high: idx >= 30 ? 1 << (idx - 30) : 0 }] });
 const writes = await Promise.all(Array.from({length: 8}, () => fetch(`${BASE}/api/me/active-usage-seconds`, {method:'POST', headers:{...H,cookie:dc}, body:payload})));
 ok(writes.every(r => r.status === 200), 'concurrent second-resolution reports succeed');
+const ack = await writes[0].json();
+ok(ack.accepted && ack.accepted.length === 1 && ack.accepted[0].minute === minute, 'server acknowledges the committed second');
+const clock = await (await fetch(`${BASE}/api/me/usage-clock`, {headers:{cookie:dc}})).json();
+ok(Math.abs(clock.now - Date.now()) < 5000 && clock.sub === design.sub, 'authenticated usage clock reports server time and session identity');
+ok((await fetch(`${BASE}/api/me/usage-clock`)).status === 401, 'usage clock requires authentication');
+const stale = await (await fetch(`${BASE}/api/me/active-usage-seconds`, {method:'POST',headers:{...H,cookie:dc},body:JSON.stringify({minutes:[{minute:minute-10,low:1,high:0}]})})).json();
+ok(Array.isArray(stale.accepted) && stale.accepted.length === 0, 'expired activity is not falsely acknowledged');
 const designPath = `/api/users/${encodeURIComponent(design.sub)}/profile-activity`;
 const exact = await (await fetch(BASE + designPath, {headers:{cookie:ac}})).json();
 ok(exact.totalSeconds === 1, 'duplicate reports for one second count exactly once', String(exact.totalSeconds));
@@ -209,7 +216,7 @@ const revoke = {...latestAdmin.settings.accessPeople, [sales.sub]: ['page_sales'
 await fetch(`${BASE}/api/settings`, {method:'PUT', headers:{...H,cookie:ac}, body:JSON.stringify({...latestAdmin.settings, accessPeople:revoke})});
 ok((await asSales()).status === 403, 'revocation immediately removes access');
 const salesOnly = await (await fetch(`${BASE}/api/users/${encodeURIComponent(design.sub)}/profile-work-history`, {headers:{cookie:sc}})).json();
-ok(Array.isArray(salesOnly.completions) && salesOnly.completions.length === 0 && Array.isArray(salesOnly.assignments) && salesOnly.assignments.length === 0 && Array.isArray(salesOnly.leads), 'sales-only viewer receives no floor completion or assignment history');
+ok(Array.isArray(salesOnly.completions) && salesOnly.completions.length === 0 && Array.isArray(salesOnly.assignments) && salesOnly.assignments.length === 0 && Array.isArray(salesOnly.offers) && salesOnly.offers.length === 0 && Array.isArray(salesOnly.leads), 'sales-only viewer receives no floor completion or assignment history');
 ok((await fetch(BASE + privatePath)).status === 401, 'private activity requires sign-in');
 
 if (fail.length) {

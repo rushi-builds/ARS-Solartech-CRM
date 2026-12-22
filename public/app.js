@@ -1270,6 +1270,7 @@ async function api(path, method = 'GET', body, opts = {}) {
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: opts.signal ? anySignal([opts.signal, ctl.signal]) : ctl.signal,
+      keepalive: !!opts.keepalive,
     });
   } catch (e) {
     // An abort is not a network error the user can act on, so it gets a name
@@ -13801,7 +13802,7 @@ function profileWorkDate(v) {
   return `${fmt(day)} · ${clockOf(raw)}`;
 }
 // Only current stored assignments and completions; legacy history is not inferred.
-function profileWorkHtml(u, history = [], failed = false, leads = [], assignments = []) {
+function profileWorkHtml(u, history = [], failed = false, leads = [], assignments = [], offers = []) {
   const sub = String(u.sub), departments = deptListOf(u).map((d) => d.toLowerCase());
   const choices = [
     { stage: 'sal', page: 'page_orders', dept: 'Sales', arrived: () => false },
@@ -13827,19 +13828,24 @@ function profileWorkHtml(u, history = [], failed = false, leads = [], assignment
     }
     return null;
   };
+  const completedAssignmentFor = (orderId, choice, beforeId = Infinity) => {
+    const candidates = [assignedFor(orderId, choice.stage, beforeId)];
+    if (choice.assignedStage) candidates.push(assignedFor(orderId, choice.assignedStage, beforeId));
+    return candidates.filter(Boolean).sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
+  };
   for (const o of orders) for (const c of choices) {
     const assignmentStage = c.assignedStage && deskPeople(o, c.stage).length === 0 ? c.assignedStage : c.stage;
     const assigned = deskPeople(o, assignmentStage).some((p) => String(p.sub) === sub);
     const doneDate = (o.a || {})[c.stage];
     const by = ((o.verif || {})[c.stage]) || {};
-    if (assigned && o.status === 'open' && !doneDate && c.arrived(o)) ongoing.push({ o, stage:c.stage, dept:c.dept, assignment:assignedFor(o.id, assignmentStage) });
+    if (assigned && o.status === 'open' && !doneDate && c.arrived(o)) ongoing.push({ o, stage:c.stage, dept:c.dept, assignment:assignedFor(o.id, assignmentStage), offer:offers.find((x) => x.orderId === o.id && x.stage === assignmentStage) });
     if (doneDate && String(by.sub || '') === sub && (assigned || !deskPeople(o, assignmentStage).length) && !history.some((h) => h.orderId === o.id && h.stage === c.stage && (!h.doneOn || h.doneOn === doneDate))) {
-      completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:doneDate, actor:by.name || '', assignment:assignedFor(o.id, c.stage) });
+      completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:doneDate, actor:by.name || '', assignment:null });
     }
   }
   for (const event of history) {
     const o = orders.find((x) => x.id === event.orderId), c = choices.find((x) => x.stage === event.stage);
-    if (o && c) completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:event.doneOn, recordedAt:event.at, actor:event.actor, assignment:assignedFor(o.id, c.stage, Number(event.id) || Infinity) });
+    if (o && c) completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:event.doneOn, recordedAt:event.at, actor:event.actor, assignment:completedAssignmentFor(o.id, c, Number(event.id) || Infinity) });
   }
   const salesLeads = cap('page_sales') && (departments.includes('sales') || leads.length > 0);
   const relevant = choices.some((x) => departments.includes(x.dept.toLowerCase())) || ongoing.length || completed.length || salesLeads;
@@ -13855,7 +13861,7 @@ function profileWorkHtml(u, history = [], failed = false, leads = [], assignment
     const note = change && change.note || '';
     return `<details class="profile-entry"><summary><span><b>${esc(o.id)}</b><small>${esc(stage)}</small></span><span>${esc(o.customer || 'Customer')}</span><i aria-hidden="true">⌄</i></summary>
       <div class="profile-entry-body"><div class="profile-facts">
-      ${ass && ass.offeredAt ? field('Offered by', ass.offeredBy) + field('Offered on', dateText(ass.offeredAt)) : ''}${field('Assignment recorded by', ass && ass.actor)}${field('Assigned on', ass && dateText(ass.at))}
+      ${ass && ass.offeredAt ? field('Offered by', ass.offeredBy) + field('Offered on', dateText(ass.offeredAt)) : (!ass && x.offer ? field('Last accepted offer by', x.offer.offeredBy) + field('Offer accepted on', dateText(x.offer.acceptedAt)) : '')}${field('Assignment recorded by', ass && ass.actor)}${field('Assigned on', ass && dateText(ass.at))}
       ${x.finished ? field('Completed on', x.doneOn && dateText(x.doneOn)) + field('Recorded by', x.actor) + (x.recordedAt ? field('Recorded at', dateText(x.recordedAt)) : '') : ''}${field('Sales owner', owner)}</div>
       ${note && !x.doneOn ? `<p class="profile-entry-note"><b>Current update</b> ${esc(note)}</p>` : ''}
       <details class="profile-entry-notes" data-profile-notes="order" data-id="${esc(o.id)}"><summary>Notes &amp; updates</summary><div class="profile-entry-timeline">Open to load.</div></details>
@@ -13879,7 +13885,7 @@ async function loadProfileWork(u) {
   try {
     const data = await api(`/api/users/${encodeURIComponent(u.sub)}/profile-work-history`);
     if (host.isConnected && host.dataset.profileWork === String(u.sub)) {
-      host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || [], data.assignments || []);
+      host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || [], data.assignments || [], data.offers || []);
       host.addEventListener('toggle', async (event) => {
         const target = event.target;
         if (!(target instanceof HTMLDetailsElement) || !target.open || !target.dataset.profileNotes || target.dataset.loaded) return;
@@ -27065,26 +27071,41 @@ async function boot() {
 
 if (typeof window !== 'undefined' && document.getElementById('shell')) {
   let profileLastInteraction = 0, profilePreviousTick = 0, profileSending = false, profileOwner = '';
+  let profileClock = null, profileClockLoading = false, profileClockGeneration = 0;
   const profilePending = new Map();
   const profileEligible = (now) => !!(S.d && S.d.me && document.visibilityState === 'visible' && document.hasFocus() && profileLastInteraction && now - profileLastInteraction <= 120000);
   const syncProfileOwner = () => {
     const owner = String((S.d && S.d.me && S.d.me.sub) || '');
-    if (owner !== profileOwner) { profilePending.clear(); profilePreviousTick = 0; profileLastInteraction = 0; profileOwner = owner; }
+    if (owner !== profileOwner) { profilePending.clear(); profilePreviousTick = 0; profileLastInteraction = 0; profileClock = null; profileClockGeneration++; profileOwner = owner; }
   };
-  const noteProfileInteraction = () => { syncProfileOwner(); if (document.visibilityState === 'visible' && document.hasFocus()) profileLastInteraction = Date.now(); };
+  const calibrateProfileClock = async () => {
+    if (profileClock || profileClockLoading || !profileOwner) return;
+    const owner = profileOwner, generation = profileClockGeneration, start = performance.now();
+    profileClockLoading = true;
+    try {
+      const response = await api('/api/me/usage-clock');
+      const end = performance.now();
+      if (profileOwner === owner && profileClockGeneration === generation && response.sub === owner && Number.isFinite(response.now) && end - start < 10000) {
+        profileClock = { server: response.now, local: (start + end) / 2 };
+      }
+    } catch { /* Retry while active; do not report using an untrusted clock. */ }
+    finally { profileClockLoading = false; }
+  };
+  const profileServerNow = () => profileClock ? profileClock.server + performance.now() - profileClock.local : null;
+  const noteProfileInteraction = () => { syncProfileOwner(); if (document.visibilityState === 'visible' && document.hasFocus()) { profileLastInteraction = performance.now(); void calibrateProfileClock(); } };
   const flushProfileUsage = async () => {
-    if (profileSending || !profilePending.size) return;
+    if (profileSending || !profilePending.size || !profileClock) return;
     if (!S.d || !S.d.me || String(S.d.me.sub) !== profileOwner) { profilePending.clear(); return; }
-    const nowMinute = Math.floor(Date.now() / 60000);
+    const nowMinute = Math.floor(profileServerNow() / 60000);
     for (const minute of profilePending.keys()) if (minute < nowMinute - 2 || minute > nowMinute) profilePending.delete(minute);
     const minutes = [...profilePending].map(([minute, bits]) => ({ minute, low: bits.low, high: bits.high }));
     if (!minutes.length) return;
     const sentOwner = profileOwner;
     profileSending = true;
     try {
-      await api('/api/me/active-usage-seconds', 'POST', { minutes });
+      const result = await api('/api/me/active-usage-seconds', 'POST', { minutes }, { keepalive: true });
       if (profileOwner !== sentOwner) return;
-      for (const sent of minutes) {
+      for (const sent of (Array.isArray(result.accepted) ? result.accepted : [])) {
         const bits = profilePending.get(sent.minute);
         if (!bits) continue;
         bits.low &= ~sent.low; bits.high &= ~sent.high;
@@ -27094,14 +27115,16 @@ if (typeof window !== 'undefined' && document.getElementById('shell')) {
     finally { profileSending = false; }
   };
   for (const kind of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(kind, noteProfileInteraction, { passive: true });
-  const pauseProfile = () => { profileLastInteraction = 0; profilePreviousTick = 0; void flushProfileUsage(); };
+  const pauseProfile = () => { profileLastInteraction = 0; profilePreviousTick = 0; void flushProfileUsage(); profileClock = null; profileClockGeneration++; };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') pauseProfile(); });
   window.addEventListener('blur', pauseProfile);
+  window.addEventListener('pagehide', pauseProfile);
   setInterval(() => {
-    const now = Date.now();
+    const now = performance.now();
     syncProfileOwner();
-    if (profileEligible(now) && profilePreviousTick && now - profilePreviousTick >= 800 && now - profilePreviousTick <= 1500) {
-      const second = Math.floor(now / 1000) - 1, minute = Math.floor(second / 60), index = second % 60;
+    if (profileEligible(now) && !profileClock) void calibrateProfileClock();
+    if (profileEligible(now) && profileClock && profilePreviousTick && now - profilePreviousTick >= 800 && now - profilePreviousTick <= 1500) {
+      const second = Math.floor(profileServerNow() / 1000) - 1, minute = Math.floor(second / 60), index = second % 60;
       const bits = profilePending.get(minute) || { low: 0, high: 0 };
       if (index < 30) bits.low |= 1 << index; else bits.high |= 1 << (index - 30);
       profilePending.set(minute, bits);

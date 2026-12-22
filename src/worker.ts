@@ -2297,6 +2297,9 @@ app.post('/api/me/active-usage', async (c) => {
   return c.json({ ok: true });
 });
 
+// Calibrate client activity to server time; device clocks may be incorrect.
+app.get('/api/me/usage-clock', (c) => c.json({ now: Date.now(), sub: (c.get('user') as User).sub }));
+
 // Up to 30 one-second bits in each half-minute. OR makes retries, tabs and
 // devices idempotent. Reject stale/future seconds rather than inventing time.
 app.post('/api/me/active-usage-seconds', async (c) => {
@@ -2304,7 +2307,7 @@ app.post('/api/me/active-usage-seconds', async (c) => {
   const body = await c.req.json().catch(() => ({})) as { minutes?: unknown };
   if (!body || !Array.isArray(body.minutes) || body.minutes.length > 4) return c.json({ error: 'invalid_usage' }, 400);
   const now = Math.floor(Date.now() / 1000);
-  const writes = [];
+  const writes = [], accepted = [];
   for (const item of body.minutes) {
     const { minute, low, high } = item || {};
     if (![minute, low, high].every(Number.isSafeInteger) || low < 0 || high < 0 || low >= 2 ** 30 || high >= 2 ** 30) return c.json({ error: 'invalid_usage' }, 400);
@@ -2316,12 +2319,15 @@ app.post('/api/me/active-usage-seconds', async (c) => {
       if (i < 30 && (low & (1 << i))) validLow |= 1 << i;
       if (i >= 30 && (high & (1 << (i - 30)))) validHigh |= 1 << (i - 30);
     }
-    if (validLow || validHigh) writes.push(c.env.DB.prepare(`INSERT INTO profile_usage_seconds (sub, minute, low, high) VALUES (?, ?, ?, ?)
-      ON CONFLICT(sub, minute) DO UPDATE SET low = profile_usage_seconds.low | excluded.low, high = profile_usage_seconds.high | excluded.high`)
-      .bind(me.sub, minute, validLow, validHigh));
+    if (validLow || validHigh) {
+      writes.push(c.env.DB.prepare(`INSERT INTO profile_usage_seconds (sub, minute, low, high) VALUES (?, ?, ?, ?)
+        ON CONFLICT(sub, minute) DO UPDATE SET low = profile_usage_seconds.low | excluded.low, high = profile_usage_seconds.high | excluded.high`)
+        .bind(me.sub, minute, validLow, validHigh));
+      accepted.push({ minute, low: validLow, high: validHigh });
+    }
   }
   if (writes.length) await c.env.DB.batch(writes);
-  return c.json({ ok: true });
+  return c.json({ ok: true, accepted });
 });
 
 // Recorded completions for the floors the viewer may open. Never infer a
@@ -2330,7 +2336,7 @@ app.get('/api/users/:sub/profile-work-history', async (c) => {
   const caps: Record<string, boolean> = c.get('caps') || {};
   const allowed = [
     ['sal', 'page_orders'], ['des', 'page_design'], ['apr', 'page_design'], ['mat', 'page_purchase'],
-    ['pf', 'page_production'], ['qc', 'page_qc'], ['dsp', 'page_dispatchdesk'],
+    ['ps', 'page_production'], ['pf', 'page_production'], ['qc', 'page_qc'], ['dsp', 'page_dispatchdesk'],
   ].filter((pair) => caps.page_orders || caps[pair[1]]).map((pair) => pair[0]);
   if (!allowed.length && !caps.page_sales) return c.json({ error: 'forbidden' }, 403);
   const sub = c.req.param('sub');
@@ -2364,10 +2370,18 @@ app.get('/api/users/:sub/profile-work-history', async (c) => {
         SELECT 1 FROM json_each(CASE WHEN json_valid(json_extract(e.detail, '$.after')) THEN json_extract(e.detail, '$.after') ELSE '[]' END) member
         WHERE CASE WHEN json_valid(member.value) THEN json_extract(member.value, '$.sub') ELSE NULL END = ?)) ORDER BY e.id DESC`)
     .bind(...(allowed.length ? allowed : ['']), sub, sub, sub).all<any>();
+  // Accepted requests predate assignment snapshots. Show them as offers, not
+  // as proof that today's team has been unchanged since acceptance.
+  const offers = await c.env.DB.prepare(`SELECT r.order_id AS orderId, r.stage, r.created_at AS offeredAt,
+      r.decided_at AS acceptedAt, u.name AS offeredBy
+    FROM stage_requests r JOIN orders o ON o.id = r.order_id LEFT JOIN users u ON u.sub = r.created_by
+    WHERE r.to_sub = ? AND r.status = 'accepted' AND r.decided_at IS NOT NULL
+      AND r.created_at >= o.created_at AND r.stage IN (${marks}) ORDER BY r.decided_at DESC`)
+    .bind(sub, ...(allowed.length ? allowed : [''])).all<any>();
   const leads = caps.page_sales ? await c.env.DB.prepare(`SELECT l.id, l.no, l.prospect, l.stage, l.source, l.owner_name,
       l.created_at, l.closed_at, l.lost_reason, l.lost_note, u.name AS recorded_by
     FROM leads l LEFT JOIN users u ON u.sub = l.created_by WHERE l.owner_sub = ? ORDER BY l.updated_at DESC`).bind(sub).all<any>() : { results: [] };
-  return c.json({ completions: rows.results || [], assignments: assigned.results || [],
+  return c.json({ completions: rows.results || [], assignments: assigned.results || [], offers: offers.results || [],
     leads: (leads.results || []).map((l: any) => ({ ...l, open: leadIsOpen(l.stage), stage_label: leadStageLabel(l.stage),
       source_label: l.source ? leadSourceLabel(l.source) : null, lost_label: l.lost_reason ? lostReasonLabel(l.lost_reason) : null })) });
 });
