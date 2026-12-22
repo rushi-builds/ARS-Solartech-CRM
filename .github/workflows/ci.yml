@@ -30,6 +30,10 @@ jobs:
       # exist. This test loads the real page and fails if nothing renders.
       - name: Smoke-test the page boots
         run: npm run smoke:page
+      - name: Login controls and active sessions
+        run: npm run smoke:login-gate
+      - name: Access changes apply to everyone
+        run: npm run smoke:access-hold
       - name: Profile usage counts across days and tabs
         run: npm run smoke:profile-usage
       - name: Profile work summaries and permissions

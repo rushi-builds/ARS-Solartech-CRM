@@ -687,7 +687,22 @@ function clearLoginFails(keys: string[]) {
  * a session, the account's own dates, one audit row saying how they came in,
  * and the snapshot the app boots from.
  */
+// Preserve the configured root and the oldest account if it is still an Owner,
+// not every Owner, department lead or user with matrix-editing permission.
+async function maySignIn(db: D1Database, user: User | null, settings: Settings, env: Env): Promise<boolean> {
+  if (!user || !user.active) return false;
+  if (loginAllowed(user, settings.access, settings.accessPeople, settings.accessCustom, settings.accessDept, settings.accessGrants)) return true;
+  if (isRootAdmin(user, env)) return true;
+  if (user.role !== 'owner') return false;
+  const first = await db.prepare('SELECT sub FROM users ORDER BY created_at ASC, rowid ASC LIMIT 1').first<{sub: string}>();
+  return first?.sub === user.sub;
+}
+
 async function completeSignIn(c: any, user: User, email: string, via = '') {
+  const currentSettings = await getSettings(c.env.DB);
+  if (!(await maySignIn(c.env.DB, user, currentSettings, c.env))) {
+    return c.json({ error: 'login_access', message: 'Access denied.' }, 403);
+  }
   const using = via ? ` (${via})` : '';
   await startSession(c, user);
   // The account's own two dates, before the audit row. Sessions come and go, so
@@ -764,6 +779,7 @@ app.post('/api/auth/login', async (c) => {
     role: row.role,
     active: row.active,
     dept_admin: row.dept_admin,
+    depts: row.depts,
   };
   // The designated super admin always comes back as owner, even if a row in an
   // older database still points at another role.
@@ -774,10 +790,9 @@ app.post('/api/auth/login', async (c) => {
       'Super admin restored to Owner');
   }
   // An admin who added a "Login" access control means it: only ticked accounts
-  // get a session. The owner and anyone who can hand out access are exempt, so
-  // the gate can never lock the person who set it out of their own CRM.
+  // get a session. Admin and the designated recovery accounts remain available.
   const gate = await getSettings(c.env.DB);
-  if (!loginAllowed(user, gate.access, gate.accessPeople, gate.accessCustom, gate.accessDept)) {
+  if (!(await maySignIn(c.env.DB, user, gate, c.env))) {
     await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'user', user.sub, 'signin',
       `${user.name || email} was turned away - Access denied (no Login tick)`);
     return c.json(
@@ -1252,6 +1267,7 @@ app.get('/live', async (c) => {
   const token = readSessionToken(c.req.raw);
   const user = token ? await sessionUser(c.env.DB, await sha256(token)) : null;
   if (!user) return c.json({ error: 'signin_required' }, 401);
+  if (!(await maySignIn(c.env.DB, user, await getSettings(c.env.DB), c.env))) return c.json({ error: 'login_access' }, 401);
   // Same origin check as every other state-changing call, except a WebSocket
   // handshake carries no body and some proxies drop Origin; `Sec-Fetch-Site`
   // covers the case where it is missing.
@@ -1352,6 +1368,7 @@ app.use('/api/*', async (c, next) => {
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
   const settings = await getSettings(c.env.DB);
+  if (!(await maySignIn(c.env.DB, user, settings, c.env))) return c.json({ error: 'login_access', message: 'Access denied.' }, 401);
   c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants));
   await next();
 });
@@ -6809,6 +6826,11 @@ app.put('/api/settings', async (c) => {
     s.access = seeded.access;
     s.accessDept = seeded.accessDept;
     s.accessPeople = seeded.accessPeople;
+    // Per-person floor grants also replace floor rules, so a new control must
+    // start enabled there too, just like it does in personal and role lists.
+    s.accessGrants = Object.fromEntries(Object.entries(s.accessGrants || {}).map(([sub, floors]) =>
+      [sub, Object.fromEntries(Object.entries(floors || {}).map(([floor, list]) =>
+        [floor, [...new Set([...list, ...addedKeys])]]))]));
   }
   /* The departments on an account are written in one place, and this is it.
    *
@@ -6878,12 +6900,18 @@ app.put('/api/settings', async (c) => {
     const shut: User[] = [];
     for (const row of await listUsers(c.env.DB)) {
       if (!row.active) continue;
-      if (row.sub === u.sub) continue;
-      if (loginAllowed(row, s.access, s.accessPeople, s.accessCustom, s.accessDept)) continue;
+      if (await maySignIn(c.env.DB, row, s, c.env)) continue;
       await revokeSessionsFor(c.env.DB, row.sub);
       shut.push(row);
     }
     if (shut.length) {
+      if (c.env.LIVE) {
+        try {
+          const live = c.env.LIVE.get(c.env.LIVE.idFromName('workspace'));
+          await live.fetch('https://live.internal/revoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ subs: shut.map((row) => row.sub) }), signal: AbortSignal.timeout(5000) });
+        } catch (e) { console.error('live access revocation failed', e); }
+      }
       await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'access', null, 'login-revoked',
         `Access denied and signed out: ${shut.map((r) => r.name || r.email || r.sub).join(', ')}`);
     }

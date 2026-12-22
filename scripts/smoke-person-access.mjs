@@ -133,9 +133,9 @@ ok(loginAllowed(user('editor', 'Design'), A, {}, []) === true, 'no Login control
 ok(loginAllowed(user('editor', 'Design'), A, {}, LOGIN) === false, 'with Login defined, an unticked editor is turned away');
 ok(loginAllowed(user('editor', 'Design'), withLogin, {}, LOGIN) === true, 'a ticked editor gets in');
 ok(loginAllowed(user('editor', 'Design'), A, { u1: ['login'] }, LOGIN) === true, 'a personal tick is enough');
-ok(loginAllowed(user('owner', null), A, {}, LOGIN) === true, 'the owner is never locked out');
+ok(loginAllowed(user('owner', null), A, {}, LOGIN) === false, 'ordinary owner follows the login tick');
 ok(loginAllowed(user('admin', null), A, {}, LOGIN) === true, 'whoever hands out access always gets in');
-ok(loginAllowed({ ...user('editor', 'Design'), dept: 'Super Admin' }, A, {}, LOGIN) === true, 'so does the Super Admin department');
+ok(loginAllowed({ ...user('editor', 'Design'), dept: 'Super Admin' }, A, {}, LOGIN) === false, 'a department name cannot bypass the login tick');
 ok(loginAllowed(null, A, {}, LOGIN) === false, 'a stranger is still a stranger');
 
 /* ── 2. the screen ───────────────────────────────────────────── */
