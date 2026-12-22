@@ -428,8 +428,7 @@ console.log('\nthe line under the sign-in button says who to ask');
   const text = hint ? hint.textContent.replace(/\s+/g, ' ').trim() : '';
   ok(!hint.hidden && /^Accounts are managed by your administration\.$/.test(text),
     'it says who manages an account, in the words the design card uses', text);
-  ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
-    'with the one word worth scanning for in bold');
+  ok(!hint.querySelector('strong, b'), 'the administration line uses consistent weight');
   ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
   const login = d.getElementById('loginForm');
   ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
