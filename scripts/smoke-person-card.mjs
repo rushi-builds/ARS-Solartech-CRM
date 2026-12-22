@@ -107,6 +107,7 @@ async function buildPage(me, capabilities, likes = 3) {
     if (url.endsWith('/api/orders/P-1/notes') && method === 'GET') {
       return {ok:true,status:200,json:async () => ({notes:[{created_at:'2026-11-03T12:00:00Z',author_name:'B',body:'second update'},{created_at:'2026-11-01T12:00:00Z',author_name:'A',body:'<unsafe> first update'}]})};
     }
+    if (url.endsWith('/api/me/usage-clock') && method === 'GET') return { ok:true, status:200, json:async () => ({now:window.__serverNow ?? Date.now(),sub:me.sub}) };
     if (url.endsWith('/profile-activity') && method === 'GET') {
       return { ok: true, status: 200, json: async () => ({ firstSignIn: OWNER.first_login_at, lastSignIn: OWNER.last_login_at, today: '2026-11-27', days: [{day:'2026-11-27',seconds:window.__activitySeconds ?? 4800}], totalSeconds:window.__activitySeconds ?? 4800 }) };
     }
@@ -120,7 +121,8 @@ async function buildPage(me, capabilities, likes = 3) {
     if (method !== 'GET') {
       let body = null;
       try { body = JSON.parse(opts.body || '{}'); } catch { body = null; }
-      writes.push({ url, method, body });
+      writes.push({ url, method, body, keepalive:opts.keepalive });
+      if (url.endsWith('/api/me/active-usage-seconds')) return {ok:true,status:200,json:async () => ({ok:true,accepted:window.__rejectUsage ? [] : body.minutes})};
       // The answer the profile form expects: the row as it now stands.
       const patched = { ...USERS.find((u) => url.endsWith(u.sub)), ...(body || {}) };
       return { ok: true, status: 200, json: async () => ({ ok: true, user: patched, revision: '10' }) };
@@ -367,7 +369,8 @@ console.log('profile summaries keep stages, history, outcomes and missing facts 
   ok(timeline.textContent.indexOf('first update') < timeline.textContent.indexOf('second update'), 'notes are chronological');
   ok(timeline.textContent.includes('<unsafe>') && !timeline.querySelector('unsafe'), 'notes are escaped as text');
 
-  ok(/Not recorded/.test(done.textContent), 'missing historical assignment remains unknown');
+  ok(/Assignment recorded by\s*Manager/.test(done.textContent), 'Production completion uses the recorded start-stage assignment');
+  ok(/Not recorded/.test(form.textContent), 'missing facts remain unknown');
   base.orders.length = 0;
 }
 
@@ -377,31 +380,39 @@ console.log('only recent interaction in a visible tab reports active usage');
   await wait(150);
   let now = 1000000;
   window.Date.now = () => now;
+  Object.defineProperty(window.performance, 'now', {configurable:true, value:() => now});
+  window.__serverNow = 2000000; // Browser clock is wrong; seconds must use server time.
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
   window.document.hasFocus = () => true;
   const count = () => writes.filter((w) => w.url.endsWith('/api/me/active-usage-seconds')).length;
   window.__profileTick(); window.__profileFlush(); await wait(10);
   ok(count() === 0, 'no usage before a user interaction');
   window.document.dispatchEvent(new window.Event('pointerdown', {bubbles:true}));
+  await wait(10);
   window.__profileTick(); now += 1000; window.__profileTick();
+  window.__rejectUsage = true;
   window.__profileFlush(); await wait(10);
-  ok(count() === 1 && writes.at(-1).body.minutes.length === 1, 'visible interaction records real elapsed seconds');
+  ok(count() === 1 && writes.at(-1).body.minutes[0].minute === Math.floor(2000000 / 60000), 'visible interaction uses server time even with a skewed device clock');
+  window.__rejectUsage = false;
+  window.__profileFlush(); await wait(10);
+  ok(count() === 2 && writes.at(-1).body.minutes.length === 1, 'unacknowledged seconds are retried');
+  ok(writes.at(-1).keepalive === true, 'activity flush survives page navigation where supported');
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'hidden'});
   window.document.dispatchEvent(new window.Event('visibilitychange'));
   now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
-  ok(count() === 1, 'hidden tab reports no usage');
+  ok(count() === 2, 'hidden tab reports no usage');
   Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
   window.__profileTick(); window.__profileFlush(); await wait(10);
-  ok(count() === 1, 'returning to tab alone does not count without interaction');
+  ok(count() === 2, 'returning to tab alone does not count without interaction');
   window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
   window.document.hasFocus = () => false;
   window.dispatchEvent(new window.Event('blur'));
   now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
-  ok(count() === 1, 'unfocused window reports no usage');
+  ok(count() === 2, 'unfocused window reports no usage');
   window.document.hasFocus = () => true;
   window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
   now += 120001; window.__profileTick(); window.__profileFlush(); await wait(10);
-  ok(count() === 1, 'idle beyond two minutes reports no usage');
+  ok(count() === 2, 'idle beyond two minutes reports no usage');
 }
 
 /* ── 4b. the like count is a small footnote, and zero is not printed ────── */
