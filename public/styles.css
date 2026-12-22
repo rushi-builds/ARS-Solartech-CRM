@@ -1648,7 +1648,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: var(--surface);
   border: 1px solid #e4e4e6;
   border-radius: 11px;
-  overflow: hidden;
+  /* Not clipped: the menus the row and its parts open have to fall past the
+     card's edge instead of being cut off at it. The thread colour is the
+     line that runs down to the boxes; the current step wears it amber. */
+  --thread: var(--line-2);
 }
 /* The whole card wears one warm colour, edge to edge - the mock is a solid
    cream, with the two parts as white boxes sitting on it. */
@@ -1657,6 +1660,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   box-shadow: none;
 }
 .stage-block.done { background: var(--panel-2); }
+.stage-block.current { --thread: #f0c98d; }
 .stage-block .stage-row {
   border: 0;
   border-radius: 0;
@@ -1666,7 +1670,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-block .stage-row.done,
 .stage-block .stage-row.current { background: transparent; }
 .stage-block .stage-row:hover { border-color: transparent; box-shadow: none; }
-.stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
+/* The thread runs the card's whole height - from its top edge, through the
+   number, and down into the boxes - with no seam at the header's padding. */
+.stage-block .stage-row .stage-rail::before { top: -7px; bottom: -7px; }
+.stage-block.current .stage-row .stage-rail::before { background: var(--thread); }
 .stage-block .stage-parts {
   border: 0;
   border-radius: 0;
@@ -1674,9 +1681,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: transparent;
   border-top: 0;
   /* Indented past the rail, so the boxes line up with the step's name and
-     the rail line runs down the cream strip to their left. */
-  padding: 4px 8px 8px 41px;
+     the rail line runs down the cream strip to their left. The right seam
+     matches the row's own padding, so the tally and the boxes end together. */
+  padding: 4px 12px 8px 41px;
   position: relative;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1686,14 +1695,37 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   position: absolute;
   left: 16px; top: 0; bottom: 0;
   width: 2px;
-  background: var(--line-2);
+  background: var(--thread);
 }
 .stage-block .stage-part {
   background: #ffffff;
   border: 1px solid #e4e4e6;
   border-radius: 10px;
   padding: 13px 16px;
+  position: relative;
 }
+/* The thread turns into each box at its top-left corner - a rounded elbow,
+   so the two parts read as children of the step above them. */
+.stage-block .stage-part::before {
+  content: '';
+  position: absolute;
+  left: -26px;
+  top: -16px;
+  width: 26px;
+  height: 16px;
+  border-left: 2px solid var(--thread);
+  border-bottom: 2px solid var(--thread);
+  border-bottom-left-radius: 10px;
+  pointer-events: none;
+}
+/* The part's menu drops from its own button - a control the width of its
+   label, not a bar across the box. */
+.stage-block .stage-part .act-menu { width: auto; flex: 0 1 auto; }
+/* The tally sits on the same right seam as the boxes under it. */
+.stage-block .stage-act { justify-content: flex-end; }
+.stage-block .stage-act .act-menu { width: auto; }
+/* The chip and its days ride a little lower than the row's natural top. */
+.stage-block .stage-state { transform: translateY(6px); }
 .stage-block .stage-parts .stage-part + .stage-part { border-top: 1px solid #e4e4e6; }
 /* The Design row's one control: its real tally, white on the cream, with
    the step's actions behind the same click. */
