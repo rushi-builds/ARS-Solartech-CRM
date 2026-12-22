@@ -119,6 +119,32 @@ const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
+console.log('\nsign-in field grid never leaks into application forms');
+{
+  const start = css.indexOf('/* Sign-in fields alone use');
+  const end = css.indexOf('.gate-eye {', start);
+  ok(start >= 0 && end > start, 'the sign-in-only field rules exist');
+  const gateRules = css.slice(start, end);
+  const baseField = css.match(/\.field\s*\{[^}]*\}/)?.[0] || '';
+  const fragment = `<style>${baseField} ${gateRules}</style>
+    <label class="field" id="phoneField"><span>Phone</span><span class="phone-box"><input type="tel"></span></label>
+    <label class="field" id="passwordField"><span>Password</span><span class="pw-wrap"><input type="password"></span></label>
+    <form class="gate-form"><label class="field" id="signInField"><span>Email</span><span class="gate-fld"><input></span></label></form>`;
+  const dom = new JSDOM(fragment);
+  for (const id of ['phoneField', 'passwordField']) {
+    const field = dom.window.document.getElementById(id);
+    const style = dom.window.getComputedStyle(field);
+    const label = dom.window.getComputedStyle(field.querySelector('span'));
+    const input = dom.window.getComputedStyle(field.querySelector('input'));
+    ok(!style.gridTemplateColumns.includes('16px') && !label.gridArea && !input.gridArea,
+      id + ' has no narrow login icon column or forced grid placement');
+  }
+  const gate = dom.window.document.getElementById('signInField');
+  ok(dom.window.getComputedStyle(gate).gridTemplateColumns.includes('16px'), 'sign-in retains its icon column');
+  ok(dom.window.getComputedStyle(gate.querySelector('input')).gridArea === '2 / 1 / 3 / 3', 'sign-in input keeps its intended placement');
+  ok(/\.gate-form \.gate-fld input \{/.test(css) || /\.gate-fld input \{/.test(css), 'mobile sign-in field override remains present');
+}
+
 console.log('\nthe sign-in screen carries an Access denied card');
 {
   const dom = new JSDOM(html, { url: 'https://crm.test/' });
