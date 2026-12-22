@@ -499,36 +499,21 @@ export function grantsFor(
   return base;
 }
 
-/**
- * May this account sign in at all?
- *
- * `login` is the one invented access control the server can enforce by itself,
- * and it is the one an admin is most likely to add: "only the people we tick may
- * even open the CRM". It is deliberately impossible to lock everyone out:
- *   - no `login` control defined means no gate at all,
- *   - the owner is never limited,
- *   - anyone who may hand out access (Users power) always gets in, so the person
- *     who ticks the boxes can never shut themselves out,
- *   - a ticked account gets in, and the tick can be personal or from their role.
- */
+/** Login follows the same personal and multi-department rules as other access.
+ * The Admin role is the recovery account. The deployment's designated root and
+ * the original bootstrap account are handled by the Worker separately. */
 export function loginAllowed(
   u: User | null,
   access?: AccessMap,
   people?: PeopleAccess,
   custom?: { key: string; label: string }[],
   deptAccess?: Record<string, string[]>,
+  grants?: DeptGrants,
 ): boolean {
+  if (!u || !u.active) return false;
   if (!(custom || []).some((d) => d && d.key === 'login')) return true;
-  if (!u) return false;
-  if (u.role === 'owner') return true;
-  // Whoever can change this screen always gets in: the Users power, or the
-  // Super Admin department that owns Access control.
-  if (can(u, 'users', access, people, deptAccess)) return true;
-  if (isDeptSuperAdmin(u)) return true;
-  // The department rules are asked too: a floor that has its own list has
-  // already answered for everybody on it, and answering from the role instead
-  // would hand a door back to a department that shut it.
-  return can(u, 'login', access, people, deptAccess);
+  if (u.role === 'admin') return true;
+  return can(u, 'login', access, people, grantsFor(u, deptAccess, grants));
 }
 
 const nowISO = () => new Date().toISOString();

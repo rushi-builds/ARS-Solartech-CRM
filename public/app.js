@@ -12394,7 +12394,7 @@ function accessDiscardStaged(silent) {
 }
 
 /** The ticks, written to the working copy - never to a draft that can vanish. */
-function stageAccessKeys(keys) {
+function stageAccessKeys(keys, force = null) {
   const ui = accessUi();
   const cat = new Set(accessKeys());
   const out = [];
@@ -12414,6 +12414,8 @@ function stageAccessKeys(keys) {
     const prev = accessEveryoneKeys();
     const added = out.filter((k) => !prev.includes(k));
     const removed = prev.filter((k) => !out.includes(k));
+    if (force && force.on && !added.includes(force.key)) added.push(force.key);
+    if (force && !force.on && !removed.includes(force.key)) removed.push(force.key);
     const dept = { ...(s.accessDept || {}) };
     for (const name of accessLiveDepts()) {
       const cur = accessDeptKeys(name);
@@ -12425,6 +12427,13 @@ function stageAccessKeys(keys) {
       dept[name] = [...cur.filter((k) => !removed.includes(k)), ...added.filter((k) => !cur.includes(k))];
     }
     s.accessDept = dept;
+    // Everyone means every account, including personal overrides, granted floors
+    // and people without a department. Change only the selected points.
+    const update = (list) => [...(list || []).filter((k) => !removed.includes(k)), ...added.filter((k) => !(list || []).includes(k))];
+    s.access = Object.fromEntries(Object.entries(s.access || {}).map(([role, list]) => [role, update(list)]));
+    s.accessPeople = Object.fromEntries(Object.entries(s.accessPeople || {}).map(([sub, list]) => [sub, update(list)]));
+    s.accessGrants = Object.fromEntries(Object.entries(s.accessGrants || {}).map(([sub, floors]) =>
+      [sub, Object.fromEntries(Object.entries(floors || {}).map(([floor, list]) => [floor, update(list)]))]));
   } else {
     const dept = { ...(s.accessDept || {}) };
     for (const name of Object.keys(dept)) {
@@ -12512,7 +12521,7 @@ function applyTick(key, on) {
   accessStageBegin();
   if (!on) {
     accessStageNote(`${owner ? owner.label + ': ' : ''}\u2212 ${label}`);
-    return stageAccessKeys(rest);
+    return stageAccessKeys(rest, ui.dept === ACCESS_ALL_DEPTS && !ui.sub ? { key, on: false } : null);
   }
   const next = [...rest, key];
   // A control without its page is a permission nobody can use - the screen it
@@ -12959,7 +12968,7 @@ function accessCardHtml(canEdit, canPower) {
         </div>
         <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
         ${customKeys.has('login') && page.key === 'page_workspace'
-          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app. When access is removed, existing sessions close on Save. Admin and the recovery account remain available.</p>${everyone && canEdit ? '<button type="button" class="btn ghost small" data-act="deny-login-everyone">Turn off sign in for everyone</button>' : ''}` : ''}
         ${page.key === 'page_workspace'
           ? `<p class="sub-line" style="margin:2px 0 0">A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
         ${isScreen && (page.controls || []).some((k) => customKeys.has(k))
@@ -25440,6 +25449,8 @@ const ACTIONS = {
     if (S.accessUI) S.accessUI.page = page;
     refreshAccessCard();
   },
+
+  'deny-login-everyone': () => { applyTick('login', false); refreshAccessCard(); },
 
   // Discard: everything the card is holding goes back to what the record says.
   'discard-access': () => accessDiscardStaged(false),

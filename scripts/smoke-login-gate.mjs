@@ -102,10 +102,13 @@ console.log('\nthe door itself');
     'while the same rule with Login lets them in');
   ok(loginAllowed(user('editor', 'Sales'), withLogin, {}, LOGIN, { Design: ['des'] }) === true,
     'and a rule for another floor says nothing about this one');
-  ok(loginAllowed(user('owner', null), A, {}, LOGIN, {}) === true, 'the owner is never locked out');
+  ok(loginAllowed(user('owner', null), A, {}, LOGIN, {}) === false, 'ordinary owner follows the login tick');
   ok(loginAllowed(user('admin', null), A, {}, LOGIN, {}) === true, 'nor is the Admin login');
-  ok(loginAllowed({ ...user('editor', null), dept: 'Super Admin' }, A, {}, LOGIN, {}) === true,
-    'nor the Super Admin department');
+  ok(loginAllowed({ ...user('editor', null), dept: 'Super Admin' }, A, {}, LOGIN, {}) === false,
+    'a department name cannot bypass the login tick');
+  ok(loginAllowed(user('editor', 'Design'), withLogin, {u1:['users']}, LOGIN, {}) === false, 'Users power is not a login bypass');
+  ok(loginAllowed({...user('editor', 'Design'), depts:'["Design","Sales"]'}, withLogin, {}, LOGIN,
+    {Design:[], Sales:[]}, {u1:{Sales:['login']}}) === true, 'granted department participates in login like other permissions');
   ok(loginAllowed(null, A, {}, LOGIN, {}) === false, 'a stranger is still a stranger');
   ok(capabilities(user('editor', 'Design'), withLogin, {}, ['login']).login === true,
     'and the screen is told the same answer');
@@ -213,7 +216,7 @@ console.log('\nthe Access screen says what the Login tick means');
   ok(/arrives ticked for everybody/.test(appJs), 'including what a new control does');
   // The paragraph sits inside the same guard as the control it explains, so a
   // workspace without a Login tick never reads about one.
-  const note = appJs.indexOf('Sign in is the door to the whole app:');
+  const note = appJs.indexOf('Sign in is the door to the whole app.');
   ok(note > 0 && /customKeys\.has\('login'\)/.test(appJs.slice(note - 400, note)),
     'and the note is only drawn when the control exists');
 }
@@ -263,6 +266,13 @@ console.log('\nthe Access screen says what the Login tick means');
   const first = await signIn('ravi@ars.test');
   ok(first.status === 200, 'a Sales editor signs in on a workspace with no Login control', String(first.status));
   const rc = cookieOf(first);
+  const { createRequire } = await import('node:module');
+  const WebSocket = createRequire(import.meta.url)('ws');
+  const socket = new WebSocket(BASE.replace('http', 'ws') + '/live', { headers: { cookie: rc, origin: BASE } });
+  const socketOpened = await new Promise((resolve) => { socket.once('open', () => resolve(true)); socket.once('error', () => resolve(false)); });
+  let socketClosed = false;
+  socket.on('close', () => { socketClosed = true; });
+  ok(socketOpened, 'the signed-in editor opens a live connection');
   // Access control belongs to the Admin login: the first-run Owner makes one,
   // and that account is the one that invents the control - the same path a real
   // shop takes.
@@ -283,11 +293,17 @@ console.log('\nthe Access screen says what the Login tick means');
       body: JSON.stringify({ ...cur, ...patch }) });
   };
 
+  // A pre-existing floor grant must not lock the person out when Login is added.
+  const grantBefore = await readSettings();
+  const withGrant = await putSettings({accessGrants:{...(grantBefore.accessGrants || {}),[ravi.sub]:{Store:['mat']}}});
+  ok(withGrant.status === 200, 'the editor already has a granted floor');
   // The admin invents "Login" in Access control.
   const added = await putSettings({ accessCustom: [{ key: 'login', label: 'Login' }] });
   ok(added.status === 200, 'the Admin adds a Login control', String(added.status));
   const after = await (await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: ac } })).json();
   ok((after.settings.accessCustom || []).some((d) => d.key === 'login'), 'the control is stored');
+  ok((after.settings.accessGrants?.[ravi.sub]?.Store || []).includes('login'), 'new login control is seeded for pre-existing floor grants');
+  await putSettings({accessGrants:{}});
   ok(['owner', 'admin', 'manager', 'editor', 'viewer'].every((r) => (after.settings.access[r] || []).includes('login')),
     'and it arrives ticked for every role - adding it locks nobody out');
   ok((after.capabilities || {}).login === true, 'the screen is told the Admin has it');
@@ -298,6 +314,8 @@ console.log('\nthe Access screen says what the Login tick means');
   const salesRule = (after.settings.accessDept.Sales || []).filter((k) => k !== 'login');
   const shut = await putSettings({ accessDept: { ...(after.settings.accessDept || {}), Sales: salesRule } });
   ok(shut.status === 200, 'the Sales floor loses the Login tick', String(shut.status));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  ok(socketClosed || socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED, 'revoking login closes existing live connections', `readyState=${socket.readyState}`);
   const stale = await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: rc } });
   ok(stale.status === 401, 'the session that account already had is closed on the spot', String(stale.status));
   const denied = await signIn('ravi@ars.test');
@@ -307,6 +325,23 @@ console.log('\nthe Access screen says what the Login tick means');
   ok(/^Access denied\.?$/.test(deniedBody.message || ''), 'with a short sentence, not an explanation', deniedBody.message || '');
   const me = await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: oc } });
   ok(me.status === 200, 'while the owner keeps its own seat');
+
+  // A personal Users tick does not exempt a person whose login is denied.
+  const powerDenied = await putSettings({ accessPeople: { [ravi.sub]: ['users', 'page_dashboard'] } });
+  ok(powerDenied.status === 200, 'a personal permissions list can be saved');
+  const otherOwner = await (await fetch(`${BASE}/api/users`, { method:'POST', headers:{...H,cookie:ac},
+    body:JSON.stringify({name:'Another Owner',email:'other-owner@ars.test',password:'EditorPass123!',role:'owner',dept:'Sales',confirm:'AdminPass123!'}) })).json();
+  ok(!!otherOwner.user?.sub, 'another Owner account exists');
+  const currentGate = await readSettings();
+  const noOwnerLogin = {...currentGate.access,owner:(currentGate.access.owner || []).filter(x => x !== 'login')};
+  await putSettings({access:noOwnerLogin,accessPeople:{...currentGate.accessPeople,[otherOwner.user.sub]:[]}});
+  const deniedOwner = await signIn('other-owner@ars.test');
+  ok(deniedOwner.status === 403, 'an ordinary Owner does not bypass a denied login');
+  const powerLogin = await signIn('ravi@ars.test');
+  ok(powerLogin.status === 403 && (await powerLogin.json()).error === 'login_access', 'Users power does not bypass a denied login');
+  ok((await fetch(`${BASE}/api/bootstrap`, {headers:{cookie:ac}})).status === 200, 'the actual Admin retains recovery access');
+  ok((await signIn('owner@ars.test', 'OwnerPass123!')).status === 200, 'the original bootstrap account retains recovery access');
+  await putSettings({accessPeople:{}});
 
   // Ticked again: the same account walks back in.
   const back = await putSettings({ accessDept: { ...(after.settings.accessDept || {}), Sales: [...salesRule, 'login'] } });

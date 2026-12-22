@@ -102,6 +102,20 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       return new Response('ok');
     }
 
+    // Only the Worker can call this private Durable Object endpoint. Close all
+    // open tabs for accounts whose sign-in was just revoked.
+    if (url.pathname === '/revoke' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({})) as { subs?: string[] };
+      const subs = new Set(Array.isArray(body.subs) ? body.subs : []);
+      for (const ws of this.ctx.getWebSockets()) {
+        const attachment = readAttachment(ws);
+        if (attachment && subs.has(attachment.sub)) {
+          try { ws.close(1008, 'Access denied'); } catch { /* already closed */ }
+        }
+      }
+      return new Response('ok');
+    }
+
     if (url.pathname === '/presence' && request.method === 'GET') {
       return Response.json({ here: this.presence() });
     }
