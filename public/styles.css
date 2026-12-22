@@ -388,7 +388,8 @@ small { font-size: 11.5px; }
   display: flex; flex-direction: column; align-items: stretch; text-align: center;
 }
 .gate-denied[hidden] { display: none; }
-.gate-denied-main { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; }
+.gate-denied-main { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; }
+.gate-upgrade-watermark { position: absolute; z-index: -1; top: 50%; left: 50%; transform: translate(-50%, -50%); color: rgba(19, 32, 53, .045); font-size: clamp(120px, 20vw, 220px); line-height: 1; font-weight: 850; letter-spacing: -.08em; pointer-events: none; user-select: none; }
 .gate-denied-heading { display: flex; flex-direction: column; align-items: center; gap: 22px; }
 .gate-denied-badge {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -398,7 +399,7 @@ small { font-size: 11.5px; }
 }
 .gate-denied-badge svg { width: 15px; height: 15px; flex: none; }
 .gate-denied h1 { margin: 0; color: #101c31; font-size: clamp(32px, 3.4vw, 42px); font-weight: 800; line-height: 1.1; letter-spacing: -.04em; }
-.gate-denied-description { max-width: 350px; margin: 16px 0 0; color: #64748b; font-size: 14px; line-height: 1.6; }
+.gate-denied-description { max-width: 390px; margin: 16px 0 0; color: #334155; font-size: 14px; line-height: 1.6; }
 .gate-denied-back {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   min-height: 46px; margin-top: 26px; padding: 11px 22px;
@@ -411,11 +412,11 @@ small { font-size: 11.5px; }
 .gate-denied-back:hover { filter: brightness(1.05); transform: translateY(-1px); }
 .gate-denied-back:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; }
 .gate-denied-back span { font-size: 19px; line-height: 1; }
-.gate-denied-sub {
-  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%;
-  margin: 24px 0 0; padding: 18px 0 0; border-top: 1px solid #e1e6ed;
-  color: #718197; font-size: 12px; line-height: 1.5;
-}
+.gate-upgrade-signin { margin: 10px 0 0; padding: 4px 8px; border: 0; background: transparent; color: #596b82; font: inherit; font-size: 12px; cursor: pointer; }
+.gate-upgrade-signin:hover { color: #172e51; text-decoration: underline; }
+.gate-upgrade-signin:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; border-radius: 4px; }
+.gate-upgrade-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 24px; padding-top: 18px; border-top: 1px solid #e1e6ed; }
+.gate-denied-sub { display: flex; align-items: center; gap: 7px; margin: 0; color: #718197; font-size: 12px; line-height: 1.5; text-align: left; }
 .gate-denied-sub svg { width: 15px; height: 15px; flex: none; }
 /* Only the denied state: keep the artwork and logo, not text over the picture. */
 .gate-card:has(.gate-denied:not([hidden])) .gate-brand { justify-content: center; }
@@ -9157,7 +9158,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .gate-denied-heading { gap: 18px; }
   .gate-denied h1 { font-size: clamp(30px, 9vw, 38px); }
   .gate-denied-back { margin-top: 22px; }
-  .gate-denied-sub { margin-top: 32px; }
+  .gate-upgrade-footer { margin-top: 32px; flex-wrap: wrap; }
+  .gate-upgrade-footer .gate-login-build { color: #57687f; font: 11px/1.4 ui-monospace, monospace; text-transform: uppercase; }
 }
 
 /* On the desktop access card the logo stays in the open sky, clear of panels. */
@@ -9180,13 +9182,13 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Reference login layout and matching access-state decoration.  These rules are
    confined to the sign-in/access cards; setup and verification stay unchanged. */
 @media (min-width: 641px) {
-  .gate-card:has(#loginForm:not([hidden])) .gate-brand { justify-content: flex-start; }
-  .gate-card:has(#loginForm:not([hidden])) .gate-feet { justify-content: center; padding: 18px 0 4px; }
+  .gate-card:has(#loginForm:not([hidden])) .gate-brand { justify-content: flex-start; padding-bottom: 12px; }
+  .gate-card:has(#loginForm:not([hidden])) .gate-feet { justify-content: center; padding: 14px 0 0; }
   .gate-card:has(#loginForm:not([hidden])) .gate-tagline {
     display: block; margin: 0; color: #fff; font-size: 12px; font-style: normal;
     font-weight: 650; white-space: normal; text-shadow: 0 2px 5px rgba(0, 15, 40, .9);
   }
-  .gate-card:has(#loginForm:not([hidden])) .gate-tagline::before { content: ""; display: block; width: 9px; height: 9px; margin: 0 auto 9px; border-radius: 50%; background: #ffac2f; box-shadow: 0 0 0 5px rgba(255, 165, 34, .22); }
+  .gate-card:has(#loginForm:not([hidden])) .gate-tagline::before { content: ""; display: block; width: 36px; height: 2px; margin: 0 auto 8px; border-radius: 2px; background: linear-gradient(90deg, transparent, #ffc670, transparent); }
   .gate-card:has(#loginForm:not([hidden])) .gate-tagline::after { display: none; }
   #loginForm .link-btn { margin: -3px 0 12px; color: #536174; font-size: 12px; font-weight: 500; text-align: right; }
   #loginForm .btn.primary.large { margin: 0; background: linear-gradient(100deg, #f45a0a, #ffa600); }
@@ -9197,14 +9199,15 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .gate-card:has(#loginForm:not([hidden])) .gate-panel::before,
   .gate-card:has(.gate-denied:not([hidden])) .gate-panel::before {
     display: block; inset: auto -75px auto auto; top: -150px; width: 300px; height: 200px;
-    border: 1px solid rgba(236, 156, 92, .34); border-radius: 50%; transform: rotate(12deg);
-    opacity: 1; box-shadow: none;
+    border: 1px solid rgba(236, 156, 92, .40); border-radius: 50%; transform: rotate(12deg);
+    background: radial-gradient(ellipse at 75% 80%, rgba(255, 181, 116, .14), rgba(192, 171, 245, .08) 48%, transparent 72%);
+    opacity: 1; box-shadow: none; pointer-events: none;
   }
   .gate-card:has(#loginForm:not([hidden])) .gate-panel::after,
   .gate-card:has(.gate-denied:not([hidden])) .gate-panel::after {
     display: block; inset: auto -45px auto auto; top: -95px; width: 150px; height: 180px;
-    border: 1px solid rgba(236, 156, 92, .25); border-radius: 50%; transform: rotate(-28deg);
-    opacity: 1; box-shadow: none;
+    border: 1px solid rgba(160, 135, 222, .38); border-radius: 50%; transform: rotate(-28deg);
+    opacity: 1; box-shadow: none; pointer-events: none;
   }
 }
 @media (min-width: 901px) {

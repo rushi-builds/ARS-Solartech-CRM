@@ -1366,11 +1366,11 @@ function buildInfo() {
 
 /** Fill the sign-in footer with the same fingerprint. */
 function paintBuild() {
-  const host = document.querySelector('[data-build-stamp]');
-  if (!host) return;
+  const hosts = document.querySelectorAll('[data-build-stamp]');
+  if (!hosts.length) return;
   const b = buildInfo();
   const v = b.sha || b.app;
-  host.textContent = v ? `build ${v}` : '';
+  for (const host of hosts) host.textContent = v ? `build ${v}` : '';
 }
 
 function buildBadge() {
@@ -2821,6 +2821,8 @@ function wireAuthForms() {
 
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
+  const refreshStatus = $('#gateRefreshStatus');
+  if (refreshStatus) refreshStatus.addEventListener('click', () => window.location.reload());
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
