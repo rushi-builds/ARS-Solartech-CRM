@@ -978,6 +978,18 @@ const icon = (name) => {
   if (!ICONS[name]) console.warn('icon not defined:', name);
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || MISSING_ICON}</svg>`;
 };
+// The four brand marks a profile card carries, in their own colours instead
+// of the shared stroke: WhatsApp's green bubble, Instagram's gradient camera,
+// LinkedIn's blue badge, the navy envelope. Drawn inline - the card still
+// works offline and inside CSP - and vector, so they stay sharp at any size
+// the card is drawn at.
+const BRANDS = {
+  whatsapp: '<path fill="#25D366" d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.5L3 21l1.9-4.8A8.5 8.5 0 1 1 20.5 11.6z"/><path fill="#fff" d="M8.7 8.9c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .4-.1.5l-.4.5c-.1.2-.2.4-.1.6.5.8 1.1 1.5 1.9 2 .2.1.4.1.6-.1l.5-.6c.1-.2.3-.2.5-.1l1.5.7c.2.1.3.2.3.4v.5c0 .3-.2.7-.6.9-.5.2-1.1.3-1.9 0-1.4-.6-2.6-1.8-3.2-3.2-.3-.7-.2-1.3 0-1.8z"/>',
+  instagram: '<defs><linearGradient id="profIgG" x1="12" y1="22" x2="12" y2="2" gradientUnits="userSpaceOnUse"><stop stop-color="#F58529"/><stop offset=".45" stop-color="#DD2A7B"/><stop offset="1" stop-color="#8134AF"/></linearGradient></defs><rect x="2.7" y="2.7" width="18.6" height="18.6" rx="5.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="12" cy="12" r="4.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="17.5" cy="6.6" r="1.35" fill="url(#profIgG)"/>',
+  linkedin: '<rect x="2.5" y="2.5" width="19" height="19" rx="3.6" fill="#0A66C2"/><g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><path d="M8.1 10.5v6.4"/><path d="M8.1 7.4v.1"/><path d="M12.2 16.9v-3.9a2.3 2.3 0 0 1 4.6 0v3.9"/><path d="M12.2 10.5v6.4"/></g>',
+  mail: '<rect x="2" y="4.6" width="20" height="14.8" rx="2.6" fill="#1B2A4A"/><path d="M3.5 6.7 12 12.6l8.5-5.9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${BRANDS[name] || ''}</svg>`;
 
 /* ── state ─────────────────────────────────────────────────── */
 // One in-flight like per profile, in the order they were clicked.
@@ -14815,7 +14827,7 @@ function personLinks(u) {
     const rawDigits = String(u.phone).replace(/[^0-9]/g, '');
     const digits = rawDigits.length === 10 ? '91' + rawDigits : rawDigits;
     out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
-      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}<span>WhatsApp</span></a>`);
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${brandIcon('whatsapp')}</a>`);
   }
   if (u.instagram) {
     // `@handle`, `handle` or a full profile link - all three end up at the same
@@ -14825,27 +14837,27 @@ function personLinks(u) {
     const handle = raw.replace(/^@+/, '');
     const href = asLink(raw, (h) => `https://instagram.com/${h.replace(/^@+/, '')}`);
     out.push(`<a class="prof-link ig" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${icon('instagram')}<span>Instagram</span></a>`);
+      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${brandIcon('instagram')}</a>`);
   }
   if (u.linkedin) {
     const href = asLink(u.linkedin, (h) => `https://linkedin.com/in/${h.replace(/^\/+/, '')}`);
     out.push(`<a class="prof-link li" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(href)}" aria-label="LinkedIn">${icon('linkedin')}<span>LinkedIn</span></a>`);
+      title="${esc(href)}" aria-label="LinkedIn">${brandIcon('linkedin')}</a>`);
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${icon('mail')}<span>Email</span></a>`);
+      aria-label="Email ${esc(u.name || '')}">${brandIcon('mail')}</a>`);
   }
   if (u.custom_url) {
     const href = asLink(u.custom_url, (h) => `https://${h}`);
     out.push(`<a class="prof-link custom" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(href)}" aria-label="${esc(u.custom_label || 'Link')}">${icon('link')}<span>${esc(u.custom_label || 'Link')}</span></a>`);
+      title="${esc(href)}" aria-label="${esc(u.custom_label || 'Link')}">${icon('link')}</a>`);
   }
   if (u.teams) {
     // A full chat link wins; a work email or a handle opens a chat with them.
     const href = asLink(u.teams, (h) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(h)}`);
     out.push(`<a class="prof-link teams" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}<span>Teams</span></a>`);
+      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}</a>`);
   }
   return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
 }
@@ -15349,8 +15361,8 @@ function departmentContactModal(p) {
     row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
   ];
   const links = [];
-  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${icon('phone')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${icon('send')}</a>`);
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${brandIcon('whatsapp')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${brandIcon('mail')}</a>`);
   const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',

@@ -1035,11 +1035,11 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .prof-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .prof-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .prof-link {
-  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
-  border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text-2);
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px;
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--text-2);
   transition: border-color .15s, color .15s, background .15s;
 }
-.prof-link svg { width: 16px; height: 16px; }
+.prof-link svg { width: 21px; height: 21px; }
 .prof-link:hover { text-decoration: none; border-color: var(--accent); color: var(--accent); background: var(--bg-raise); }
 .prof-link.wa:hover { color: #25d366; border-color: #25d366; }
 .prof-link.ig:hover { color: #e1306c; border-color: #e1306c; }
@@ -1134,11 +1134,12 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 /* Circles, not squares: the four ways to reach somebody, in their own colours. */
 .prof2 .prof-links { gap: 11px; margin-top: 1px; }
 .prof2 .prof-link {
-  width: 42px; height: 42px; border-radius: 50%;
-  background: var(--panel); color: var(--text-3);
+  width: 42px; height: 42px; border-radius: 11px;
+  background: var(--surface); color: var(--text-3);
   border: 1px solid var(--line-2); box-shadow: none;
   transition: transform .16s ease, border-color .16s ease, color .16s ease, background .16s ease;
 }
+.prof2 .prof-link svg { width: 21px; height: 21px; }
 .prof2 .prof-link:hover { transform: translateY(-2px); border-color: var(--text-3); }
 .prof2 .prof-link.wa { color: #25d366; }
 .prof2 .prof-link.ig { color: #e1306c; }
