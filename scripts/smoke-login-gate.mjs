@@ -130,6 +130,7 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(/\b404\b/.test(panel ? panel.textContent : ''), 'the requested 404 label is shown');
   ok(!!panel.querySelector('.gate-denied-heading .gate-denied-mark + h1'), 'the protection icon sits before #404 Access Denied');
   ok(/gate-brand-top\s*\{\s*transform:\s*translateY\(-64px\)/.test(css), 'the logo moves up into the sky on desktop');
+  ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)\s*\{\s*min-height:\s*500px/.test(css), 'the denied card keeps the spacious desktop sign-in height');
   ok(panel.getAttribute('role') === 'status' && panel.getAttribute('aria-live') === 'polite', 'the access state is announced accessibly');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
   ok(/Access controlled by administration/i.test(panel ? panel.textContent : ''), 'the help line says access is controlled by administration');

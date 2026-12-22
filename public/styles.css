@@ -9162,5 +9162,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 
 /* On the desktop access card the logo stays in the open sky, clear of panels. */
 @media (min-width: 901px) {
+  /* Match the spacious sign-in card even when the denied content is shorter. */
+  .gate-card:has(.gate-denied:not([hidden])) { min-height: 500px; }
   .gate-card:has(.gate-denied:not([hidden])) .gate-brand-top { transform: translateY(-64px); }
 }
