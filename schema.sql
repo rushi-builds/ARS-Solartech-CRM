@@ -410,6 +410,27 @@ ALTER TABLE orders ADD COLUMN pay_advance REAL;
 ALTER TABLE orders ADD COLUMN pay_before_dispatch REAL;
 ALTER TABLE orders ADD COLUMN pay_after_delivery REAL;
 
+-- ---------------------------------------------------------------- the two-part Design workflow
+--
+-- TDS & BOM is made first, verified by sales, shown to the customer; only when
+-- the customer passes it does MF & Design begin. tds_state carries the phase
+-- (NULL = never started / predates the flow), tds_revision counts the
+-- need-changes loop, tds_days is the working days each round asked for - added
+-- to the plan beside hold_days - tds_sub/tds_name is the designer who must
+-- carry the order through both parts, tds_history is the JSON timeline of every
+-- hand, and late_change holds a design change that reached the shop after
+-- Production had started, with Production's decision on it.
+ALTER TABLE orders ADD COLUMN tds_state TEXT;
+ALTER TABLE orders ADD COLUMN tds_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN tds_note TEXT;
+ALTER TABLE orders ADD COLUMN tds_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN tds_sub TEXT;
+ALTER TABLE orders ADD COLUMN tds_name TEXT;
+ALTER TABLE orders ADD COLUMN tds_at TEXT;
+ALTER TABLE orders ADD COLUMN tds_by TEXT;
+ALTER TABLE orders ADD COLUMN tds_history TEXT;
+ALTER TABLE orders ADD COLUMN late_change TEXT;
+
 -- Money that arrived. One row per transfer, because a customer who pays the
 -- advance in two NEFTs has paid the advance and the screen should say so; and
 -- because a payment filed against the wrong milestone has to be movable without

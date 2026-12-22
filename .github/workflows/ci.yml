@@ -253,6 +253,15 @@ jobs:
       # A held order stops counting, and who may hold it is an access tick.
       - name: A held order stops counting
         run: npm run smoke:order-hold
+      # The two-part Design workflow: TDS & BOM gates the drawing, need-changes
+      # counts revisions and adds working days to the plan, the same designer
+      # carries the order into MF & Design, and a late change waits on Production.
+      - name: The two-part Design workflow
+        run: npm run smoke:tds-bom
+      # The same workflow on screen: the card, the gate on the Design row,
+      # the late-change banner and the two dialogs.
+      - name: The TDS & BOM card on screen
+        run: npm run smoke:tds-ui
       # Three orders at once - one moving never moves another.
       - name: One order moving never moves another
         run: npm run smoke:multi-order

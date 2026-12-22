@@ -2781,6 +2781,20 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
     }
   }
 
+  // The drawing cannot be signed off while the TDS & BOM it is built from is
+  // still open: sales verifies the sheet, the customer checks it, and only a
+  // passed sheet may become a drawing. Orders that never entered the flow
+  // (`tds_state` null) and drawings that were already ready at intake are
+  // untouched, so the old path behaves exactly as before.
+  if (d && stage === 'des' && order.tds_state && order.tds_state !== 'passed'
+    && String(order.design_ready || '') !== 'yes') {
+    return c.json({
+      error: 'tds_pending',
+      message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it has to pass before the drawing can be marked done.`,
+      tds_state: order.tds_state,
+    }, 409);
+  }
+
   // Taking a done date off is a decision with a reason, not a stray click: the
   // button next to a green tick used to undo a week's work silently. Anybody on
   // a step may still *withdraw* their own Design before it has been approved -
@@ -3093,6 +3107,10 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
     `Design changes requested: ${note.trim()}`);
+  // Production may already be cutting: after `ps` has started, a design change
+  // is a late change - the shed hears, and the decision (pause or continue)
+  // belongs to Production. No-op while production has not started.
+  await flagLateChange(c, id, 'apr', note.trim(), u);
   const settings = await getSettings(c.env.DB);
   const people = await listUsers(c.env.DB);
   const targets = designers.length
@@ -3161,6 +3179,10 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
   const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
   await logEvent(c.env.DB, { sub: u.sub, name: u.name || u.email || null }, 'order', id, 'changes_requested',
     `${label}: ${note.trim()}${reopened ? ' (reopened)' : ''}`);
+  // A design sheet sent back after Production has started is a late change:
+  // the shed is already cutting, so Production hears and decides whether to
+  // pause for it. No-op on every other step and before production has begun.
+  if (stage === 'des' || stage === 'apr') await flagLateChange(c, id, stage, note.trim(), u);
 
   const settings = await getSettings(c.env.DB);
   const people = await listUsers(c.env.DB);
@@ -3398,6 +3420,354 @@ async function answerStageRequest(c: any, yes: boolean) {
 }
 app.post('/api/stage-requests/:id/accept', (c) => answerStageRequest(c, true));
 app.post('/api/stage-requests/:id/decline', (c) => answerStageRequest(c, false));
+
+// ---------------------------------------------------------------- the two-part Design workflow
+//
+// Design comes in two parts: TDS & BOM first, made by one designer, verified
+// by sales, then shown to the customer; only when the customer passes it does
+// MF & Design begin - and the same designer carries the order through both
+// parts. The phase lives on the order (schema.ts 46), not on a stage: the
+// eight steps keep their meaning, and this says which part of Design the order
+// is in. Every transition writes the row, an event (so Activity and delta see
+// it) and a timeline entry the drawer renders.
+
+type TdsState = 'building' | 'sales' | 'customer' | 'changes' | 'passed';
+
+const TDS_HUMAN: Record<string, string> = {
+  building: 'being made by the designer',
+  sales: 'with Sales to verify',
+  customer: 'with the customer',
+  changes: 'being redone after changes',
+  passed: 'passed',
+};
+
+/** Sales-side powers: the Sales handover tick or the order desk. */
+function salesCap(c: any): boolean {
+  const u: User = c.get('user');
+  if (u.role === 'owner' || u.role === 'admin' || u.role === 'manager') return true;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  return !!caps.sal || !!caps.order;
+}
+
+type TdsEntry = { at: string; by: string; by_name: string | null; action: string; note?: string | null; days?: number; revision?: number };
+
+function tdsHistory(raw: unknown, entry: TdsEntry): string {
+  let list: TdsEntry[] = [];
+  try {
+    const parsed = JSON.parse(String(raw || '[]'));
+    if (Array.isArray(parsed)) list = parsed;
+  } catch { /* a row written by another build */ }
+  list.push(entry);
+  // Bounded so the column cannot grow without limit on a long argument loop.
+  return JSON.stringify(list.slice(-80));
+}
+
+/** Sales starts the phase and names the designer who carries both parts. */
+app.post('/api/orders/:id/tds/start', async (c) => {
+  const id = c.req.param('id');
+  if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales starts the TDS & BOM phase' }, 403);
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  if (order.tds_state && order.tds_state !== 'passed') {
+    return c.json({ error: 'tds_active', message: `TDS & BOM is already ${TDS_HUMAN[order.tds_state] || order.tds_state} on this order` }, 409);
+  }
+  if (order.tds_state === 'passed') {
+    return c.json({ error: 'tds_passed', message: 'TDS & BOM already passed - MF & Design is underway' }, 409);
+  }
+  // The phase exists to gate the drawing: once Design & BOM is signed off
+  // there is nothing left for it to gate, so it is not started then.
+  const desRow = await c.env.DB
+    .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id).first<any>();
+  if (desRow?.actual_date) return c.json({ error: 'design_done', message: 'Design & BOM is already marked done - TDS & BOM comes before it' }, 409);
+
+  const body = await jsonBody(c);
+  const sub = str(body.sub, 60);
+  if (!sub) return c.json({ error: 'bad_request', message: 'Pick the designer who will make the TDS & BOM' }, 400);
+  const designer = await getUser(c.env.DB, sub);
+  if (!designer || !designer.active) return c.json({ error: 'bad_user', message: 'Pick an active designer' }, 400);
+
+  const u: User = c.get('user');
+  const at = nowISO();
+  // The same-designer rule, kept by the row: this name goes onto the Design
+  // step before anything else can assign it, and the auto-assign rule skips a
+  // step that already carries a name. Whoever Sales named for the paper does
+  // the drawing too.
+  await assignStage(c.env.DB, id, 'des', [{ sub: designer.sub, name: designer.name || designer.email || null }], u.sub);
+  const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'start', revision: 1 };
+  await c.env.DB
+    .prepare(`UPDATE orders SET tds_state = 'building', tds_revision = 1, tds_note = NULL,
+      tds_sub = ?, tds_name = ?, tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(designer.sub, designer.name || designer.email || null, at, u.sub, tdsHistory(null, entry), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_start',
+    `TDS & BOM started - ${designer.name || designer.email || 'designer'} makes it and carries MF & Design`);
+  await notifyUser(c, designer, 'TDS & BOM on your desk',
+    `${id} - ${order.customer || 'customer'} · make the TDS & BOM first; MF & Design follows once the customer passes it.`, id).catch(() => {});
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** The designer (or the Design TL) hands the finished TDS & BOM to sales. */
+app.post('/api/orders/:id/tds/submit', async (c) => {
+  const id = c.req.param('id');
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  if (!order.tds_state) return c.json({ error: 'tds_not_started', message: 'Sales has not started the TDS & BOM phase on this order' }, 409);
+  if (order.tds_state !== 'building' && order.tds_state !== 'changes') {
+    return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it is not being made right now` }, 409);
+  }
+  const u: User = c.get('user');
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
+  const desRow = await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, 'des').first<any>();
+  const onTeam = readAssignees(desRow).some((p) => p.sub === u.sub);
+  // The designer named on the phase and whoever is actually on the Design row
+  // for this order - not any designer with a reassign tick, which every account
+  // on the floor holds: this TDS belongs to the person Sales picked.
+  if (!(full || u.sub === order.tds_sub || onTeam)) {
+    return c.json({ error: 'forbidden', message: 'Only the TDS designer or the Design row can submit it' }, 403);
+  }
+  const at = nowISO();
+  const revision = Number(order.tds_revision) || 1;
+  const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'submit', revision };
+  await c.env.DB
+    .prepare(`UPDATE orders SET tds_state = 'sales', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_submit',
+    `TDS & BOM submitted for sales verification (revision ${revision})`);
+  // Sales hears: the person who opened the phase first, the order's owner if
+  // different, so the verifier is named rather than a floor-wide mail.
+  const targets = new Set<string>();
+  if (order.tds_by) targets.add(order.tds_by);
+  if (order.owner_sub) targets.add(order.owner_sub);
+  const settings = await getSettings(c.env.DB);
+  for (const t of targets) {
+    if (t === u.sub) continue;
+    const person = await getUser(c.env.DB, t);
+    if (!person || !person.active || mailSilent(settings, person)) continue;
+    await notifyUser(c, person, 'TDS & BOM ready for verification',
+      `${id} - ${order.customer || 'customer'} · the designer says it is done. Check it before it goes to the customer.`, id).catch(() => {});
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** Sales verified their own copy: the TDS goes to the customer. */
+app.post('/api/orders/:id/tds/verify', async (c) => {
+  const id = c.req.param('id');
+  if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales sends the TDS & BOM to the customer' }, 403);
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  if (order.tds_state !== 'sales') {
+    return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || 'not with Sales'} - submit it first` }, 409);
+  }
+  const u: User = c.get('user');
+  const at = nowISO();
+  const revision = Number(order.tds_revision) || 1;
+  const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'verify', revision };
+  await c.env.DB
+    .prepare(`UPDATE orders SET tds_state = 'customer', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_verify',
+    `TDS & BOM verified by sales and sent to the customer (revision ${revision})`);
+  if (order.tds_sub) {
+    const designer = await getUser(c.env.DB, order.tds_sub);
+    const settings = await getSettings(c.env.DB);
+    if (designer && designer.active && !mailSilent(settings, designer)) {
+      await notifyUser(c, designer, 'Your TDS & BOM is with the customer',
+        `${id} - ${order.customer || 'customer'} · sales checked it and sent it on. The answer comes back as pass or changes.`, id).catch(() => {});
+    }
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/** The customer passed it: MF & Design may begin, with the same designer. */
+app.post('/api/orders/:id/tds/pass', async (c) => {
+  const id = c.req.param('id');
+  if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales records the customer’s verdict' }, 403);
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  if (order.tds_state !== 'customer') {
+    return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || 'not with the customer'} - it can only be passed from there` }, 409);
+  }
+  const u: User = c.get('user');
+  const at = nowISO();
+  const revision = Number(order.tds_revision) || 1;
+  const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'pass', revision };
+  await c.env.DB
+    .prepare(`UPDATE orders SET tds_state = 'passed', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_pass',
+    `Customer passed the TDS & BOM (revision ${revision}) - MF & Design begins`);
+  if (order.tds_sub) {
+    const designer = await getUser(c.env.DB, order.tds_sub);
+    const settings = await getSettings(c.env.DB);
+    if (designer && designer.active && !mailSilent(settings, designer)) {
+      await notifyUser(c, designer, 'Customer passed - start the drawing',
+        `${id} - ${order.customer || 'customer'} · TDS & BOM is approved. MF & Design is yours from here.`, id).catch(() => {});
+    }
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * Need changes - from Sales or from the customer - with the days it will take.
+ *
+ * The days are the point: the system asks, the answer is added to the plan
+ * beside hold_days, and every future date on the order moves by them. Revision
+ * counts the loop the customer asked for (1, 2, 3, 4...) so the row says which
+ * round of the argument the shop is on.
+ */
+app.post('/api/orders/:id/tds/changes', async (c) => {
+  const id = c.req.param('id');
+  if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales marks need-changes on a TDS & BOM' }, 403);
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  if (order.tds_state !== 'sales' && order.tds_state !== 'customer') {
+    return c.json({ error: 'tds_wrong_state', message: `Changes are marked while the TDS & BOM is with Sales or the customer - it is ${TDS_HUMAN[order.tds_state] || 'not started'}` }, 409);
+  }
+  const body = await jsonBody(c);
+  const note = str(body.note, 1200);
+  if (!note || note.trim().length < 3) {
+    return c.json({ error: 'note_required', message: 'Write what needs to change - that note is all the designer gets.' }, 400);
+  }
+  const days = Math.trunc(Number(body.days));
+  if (!Number.isFinite(days) || days < 0 || days > 60) {
+    return c.json({ error: 'bad_days', message: 'How many working days will the redo take? (0 to 60)' }, 400);
+  }
+  const u: User = c.get('user');
+  const at = nowISO();
+  const revision = (Number(order.tds_revision) || 1) + 1;
+  const totalDays = (Number(order.tds_days) || 0) + days;
+  const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'changes', note: note.trim(), days, revision };
+  await c.env.DB
+    .prepare(`UPDATE orders SET tds_state = 'changes', tds_revision = ?, tds_note = ?, tds_days = ?,
+      tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(revision, note.trim(), totalDays, at, u.sub, tdsHistory(order.tds_history, entry), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_changes',
+    `TDS & BOM revision ${revision} needed: ${note.trim()} (+${days} working day${days === 1 ? '' : 's'} in the plan)`);
+  // The designer hears the note and the days together - the note is the work,
+  // the days are what the shop has already promised away.
+  const targets = new Set<string>();
+  if (order.tds_sub) targets.add(order.tds_sub);
+  for (const p of readAssignees(await c.env.DB
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .bind(id, 'des').first<any>())) targets.add(p.sub);
+  const settings = await getSettings(c.env.DB);
+  for (const t of targets) {
+    if (t === u.sub) continue;
+    const person = await getUser(c.env.DB, t);
+    if (!person || !person.active || mailSilent(settings, person)) continue;
+    await notifyUser(c, person, `TDS & BOM needs changes - revision ${revision}`,
+      `${id} - ${note.trim().slice(0, 200)}${days ? ` (+${days} working day${days === 1 ? '' : 's'} added to the plan)` : ''}`, id).catch(() => {});
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * A design change that lands after Production has started is a different
+ * problem from one that lands before it: the shed is already cutting. The ask
+ * is recorded on the order, Production is alerted, and the decision - pause
+ * for the change or continue and apply it ahead - is theirs to give.
+ */
+async function flagLateChange(c: any, id: string, stage: string, note: string, by: User) {
+  try {
+    const ps = await c.env.DB
+      .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'ps'")
+      .bind(id).first<any>();
+    if (!ps?.actual_date) return; // production has not started - an ordinary change
+    const order = await c.env.DB.prepare('SELECT late_change FROM orders WHERE id = ?').bind(id).first<any>();
+    let current: any = null;
+    try { current = order?.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
+    if (current && current.state === 'pending') return; // already awaiting Production's answer
+    const entry = {
+      state: 'pending', stage, note: String(note).slice(0, 400),
+      by: by.sub, by_name: by.name || by.email || null, at: nowISO(),
+    };
+    await c.env.DB.prepare('UPDATE orders SET late_change = ? WHERE id = ?')
+      .bind(JSON.stringify(entry), id).run();
+    await logEvent(c.env.DB, { sub: by.sub, name: by.name }, 'order', id, 'late_change',
+      `Design changed after Production started (${stage === 'apr' ? 'Design approval' : 'Design'}): ${String(note).slice(0, 200)}`);
+    const settings = await getSettings(c.env.DB);
+    const people = await listUsers(c.env.DB);
+    const custom = (settings.accessCustom || []).map((d) => d.key);
+    for (const p of people) {
+      if (!p.active || p.sub === by.sub) continue;
+      const caps = capabilities(p, settings.access, settings.accessPeople, custom, settings.accessDept, settings.accessGrants);
+      if (!caps.ps) continue;
+      await raiseAlert(c.env.DB, {
+        sub: p.sub, orderId: id, kind: 'late_change', stage: 'ps',
+        title: `Design changed after Production started`,
+        body: `${id} - ${String(note).slice(0, 180)} Decide: pause for the change, or continue and apply it ahead.`,
+      });
+      if (!mailSilent(settings, p)) {
+        await notifyUser(c, p, 'Late design change - decision needed',
+          `${id} - ${String(note).slice(0, 200)} Production has to decide: stop for the change, or continue and apply it ahead.`, id).catch(() => {});
+      }
+    }
+  } catch { /* never fatal to the change request itself */ }
+}
+
+/** Production's answer on a late change: pause for it, or continue. */
+app.post('/api/orders/:id/late-change/decision', async (c) => {
+  const id = c.req.param('id');
+  const u: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
+  if (!full && !caps.ps) return c.json({ error: 'forbidden', message: 'Only Production decides this' }, 403);
+  const order = await c.env.DB.prepare('SELECT id, customer, late_change FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  let current: any = null;
+  try { current = order.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
+  if (!current || current.state !== 'pending') {
+    return c.json({ error: 'nothing_to_decide', message: 'There is no late design change waiting on Production' }, 409);
+  }
+  const body = await jsonBody(c);
+  const decision = body.decision === 'accept' || body.decision === 'reject' ? body.decision : null;
+  if (!decision) return c.json({ error: 'bad_request', message: 'Choose pause (accept) or continue (reject)' }, 400);
+  const note = str(body.note, 600);
+  const at = nowISO();
+  const decided = {
+    ...current, state: 'decided', decision,
+    decision_note: note ? note.trim() : null,
+    decided_by: u.sub, decided_by_name: u.name || u.email || null, decided_at: at,
+  };
+  await c.env.DB.prepare('UPDATE orders SET late_change = ? WHERE id = ?')
+    .bind(JSON.stringify(decided), id).run();
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'late_change_decision',
+    `Production ${decision === 'accept' ? 'will pause for the change' : 'continues and applies the change ahead'}: ${note ? note.trim() : 'no note'}`);
+  // The person who asked hears the answer - that is what makes it a decision
+  // and not a note in a log.
+  if (current.by) {
+    const asker = await getUser(c.env.DB, current.by);
+    const settings = await getSettings(c.env.DB);
+    if (asker && asker.active && !mailSilent(settings, asker)) {
+      await notifyUser(c, asker, `Late change ${decision === 'accept' ? 'accepted - Production will pause' : 'declined - Production continues'}`,
+        `${id} - ${u.name || u.email || 'Production'}: ${note ? note.trim().slice(0, 200) : decision === 'accept' ? 'stop for the change and redo what it touches' : 'the current build stands; the change applies ahead'}`, id).catch(() => {});
+    }
+  }
+  return c.json({ ok: true, ...await receipt(c) });
+});
+
+/**
+ * What changed on a profile, for the card itself.
+ *
+ * The edits were already audited (Activity has them); this is the same record
+ * where a person looks at their own card - who changed what, and when - so a
+ * name that looks wrong has a history instead of an argument.
+ */
+app.get('/api/users/:sub/changes', async (c) => {
+  const sub = c.req.param('sub');
+  const u: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
+  if (u.sub !== sub && !full && !caps.users) return c.json({ error: 'forbidden' }, 403);
+  const { results } = await c.env.DB
+    .prepare(`SELECT id, at, actor_sub, actor_name, action, detail FROM events
+      WHERE entity = 'user' AND entity_id = ? AND action IN ('profile', 'update')
+      ORDER BY id DESC LIMIT 20`)
+    .bind(sub).all<any>();
+  return c.json({ changes: results || [] });
+});
 
 // Final sign-off from Admin / Manager once every department is finished.
 app.post('/api/orders/:id/approval', async (c) => {
@@ -7817,8 +8187,14 @@ app.patch('/api/me', async (c) => {
     .run();
   // One audit row: it is what the Activity screen shows, and what tells the
   // other tabs on the network to pick the new name up without a reload.
+  // The line the card reads says *what* changed, not just that something did:
+  // "phone=98765…" next to the name settles an argument about a wrong number
+  // the way "updated their profile" never can. Photo and mail-only changes
+  // carry no columns and keep the old plain sentence.
+  const who = cols.some(([k]) => k === 'name') ? cols.find(([k]) => k === 'name')![1] : me.name || me.email;
+  const touched = cols.map(([k, v]) => `${k}=${v ?? '-'}`).join(', ').slice(0, 300);
   await logEvent(db, { sub: me.sub, name: me.name }, 'user', me.sub, 'profile',
-    `${cols.some(([k]) => k === 'name') ? cols.find(([k]) => k === 'name')![1] : me.name || me.email} updated their profile`);
+    `${who} updated their profile${touched ? `: ${touched}` : ''}`);
   return c.json({ ok: true, user: await getUser(db, me.sub), ...await receipt(c) });
 });
 

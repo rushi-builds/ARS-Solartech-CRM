@@ -372,6 +372,11 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
     'with the one word worth scanning for in bold');
   ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
+  const login = d.getElementById('loginForm');
+  ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
+  ok(!!login.querySelector('.gate-login-footer [data-build-stamp]'), 'the real build stamp sits beside the login note');
+  ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');
+  ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\) \.gate-panel::before/.test(css), 'the access card shares the corner decoration');
   // The shield carries a person and a gear, drawn as one set of lines: three
   // shapes, no bitmapped icon, and nothing to load.
   const svg = hint.querySelector('svg.gate-note-ico');
