@@ -1025,6 +1025,8 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN structure_type TEXT',
   'ALTER TABLE leads ADD COLUMN mt REAL',
   'ALTER TABLE leads ADD COLUMN coating TEXT',
+  // The enquiry a quotation was made for, so the paper can move the pipeline.
+  'ALTER TABLE quotes ADD COLUMN lead_id TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [

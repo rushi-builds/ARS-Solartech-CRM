@@ -3422,6 +3422,8 @@ export async function saveQuote(
     po_value: input.po_value === null || input.po_value === undefined || input.po_value === ''
       ? null : Math.max(0, Math.round((Number(input.po_value) || 0) * 100) / 100),
     notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+    // Set when the quotation is made from an enquiry; never lost on a later save from a form that does not carry it.
+    lead_id: input.lead_id ? String(input.lead_id).slice(0, 60) : (existing ? ((existing.quote as any).lead_id || null) : null),
   };
 
   if (existing) {

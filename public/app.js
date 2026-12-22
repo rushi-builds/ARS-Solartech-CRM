@@ -10853,6 +10853,14 @@ function leadDrawerHtml() {
     </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
       <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
 
+    ${cap('quote_write') && l.stage !== 'lost' && !l.order_id ? `<div class="lead-move">
+      <strong>Quotation</strong>
+      <small class="hint">Starts a quotation from this enquiry: customer, structure, kWp and MT. Saving it moves the enquiry to Quoted; when it becomes an order the enquiry is won and linked for you.</small>
+      <div class="inline" style="margin-top:8px">
+        <button class="btn primary small" data-act="lead-quote">${icon('plus')} Make quotation</button>
+        ${((S.quotes && S.quotes.rows) || []).filter((q) => q.lead_id === l.id).map((q) => `<button class="btn small" data-act="quote-open" data-id="${esc(q.id)}">${esc(q.no)}</button>`).join('')}
+      </div>
+    </div>` : ''}
     ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
       <strong>Won - but no order yet.</strong>
       <small class="hint">That is the next form. Raise the order on the order book, then point this lead at it.</small>
@@ -12182,12 +12190,36 @@ function repaintQuoteTotals() {
   if (totalHost) totalHost.innerHTML = quoteTotalsHtml(qTotals(lines, form.ohp_pct, form.gst_pct));
 }
 
-function openQuoteEditor(id) {
+/** An enquiry as the first draft of its quotation. The rate stays empty: a price on a document the
+ * customer will read is somebody's decision. The recent-orders note is there to help make it. */
+function leadToQuote(l) {
+  const what = [l.coating, l.structure_type, 'solar mounting structure'].filter(Boolean).join(' ');
+  const contact = [l.contact, l.phone && `+91 ${l.phone}`].filter(Boolean).join(', ');
+  const notes = [`From enquiry ${l.no}`, contact && `Contact: ${contact}`, l.city && `Location: ${l.city}`, l.site && `Delivery: ${l.site}`, l.notes]
+    .filter(Boolean).join('\n').slice(0, 2000);
+  return {
+    quote: { lead_id: l.id, customer: l.prospect || '', project: l.project || '', structure_type: l.structure_type || '', kwp: l.kwp || '', mt: l.mt || '', notes },
+    lines: [{ description: `${what}${l.kwp ? ` for ${l.kwp} kWp` : ''}`, hsn: '', qty: Number(l.mt) > 0 ? Number(l.mt) : 1, unit: 'MT', rate: '' }],
+  };
+}
+/** What the shop's own recent orders ran at, per MT, for the same kind of structure when there are enough of them. */
+function recentRateNote(type) {
+  const orders = ((S.d && S.d.orders) || []).filter((o) => Number(o.rate) > 0);
+  let pool = type ? orders.filter((o) => structureType(o.structure_type) === type) : [];
+  const same = pool.length >= 3;
+  if (!same) pool = orders;
+  if (pool.length < 3) return '';
+  const r = pool.map((o) => Number(o.rate)).sort((x, y) => x - y);
+  return `Your last ${pool.length} ${same ? type + ' ' : ''}orders ran about ${inr(r[Math.floor(r.length / 2)])} per MT`;
+}
+
+function openQuoteEditor(id, prefill) {
   if (!id) {
+    const draft = prefill || {};
     S.qedit = {
       id: null,
-      quote: { ohp_pct: 0, gst_pct: 18, valid_days: 30, tables: 1 },
-      lines: [{ description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }],
+      quote: { ohp_pct: 0, gst_pct: 18, valid_days: 30, tables: 1, ...(draft.quote || {}) },
+      lines: draft.lines && draft.lines.length ? draft.lines : [{ description: '', hsn: '', qty: 1, unit: 'MT', rate: '' }],
       totals: null, today: (S.d && S.d.today) || '', po: null, state: 'draft', next: null,
     };
     S.view = 'quotes';
@@ -25592,6 +25624,13 @@ const ACTIONS = {
   },
   'lead-est': (el) => { eqWrite('mt', el.dataset.mt); eqRefresh(); },
   'lead-parse': () => eqRunParse(),
+  'lead-quote': () => {
+    const l = S.lead && S.lead.row;
+    if (!l) return;
+    openQuoteEditor(null, leadToQuote(l));
+    const note = recentRateNote(structureType(l.structure_type || ''));
+    if (note) toast(note, 'ok', 'Quotation');
+  },
   'lead-focus': (el) => {
     const host = document.getElementById('enquiry-portal');
     if (!host) return;
@@ -25721,7 +25760,7 @@ const ACTIONS = {
       return;
     }
     el.disabled = true;
-    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines })
+    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines, lead_id: (S.qedit.quote && S.qedit.quote.lead_id) || undefined })
       .then((res) => {
         toast(`${res.no} saved - ${inr(res.total)}`, 'ok', 'Quotation');
         S.quotes = { ...S.quotes, fresh: false };
@@ -25729,7 +25768,7 @@ const ACTIONS = {
         if (!id) {
           // A first save turns the editor into an edit of the saved sheet, so the
           // PO block and the actions appear without leaving the page.
-          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft' } };
+          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft', lead_id: S.qedit.quote && S.qedit.quote.lead_id } };
           loadQuoteSheet(res.id);
         } else {
           S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
