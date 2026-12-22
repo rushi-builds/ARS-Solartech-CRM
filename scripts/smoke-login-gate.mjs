@@ -270,7 +270,8 @@ console.log('\nthe Access screen says what the Login tick means');
   const WebSocket = createRequire(import.meta.url)('ws');
   const socket = new WebSocket(BASE.replace('http', 'ws') + '/live', { headers: { cookie: rc, origin: BASE } });
   const socketOpened = await new Promise((resolve) => { socket.once('open', () => resolve(true)); socket.once('error', () => resolve(false)); });
-  let socketClosed = false;
+  let socketClosed = false, revokedFrame = false;
+  socket.on('message', (data) => { try { if (JSON.parse(String(data)).t === 'access_revoked') revokedFrame = true; } catch {} });
   socket.on('close', () => { socketClosed = true; });
   ok(socketOpened, 'the signed-in editor opens a live connection');
   // Access control belongs to the Admin login: the first-run Owner makes one,
@@ -316,6 +317,7 @@ console.log('\nthe Access screen says what the Login tick means');
   ok(shut.status === 200, 'the Sales floor loses the Login tick', String(shut.status));
   await new Promise((resolve) => setTimeout(resolve, 250));
   ok(socketClosed || socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED, 'revoking login closes existing live connections', `readyState=${socket.readyState}`);
+  ok(revokedFrame, 'revoked browser receives an immediate sign-out message');
   const stale = await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: rc } });
   ok(stale.status === 401, 'the session that account already had is closed on the spot', String(stale.status));
   const denied = await signIn('ravi@ars.test');
