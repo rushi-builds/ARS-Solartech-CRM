@@ -117,6 +117,7 @@ console.log('\nthe door itself');
 /* ── 2. the screen ───────────────────────────────────────────── */
 const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
+const css = readFileSync('public/styles.css', 'utf8');
 
 console.log('\nthe sign-in screen carries an Access denied card');
 {
@@ -126,9 +127,13 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(!!panel, 'the card is in the page');
   ok(panel && panel.hidden, 'and starts out of the way');
   ok(/Access denied/.test(panel ? panel.textContent : ''), 'it says Access denied in words', panel ? panel.textContent.trim().slice(0, 40) : '');
-  ok(/\b404\b/.test(panel ? panel.textContent : ''), 'with the code above it, like an error page');
+  ok(/\b404\b/.test(panel ? panel.textContent : ''), 'the requested 404 label is shown');
+  ok(!!panel.querySelector('.gate-denied-mark svg'), 'the access state has a clear visual identity');
+  ok(panel.getAttribute('role') === 'status' && panel.getAttribute('aria-live') === 'polite', 'the access state is announced accessibly');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
-  ok(/Ask an admin for access/.test(panel ? panel.textContent : ''), 'and one grey line saying what to do');
+  ok(/contact administration/i.test(panel ? panel.textContent : ''), 'and the help line names administration');
+  ok(!!panel.querySelector('#gateDeniedBack + #gateDeniedWhy'), 'the help line comes after the back button');
+  ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-tagline/.test(css) && /gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-feet/.test(css), 'overlaid text is hidden only for the denied card');
   ok(/gate-denied-sub/.test(panel ? panel.innerHTML : ''), 'which is set in the quiet style, not as the headline');
   // Nothing about the tick, the screen it lives on, or who decides: that is the
   // admin's business, and the person at the door only needs the four words.
@@ -185,7 +190,7 @@ console.log('\na 403 from the server puts the reason where the password used to 
   const panel = d.getElementById('gateDenied');
   ok(panel && !panel.hidden, 'the Access denied card is up');
   const why = d.getElementById('gateDeniedWhy');
-  ok(why && why.textContent === 'Ask an admin for access.', 'with the one grey line, in the page\'s own words', why ? why.textContent : '');
+  ok(why && /For access, contact administration\./.test(why.textContent), 'with the administration help line', why ? why.textContent : '');
   ok(!/Settings|tick|Access control/.test(d.getElementById('gateDenied').textContent),
     'and not the server\'s sentence about ticks and screens');
   ok(!d.getElementById('toasts').textContent.trim(), 'and no toast pretending it was a wrong password',
