@@ -1720,9 +1720,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border-bottom-left-radius: 10px;
   pointer-events: none;
 }
-/* The part's menu drops from its own button - a control the width of its
-   label, not a bar across the box. */
-.stage-block .stage-part .act-menu { width: auto; flex: 0 1 auto; }
+/* The part's menu drops from its own button - the same fixed width the
+   action cell gives every other row's button, so both boxes carry identical
+   controls instead of shrinking to their labels. */
+.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; }
 /* The tally sits on the same right seam as the boxes under it. */
 .stage-block .stage-act { justify-content: flex-end; }
 .stage-block .stage-act .act-menu { width: auto; }
