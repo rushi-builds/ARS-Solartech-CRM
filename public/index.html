@@ -211,14 +211,16 @@
 
       <div id="gateDenied" class="gate-denied" role="status" aria-live="polite" hidden>
         <div class="gate-denied-main">
+          <span class="gate-upgrade-watermark" aria-hidden="true">503</span>
           <div class="gate-denied-heading">
-            <span class="gate-denied-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="10" width="13" height="10" rx="2"/><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3"/></svg><span>#404 <span aria-hidden="true">•</span> Access restricted</span></span>
-            <h1>Access Denied</h1>
+            <span class="gate-denied-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m10.2 2.8-.5 2a7.7 7.7 0 0 0-1.7.7L6.2 4.4 4.4 6.2l1.1 1.8a7.7 7.7 0 0 0-.7 1.7l-2 .5v3.6l2 .5a7.7 7.7 0 0 0 .7 1.7l-1.1 1.8 1.8 1.8 1.8-1.1a7.7 7.7 0 0 0 1.7.7l.5 2h3.6l.5-2a7.7 7.7 0 0 0 1.7-.7l1.8 1.1 1.8-1.8-1.1-1.8a7.7 7.7 0 0 0 .7-1.7l2-.5v-3.6l-2-.5a7.7 7.7 0 0 0-.7-1.7l1.1-1.8-1.8-1.8-1.8 1.1a7.7 7.7 0 0 0-1.7-.7l-.5-2Z"/></svg><span>System upgrade <span aria-hidden="true">•</span> In progress</span></span>
+            <h1>System Upgrade</h1>
           </div>
-          <p class="gate-denied-description">This workspace is temporarily unavailable due to ongoing system upgrades.</p>
-          <button class="gate-denied-back" type="button" id="gateDeniedBack"><span aria-hidden="true">←</span> Back to sign in</button>
+          <p class="gate-denied-description">This workspace is temporarily unavailable due to ongoing system upgrades.<br>Please check back shortly.</p>
+          <button class="gate-denied-back" type="button" id="gateRefreshStatus"><span aria-hidden="true">↻</span> Refresh status</button>
+          <button class="gate-upgrade-signin" type="button" id="gateDeniedBack">Back to sign in</button>
         </div>
-        <p class="gate-denied-sub" id="gateDeniedWhy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 19 5.4v5.7c0 4.8-2.9 8-7 9.7-4.1-1.7-7-4.9-7-9.7V5.4L12 2.5Z"/></svg>Access controlled by administration.</p>
+        <div class="gate-upgrade-footer"><p class="gate-denied-sub" id="gateDeniedWhy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 19 5.4v5.7c0 4.8-2.9 8-7 9.7-4.1-1.7-7-4.9-7-9.7V5.4L12 2.5Z"/></svg>Access controlled by administration.</p><span class="gate-login-build" data-build-stamp></span></div>
       </div>
     </section>
   </div>

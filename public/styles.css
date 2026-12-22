@@ -388,7 +388,8 @@ small { font-size: 11.5px; }
   display: flex; flex-direction: column; align-items: stretch; text-align: center;
 }
 .gate-denied[hidden] { display: none; }
-.gate-denied-main { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; }
+.gate-denied-main { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; }
+.gate-upgrade-watermark { position: absolute; z-index: -1; top: 50%; left: 50%; transform: translate(-50%, -50%); color: rgba(19, 32, 53, .045); font-size: clamp(120px, 20vw, 220px); line-height: 1; font-weight: 850; letter-spacing: -.08em; pointer-events: none; user-select: none; }
 .gate-denied-heading { display: flex; flex-direction: column; align-items: center; gap: 22px; }
 .gate-denied-badge {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -398,7 +399,7 @@ small { font-size: 11.5px; }
 }
 .gate-denied-badge svg { width: 15px; height: 15px; flex: none; }
 .gate-denied h1 { margin: 0; color: #101c31; font-size: clamp(32px, 3.4vw, 42px); font-weight: 800; line-height: 1.1; letter-spacing: -.04em; }
-.gate-denied-description { max-width: 350px; margin: 16px 0 0; color: #64748b; font-size: 14px; line-height: 1.6; }
+.gate-denied-description { max-width: 390px; margin: 16px 0 0; color: #334155; font-size: 14px; line-height: 1.6; }
 .gate-denied-back {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   min-height: 46px; margin-top: 26px; padding: 11px 22px;
@@ -411,11 +412,11 @@ small { font-size: 11.5px; }
 .gate-denied-back:hover { filter: brightness(1.05); transform: translateY(-1px); }
 .gate-denied-back:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; }
 .gate-denied-back span { font-size: 19px; line-height: 1; }
-.gate-denied-sub {
-  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%;
-  margin: 24px 0 0; padding: 18px 0 0; border-top: 1px solid #e1e6ed;
-  color: #718197; font-size: 12px; line-height: 1.5;
-}
+.gate-upgrade-signin { margin: 10px 0 0; padding: 4px 8px; border: 0; background: transparent; color: #596b82; font: inherit; font-size: 12px; cursor: pointer; }
+.gate-upgrade-signin:hover { color: #172e51; text-decoration: underline; }
+.gate-upgrade-signin:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; border-radius: 4px; }
+.gate-upgrade-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 24px; padding-top: 18px; border-top: 1px solid #e1e6ed; }
+.gate-denied-sub { display: flex; align-items: center; gap: 7px; margin: 0; color: #718197; font-size: 12px; line-height: 1.5; text-align: left; }
 .gate-denied-sub svg { width: 15px; height: 15px; flex: none; }
 /* Only the denied state: keep the artwork and logo, not text over the picture. */
 .gate-card:has(.gate-denied:not([hidden])) .gate-brand { justify-content: center; }
@@ -9157,7 +9158,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .gate-denied-heading { gap: 18px; }
   .gate-denied h1 { font-size: clamp(30px, 9vw, 38px); }
   .gate-denied-back { margin-top: 22px; }
-  .gate-denied-sub { margin-top: 32px; }
+  .gate-upgrade-footer { margin-top: 32px; flex-wrap: wrap; }
+  .gate-upgrade-footer .gate-login-build { color: #57687f; font: 11px/1.4 ui-monospace, monospace; text-transform: uppercase; }
 }
 
 /* On the desktop access card the logo stays in the open sky, clear of panels. */
@@ -9221,20 +9223,27 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* ═══ TDS rework: the Design & BOM stage's two parts (TDS & BOM first, MF &
    Design under it) sharing the row's Planned Date and team; the design-desk
    twin of the same pair; and the Sales desk's TDS Approval queue. ═══ */
+/* One card, two rows: name + chip + a line of description on the left, the
+   one green Mark Done on the right - the shop's clean block. */
 .stage-parts {
   grid-column: 1 / -1;
   margin-top: -6px;               /* the stage-list grid gaps 6px - pull flush */
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 4px 8px 6px;
-}
-.stage-parts .stage-part {
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 6px 10px;
-  border: 1px solid var(--line); border-radius: 10px;
   background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
 }
+.stage-part {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 11px 14px;
+}
+.stage-part + .stage-part { border-top: 1px solid var(--line); }
+.part-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.part-info .stage-note { flex-basis: 100%; margin: 0; }
+.part-desc { font-style: italic; font-size: 12px; color: var(--text-3); }
+.part-act { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .part-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.part-name { font-size: 12.5px; font-weight: 750; letter-spacing: .2px; color: var(--text); }
+.part-name { font-size: 13px; font-weight: 750; letter-spacing: .2px; color: var(--text); }
 .part-meta { font-size: 11px; color: var(--text-3); }
 
 /* The design desk shows the same pair under the change note. */

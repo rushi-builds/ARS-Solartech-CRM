@@ -1366,11 +1366,11 @@ function buildInfo() {
 
 /** Fill the sign-in footer with the same fingerprint. */
 function paintBuild() {
-  const host = document.querySelector('[data-build-stamp]');
-  if (!host) return;
+  const hosts = document.querySelectorAll('[data-build-stamp]');
+  if (!hosts.length) return;
   const b = buildInfo();
   const v = b.sha || b.app;
-  host.textContent = v ? `build ${v}` : '';
+  for (const host of hosts) host.textContent = v ? `build ${v}` : '';
 }
 
 function buildBadge() {
@@ -2821,6 +2821,8 @@ function wireAuthForms() {
 
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
+  const refreshStatus = $('#gateRefreshStatus');
+  if (refreshStatus) refreshStatus.addEventListener('click', () => window.location.reload());
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
@@ -6089,16 +6091,25 @@ function tdsPartsHtml(o, m, ctx) {
         : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
   const rev = Number(o.tds_revision) || 1;
   const days = Number(o.tds_days) || 0;
+  // The line under the name reads like the shop says it, and the revision
+  // rides along after it - "Revision 2" on every round, per the shop's ask.
+  const tdsDesc = !state
+    ? 'Sales opens it • the same designer carries both parts'
+    : state === 'passed' ? 'Passed - MF &amp; Design follows'
+      : (TDS_HUMAN_UI[state] || state).replace(/^./, (c) => c.toUpperCase());
   const tdsMeta = state
     ? `<span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) in the plan` : ''}</span>`
-    : '<span class="part-meta">Sales opens it - the same designer carries both parts</span>';
+    : '';
   const tdsNote = state === 'changes' && o.tds_note
     ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+  // One Mark Done per part, the same green tick on both rows: it opens the
+  // phase for Sales, hands the finished TDS over, or - when Sales is the
+  // one reading - approves it and MF & Design begins.
   const acts = [];
-  if (canStart) acts.push(`<button type="button" class="btn primary small" data-act="tds-start" data-id="${esc(o.id)}">${icon('play')}<span>Start TDS &amp; BOM</span></button>`);
-  if (maySubmit) acts.push(`<button type="button" class="btn primary small" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`);
-  if (mayApprove) acts.push(`<button type="button" class="btn primary small" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
-  if (mayChanges) acts.push(`<button type="button" class="btn ghost small" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
+  if (canStart) acts.push(`<button type="button" class="act-btn ok" data-act="tds-start" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
+  else if (maySubmit) acts.push(`<button type="button" class="act-btn ok" data-act="tds-submit" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
+  if (mayApprove) acts.push(`<button type="button" class="act-btn ok" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
+  if (mayChanges) acts.push(`<button type="button" class="act-btn bad" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
   const { stateChip, actual, mayMark, doneOpt, tdsBlocks } = ctx;
   const mfBtn = !actual && mayMark
     ? (() => {
@@ -6107,17 +6118,21 @@ function tdsPartsHtml(o, m, ctx) {
       })()
     : '';
   const mfWait = !actual && tdsBlocks
-    ? '<span class="part-meta">Waiting for the TDS &amp; BOM to pass</span>' : '';
+    ? '<span class="part-desc">Waiting for the TDS &amp; BOM to pass</span>' : '';
   return `<div class="stage-parts">
     <div class="stage-part">
-      <div class="part-head"><span class="part-name">TDS &amp; BOM</span>${tdsChip}${tdsMeta}</div>
-      ${tdsNote}
-      ${acts.length ? `<div class="tds-actions">${acts.join('')}</div>` : ''}
+      <div class="part-info">
+        <span class="part-name">TDS &amp; BOM</span>${tdsChip}
+        <span class="part-desc">${tdsDesc}</span>${tdsMeta}${tdsNote}
+      </div>
+      <div class="part-act">${acts.join('')}</div>
     </div>
     <div class="stage-part">
-      <div class="part-head"><span class="part-name">MF Design</span>${stateChip}</div>
-      ${mfWait}
-      ${mfBtn ? `<div class="tds-actions">${mfBtn}</div>` : ''}
+      <div class="part-info">
+        <span class="part-name">MF Design</span>${stateChip}
+        <span class="part-desc">Manufacturing drawings &amp; fabrication</span>${mfWait}
+      </div>
+      <div class="part-act">${mfBtn}</div>
     </div>
   </div>`;
 }
