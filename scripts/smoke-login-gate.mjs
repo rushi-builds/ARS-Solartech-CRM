@@ -126,15 +126,15 @@ console.log('\nthe sign-in screen carries an Access denied card');
   const panel = d.getElementById('gateDenied');
   ok(!!panel, 'the card is in the page');
   ok(panel && panel.hidden, 'and starts out of the way');
-  ok(/#404\s+Access Denied/.test(panel ? panel.textContent : ''), 'it says #404 Access Denied', panel ? panel.textContent.trim().slice(0, 50) : '');
+  ok(/Access Denied/.test(panel ? panel.textContent : ''), 'it says Access Denied', panel ? panel.textContent.trim().slice(0, 80) : '');
   ok(/\b404\b/.test(panel ? panel.textContent : ''), 'the requested 404 label is shown');
-  ok(!!panel.querySelector('.gate-denied-heading .gate-denied-mark + h1'), 'the protection icon sits before #404 Access Denied');
-  ok(/gate-brand-top\s*\{\s*transform:\s*translateY\(-64px\)/.test(css), 'the logo moves up into the sky on desktop');
+  ok(!!panel.querySelector('.gate-denied-badge svg') && !!panel.querySelector('.gate-denied-badge + h1'), 'the protection icon and #404 badge precede Access Denied');
+  ok(/gate-brand-top\s*\{\s*transform:\s*translateY\(-45px\)/.test(css), 'the logo sits in the sky on desktop');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)\s*\{\s*min-height:\s*500px/.test(css), 'the denied card keeps the spacious desktop sign-in height');
   ok(panel.getAttribute('role') === 'status' && panel.getAttribute('aria-live') === 'polite', 'the access state is announced accessibly');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
   ok(/Access controlled by administration/i.test(panel ? panel.textContent : ''), 'the help line says access is controlled by administration');
-  ok(!!panel.querySelector('#gateDeniedBack + #gateDeniedWhy'), 'the help line comes after the back button');
+  ok(!!panel.querySelector('.gate-denied-main + #gateDeniedWhy') && !!panel.querySelector('.gate-denied-main #gateDeniedBack'), 'the administration line comes beneath the back button');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-tagline/.test(css) && /gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-feet/.test(css), 'overlaid text is hidden only for the denied card');
   ok(/gate-denied-sub/.test(panel ? panel.innerHTML : ''), 'which is set in the quiet style, not as the headline');
   // Nothing about the tick, the screen it lives on, or who decides: that is the
@@ -372,6 +372,11 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!!hint.querySelector('strong') && hint.querySelector('strong').textContent === 'administration',
     'with the one word worth scanning for in bold');
   ok(!!hint.querySelector('svg.gate-note-ico'), 'and a shield beside it, not a bare paragraph');
+  const login = d.getElementById('loginForm');
+  ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
+  ok(!!login.querySelector('.gate-login-footer [data-build-stamp]'), 'the real build stamp sits beside the login note');
+  ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');
+  ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\) \.gate-panel::before/.test(css), 'the access card shares the corner decoration');
   // The shield carries a person and a gear, drawn as one set of lines: three
   // shapes, no bitmapped icon, and nothing to load.
   const svg = hint.querySelector('svg.gate-note-ico');

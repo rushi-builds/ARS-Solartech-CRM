@@ -71,11 +71,9 @@
     <aside class="gate-brand">
       <div class="gate-brand-top">
           <img class="gate-logo" src="ars-logo-full.png" alt="ARS Solartech - All Renewable Solutions" />
-          <p class="gate-tagline">From Enquiry to Execution, All on Our Own Platform</p>
       </div>
       <div class="gate-feet">
-        <span class="gate-foot">Operations workspace · ARS Solartech</span>
-        <span class="gate-foot gate-build" data-build-stamp></span>
+        <p class="gate-tagline">From Enquiry to Execution, All on Our Own Platform</p>
       </div>
     </aside>
 
@@ -100,9 +98,10 @@
             </button>
           </span>
         </label>
+        <button class="link-btn" type="button" id="forgotLink">Forgot password?</button>
         <button class="btn primary large" type="submit">Sign In<span class="gate-arrow" aria-hidden="true">&rarr;</span></button>
-        <button class="link-btn" type="button" id="forgotLink">Forgot your password?</button>
         <span class="gate-rule" aria-hidden="true"></span>
+        <div class="gate-login-footer">
         <p class="fine note" id="loginHint">
           <svg class="gate-note-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2.4 19.4 5.4v6.1c0 5.2-3 8.6-7.4 10.1-4.4-1.5-7.4-4.9-7.4-10.1V5.4L12 2.4Z" />
@@ -111,6 +110,8 @@
           </svg>
           <span>Accounts are managed by your <strong>administration</strong>.</span>
         </p>
+        <span class="gate-login-build" data-build-stamp></span>
+        </div>
       </form>
 
       <form id="setupForm" class="gate-form" autocomplete="off" hidden>
@@ -209,14 +210,15 @@
       </form>
 
       <div id="gateDenied" class="gate-denied" role="status" aria-live="polite" hidden>
-        <div class="gate-denied-heading">
-          <div class="gate-denied-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3.5 26 7.4v7.8c0 6.6-4.1 10.9-10 13-5.9-2.1-10-6.4-10-13V7.4L16 3.5Z"/><rect x="12.3" y="14" width="7.4" height="6.2" rx="1.5"/><path d="M13.9 14v-1.6a2.1 2.1 0 0 1 4.2 0V14"/></svg>
+        <div class="gate-denied-main">
+          <div class="gate-denied-heading">
+            <span class="gate-denied-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="10" width="13" height="10" rx="2"/><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3"/></svg><span>#404 <span aria-hidden="true">•</span> Access restricted</span></span>
+            <h1>Access Denied</h1>
           </div>
-          <h1><span>#404</span> Access Denied</h1>
+          <p class="gate-denied-description">You do not have permission to access this portal.</p>
+          <button class="gate-denied-back" type="button" id="gateDeniedBack"><span aria-hidden="true">←</span> Back to sign in</button>
         </div>
-        <button class="gate-denied-back" type="button" id="gateDeniedBack"><span aria-hidden="true">←</span> Back to sign in</button>
-        <p class="gate-denied-sub" id="gateDeniedWhy">Access controlled by <strong>administration</strong>.</p>
+        <p class="gate-denied-sub" id="gateDeniedWhy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 19 5.4v5.7c0 4.8-2.9 8-7 9.7-4.1-1.7-7-4.9-7-9.7V5.4L12 2.5Z"/></svg>Access controlled by administration.</p>
       </div>
     </section>
   </div>
