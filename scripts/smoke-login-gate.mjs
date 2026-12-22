@@ -379,6 +379,7 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');
   ok(/gate-tagline::before\s*\{[^}]*width:\s*36px;\s*height:\s*2px/.test(css), 'the artwork caption uses a subtle divider instead of a dot');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\) \.gate-panel::before/.test(css), 'the access card shares the corner decoration');
+  ok(/rgba\(236, 156, 92, \.40\)/.test(css) && /rgba\(160, 135, 222, \.38\)/.test(css) && /radial-gradient\(ellipse at 75% 80%/.test(css), 'the corner has warm and lavender arcs with a soft glow');
   // The shield carries a person and a gear, drawn as one set of lines: three
   // shapes, no bitmapped icon, and nothing to load.
   const svg = hint.querySelector('svg.gate-note-ico');

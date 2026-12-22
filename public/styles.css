@@ -9197,14 +9197,15 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   .gate-card:has(#loginForm:not([hidden])) .gate-panel::before,
   .gate-card:has(.gate-denied:not([hidden])) .gate-panel::before {
     display: block; inset: auto -75px auto auto; top: -150px; width: 300px; height: 200px;
-    border: 1px solid rgba(236, 156, 92, .34); border-radius: 50%; transform: rotate(12deg);
-    opacity: 1; box-shadow: none;
+    border: 1px solid rgba(236, 156, 92, .40); border-radius: 50%; transform: rotate(12deg);
+    background: radial-gradient(ellipse at 75% 80%, rgba(255, 181, 116, .14), rgba(192, 171, 245, .08) 48%, transparent 72%);
+    opacity: 1; box-shadow: none; pointer-events: none;
   }
   .gate-card:has(#loginForm:not([hidden])) .gate-panel::after,
   .gate-card:has(.gate-denied:not([hidden])) .gate-panel::after {
     display: block; inset: auto -45px auto auto; top: -95px; width: 150px; height: 180px;
-    border: 1px solid rgba(236, 156, 92, .25); border-radius: 50%; transform: rotate(-28deg);
-    opacity: 1; box-shadow: none;
+    border: 1px solid rgba(160, 135, 222, .38); border-radius: 50%; transform: rotate(-28deg);
+    opacity: 1; box-shadow: none; pointer-events: none;
   }
 }
 @media (min-width: 901px) {
