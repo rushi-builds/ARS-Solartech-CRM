@@ -1533,8 +1533,8 @@ function markDeltaSynced(payload) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
-  if (S.accessRevoked) return false;
   markDeltaSynced(payload);
+  if (S.accessRevoked) return false;
   if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
     const dayChanged = S.d && S.d.today !== payload.snapshot.today;
     S.d = payload.snapshot;
