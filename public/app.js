@@ -6118,11 +6118,21 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) acts.push(`<button type="button" class="act-btn ok" data-act="tds-submit" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
   if (mayApprove) acts.push(`<button type="button" class="act-btn ok" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
   if (mayChanges) acts.push(`<button type="button" class="act-btn bad" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
-  const { stateChip, actual, mayMark, doneOpt } = ctx;
-  const mfBtn = !actual && mayMark
+  const { stateChip, actual, mayMark, doneOpt, act = [] } = ctx;
+  // The part's own Mark Done wears the caret too - the mock's grey button.
+  // One control on the box, and the step's choices (On Hold, Need Changes)
+  // sit behind the same click as the header's tally.
+  const mfBtn = !actual && mayMark && act.length
     ? (() => {
         const d = doneOpt('Mark Done', 'ok');
-        return `<button type="button" class="act-btn ${d.tone}" data-act="${d.act}" ${d.extra}>${icon(d.icon)}<span>${esc(d.label)}</span></button>`;
+        return `<div class="act-menu">
+          <button type="button" class="act-btn ${esc(d.tone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${icon(d.icon)}<span>${esc(d.label)}</span>${icon('chevron')}</button>
+          <div class="act-list" role="menu" hidden>${act.map((a) => `
+            <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+              ${icon(a.icon)}<span>${esc(a.label)}</span>
+            </button>`).join('')}</div>
+        </div>`;
       })()
     : '';
   return `<div class="stage-parts">
@@ -6311,7 +6321,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act })}</div>`
     : row;
 }
 
