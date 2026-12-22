@@ -1451,6 +1451,13 @@ export type PlanOrder = {
   hold_note?: string | null;
   /** Working days already spent on hold: the plan moves on by this much. */
   hold_days?: number | null;
+  /**
+   * Working days the customer's TDS & BOM change rounds asked for, summed at
+   * each "need changes". The same currency as hold_days and added beside it:
+   * revision 2 costs 2 days of the schedule and the whole plan moves on by
+   * them. Absent on a row that predates the flow, so it counts as zero.
+   */
+  tds_days?: number | null;
 };
 
 /** Stage keys in the order work flows through them, including the handover. */
@@ -1473,8 +1480,12 @@ export function planOrder(o: PlanOrder, s: Settings): Plan | null {
   const dsp = addWorkingDays(qc, s.dur.dsp, s);
   // An order that has been on hold once does not lose those days twice: every
   // planned day moves on by the working days it spent stopped. Done steps keep
-  // their real dates; what moves is what has not happened yet.
-  const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0));
+  // their real dates; what moves is what has not happened yet. The customer's
+  // TDS & BOM change rounds are the same currency - each "need changes" adds
+  // the days the designer was given, and the whole plan carries them from
+  // there. A row that predates the flow has no tds_days and reads as zero.
+  const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0))
+    + Math.max(0, Math.trunc(Number(o.tds_days) || 0));
   if (!pause) return { des, apr, mat, ps, pf, qc, dsp, prodDays };
   return {
     des: addWorkingDays(des, pause, s),

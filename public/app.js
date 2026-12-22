@@ -1753,6 +1753,181 @@ function orderHoldBar(o) {
   </div>`;
 }
 
+/* ── the TDS & BOM phase: part one of Design, on the order itself ───────
+ *
+ * Sales opens it and names the designer, the designer makes it, Sales
+ * verifies their own copy, the customer passes it - and only then does
+ * MF & Design begin, with the same designer. The card sits between the
+ * order's Details and its Stages because it gates the first of them.
+ */
+
+/** Sales-side power on the phase: the handover tick or the order desk. */
+function tdsSalesCap() {
+  const me = S.d.me || {};
+  if (FULL_ROLES.includes(me.role)) return true;
+  return !!(cap('sal') || cap('order'));
+}
+
+/** The phase's states in the shop's own words - the Worker says the same. */
+const TDS_HUMAN_UI = {
+  building: 'being made by the designer',
+  sales: 'with Sales to verify',
+  customer: 'with the customer',
+  changes: 'being redone after changes',
+  passed: 'passed',
+};
+
+/** Write the phase's fields on the in-memory order, where the card reads them. */
+function previewTds(orderId, patch) {
+  S.d.orders = S.d.orders.map((o) => (o.id === orderId ? { ...o, ...patch } : o));
+}
+
+/** The late-change answer, optimistically on the row the banner reads. */
+function previewLateChange(orderId, decision, note) {
+  const me = S.d.me || {};
+  S.d.orders = S.d.orders.map((o) => {
+    if (o.id !== orderId) return o;
+    let lc = {};
+    try {
+      const raw = typeof o.late_change === 'string' ? JSON.parse(o.late_change) : o.late_change;
+      if (raw && typeof raw === 'object') lc = raw;
+    } catch { /* a row written by another build */ }
+    return {
+      ...o,
+      late_change: JSON.stringify({
+        ...lc, state: 'decided', decision,
+        decision_note: note || null,
+        decided_by: me.sub, decided_by_name: me.name || me.email || null,
+        decided_at: new Date().toISOString(),
+      }),
+    };
+  });
+}
+
+/** One timeline line: what happened, and which revision of the argument. */
+function tdsEntryLine(e) {
+  const words = {
+    start: 'phase started', submit: 'handed to Sales', verify: 'verified by Sales',
+    pass: 'customer passed', changes: 'changes asked',
+  };
+  const what = words[e.action] || e.action || '';
+  const rev = e.revision ? ` · rev ${e.revision}` : '';
+  const days = e.days ? ` · +${e.days}d` : '';
+  return `${what}${rev}${days}`;
+}
+
+/**
+ * The phase's own card. It shows whenever the phase exists, and - for the
+ * people who may open it - before it exists, so Sales has the button that
+ * starts it. An order that never entered the phase and whose viewer cannot
+ * start it draws nothing: the drawer keeps its old shape.
+ */
+function tdsCardHtml(o) {
+  const me = S.d.me || {};
+  const full = FULL_ROLES.includes(me.role);
+  const state = o.tds_state || null;
+  const sales = tdsSalesCap();
+  const desDone = !!(o.a || {}).des;
+  const canStart = sales && !state && !desDone;
+  if (!state && !canStart) return '';
+  const badge = state
+    ? `<span class="stage-badge ${state === 'passed' ? 'ok' : state === 'changes' ? 'late' : ''}">`
+      + `${icon(state === 'passed' ? 'check' : state === 'changes' ? 'warn' : 'clock')}`
+      + `${esc(TDS_HUMAN_UI[state] || state)}</span>`
+    : '<span class="hint">not started</span>';
+  const dasg = (o.asg || {}).des || {};
+  const onDes = (Array.isArray(dasg.all) ? dasg.all : dasg.sub ? [{ sub: dasg.sub }] : [])
+    .some((p) => p && p.sub === me.sub);
+  const isDesigner = !!(o.tds_sub && o.tds_sub === me.sub);
+  const maySubmit = (state === 'building' || state === 'changes') && (full || isDesigner || onDes);
+  const mayVerify = sales && state === 'sales';
+  const mayPass = sales && state === 'customer';
+  const mayChanges = sales && (state === 'sales' || state === 'customer');
+  const actions = [];
+  if (maySubmit) actions.push(`<button type="button" class="btn primary small" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`);
+  if (mayVerify) actions.push(`<button type="button" class="btn primary small" data-act="tds-verify" data-id="${esc(o.id)}">${icon('check')}<span>Verified - send to customer</span></button>`);
+  if (mayPass) actions.push(`<button type="button" class="btn primary small" data-act="tds-pass" data-id="${esc(o.id)}">${icon('check')}<span>Customer passed it</span></button>`);
+  if (mayChanges) actions.push(`<button type="button" class="btn ghost small" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
+  let hist = [];
+  try {
+    // The Worker sends the column as JSON text; a snapshot that has already
+    // parsed it is accepted too, so the card never blanks on either shape.
+    const raw = typeof o.tds_history === 'string' ? JSON.parse(o.tds_history || '[]') : o.tds_history;
+    if (Array.isArray(raw)) hist = raw;
+  } catch { /* a row written by another build */ }
+  const history = hist.length
+    ? `<details class="tds-history"><summary>Revision history (${hist.length})</summary>`
+      + hist.slice(-8).reverse().map((e) => `
+        <p><span>${esc(fmt(e.at))}${e.by_name ? ' · ' + esc(e.by_name) : ''}</span><b>${esc(tdsEntryLine(e))}</b></p>`).join('')
+      + '</details>'
+    : '';
+  const note = o.tds_note ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+  const fields = state ? `<div class="kv">
+      <div><div class="k">Designer</div><div class="v">${esc(o.tds_name || 'not named')}</div></div>
+      <div><div class="k">Revision</div><div class="v">${esc(o.tds_revision || '1')}</div></div>
+      <div><div class="k">Days in the plan</div><div class="v">${esc(o.tds_days || '0')}</div></div>
+      ${o.tds_at ? `<div><div class="k">Last move</div><div class="v">${esc(fmt(o.tds_at))}</div></div>` : ''}
+    </div>` : `<p class="sub-line">Sales opens it when the order is confirmed: the designer makes the TDS &amp; BOM first, Sales verifies it, the customer passes it - and then MF &amp; Design begins with the same designer.</p>`;
+  const afterPass = state === 'passed'
+    ? `<p class="sub-line">MF &amp; Design follows - ${esc(o.tds_name || 'the same designer')} carries the order through both parts.</p>`
+    : '';
+  return `<div class="card tight" style="margin-bottom:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+        <div><p class="h-eyebrow">Design</p><h3>TDS &amp; BOM</h3></div></div>
+      ${badge}
+    </div>
+    ${fields}
+    ${note}
+    ${actions.length ? `<div class="tds-actions">${actions.join('')}</div>` : ''}
+    ${afterPass}
+    ${history}
+    ${canStart ? `<div class="tds-actions"><button type="button" class="btn primary small" data-act="tds-start" data-id="${esc(o.id)}">${icon('play')}<span>Start TDS &amp; BOM</span></button></div>` : ''}
+  </div>`;
+}
+
+/**
+ * A design change asked for after Production has started is Production's
+ * decision, not Design's: the banner on the order says what was asked and
+ * who answers it, and the answer lands on the same record.
+ */
+function lateChangeBar(o) {
+  let lc = null;
+  try {
+    const raw = typeof o.late_change === 'string' ? JSON.parse(o.late_change) : o.late_change;
+    if (raw && typeof raw === 'object' && raw.state) lc = raw;
+  } catch { /* a row written by another build */ }
+  if (!lc) return '';
+  const me = S.d.me || {};
+  const mayDecide = FULL_ROLES.includes(me.role) || cap('ps');
+  const head = `<div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('warn')}</span>
+        <div><p class="h-eyebrow">Design</p><h3>Late change</h3></div></div>
+      ${lc.state === 'pending'
+        ? `<span class="stage-badge late">${icon('warn')}waiting on Production</span>`
+        : `<span class="stage-badge ok">${icon('check')}decided</span>`}
+    </div>`;
+  if (lc.state === 'pending') {
+    return `<div class="card tight" style="margin-bottom:14px">
+      ${head}
+      <p>The drawing was sent back after Production started: ${esc(lc.note || '')}</p>
+      <p class="sub-line">Raised by ${esc(lc.by_name || 'Design')} ${esc(fmt(lc.at))}.</p>
+      ${mayDecide
+        ? `<div class="tds-actions">
+            <button type="button" class="btn primary small" data-act="late-change-decision" data-id="${esc(o.id)}" data-decision="accept">${icon('pause')}<span>Pause for the change</span></button>
+            <button type="button" class="btn ghost small" data-act="late-change-decision" data-id="${esc(o.id)}" data-decision="reject">${icon('play')}<span>Continue as is</span></button>
+          </div>`
+        : '<p class="sub-line">Production answers whether the build pauses for it.</p>'}
+    </div>`;
+  }
+  const accepted = lc.decision === 'accept';
+  return `<div class="card tight" style="margin-bottom:14px">
+    ${head}
+    <p>Production ${accepted ? 'pauses for the change' : 'continues - the change applies ahead'}: ${esc(lc.decision_note || lc.note || '')}</p>
+    <p class="sub-line">Decided by ${esc(lc.decided_by_name || 'Production')} ${esc(fmt(lc.decided_at))}.</p>
+  </div>`;
+}
+
 /**
  * Paint, then ask - the one shape every write in this app uses.
  *
@@ -2897,6 +3072,10 @@ const ALERT_TONE = {
   created: 'blue', edit: 'blue', stage: 'blue', touch: 'blue', converted: 'blue',
   // An enquiry that came in from a channel: the same blue, for the same reason.
   inbound: 'blue',
+  // Design changed after Production started: the floor has to decide - pause for
+  // the change, or continue and apply it ahead. Amber, not blue, because it
+  // needs a person; not red, because nothing is late yet.
+  late_change: 'amber',
 };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
@@ -5373,6 +5552,9 @@ function openDrawer(id, silent) {
       </div>
     </div>
 
+    ${tdsCardHtml(o)}
+    ${lateChangeBar(o)}
+
     <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
@@ -5984,9 +6166,17 @@ function stageRowHtml(o, m, plan) {
     .find((st) => !(o.a || {})[st.key]);
   const waitLabel = firstOpenAbove ? (firstOpenAbove.label || firstOpenAbove.actual || 'the step above') : '';
   const blockedExtra = `data-wait="${esc(waitLabel)}"`;
+  // The TDS & BOM has to pass before the drawing may be signed off - the same
+  // rule the Worker enforces (409 tds_pending). An order that never entered
+  // the phase, or whose design was ready-made, is not gated by it. The step
+  // still open in front of this one waits first, exactly like the server.
+  const tdsBlocks = m.key === 'des' && !!o.tds_state && o.tds_state !== 'passed'
+    && String(o.design_ready || '') !== 'yes';
   const doneOpt = (label, tone) => (firstOpenAbove
     ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
-    : { label, act: 'stage-set', icon: 'check', tone, extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
+    : tdsBlocks
+      ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `data-wait="${esc('the TDS & BOM')}" data-name="${esc(m.label)}"` }
+      : { label, act: 'stage-set', icon: 'check', tone, extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
   const holdOpt = held
     ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
     : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` };
@@ -13989,12 +14179,40 @@ async function loadProfileActivity(sub) {
   }
 }
 
+/**
+ * What changed on this profile, for the card itself.
+ *
+ * The same edits Activity holds, read where a name is looked at: who changed
+ * which field, and when - so a number that looks wrong has a history instead
+ * of an argument. Self, an admin, or whoever holds the Users tick.
+ */
+async function loadProfileChanges(sub) {
+  const host = document.querySelector('[data-profile-changes]');
+  if (!host || host.dataset.profileChanges !== String(sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(sub)}/changes`);
+    if (!host.isConnected || host.dataset.profileChanges !== String(sub)) return;
+    const rows = data.changes || [];
+    host.innerHTML = rows.length
+      ? `<details><summary>Change history</summary>${rows.map((r) => `
+          <p><span>${esc(stampLong(r.at))}</span><b>${esc(r.detail || r.action || '')}</b></p>`).join('')}</details>`
+      : '<p class="sub-line">No profile edits recorded yet.</p>';
+  } catch {
+    if (host.isConnected && host.dataset.profileChanges === String(sub)) {
+      host.innerHTML = '<p class="sub-line">Change history unavailable.</p>';
+    }
+  }
+}
+
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
   const canEdit = canManage || isMe;
   const canActivity = cap('profile_activity');
+  // The change history reads where a name is looked at: self, an admin, or
+  // whoever holds the Users tick - the same three the Worker allows.
+  const canSeeChanges = isMe || canManage || FULL_ROLES.includes(me.role);
   // One labelled strip per fact, in the order the card was asked for: reach them
   // (email, number), place them (department, then the role inside it), and when
   // they first signed in. A job title used to sit between department and role -
@@ -14039,6 +14257,7 @@ function personCardModal(u) {
       ${personLinks(u)}
       <div class="prof-rows prof2-fields">${rows.join('')}${canActivity ? '<div class="prof-row"><span>First sign-in</span><b data-profile-first>Loading...</b></div>' : ''}</div>
       <div data-profile-work="${esc(u.sub)}">${['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap) ? '<p class="profile-loading">Loading work overview...</p>' : ''}</div>
+      ${canSeeChanges ? `<div class="profile-usage" data-profile-changes="${esc(u.sub)}">Loading changes...</div>` : ''}
       ${canManage ? `<div class="prof2-actions"><strong>Account actions</strong>
         ${u.email && u.active ? `<button type="button" class="btn ghost" data-act="welcome-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Send welcome</button>` : ''}
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
@@ -14065,6 +14284,7 @@ function personCardModal(u) {
     };
     setTimeout(refreshActivity, 15000);
   }
+  if (canSeeChanges) void loadProfileChanges(u.sub);
   if (['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap)) void loadProfileWork(u);
 }
 
@@ -24662,6 +24882,160 @@ const ACTIONS = {
           apply(res); render();
           if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
           toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  // ── the TDS & BOM phase: part one of Design ─────────────────────────────
+  // Sales opens it and names the designer who carries both parts; the
+  // designer hands it back; Sales verifies their own copy, the customer
+  // passes it - and the days a need-changes costs go into the plan.
+  'tds-start': (el) => {
+    const id = el.dataset.id;
+    const team = stageTeam({ key: 'des', dept: 'Design', label: 'Design & BOM' });
+    if (!team.length) { toast('No designer is available on the Design floor', 'err'); return; }
+    modal({
+      title: 'Start the TDS & BOM',
+      sub: 'Sales opens the first part of Design. The designer you name makes the TDS & BOM and carries MF & Design too - the same hands both parts.',
+      submit: 'Start it',
+      body: `<label class="field"><span>Who makes the TDS & BOM?</span>
+        <select name="sub" required autofocus>${team.map((p) => `<option value="${esc(p.sub)}">${esc(p.name || p.sub)}</option>`).join('')}</select>
+        <small class="sub-line">They get it on their desk, and the Design row carries their name before anything else can assign it.</small></label>`,
+      onSubmit: async (data) => {
+        const sub = String(data.sub || '');
+        if (!sub) { toast('Pick the designer', 'err'); return; }
+        const who = team.find((p) => p.sub === sub);
+        closeModal();
+        const preview = optimistic(() => {
+          previewTds(id, {
+            tds_state: 'building', tds_revision: 1, tds_note: null,
+            tds_sub: sub, tds_name: (who && who.name) || sub, tds_at: S.d.today,
+          });
+          previewStage(id, 'des', { subs: [sub] });
+        });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/start`, 'POST', { sub });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast('TDS & BOM started - the designer has it', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  'tds-submit': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'sales', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/submit`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Handed to Sales to verify', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  'tds-verify': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'customer', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/verify`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Verified - the customer has it now', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  'tds-pass': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'passed', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/pass`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Customer passed - MF & Design begins', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  // The days are the point of this dialog: the system asks, the answer is
+  // added to the plan beside hold_days, and every future date moves by them.
+  'tds-changes': (el) => {
+    const { id } = el.dataset;
+    modal({
+      title: 'What needs to change?',
+      sub: 'The designer redoes the TDS & BOM at the next revision. The days you answer are added below - every future date on this order moves by them.',
+      submit: 'Mark need-changes',
+      body: `<label class="field"><span>Points to fix</span>
+        <textarea name="note" rows="4" maxlength="1200" required autofocus
+          placeholder="e.g. BOM row 3 - MS angle 50x50 is missing; drawing shows 6 purlins, quote says 7"></textarea>
+        <small class="sub-line">At least a few words - that note is all the designer gets.</small></label>
+        <label class="field"><span>How many working days will the redo take?</span>
+        <input type="number" name="days" min="0" max="60" step="1" value="0" required inputmode="numeric">
+        <small class="sub-line">0, 1, 2, 3, 4, 5... up to 60. These working days are added to the schedule below.</small></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        const days = Math.trunc(Number(data.days));
+        if (note.length < 3) { toast('Write what needs to change', 'err'); return; }
+        if (!Number.isFinite(days) || days < 0 || days > 60) { toast('Days must be between 0 and 60', 'err'); return; }
+        closeModal();
+        const preview = optimistic(() => { previewTds(id, { tds_state: 'changes', tds_note: note, tds_at: S.d.today }); });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/changes`, 'POST', { note, days });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast(`Revision marked - ${days} working day${days === 1 ? '' : 's'} added to the plan`, 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  // A late change is Production's call: pause the build for it, or continue
+  // and apply it ahead. Either way the person who asked hears the answer.
+  'late-change-decision': (el) => {
+    const { id, decision } = el.dataset;
+    const accept = decision === 'accept';
+    modal({
+      title: accept ? 'Pause the build for the change?' : 'Continue and apply the change ahead?',
+      sub: accept
+        ? 'Production stops for the change; the person who asked hears that it was accepted.'
+        : 'The current build stands; the change is applied after it. The person who asked hears the answer.',
+      submit: accept ? 'Pause for it' : 'Continue',
+      body: `<label class="field"><span>Note (optional)</span>
+        <textarea name="note" rows="3" maxlength="600"
+          placeholder="e.g. stop the batch - the gutter touches the frame we are bending"></textarea></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        closeModal();
+        const preview = optimistic(() => { previewLateChange(id, decision, note); });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/late-change/decision`, 'POST', { decision, note });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast(accept ? 'Production will pause for the change' : 'Production continues - the change applies ahead', 'ok');
         } catch (e) {
           preview.rollback();
           toast(e.message, 'err');
