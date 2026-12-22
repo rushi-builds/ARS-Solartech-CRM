@@ -434,6 +434,7 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!/Continue to the operations workspace/i.test(login?.textContent || ''), 'the unnecessary sign-in subtitle stays removed');
   ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
   ok(!!login.querySelector('.gate-login-footer [data-build-stamp]'), 'the real build stamp sits beside the login note');
+  ok(/#loginForm \.btn\.primary\.large\s*\{\s*margin:\s*7px 0 0/.test(css) && /#loginForm \.gate-rule\s*\{[^}]*margin:\s*37px 0 14px/.test(css), 'desktop sign-in action and footer have the requested breathing room');
   ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');
   ok(/gate-tagline::before\s*\{[^}]*width:\s*36px;\s*height:\s*2px/.test(css), 'the artwork caption uses a subtle divider instead of a dot');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\) \.gate-panel::before/.test(css), 'the access card shares the corner decoration');
