@@ -1638,6 +1638,52 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row:first-child .stage-rail::before { top: 50%; }
 .stage-row:last-child .stage-rail::before { bottom: 50%; }
 .stage-row.done .stage-rail::before { background: #8ed09f; }
+
+/* One card for the Design & BOM step: the row itself is the card's header
+   (number, name, chips, date, assignee - the columns the smoke reads), and
+   the two parts sit inside it under a divider. The parts lose their own box;
+   the rail line stops at the header instead of running through the parts. */
+.stage-block {
+  grid-column: 1 / -1;
+  background: var(--surface);
+  border: 1px solid #e8ece9;
+  border-radius: 11px;
+  overflow: hidden;
+}
+/* The whole card wears the step's colour - the mock is tinted edge to edge,
+   with the two parts as white boxes sitting on it. */
+.stage-block.current {
+  background: linear-gradient(90deg, #fffaf1, #fffdf9 55%, var(--surface));
+  box-shadow: 0 1px 0 #fdf3e2;
+}
+.stage-block.done { background: var(--panel-2); }
+.stage-block .stage-row {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.stage-block .stage-row.done,
+.stage-block .stage-row.current { background: transparent; }
+.stage-block .stage-row:hover { border-color: transparent; box-shadow: none; }
+.stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
+.stage-block .stage-parts {
+  border: 0;
+  border-radius: 0;
+  margin-top: 0;
+  background: transparent;
+  border-top: 0;
+  padding: 2px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stage-block .stage-part {
+  background: var(--surface);
+  border: 1px solid #e8ece9;
+  border-radius: 10px;
+}
+.stage-block .stage-parts .stage-part + .stage-part { border-top: 1px solid #e8ece9; }
 .stage-dot {
   position: relative; z-index: 1;
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -9276,30 +9322,3 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .tds-queue-empty svg { width: 22px; color: var(--ok); flex-shrink: 0; margin-top: 2px; }
 .tds-queue-empty p { margin: 0; display: flex; flex-direction: column; gap: 5px; }
 .tds-queue-empty p span { color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
-
-/* One card for the Design & BOM step: the row itself is the card's header
-   (number, name, chips, date, assignee - the columns the smoke reads), and
-   the two parts sit inside it under a divider. The parts lose their own box;
-   the rail line stops at the header instead of running through the parts. */
-.stage-block {
-  grid-column: 1 / -1;
-  background: var(--surface);
-  border: 1px solid #e8ece9;
-  border-radius: 11px;
-  overflow: hidden;
-}
-.stage-block .stage-row {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.stage-block .stage-row:hover,
-.stage-block .stage-row.current { border-color: transparent; box-shadow: none; }
-.stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
-.stage-block .stage-parts {
-  border: 0;
-  border-radius: 0;
-  margin-top: 0;
-  background: transparent;
-  border-top: 1px solid var(--line);
-}
