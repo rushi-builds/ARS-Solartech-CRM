@@ -126,18 +126,19 @@ console.log('\nthe sign-in screen carries an Access denied card');
   const panel = d.getElementById('gateDenied');
   ok(!!panel, 'the card is in the page');
   ok(panel && panel.hidden, 'and starts out of the way');
-  ok(/Access denied/.test(panel ? panel.textContent : ''), 'it says Access denied in words', panel ? panel.textContent.trim().slice(0, 40) : '');
+  ok(/#404\s+Access Denied/.test(panel ? panel.textContent : ''), 'it says #404 Access Denied', panel ? panel.textContent.trim().slice(0, 50) : '');
   ok(/\b404\b/.test(panel ? panel.textContent : ''), 'the requested 404 label is shown');
-  ok(!!panel.querySelector('.gate-denied-mark svg'), 'the access state has a clear visual identity');
+  ok(!!panel.querySelector('.gate-denied-heading .gate-denied-mark + h1'), 'the protection icon sits before #404 Access Denied');
+  ok(/gate-brand-top\s*\{\s*transform:\s*translateY\(-64px\)/.test(css), 'the logo moves up into the sky on desktop');
   ok(panel.getAttribute('role') === 'status' && panel.getAttribute('aria-live') === 'polite', 'the access state is announced accessibly');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
-  ok(/contact administration/i.test(panel ? panel.textContent : ''), 'and the help line names administration');
+  ok(/Access controlled by administration/i.test(panel ? panel.textContent : ''), 'the help line says access is controlled by administration');
   ok(!!panel.querySelector('#gateDeniedBack + #gateDeniedWhy'), 'the help line comes after the back button');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-tagline/.test(css) && /gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-feet/.test(css), 'overlaid text is hidden only for the denied card');
   ok(/gate-denied-sub/.test(panel ? panel.innerHTML : ''), 'which is set in the quiet style, not as the headline');
   // Nothing about the tick, the screen it lives on, or who decides: that is the
   // admin's business, and the person at the door only needs the four words.
-  ok(!/Login is|tick Login|Access control|Settings/.test(panel ? panel.textContent : ''),
+  ok(!/Login is|tick Login|Access control\b|Settings/.test(panel ? panel.textContent : ''),
     'and nothing about how the door works', panel ? panel.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
   ok(!!d.getElementById('gateDeniedWhy'), 'the grey line has its own element');
 }
@@ -190,8 +191,8 @@ console.log('\na 403 from the server puts the reason where the password used to 
   const panel = d.getElementById('gateDenied');
   ok(panel && !panel.hidden, 'the Access denied card is up');
   const why = d.getElementById('gateDeniedWhy');
-  ok(why && /For access, contact administration\./.test(why.textContent), 'with the administration help line', why ? why.textContent : '');
-  ok(!/Settings|tick|Access control/.test(d.getElementById('gateDenied').textContent),
+  ok(why && /Access controlled by administration\./.test(why.textContent), 'with the administration help line', why ? why.textContent : '');
+  ok(!/Settings|tick|Access control\b/.test(d.getElementById('gateDenied').textContent),
     'and not the server\'s sentence about ticks and screens');
   ok(!d.getElementById('toasts').textContent.trim(), 'and no toast pretending it was a wrong password',
     d.getElementById('toasts').textContent.trim().slice(0, 40));
