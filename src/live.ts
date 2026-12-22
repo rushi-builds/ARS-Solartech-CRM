@@ -110,7 +110,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       for (const ws of this.ctx.getWebSockets()) {
         const attachment = readAttachment(ws);
         if (attachment && subs.has(attachment.sub)) {
-          try { ws.close(1008, 'Access denied'); } catch { /* already closed */ }
+          try { ws.send(JSON.stringify({ t: 'access_revoked' })); ws.close(1008, 'Access denied'); } catch { /* already closed */ }
         }
       }
       return new Response('ok');

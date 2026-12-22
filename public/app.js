@@ -461,7 +461,7 @@ async function syncPull() {
     }
     SYNC.pending = false;
   } catch (e) {
-    if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
+    if (e.status === 401) { endSession(false); return; }
     // A refresh that fails is not "offline" - the screen simply could not keep
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
@@ -530,7 +530,7 @@ async function syncTick() {
     }
     syncPaint(!!delta);
   } catch (e) {
-    if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
+    if (e.status === 401) { endSession(false); return; }
     SYNC.lastError = e.message || 'offline';
     SYNC.failures = (SYNC.failures || 0) + 1;
     SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
@@ -754,6 +754,10 @@ function liveStart() {
     LIVE.lastFrame = Date.now();
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.t === 'access_revoked') {
+      accessRevoked();
+      return;
+    }
     if (msg.t === 'sync') {
       // Somebody else wrote. Do not trust the revision in the frame: ask for the
       // delta this tab is actually missing, exactly as the poll would.
@@ -790,7 +794,10 @@ function liveStart() {
     LIVE.retry += 1;
     LIVE.timer = setTimeout(liveStart, liveBackoff());
   };
-  ws.onclose = retry;
+  ws.onclose = (event) => {
+    if (LIVE.ws === ws && event && event.code === 1008 && event.reason === 'Access denied') { accessRevoked(); return; }
+    retry();
+  };
   ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
 }
 
@@ -1291,6 +1298,9 @@ async function api(path, method = 'GET', body, opts = {}) {
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
+    // An expired or revoked session must not leave an old workspace on screen,
+    // even if this request was a button press rather than a background poll.
+    if (res.status === 401 && S.d && !String(path).startsWith('/api/auth/')) endSession(false);
     let msg = data.message || data.error || `Request failed (${res.status})`;
     // A runtime internal is not something the person can act on, and the exact
     // wording ("a promise was created by a request that has since ended") reads
@@ -1445,6 +1455,7 @@ function patchUserLocal(row) {
 }
 
 function apply(payload) {
+  if (S.accessRevoked) return;
   const snap = payload && payload.snapshot ? payload.snapshot : payload;
   // A server answer, so what it says about permissions and enrollment is true.
   if (snap && (snap.me || snap.snapshot)) S.fresh = true;
@@ -1523,6 +1534,7 @@ function markDeltaSynced(payload) {
  */
 function applyDelta(payload) {
   markDeltaSynced(payload);
+  if (S.accessRevoked) return false;
   if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
     const dayChanged = S.d && S.d.today !== payload.snapshot.today;
     S.d = payload.snapshot;
@@ -1924,7 +1936,7 @@ const CACHE_MAX_AGE = 24 * 60 * 60_000;
 
 function saveCache() {
   try {
-    if (!S.d) return;
+    if (!S.d || S.accessRevoked) return;
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({
       at: Date.now(),
       snap: S.d,
@@ -2130,6 +2142,18 @@ function showAccessDenied() {
   closeDrawer();
 }
 
+// The server already invalidated the session. Hide the open workspace now,
+// rather than waiting for the next poll; stale in-flight replies cannot repaint.
+function endSession(denied) {
+  S.accessRevoked = true;
+  S.d = null;
+  S.fresh = false;
+  clearCache();
+  stopSync();
+  if (denied) showAccessDenied(); else showGate();
+}
+function accessRevoked() { endSession(true); }
+
 function showSignInAgain() {
   showGate('login');
   const email = document.querySelector('#loginForm input[name=email]');
@@ -2139,6 +2163,7 @@ function showSignInAgain() {
 async function loadApp(opts = {}) {
   try {
     const fresh = await api('/api/bootstrap');
+    if (S.accessRevoked) return;
     // quiet: update the data and repaint the bell only, so marking an alert read
     // does not make the whole workspace flash.
     if (opts.quiet && S.d) {
@@ -2154,7 +2179,7 @@ async function loadApp(opts = {}) {
     if (S.d.revision) syncMark(S.d.revision, S.d.seq);
     render();
   } catch (e) {
-    if (e.status === 401) { clearCache(); showGate(e.data && e.data.needsSetup ? 'setup' : 'login'); }
+    if (e.status === 401) { endSession(false); if (e.data && e.data.needsSetup) showGate('setup'); }
     else {
       toast(e.message || 'Could not load data', 'err');
       // Nothing has been painted yet, so the toast is the only thing on screen
@@ -2415,8 +2440,11 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        const wasRevoked = !!S.accessRevoked;
+        S.accessRevoked = false;
         apply(res);
         if (S.d && S.d.me) render(); else await loadApp();
+        if (wasRevoked) startSync();
         toast('Signed in', 'ok');
       } catch (e) {
         // A closed door is not a wrong password, and the screen has to say which
@@ -2450,8 +2478,11 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        const wasRevoked = !!S.accessRevoked;
+        S.accessRevoked = false;
         apply(res);
         if (S.d && S.d.me) render(); else await loadApp();
+        if (wasRevoked) startSync();
         toast('Signed in', 'ok');
       } catch (e) {
         // The ticket is burnt whatever happens, so a wrong code sends the person
@@ -2669,6 +2700,7 @@ function wireAuthForms() {
    render
    ══════════════════════════════════════════════════════════════ */
 function render() {
+  if (S.accessRevoked) return;
   if (!S.d) { document.getElementById('enquiry-portal')?.remove(); return; }
   // An admin account without a second step gets the setup card and nothing else.
   if (needsTwoStep()) { showTwoStepGate(); return; }
