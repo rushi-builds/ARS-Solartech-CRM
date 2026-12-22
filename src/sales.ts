@@ -678,3 +678,44 @@ export type LeadStep = { at: string; stage: string; note?: string };
 export function leadTimeline(steps: LeadStep[]): LeadStep[] {
   return [...steps].sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
+
+
+/* ── Reading a pasted enquiry ─────────────────────────────────────────────
+ * The assistant reads a message that anyone could have written, so whatever it
+ * hands back is treated as untrusted text: only these fields, only these
+ * shapes, only these lengths. A model that was talked into something still
+ * cannot put a field on the form that the form does not have. */
+export const LEAD_PARSE_TYPES = ['EPC contractor', 'Developer / IPP', 'Dealer', 'Industrial end-user', 'Government / PSU', 'Other'];
+/** HDG = hot-dip galvanised, the usual finish for outdoor structures; GI = pre-galvanised. */
+export const LEAD_PARSE_COATINGS = ['HDG', 'Pre-galvanised', 'Painted'];
+export const LEAD_PARSE_STRUCTURES = ['MMS', 'Rooftop', 'Ground mount', 'RCC', 'Elevated', 'Carport', 'Canopy'];
+
+export function sanitizeLeadParse(raw: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const clean = (v: unknown, n: number) => String(v ?? '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  for (const [k, n] of [['prospect', 120], ['contact', 80], ['city', 60], ['site', 200], ['project', 120], ['notes', 600]] as const) {
+    const v = clean(raw[k], n);
+    if (v) out[k] = v;
+  }
+  const phone = String(raw.phone ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+  if (/^[6-9]\d{9}$/.test(phone)) out.phone = phone;
+  const mail = clean(raw.email, 120);
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) out.email = mail;
+  for (const [k, max] of [['kwp', 10_000_000], ['mt', 1_000_000]] as const) {
+    const n = Number(raw[k]);
+    if (isFinite(n) && n > 0 && n < max) out[k] = String(Math.round(n * 100) / 100);
+  }
+  const pick = (v: unknown, list: string[]) => list.find((x) => x.toLowerCase() === String(v ?? '').trim().toLowerCase());
+  const structure = pick(raw.structure_type, LEAD_PARSE_STRUCTURES);
+  if (structure) out.structure_type = structure;
+  const coating = pick(raw.coating, LEAD_PARSE_COATINGS);
+  if (coating) out.coating = coating;
+  const kind = pick(raw.segment, LEAD_PARSE_TYPES);
+  if (kind) out.segment = kind;
+  const prio = pick(raw.priority, ['Hot', 'Warm', 'Cold']);
+  if (prio) out.priority = prio;
+  const days = Number(raw.follow_up_in_days);
+  if (Number.isInteger(days) && days >= 0 && days <= 60) out.follow_up_days = String(days);
+  return out;
+}

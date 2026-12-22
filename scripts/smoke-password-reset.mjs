@@ -168,7 +168,7 @@ console.log('\nthe two dialogs carry the design, and every part of it works');
   ok(!!form?.querySelector('.auth-icon svg'), 'a key mark heads it');
   ok(!!form?.querySelector('.field-ico svg'), 'the email field has the envelope inside it');
   ok(/Email/i.test(form?.textContent || ''), 'the field is labelled Email');
-  ok(/Users & roles/i.test(form?.textContent || ''), 'and the quiet note says where an admin resets it');
+  ok(!form?.querySelector('.auth-note'), 'the first step has no extra information strip');
   const firstSubmit = form?.querySelector('button[type="submit"]');
   ok(/Send code/.test(firstSubmit?.textContent || ''), 'the button says what it sends',
     firstSubmit?.textContent);
