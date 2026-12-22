@@ -9172,3 +9172,53 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .tds-history p { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; margin: 4px 0; }
 .tds-history p span { color: var(--text-3); font-size: 11.5px; }
 .tds-history p b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+/* ═══ TDS rework: the Design & BOM stage's two parts (TDS & BOM first, MF &
+   Design under it) sharing the row's Planned Date and team; the design-desk
+   twin of the same pair; and the Sales desk's TDS Approval queue. ═══ */
+.stage-parts {
+  grid-column: 1 / -1;
+  margin-top: -6px;               /* the stage-list grid gaps 6px - pull flush */
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 4px 8px 6px;
+}
+.stage-parts .stage-part {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel);
+}
+.part-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.part-name { font-size: 12.5px; font-weight: 750; letter-spacing: .2px; color: var(--text); }
+.part-meta { font-size: 11px; color: var(--text-3); }
+
+/* The design desk shows the same pair under the change note. */
+.dsg-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.dsg-part {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel);
+}
+
+/* Sales > TDS Approvals: the queue of designer-handed-over TDS & BOMs. */
+.tds-queue { display: flex; flex-direction: column; gap: 10px; max-width: 940px; }
+.tds-q-head h3 { margin: 4px 0; font-size: 16px; }
+.tds-q-head .sub-line { margin: 0; font-size: 12px; }
+.tds-q-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+}
+.tds-q-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tds-q-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tds-q-acts { display: flex; gap: 8px; flex-shrink: 0; }
+.tds-queue-empty {
+  display: flex; gap: 12px; align-items: flex-start;
+  padding: 26px 20px; max-width: 720px;
+  border: 1px dashed var(--line); border-radius: 12px; background: var(--panel);
+}
+.tds-queue-empty svg { width: 22px; color: var(--ok); flex-shrink: 0; margin-top: 2px; }
+.tds-queue-empty p { margin: 0; display: flex; flex-direction: column; gap: 5px; }
+.tds-queue-empty p span { color: var(--text-3); font-size: 12.5px; line-height: 1.5; }

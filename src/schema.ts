@@ -140,6 +140,10 @@ export const ALTERS: string[] = [
   `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
+  // Which round of "send it back" this is:1, 2, 3... Written when the verdict
+  // lands so every screen can name the change (desk, stage row, drawer) without
+  // counting events. It only ever moves on 'changes' and never goes backwards.
+  `ALTER TABLE order_stages ADD COLUMN changes_rev INTEGER`,
   // On hold: a step the shop cannot work right now - the customer is waiting on
   // a payment, the site is not ready, the drawing is with somebody outside. The
   // step keeps its place in the pipeline and its planned date; what stops is the
@@ -1203,7 +1207,12 @@ const REVISION_TABLES = [
 // design change reaches the shop after Production has started. An order with
 // tds_state NULL is untouched by all of it - no gate, no plan shift, exactly
 // the behaviour it had before.
-export const SCHEMA_VERSION = 48;
+//
+// 49: `order_stages.changes_rev` - the round number of a "need changes" verdict
+// (1, 2, 3...) so the desk, the stage row and the drawer can each say
+// "Revision 2" instead of making the reader count the notes. Additive, only
+// written when a verdict lands.
+export const SCHEMA_VERSION = 49;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

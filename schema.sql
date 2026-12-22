@@ -431,6 +431,10 @@ ALTER TABLE orders ADD COLUMN tds_by TEXT;
 ALTER TABLE orders ADD COLUMN tds_history TEXT;
 ALTER TABLE orders ADD COLUMN late_change TEXT;
 
+-- Which round of "send it back" this stage verdict is: 1, 2, 3...
+-- Written when the changes verdict lands so every screen can name the round.
+ALTER TABLE order_stages ADD COLUMN changes_rev INTEGER;
+
 -- Money that arrived. One row per transfer, because a customer who pays the
 -- advance in two NEFTs has paid the advance and the screen should say so; and
 -- because a payment filed against the wrong milestone has to be movable without
