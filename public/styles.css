@@ -382,19 +382,54 @@ small { font-size: 11.5px; }
 /* Beside a sentence rather than under a button, so it does not centre itself. */
 .gate-later.inline { display: inline; margin: 0; font-size: inherit; }
 
-/* The door, when it is shut. A plain error page, in the same column as the
-   sign-in form so the screen does not jump: the code, the two words, one grey
-   line and a way back. Nothing about who decides, and nothing to read twice. */
-.gate-denied { display: grid; gap: 8px; justify-items: start; align-content: center; }
-.gate-denied[hidden] { display: none; }
-.gate-denied-code {
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: var(--text-3);
-  margin: 0 0 -2px;
+/* A calm, legible access state in the same column as the sign-in form. */
+.gate-denied {
+  position: relative; z-index: 1; width: 100%; max-width: 380px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: flex-start;
 }
-.gate-denied h1 { font-family: var(--display); font-size: 27px; font-weight: 600; letter-spacing: -0.035em; }
-.gate-denied-sub { color: var(--text-3); font-size: 12.5px; margin: 0 0 10px; }
-.gate-denied .btn.large { width: 100%; margin-top: 2px; }
+.gate-denied[hidden] { display: none; }
+.gate-denied-mark {
+  display: grid; place-items: center; width: 60px; height: 60px; margin-bottom: 22px;
+  color: #9b550e; border: 1px solid #f5d3a3; border-radius: 19px;
+  background: linear-gradient(145deg, #fff5e5, #ffead0);
+  box-shadow: 0 8px 20px rgba(174, 99, 22, .09), inset 0 1px 0 #fff;
+}
+.gate-denied-mark svg { width: 31px; height: 31px; }
+.gate-denied-label {
+  margin: 0 0 8px; color: #92612d; font-size: 11px; line-height: 1.3;
+  font-weight: 800; letter-spacing: .13em; text-transform: uppercase;
+}
+.gate-denied h1 {
+  margin: 0; color: #102447; font-family: inherit; font-size: clamp(29px, 3vw, 34px);
+  font-weight: 800; line-height: 1.12; letter-spacing: -.035em;
+}
+.gate-denied-intro { max-width: 320px; margin: 10px 0 0; color: #536581; font-size: 14px; line-height: 1.55; }
+.gate-denied-help {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; margin-top: 22px;
+  padding: 14px 15px; border: 1px solid #e4eaf3; border-radius: 14px; background: #f5f8fc;
+}
+.gate-denied-help-icon {
+  display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px;
+  border-radius: 50%; background: #e4edf9; color: #315c91; font-size: 13px; font-weight: 800;
+}
+.gate-denied-sub { margin: 0; color: #60718c; font-size: 12.5px; line-height: 1.5; }
+.gate-denied-help-title { display: block; color: #263e61; font-size: 13px; line-height: 1.5; }
+.gate-denied-back {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; min-height: 48px; margin-top: 22px; padding: 11px 18px;
+  border: 0; border-radius: 13px; background: #122e58; color: #fff;
+  font: inherit; font-size: 14px; font-weight: 750; cursor: pointer;
+  box-shadow: 0 8px 18px rgba(18, 46, 88, .16); transition: background .15s, transform .15s;
+}
+.gate-denied-back:hover { background: #1b4378; transform: translateY(-1px); }
+.gate-denied-back:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; }
+.gate-denied-back span { font-size: 19px; line-height: 1; }
+@media (max-width: 520px) {
+  .gate-denied { max-width: none; }
+  .gate-denied-mark { width: 54px; height: 54px; margin-bottom: 18px; border-radius: 17px; }
+  .gate-denied-intro { font-size: 14px; }
+  .gate-denied-help, .gate-denied-back { margin-top: 18px; }
+}
 .fine { color: var(--text-3); font-size: 11.5px; line-height: 1.6; margin-top: 6px; }
 
 /* ── shell ───────────────────────────────────────────────────── */
