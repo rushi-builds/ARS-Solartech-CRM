@@ -6289,7 +6289,7 @@ function stageRowHtml(o, m, plan) {
       </div>`
     : '<span class="date-none">-</span>';
 
-  return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
+  const row = `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
       <span class="stage-name">${esc(m.label)}</span>
@@ -6301,7 +6301,12 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
     <div class="stage-act">${actCell}</div>
-  </div>${m.key === 'des' ? tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, tdsBlocks }) : ''}`;
+  </div>`;
+  // The Design & BOM step reads as one card: the row is its header, the two
+  // parts live inside it under a divider - not as a second box below.
+  return m.key === 'des'
+    ? `<div class="stage-block">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, tdsBlocks })}</div>`
+    : row;
 }
 
 /**
