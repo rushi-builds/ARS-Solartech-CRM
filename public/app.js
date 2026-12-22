@@ -6119,15 +6119,33 @@ function tdsPartsHtml(o, m, ctx) {
   // is the change note, and it wears "Revision N" like every other entry.
   const tdsNote = state === 'changes' && o.tds_note
     ? `<span class="stage-note" title="${esc(o.tds_note)}">Revision ${rev} · "${esc(o.tds_note)}"</span>` : '';
-  // One Mark Done per part, the same green tick on both rows: it opens the
-  // phase for Sales, hands the finished TDS over, or - when Sales is the
-  // one reading - approves it and MF & Design begins.
-  const acts = [];
-  if (canStart) acts.push(`<button type="button" class="act-btn ok" data-act="tds-start" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
-  else if (maySubmit) acts.push(`<button type="button" class="act-btn ok" data-act="tds-submit" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
-  if (mayApprove) acts.push(`<button type="button" class="act-btn ok" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
-  if (mayChanges) acts.push(`<button type="button" class="act-btn bad" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
+  // One control for the phase, with the rest behind the caret - the same
+  // shape every other Mark Done on the page wears: the phase's own choice
+  // first (start it, hand it over, approve it), then the step's (On Hold,
+  // Need Changes, Accept) behind the same click.
+  const tdsActs = [];
+  if (canStart) tdsActs.push({ act: 'tds-start', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
+  else if (maySubmit) tdsActs.push({ act: 'tds-submit', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
+  if (mayApprove) tdsActs.push({ act: 'tds-approve', label: 'Approve', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
+  if (mayChanges) tdsActs.push({ act: 'tds-changes', label: 'Need changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
   const { stateChip, actual, mayMark, doneOpt, act = [] } = ctx;
+  // The phase carries its own "Need changes" when Sales is reading; the step's
+  // line would say the same thing twice, so one ask is enough.
+  const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
+  const tdsItems = [...tdsActs, ...stageRest];
+  const tdsBtn = tdsActs.length
+    ? (() => {
+        const head = tdsActs[0];
+        return `<div class="act-menu">
+          <button type="button" class="act-btn ${esc(head.tone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(tdsItems.map((a) => a.label).join(' / '))}">${icon(head.icon)}<span>${esc(head.label)}</span>${icon('chevron')}</button>
+          <div class="act-list" role="menu" hidden>${tdsItems.map((a) => `
+            <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+              ${icon(a.icon)}<span>${esc(a.label)}</span>
+            </button>`).join('')}</div>
+        </div>`;
+      })()
+    : '';
   // The part's own Mark Done wears the caret too - the mock's grey button.
   // One control on the box, and the step's choices (On Hold, Need Changes)
   // sit behind the same click as the header's tally.
@@ -6149,7 +6167,7 @@ function tdsPartsHtml(o, m, ctx) {
       <div class="part-info">
         <span class="part-name">TDS &amp; BOM</span>${tdsChip}${tdsNote}
       </div>
-      <div class="part-act">${acts.join('')}</div>
+      <div class="part-act">${tdsBtn}</div>
     </div>
     <div class="stage-part">
       <div class="part-info">
