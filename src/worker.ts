@@ -309,6 +309,7 @@ import {
   targetPace,
   sanitizeLeadParse,
   LEAD_PARSE_COATINGS,
+  leadAfterQuote,
   LEAD_PARSE_STRUCTURES,
   LEAD_PARSE_TYPES,
 } from './sales';
@@ -4057,6 +4058,34 @@ app.get('/api/quotes/:id', async (c) => {
   });
 });
 
+/** Move an enquiry because its paper moved. See `leadAfterQuote` for the rule. Never fails the act that called it. */
+async function moveLeadForQuote(db: D1Database, me: User, leadId: string, event: 'made' | 'ordered', quoteNo: string, orderId?: string) {
+  const lead = await getLead(db, leadId);
+  if (!lead) return;
+  const plan = leadAfterQuote(lead.stage, event, !!lead.order_id);
+  if (!plan.stage && !plan.link) return;
+  if (plan.stage && !leadMayMove(lead.stage, plan.stage).ok) return;
+  const to = plan.stage || lead.stage;
+  await saveLead(db, {
+    ...lead,
+    stage: to,
+    order_id: plan.link && orderId ? orderId : lead.order_id,
+    closed_at: plan.stage === 'won' ? todayISO() : (lead as any).closed_at,
+  }, me.sub);
+  if (plan.stage) {
+    await addLeadTouch(db, {
+      leadId, kind: 'stage', stage: to,
+      note: event === 'made' ? `Quotation ${quoteNo} made` : `Quotation ${quoteNo} became order ${orderId}`,
+      bySub: me.sub, byName: me.name,
+    });
+  }
+  if (plan.link && orderId) {
+    await addLeadTouch(db, { leadId, kind: 'converted', stage: to, note: `Became order ${orderId}`, bySub: me.sub, byName: me.name });
+  }
+  await logEvent(db, { sub: me.sub, name: me.name }, 'lead', leadId, 'stage',
+    `${lead.no}: ${leadStageLabel(lead.stage)} -> ${leadStageLabel(to)} (quotation ${quoteNo})`);
+}
+
 app.post('/api/quotes', async (c) => {
   const denied = guard(c, 'page_quotations');
   if (denied) return denied;
@@ -4078,8 +4107,11 @@ app.post('/api/quotes', async (c) => {
       }, 409);
     }
   }
+  // A quotation may name the enquiry it was made for; one that does not exist is ignored, not an error.
+  if (body && body.lead_id && !(await getLead(c.env.DB, String(body.lead_id)))) delete body.lead_id;
   const saved = await saveQuote(c.env.DB, body || {}, (body && body.lines) || [], me.sub);
   if (!saved) return c.json({ error: 'bad_request', message: 'A quotation needs a customer' }, 400);
+  if (body && body.lead_id && !body.id) await moveLeadForQuote(c.env.DB, me, String(body.lead_id), 'made', saved.no).catch(() => {});
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
     `Quotation ${saved.no} for ${String((body && body.customer) || '').slice(0, 60)}: ${inr(saved.total)}`);
   return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...await receipt(c) });
@@ -4198,6 +4230,7 @@ app.post('/api/quotes/:id/convert', async (c) => {
   await openSalesHandover(c.env.DB, orderId, me);
   // The quote is the record of what was offered; it becomes history here.
   await markQuoteConverted(c.env.DB, id, orderId, me.sub);
+  if ((q as any).lead_id) await moveLeadForQuote(c.env.DB, me, String((q as any).lead_id), 'ordered', q.no, orderId).catch(() => {});
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
     `${q.no} entered as order ${orderId}`);
   return c.json({ ok: true, orderId, no: q.no, ...await receipt(c) });
