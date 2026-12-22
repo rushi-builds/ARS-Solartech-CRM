@@ -9288,18 +9288,37 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   border-radius: 11px;
   overflow: hidden;
 }
+/* The whole card wears the step's colour - the mock is tinted edge to edge,
+   with the two parts as white boxes sitting on it. */
+.stage-block.current {
+  background: linear-gradient(90deg, #fffaf1, #fffdf9 55%, var(--surface));
+  box-shadow: 0 1px 0 #fdf3e2;
+}
+.stage-block.done { background: var(--panel-2); }
 .stage-block .stage-row {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  background: transparent;
 }
-.stage-block .stage-row:hover,
-.stage-block .stage-row.current { border-color: transparent; box-shadow: none; }
+.stage-block .stage-row.done,
+.stage-block .stage-row.current { background: transparent; }
+.stage-block .stage-row:hover { border-color: transparent; box-shadow: none; }
 .stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
 .stage-block .stage-parts {
   border: 0;
   border-radius: 0;
   margin-top: 0;
   background: transparent;
-  border-top: 1px solid var(--line);
+  border-top: 0;
+  padding: 2px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
+.stage-block .stage-part {
+  background: var(--surface);
+  border: 1px solid #e8ece9;
+  border-radius: 10px;
+}
+.stage-block .stage-part + .stage-part { border-top: 1px solid #e8ece9; }
