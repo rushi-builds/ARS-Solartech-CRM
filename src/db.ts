@@ -1320,15 +1320,27 @@ export async function setStageApproval(
   by: string | null,
 ) {
   const at = nowISO();
+  // The round number of a send-back: 1, 2, 3... It moves only when the verdict
+  // is 'changes', never backwards, and the other states leave it alone.
+  let rev: number | null = null;
+  if (state === 'changes') {
+    const prev = await db
+      .prepare('SELECT changes_rev FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(orderId, stage)
+      .first<{ changes_rev?: number | null }>();
+    rev = (Number(prev?.changes_rev) || 0) + 1;
+  }
   await db
     .prepare(
-      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_rev, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
          changes_note = excluded.changes_note, changes_by = excluded.changes_by,
-         changes_at = excluded.changes_at, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+         changes_at = excluded.changes_at,
+         changes_rev = COALESCE(excluded.changes_rev, order_stages.changes_rev),
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null, by || 'system', at)
+    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null, rev, by || 'system', at)
     .run();
 }
 
@@ -1355,6 +1367,8 @@ export type StageRow = {
   changes_note?: string | null;
   changes_by?: string | null;
   changes_at?: string | null;
+  /** Which round of send-back this verdict is: 1, 2, 3... */
+  changes_rev?: number | null;
   /** Set while the step is on hold; the note says why. */
   hold_at?: string | null;
   hold_by?: string | null;
@@ -1367,6 +1381,8 @@ export type StageApproval = {
   note: string | null;
   by: string | null;
   at: string | null;
+  /** The round this send-back is: 1, 2, 3... Named on every screen. */
+  rev?: number | null;
 };
 
 /**
@@ -1412,7 +1428,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_rev, hold_at, hold_by, hold_note FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1440,7 +1456,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note
+              approval_state, changes_note, changes_by, changes_at, changes_rev, hold_at, hold_by, hold_note
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1540,6 +1556,7 @@ export function enrich(
         note: r.changes_note || null,
         by: r.changes_by || null,
         at: r.changes_at || null,
+        rev: r.changes_rev || null,
       };
     }
     // A hold is read before the date check: the step is still open, and this is
