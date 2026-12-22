@@ -2387,10 +2387,7 @@ function forgotPasswordFlow(email = '') {
           <input name="email" type="email" required autocomplete="username" autofocus
                  placeholder="name@arssolartech.com" value="${esc(email)}" />
         </span>
-      </label>
-      <div class="auth-note">${icon('info')}
-        <span>No email linked? Ask the office to reset it under <b>Users &amp; roles</b>.</span>
-      </div>`,
+      </label>`,
     submitHtml: `Send code ${icon('arrowRight')}`,
     busyLabel: 'Sending…',
     async onSubmit(data) {
