@@ -9180,13 +9180,13 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Reference login layout and matching access-state decoration.  These rules are
    confined to the sign-in/access cards; setup and verification stay unchanged. */
 @media (min-width: 641px) {
-  .gate-card:has(#loginForm:not([hidden])) .gate-brand { justify-content: flex-start; }
-  .gate-card:has(#loginForm:not([hidden])) .gate-feet { justify-content: center; padding: 18px 0 4px; }
+  .gate-card:has(#loginForm:not([hidden])) .gate-brand { justify-content: flex-start; padding-bottom: 12px; }
+  .gate-card:has(#loginForm:not([hidden])) .gate-feet { justify-content: center; padding: 14px 0 0; }
   .gate-card:has(#loginForm:not([hidden])) .gate-tagline {
     display: block; margin: 0; color: #fff; font-size: 12px; font-style: normal;
     font-weight: 650; white-space: normal; text-shadow: 0 2px 5px rgba(0, 15, 40, .9);
   }
-  .gate-card:has(#loginForm:not([hidden])) .gate-tagline::before { content: ""; display: block; width: 9px; height: 9px; margin: 0 auto 9px; border-radius: 50%; background: #ffac2f; box-shadow: 0 0 0 5px rgba(255, 165, 34, .22); }
+  .gate-card:has(#loginForm:not([hidden])) .gate-tagline::before { content: ""; display: block; width: 36px; height: 2px; margin: 0 auto 8px; border-radius: 2px; background: linear-gradient(90deg, transparent, #ffc670, transparent); }
   .gate-card:has(#loginForm:not([hidden])) .gate-tagline::after { display: none; }
   #loginForm .link-btn { margin: -3px 0 12px; color: #536174; font-size: 12px; font-weight: 500; text-align: right; }
   #loginForm .btn.primary.large { margin: 0; background: linear-gradient(100deg, #f45a0a, #ffa600); }

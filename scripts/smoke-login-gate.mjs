@@ -127,6 +127,7 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(!!panel, 'the card is in the page');
   ok(panel && panel.hidden, 'and starts out of the way');
   ok(/Access Denied/.test(panel ? panel.textContent : ''), 'it says Access Denied', panel ? panel.textContent.trim().slice(0, 80) : '');
+  ok(panel.querySelector('.gate-denied-description')?.textContent.trim() === 'This workspace is temporarily unavailable due to ongoing system upgrades.', 'the access message uses the requested system upgrades wording');
   ok(/\b404\b/.test(panel ? panel.textContent : ''), 'the requested 404 label is shown');
   ok(!!panel.querySelector('.gate-denied-badge svg') && !!panel.querySelector('.gate-denied-badge + h1'), 'the protection icon and #404 badge precede Access Denied');
   ok(/gate-brand-top\s*\{\s*transform:\s*translateY\(-45px\)/.test(css), 'the logo sits in the sky on desktop');
@@ -376,6 +377,7 @@ console.log('\nthe line under the sign-in button says who to ask');
   ok(!!login && !!login.querySelector('#forgotLink + button[type="submit"]'), 'password recovery appears before sign in');
   ok(!!login.querySelector('.gate-login-footer [data-build-stamp]'), 'the real build stamp sits beside the login note');
   ok(!!d.querySelector('.gate-feet .gate-tagline'), 'the artwork caption sits at the foot of the image');
+  ok(/gate-tagline::before\s*\{[^}]*width:\s*36px;\s*height:\s*2px/.test(css), 'the artwork caption uses a subtle divider instead of a dot');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\) \.gate-panel::before/.test(css), 'the access card shares the corner decoration');
   // The shield carries a person and a gear, drawn as one set of lines: three
   // shapes, no bitmapped icon, and nothing to load.
