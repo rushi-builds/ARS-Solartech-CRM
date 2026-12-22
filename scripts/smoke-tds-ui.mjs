@@ -117,7 +117,7 @@ const render = (opts = {}) => window.eval(`(() => {
     })(),
     desPartsBtns: [...box.querySelectorAll('.stage-parts [data-act]')].map((b) => b.dataset.act),
     queue: (() => { try { return window.eval('dashTdsPage()'); } catch { return ''; } })(),
-    desPrimary: desRow ? (desRow.querySelector('.act-btn') || {}).className || '' : null,
+    desPrimary: desRow ? (desRow.querySelector('.stage-parts .act-btn') || {}).className || '' : null,
     desFirstOpt: desRow && desRow.querySelector('.act-opt')
       ? { act: desRow.querySelector('.act-opt').dataset.act, wait: desRow.querySelector('.act-opt').dataset.wait || '' }
       : null,
@@ -201,8 +201,8 @@ console.log('\nthe card says which part of the argument the shop is on');
 console.log('\nthe Design row cannot be signed off while the phase is open');
 {
   const gated = render({ tds: 'building' });
-  ok(gated.desPrimary && gated.desPrimary.includes('blocked'),
-    'the Mark Done on the Design row is blocked', gated.desPrimary);
+  ok(gated.desPartsBtns.includes('stage-blocked'),
+    'the Mark Done on the Design part is blocked', gated.desPartsBtns.join(','));
   ok(gated.desFirstOpt && gated.desFirstOpt.act === 'stage-blocked'
     && gated.desFirstOpt.wait === 'the TDS & BOM',
     'and says what it waits for', JSON.stringify(gated.desFirstOpt));
