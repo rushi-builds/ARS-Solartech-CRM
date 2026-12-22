@@ -382,39 +382,41 @@ small { font-size: 11.5px; }
 /* Beside a sentence rather than under a button, so it does not centre itself. */
 .gate-later.inline { display: inline; margin: 0; font-size: inherit; }
 
-/* A calm, legible access state in the same column as the sign-in form. */
+/* Access state: a centred, editorial layout on the same paper as sign-in. */
 .gate-denied {
-  position: relative; z-index: 1; width: 100%; max-width: 380px; margin: 0 auto;
-  display: flex; flex-direction: column; align-items: flex-start;
+  position: relative; z-index: 1; width: 100%; max-width: 460px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: stretch; text-align: center;
 }
 .gate-denied[hidden] { display: none; }
-.gate-denied-heading { display: flex; align-items: center; gap: 14px; width: 100%; }
-.gate-denied-mark {
-  display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px;
-  color: #a35b0d; border: 1px solid #f5d3a3; border-radius: 15px;
-  background: linear-gradient(145deg, #fff6e9, #ffe9ce);
-  box-shadow: 0 7px 18px rgba(174, 99, 22, .10), inset 0 1px 0 #fff;
+.gate-denied-main { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; }
+.gate-denied-heading { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.gate-denied-badge {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 6px 12px; border: 1px solid #ebcda7; border-radius: 999px;
+  color: #87501e; background: #fff4e6; box-shadow: 0 3px 9px rgba(115, 70, 22, .10);
+  font-size: 11px; font-weight: 800; line-height: 1.25; letter-spacing: .025em; text-transform: uppercase;
 }
-.gate-denied-mark svg { width: 27px; height: 27px; }
-.gate-denied h1 {
-  margin: 0; color: #102447; font-family: inherit; font-size: clamp(23px, 2.3vw, 29px);
-  font-weight: 800; line-height: 1.18; letter-spacing: -.035em;
-}
-.gate-denied h1 span { color: #a45b14; }
+.gate-denied-badge svg { width: 15px; height: 15px; flex: none; }
+.gate-denied h1 { margin: 0; color: #101c31; font-size: clamp(32px, 3.4vw, 42px); font-weight: 800; line-height: 1.1; letter-spacing: -.04em; }
+.gate-denied-description { max-width: 350px; margin: 16px 0 0; color: #64748b; font-size: 14px; line-height: 1.6; }
 .gate-denied-back {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  width: 100%; min-height: 48px; margin-top: 22px; padding: 11px 18px;
-  border: 1px solid #ed9c26; border-radius: 13px;
-  background: linear-gradient(110deg, #ffd27a 0%, #ffb83c 60%, #f5a021 100%); color: #35220b;
-  font: inherit; font-size: 14px; font-weight: 800; cursor: pointer;
-  box-shadow: 0 9px 20px rgba(193, 112, 22, .19), inset 0 1px 0 rgba(255, 255, 255, .65);
+  min-height: 46px; margin-top: 26px; padding: 11px 22px;
+  border: 1px solid #df6a0b; border-radius: 10px;
+  background: linear-gradient(110deg, #e95c0b, #f49b00); color: #fff;
+  font: inherit; font-size: 14px; font-weight: 750; cursor: pointer;
+  box-shadow: 0 8px 18px rgba(223, 100, 9, .25), inset 0 1px 0 rgba(255, 255, 255, .25);
   transition: filter .15s, transform .15s;
 }
-.gate-denied-back:hover { filter: brightness(1.04); transform: translateY(-1px); }
+.gate-denied-back:hover { filter: brightness(1.05); transform: translateY(-1px); }
 .gate-denied-back:focus-visible { outline: 3px solid #f6a62c; outline-offset: 3px; }
 .gate-denied-back span { font-size: 19px; line-height: 1; }
-.gate-denied-sub { width: 100%; margin: 18px 0 0; color: #647590; font-size: 12.5px; line-height: 1.5; text-align: center; }
-.gate-denied-sub strong { color: #314b70; font-weight: 750; }
+.gate-denied-sub {
+  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%;
+  margin: 24px 0 0; padding: 18px 0 0; border-top: 1px solid #e1e6ed;
+  color: #718197; font-size: 12px; line-height: 1.5;
+}
+.gate-denied-sub svg { width: 15px; height: 15px; flex: none; }
 /* Only the denied state: keep the artwork and logo, not text over the picture. */
 .gate-card:has(.gate-denied:not([hidden])) .gate-brand { justify-content: center; }
 .gate-card:has(.gate-denied:not([hidden])) .gate-brand::after,
@@ -9152,17 +9154,19 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 /* Access-denied card on narrow screens. */
 @media (max-width: 520px) {
   .gate-denied { max-width: none; }
-  .gate-denied-heading { gap: 10px; }
-  .gate-denied-mark { flex-basis: 42px; width: 42px; height: 42px; border-radius: 13px; }
-  .gate-denied-mark svg { width: 24px; height: 24px; }
-  .gate-denied h1 { font-size: clamp(21px, 6vw, 26px); }
-  .gate-denied-back { margin-top: 18px; }
-  .gate-denied-sub { margin-top: 16px; }
+  .gate-denied-heading { gap: 18px; }
+  .gate-denied h1 { font-size: clamp(30px, 9vw, 38px); }
+  .gate-denied-back { margin-top: 22px; }
+  .gate-denied-sub { margin-top: 32px; }
 }
 
 /* On the desktop access card the logo stays in the open sky, clear of panels. */
 @media (min-width: 901px) {
   /* Match the spacious sign-in card even when the denied content is shorter. */
   .gate-card:has(.gate-denied:not([hidden])) { min-height: 500px; }
-  .gate-card:has(.gate-denied:not([hidden])) .gate-brand-top { transform: translateY(-64px); }
+  .gate-card:has(.gate-denied:not([hidden])) .gate-brand-top { transform: translateY(-45px); }
+  .gate-card:has(.gate-denied:not([hidden])) .gate-panel { background: linear-gradient(145deg, #fff 5%, #fbfaf7 58%, #f3f7fb 100%); }
+  .gate-card:has(.gate-denied:not([hidden])) .gate-panel::before,
+  .gate-card:has(.gate-denied:not([hidden])) .gate-panel::after { display: none; }
+  .gate-denied { min-height: 432px; }
 }
