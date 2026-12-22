@@ -1638,6 +1638,52 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-row:first-child .stage-rail::before { top: 50%; }
 .stage-row:last-child .stage-rail::before { bottom: 50%; }
 .stage-row.done .stage-rail::before { background: #8ed09f; }
+
+/* One card for the Design & BOM step: the row itself is the card's header
+   (number, name, chips, date, assignee - the columns the smoke reads), and
+   the two parts sit inside it under a divider. The parts lose their own box;
+   the rail line stops at the header instead of running through the parts. */
+.stage-block {
+  grid-column: 1 / -1;
+  background: var(--surface);
+  border: 1px solid #e8ece9;
+  border-radius: 11px;
+  overflow: hidden;
+}
+/* The whole card wears the step's colour - the mock is tinted edge to edge,
+   with the two parts as white boxes sitting on it. */
+.stage-block.current {
+  background: linear-gradient(90deg, #fffaf1, #fffdf9 55%, var(--surface));
+  box-shadow: 0 1px 0 #fdf3e2;
+}
+.stage-block.done { background: var(--panel-2); }
+.stage-block .stage-row {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.stage-block .stage-row.done,
+.stage-block .stage-row.current { background: transparent; }
+.stage-block .stage-row:hover { border-color: transparent; box-shadow: none; }
+.stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
+.stage-block .stage-parts {
+  border: 0;
+  border-radius: 0;
+  margin-top: 0;
+  background: transparent;
+  border-top: 0;
+  padding: 2px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stage-block .stage-part {
+  background: var(--surface);
+  border: 1px solid #e8ece9;
+  border-radius: 10px;
+}
+.stage-block .stage-parts .stage-part + .stage-part { border-top: 1px solid #e8ece9; }
 .stage-dot {
   position: relative; z-index: 1;
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -9277,29 +9323,27 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .tds-queue-empty p { margin: 0; display: flex; flex-direction: column; gap: 5px; }
 .tds-queue-empty p span { color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
 
-/* One card for the Design & BOM step: the row itself is the card's header
-   (number, name, chips, date, assignee - the columns the smoke reads), and
-   the two parts sit inside it under a divider. The parts lose their own box;
-   the rail line stops at the header instead of running through the parts. */
-.stage-block {
-  grid-column: 1 / -1;
-  background: var(--surface);
-  border: 1px solid #e8ece9;
-  border-radius: 11px;
-  overflow: hidden;
-}
-.stage-block .stage-row {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.stage-block .stage-row:hover,
-.stage-block .stage-row.current { border-color: transparent; box-shadow: none; }
-.stage-block .stage-row .stage-rail::before { top: -9px; bottom: 0; }
-.stage-block .stage-parts {
-  border: 0;
-  border-radius: 0;
-  margin-top: 0;
-  background: transparent;
-  border-top: 1px solid var(--line);
+/* The first reset step uses its own paper card; the code step is unchanged. */
+.auth-reset-request { width: min(620px, 100%); padding: 26px; background: #fff; color: #102039; }
+.auth-reset-request .auth-reset-top { margin-bottom: 46px; }
+.auth-reset-request .auth-reset-step { display: inline-block; padding: 6px 12px; border: 1px solid #d7dfe9; border-radius: 999px; background: #f2f5f9; color: #64748b; font-size: 11px; font-weight: 750; letter-spacing: .06em; }
+.auth-reset-request .auth-reset-title { display: flex; align-items: center; gap: 12px; }
+.auth-reset-request .auth-reset-title .auth-icon { width: 40px; height: 40px; flex-basis: 40px; background: #fff3d5; color: #cc811a; }
+.auth-reset-request .auth-reset-title .auth-icon svg { width: 21px; height: 21px; }
+.auth-reset-request h3 { color: #101b32; font-size: clamp(25px, 3vw, 30px); }
+.auth-reset-request .auth-sub { color: #627188; margin-top: 12px; }
+.auth-reset-request .auth-field { display: block; margin-top: 22px; }
+.auth-reset-request .auth-field > span:first-child { display: block; margin-bottom: 6px; color: #34445d; }
+.auth-reset-request .field-ico input { width: 100%; border: 1px solid #ccd6e2; border-radius: 10px; color: #14233a; background: #fff; }
+.auth-reset-request .auth-note { color: #52627a; background: #f7f9fc; }
+.auth-reset-request .form-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 24px -26px -26px; padding: 18px 26px; border-top: 1px solid #e4e8ef; }
+.auth-reset-request .form-actions .btn.ghost { display: inline-flex; align-items: center; gap: 8px; color: #5a6c84; }
+.auth-reset-request .form-actions .btn.primary { background: linear-gradient(110deg, #ffb36e, #ff852f); border: 0; color: #fff; box-shadow: 0 6px 14px rgba(228, 121, 44, .18); }
+.gate-refresh-result { margin: 12px 0 0; color: #52647b; font-size: 12px; line-height: 1.45; }
+.gate-refresh-result[hidden] { display: none; }
+.gate-denied-back:disabled { opacity: .7; cursor: wait; }
+@media (max-width: 520px) {
+  .auth-reset-request { padding: 20px 18px; }
+  .auth-reset-request .auth-reset-top { margin-bottom: 30px; }
+  .auth-reset-request .form-actions { margin: 20px -18px -20px; padding: 15px 18px; }
 }

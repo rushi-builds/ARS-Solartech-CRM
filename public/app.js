@@ -2375,24 +2375,23 @@ async function loadApp(opts = {}) {
  */
 function forgotPasswordFlow(email = '') {
   modal({
-    className: 'auth-modal',
+    className: 'auth-modal auth-reset-request',
     closeX: true,
-    headHtml: `<div class="auth-stack">
-      <span class="auth-icon" aria-hidden="true">${icon('key')}</span>
-      <h3>Forgot your password?</h3>
-      <p class="auth-sub">Enter your email for a 6-digit reset code (valid for 10 mins).</p>
-    </div>`,
+    cancelHtml: S.d && S.d.me ? 'Cancel' : '← Back to sign in',
+    headHtml: `<div class="auth-reset-top"><span class="auth-reset-step">STEP 1 / 2</span></div>
+    <div class="auth-reset-title"><span class="auth-icon" aria-hidden="true">${icon('key')}</span><h3>Reset password</h3></div>
+    <p class="auth-sub">We’ll send a 6-digit verification code to your email. The code is valid for 10 mins.</p>`,
     body: `<label class="field auth-field">
-        <span>Email address</span>
+        <span>Email</span>
         <span class="field-ico">${icon('mail')}
           <input name="email" type="email" required autocomplete="username" autofocus
-                 placeholder="you@arsolartech.com" value="${esc(email)}" />
+                 placeholder="name@arssolartech.com" value="${esc(email)}" />
         </span>
       </label>
       <div class="auth-note">${icon('info')}
         <span>No email linked? Ask the office to reset it under <b>Users &amp; roles</b>.</span>
       </div>`,
-    submitHtml: `Send reset code ${icon('arrowRight')}`,
+    submitHtml: `Send code ${icon('arrowRight')}`,
     busyLabel: 'Sending…',
     async onSubmit(data) {
       const addr = String(data.email || '').trim();
@@ -2822,7 +2821,24 @@ function wireAuthForms() {
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
   const refreshStatus = $('#gateRefreshStatus');
-  if (refreshStatus) refreshStatus.addEventListener('click', () => window.location.reload());
+  if (refreshStatus) refreshStatus.addEventListener('click', async () => {
+    const result = $('#gateRefreshResult');
+    refreshStatus.disabled = true;
+    if (result) { result.hidden = false; result.textContent = 'Checking sign-in status…'; }
+    try {
+      const response = await fetch('/api/auth/sign-in-status', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Status unavailable');
+      const state = await response.json();
+      if (state.everyoneSignIn === true) {
+        if (result) { result.hidden = true; result.textContent = ''; }
+        showSignInAgain();
+      } else if (state.everyoneSignIn === false) {
+        if (result) result.textContent = 'Sign-in is still paused. Please check again shortly.';
+      } else throw new Error('Status unavailable');
+    } catch {
+      if (result) result.textContent = 'Could not check status. Please try again.';
+    } finally { refreshStatus.disabled = false; }
+  });
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
@@ -6090,18 +6106,10 @@ function tdsPartsHtml(o, m, ctx) {
       : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
         : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
   const rev = Number(o.tds_revision) || 1;
-  const days = Number(o.tds_days) || 0;
-  // The line under the name reads like the shop says it, and the revision
-  // rides along after it - "Revision 2" on every round, per the shop's ask.
-  const tdsDesc = !state
-    ? 'Sales opens it • the same designer carries both parts'
-    : state === 'passed' ? 'Passed - MF &amp; Design follows'
-      : (TDS_HUMAN_UI[state] || state).replace(/^./, (c) => c.toUpperCase());
-  const tdsMeta = state
-    ? `<span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) in the plan` : ''}</span>`
-    : '';
+  // The mock is name, chip, button - nothing else. The one line that stays
+  // is the change note, and it wears "Revision N" like every other entry.
   const tdsNote = state === 'changes' && o.tds_note
-    ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+    ? `<span class="stage-note" title="${esc(o.tds_note)}">Revision ${rev} · "${esc(o.tds_note)}"</span>` : '';
   // One Mark Done per part, the same green tick on both rows: it opens the
   // phase for Sales, hands the finished TDS over, or - when Sales is the
   // one reading - approves it and MF & Design begins.
@@ -6110,27 +6118,23 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) acts.push(`<button type="button" class="act-btn ok" data-act="tds-submit" data-id="${esc(o.id)}">${icon('check')}<span>Mark Done</span></button>`);
   if (mayApprove) acts.push(`<button type="button" class="act-btn ok" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>`);
   if (mayChanges) acts.push(`<button type="button" class="act-btn bad" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>`);
-  const { stateChip, actual, mayMark, doneOpt, tdsBlocks } = ctx;
+  const { stateChip, actual, mayMark, doneOpt } = ctx;
   const mfBtn = !actual && mayMark
     ? (() => {
         const d = doneOpt('Mark Done', 'ok');
         return `<button type="button" class="act-btn ${d.tone}" data-act="${d.act}" ${d.extra}>${icon(d.icon)}<span>${esc(d.label)}</span></button>`;
       })()
     : '';
-  const mfWait = !actual && tdsBlocks
-    ? '<span class="part-desc">Waiting for the TDS &amp; BOM to pass</span>' : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
-        <span class="part-name">TDS &amp; BOM</span>${tdsChip}
-        <span class="part-desc">${tdsDesc}</span>${tdsMeta}${tdsNote}
+        <span class="part-name">TDS &amp; BOM</span>${tdsChip}${tdsNote}
       </div>
       <div class="part-act">${acts.join('')}</div>
     </div>
     <div class="stage-part">
       <div class="part-info">
         <span class="part-name">MF Design</span>${stateChip}
-        <span class="part-desc">Manufacturing drawings &amp; fabrication</span>${mfWait}
       </div>
       <div class="part-act">${mfBtn}</div>
     </div>
@@ -6305,7 +6309,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, tdsBlocks })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt })}</div>`
     : row;
 }
 
@@ -16251,7 +16255,7 @@ function modal(opts) {
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
         ${opts.footNote ? `<p class="form-foot-note">${opts.footNote}</p>` : ''}
-        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button type="button" class="btn ghost" data-modal-close>${opts.cancelHtml || 'Cancel'}</button>
         <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
     </form>

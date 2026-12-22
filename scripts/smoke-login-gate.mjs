@@ -136,7 +136,7 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(!!d.getElementById('gateDeniedBack'), 'with one way back to the form');
   ok(/Access controlled by administration/i.test(panel ? panel.textContent : ''), 'the help line says access is controlled by administration');
   ok(!!panel.querySelector('.gate-denied-main + .gate-upgrade-footer #gateDeniedWhy') && !!panel.querySelector('.gate-denied-main #gateDeniedBack'), 'the administration line comes beneath the buttons');
-  ok(!!panel.querySelector('#gateRefreshStatus') && /refreshStatus\.addEventListener\('click', \(\) => window\.location\.reload\(\)\)/.test(appJs), 'refresh reloads the page');
+  ok(!!panel.querySelector('#gateRefreshStatus') && !!panel.querySelector('#gateRefreshResult'), 'refresh has an accessible status message');
   ok(!!panel.querySelector('.gate-upgrade-footer [data-build-stamp]'), 'the footer has the real build stamp');
   ok(/gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-tagline/.test(css) && /gate-card:has\(\.gate-denied:not\(\[hidden\]\)\)[\s\S]{0,300}\.gate-feet/.test(css), 'overlaid text is hidden only for the denied card');
   ok(/gate-denied-sub/.test(panel ? panel.innerHTML : ''), 'which is set in the quiet style, not as the headline');
@@ -147,7 +147,7 @@ console.log('\nthe sign-in screen carries an Access denied card');
   ok(!!d.getElementById('gateDeniedWhy'), 'the grey line has its own element');
 }
 
-const signIn = async (answer) => {
+const signIn = async (answer, statusAnswer = () => ({ ok: true, status: 200, json: async () => ({ everyoneSignIn: false }) })) => {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
@@ -158,6 +158,7 @@ const signIn = async (answer) => {
     if (p.includes('/api/bootstrap')) {
       return { ok: false, status: 401, json: async () => ({ error: 'unauthorized', needsSetup: false }) };
     }
+    if (p.includes('/api/auth/sign-in-status')) return statusAnswer();
     if (p.includes('/api/auth/login')) {
       const body = JSON.parse((opts && opts.body) || '{}');
       return answer(body);
@@ -205,6 +206,22 @@ console.log('\na 403 from the server puts the reason where the password used to 
   await new Promise((r) => setTimeout(r, 50));
   ok(d.getElementById('gateDenied').hidden, 'Back hides the card again');
   ok(!d.getElementById('loginForm').hidden, 'and the form is back');
+}
+
+console.log('\nrefresh reads Everyone status without signing the user in');
+{
+  const deniedReply = () => ({ ok: false, status: 403, json: async () => ({ error: 'login_access' }) });
+  for (const mode of ['off', 'on', 'error']) {
+    const response = () => mode === 'error' ? Promise.reject(new Error('offline')) :
+      { ok: true, status: 200, json: async () => ({ everyoneSignIn: mode === 'on' }) };
+    const { d, asked } = await signIn(deniedReply, response);
+    d.getElementById('gateRefreshStatus').click();
+    await new Promise((r) => setTimeout(r, 50));
+    ok(asked.includes('/api/auth/sign-in-status'), mode + ' checks the public Everyone status');
+    ok(d.getElementById('loginForm').hidden === (mode !== 'on'), mode + ' only opens sign-in when Everyone is ticked');
+    if (mode === 'off') ok(/still paused/.test(d.getElementById('gateRefreshResult').textContent), 'off remains on the upgrade screen');
+    if (mode === 'error') ok(/Could not check/.test(d.getElementById('gateRefreshResult').textContent), 'network errors are not treated as open');
+  }
 }
 
 console.log('\na wrong password still reads as a wrong password');
@@ -273,6 +290,8 @@ console.log('\nthe Access screen says what the Login tick means');
   const ravi = made.user || made;
   const signIn = (email, password = 'EditorPass123!') => fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: H,
     body: JSON.stringify({ email, password }) });
+  const initialStatus = await fetch(`${BASE}/api/auth/sign-in-status`);
+  ok((await initialStatus.json()).everyoneSignIn === true && /no-store/.test(initialStatus.headers.get('cache-control') || ''), 'public status reports open without caching when no Login control exists');
   const first = await signIn('ravi@ars.test');
   ok(first.status === 200, 'a Sales editor signs in on a workspace with no Login control', String(first.status));
   const rc = cookieOf(first);
@@ -325,6 +344,8 @@ console.log('\nthe Access screen says what the Login tick means');
   const salesRule = (after.settings.accessDept.Sales || []).filter((k) => k !== 'login');
   const shut = await putSettings({ accessDept: { ...(after.settings.accessDept || {}), Sales: salesRule } });
   ok(shut.status === 200, 'the Sales floor loses the Login tick', String(shut.status));
+  const pausedStatus = await fetch(`${BASE}/api/auth/sign-in-status`);
+  ok((await pausedStatus.json()).everyoneSignIn === false, 'Everyone tick is off when a live floor is unticked');
   await new Promise((resolve) => setTimeout(resolve, 250));
   ok(socketClosed || socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED, 'revoking login closes existing live connections', `readyState=${socket.readyState}`);
   ok(revokedFrame, 'revoked browser receives an immediate sign-out message');
@@ -358,8 +379,17 @@ console.log('\nthe Access screen says what the Login tick means');
   // Ticked again: the same account walks back in.
   const back = await putSettings({ accessDept: { ...(after.settings.accessDept || {}), Sales: [...salesRule, 'login'] } });
   ok(back.status === 200, 'the tick goes back on', String(back.status));
+  const openStatus = await fetch(`${BASE}/api/auth/sign-in-status`);
+  ok((await openStatus.json()).everyoneSignIn === true, 'Everyone tick returns on when the floor is restored');
   const again = await signIn('ravi@ars.test');
   ok(again.status === 200, 'and the Sales editor signs in again', String(again.status));
+  const personalDenied = await putSettings({ accessPeople: { [ravi.sub]: ['page_dashboard'] } });
+  ok(personalDenied.status === 200, 'an individual sign-in can be turned off separately');
+  const everyoneStillOn = await fetch(`${BASE}/api/auth/sign-in-status`);
+  const publicData = await everyoneStillOn.json();
+  ok(publicData.everyoneSignIn === true && Object.keys(publicData).length === 1, 'public status reveals only the Everyone tick, not the person');
+  ok((await signIn('ravi@ars.test')).status === 403, 'a personal denial is still enforced at login when Everyone is on');
+  ok((await fetch(`${BASE}/api/bootstrap`, { headers: { cookie: ac } })).status === 200, 'admin recovery remains available');
 }
 
 console.log('\nthe line under the sign-in button says who to ask');

@@ -144,9 +144,8 @@ console.log('\nthe phase has a card of its own, between Details and Stages');
     'the card itself offers no buttons now - it reads');
   ok(/Mark Done/.test(r.desParts) && r.desPartsBtns.includes('tds-start'),
     'the part wears the one Mark Done, which opens the phase', r.desPartsBtns.join(','));
-  ok(/Sales opens it/.test(r.desParts), 'with the line that says who opens it', r.desParts);
-  ok(/MF Design/.test(r.desParts) && /Manufacturing drawings/.test(r.desParts),
-    'and the MF Design part sits under it with its own line', r.desParts);
+  ok(/Not started/.test(r.desParts), 'the part wears its Not started chip', r.desParts);
+  ok(/MF Design/.test(r.desParts), 'and the MF Design part sits under it', r.desParts);
 }
 
 console.log('\na viewer with no power at all does not see it');
