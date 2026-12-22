@@ -3074,7 +3074,7 @@ function render() {
  */
 const ALERT_TONE = {
   overdue: 'red', file_sent_back: 'red',
-  due_today: 'amber', handoff: 'amber',
+  due_today: 'amber', handoff: 'amber', mention: 'amber',
   // A step nobody has taken. Amber, not red: nothing is late yet, but a drawing
   // with no name on it is the one thing the TL can still fix today.
   unclaimed: 'amber',
@@ -5691,6 +5691,42 @@ function openDrawer(id, silent) {
 
 const VERDICT_LABEL = { pass: 'Pass', fail: 'Fail', review: 'Under review' };
 
+/**
+ * A note with the people it names drawn as mentions.
+ *
+ * The server reads the same "@Name" tokens when the note is saved, so the
+ * highlighted words and the person who was told cannot disagree. Everything
+ * outside a matched name is escaped exactly as before - a mention is a span,
+ * never HTML from the note.
+ */
+function noteBodyHtml(body) {
+  const raw = String(body || '');
+  const people = (S.d && S.d.users) || [];
+  const needles = [];
+  for (const u of people) {
+    for (const field of [u && u.name, u && u.email]) {
+      const v = String(field || '').trim();
+      if (v && !needles.some((x) => x.toLowerCase() === v.toLowerCase())) needles.push(v);
+    }
+  }
+  if (!raw.includes('@') || !needles.length) return esc(raw);
+  needles.sort((a, b) => b.length - a.length);
+  const pattern = needles.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp('(^|[\\s(])@(' + pattern + ')(?=$|[\\s.,;:!?)\\]}])', 'giu');
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(raw))) {
+    const at = m.index + m[1].length;
+    out += esc(raw.slice(last, at));
+    out += `<span class="note-at-tag">@${esc(m[2])}</span>`;
+    last = at + 1 + m[2].length;
+    if (re.lastIndex < last) re.lastIndex = last;
+  }
+  out += esc(raw.slice(last));
+  return out;
+}
+
 function notesHtml(orderId) {
   if (S.notes.orderId !== orderId) {
     if (!S.notes.loading) loadNotes(orderId);
@@ -5732,7 +5768,7 @@ function notesHtml(orderId) {
           ${v ? `<span class="v-badge v-${v}">${VERDICT_LABEL[v]}</span>` : ''}
           ${n.kind === 'history' ? '<span class="note-kind">Change request</span>' : n.kind === 'update' ? '<span class="note-kind">update</span>' : ''}
         </div>
-        <p>${esc(n.body)}</p>
+        <p>${noteBodyHtml(n.body)}</p>
       </div>
       ${cap('delete') && n.kind !== 'history' ? `<button class="note-x" data-act="del-note" data-id="${esc(n.order_id)}" data-note="${esc(n.id)}" title="Delete this note" aria-label="Delete note">×</button>` : ''}
     </div>`;

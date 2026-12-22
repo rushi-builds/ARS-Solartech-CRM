@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
 import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
+import { mentionedSubs } from './mentions';
 
 // Schema setup is idempotent. It used to be memoised in a module-level flag,
 // which is cross-request state: the first request set it after an await, and a
@@ -2002,6 +2003,50 @@ async function muteInSettings(db: D1Database, sub: string, by: string): Promise<
   return true;
 }
 
+type QueuedChannel = { id: string; channel: string; target: string | null; title: string; body: string };
+
+/**
+ * Writes the outbox rows for one person and returns what has to be delivered.
+ *
+ * Kept separate from delivery so a note mention can save the bell row and the
+ * outbox row before the request answers, while the mail provider's round trip
+ * happens beside the response instead of holding the save open.
+ */
+async function queueUserChannels(
+  db: D1Database,
+  settings: Settings,
+  target: User,
+  title: string,
+  body: string,
+  orderId: string | null,
+): Promise<QueuedChannel[]> {
+  // A person switched off in Settings gets nothing on any channel. The check is
+  // here rather than at each call site because there are several - the sweep,
+  // the escalation path, manual nudge - and missing one is how somebody who
+  // asked for silence keeps getting mail.
+  const muted = mailSilent(settings, target);
+  const quietInstant = mailSilent(settings, target, 'instant');
+  const channels: { channel: string; target: string | null }[] = [];
+  if (!muted && !quietInstant && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
+  if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
+  if (settings.notify.webhook) channels.push({ channel: 'webhook', target: target.phone || target.email || null });
+  const rows: QueuedChannel[] = [];
+  for (const ch of channels) {
+    const id = crypto.randomUUID();
+    await queueNotification(db, {
+      id,
+      channel: ch.channel,
+      target: ch.target,
+      title,
+      body,
+      sub: target.sub,
+      orderId,
+    });
+    rows.push({ id, channel: ch.channel, target: ch.target, title, body });
+  }
+  return rows;
+}
+
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
   c: any,
@@ -2015,35 +2060,74 @@ async function notifyUser(
   // because alert email is sent once per day per reason separately. Everything
   // else (WhatsApp, webhook) still goes through here.
   const settings = override || (await getSettings(c.env.DB));
-  // A person switched off in Settings gets nothing on any channel. The check is
-  // here rather than at each call site because there are several - the sweep,
-  // the escalation path, manual nudge - and missing one is how somebody who
-  // asked for silence keeps getting mail.
-  const muted = mailSilent(settings, target);
-  const quietInstant = mailSilent(settings, target, 'instant');
-  const channels: { channel: string; target: string | null }[] = [];
-  if (!muted && !quietInstant && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
-  if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
-  if (settings.notify.webhook) channels.push({ channel: 'webhook', target: target.phone || target.email || null });
-  for (const ch of channels) {
-    const id = crypto.randomUUID();
-    await queueNotification(c.env.DB, {
-      id,
-      channel: ch.channel,
-      target: ch.target,
-      title,
-      body,
-      sub: target.sub,
-      orderId,
-    });
-    const row = { id, channel: ch.channel, target: ch.target, title, body };
+  const rows = await queueUserChannels(c.env.DB, settings, target, title, body, orderId);
+  for (const row of rows) {
     // Await the delivery instead of handing it to waitUntil: a promise that
     // settles after the request ends is dropped by the runtime, which silently
     // loses the email. Awaiting costs a little latency and guarantees the
     // notification actually leaves the building.
     await deliverOne(c.env, settings, row);
   }
-  return channels.length;
+  return rows.length;
+}
+
+/** A plain-text note excerpt, short enough for a bell row and a mail subject line. */
+function noteExcerpt(text: string, limit = 240): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  return clean.length > limit ? clean.slice(0, limit - 1).trimEnd() + '…' : clean;
+}
+
+/**
+ * Turns @name in a saved note into a bell row and, when the workspace has a
+ * channel switched on, a message for each person named. Runs in the background
+ * for delivery only: the alert is already written before the note route answers.
+ */
+async function announceNoteMentions(
+  c: any,
+  input: { orderId: string; customer?: string | null; noteId: string; text: string; author: User },
+): Promise<void> {
+  if (!String(input.text || '').includes('@')) return;
+  const people: User[] = await listUsers(c.env.DB);
+  const mentioned = mentionedSubs(input.text, people).filter((sub) => sub !== input.author.sub);
+  if (!mentioned.length) return;
+  const bySub = new Map(people.map((p) => [String(p.sub), p]));
+  const targets = mentioned
+    .map((sub) => bySub.get(String(sub)))
+    .filter((p): p is User => !!p && p.active !== 0 && (p.active as any) !== false);
+  if (!targets.length) return;
+
+  const settings = await getSettings(c.env.DB);
+  const who = input.author.name || input.author.email || 'A team member';
+  const title = `${who} mentioned you on ${input.orderId}`;
+  const body = `${input.customer || input.orderId} · ${input.orderId}: ${noteExcerpt(input.text)}`;
+  const outgoing: QueuedChannel[] = [];
+
+  for (const target of targets.slice(0, 20)) {
+    // The bell is written first and independently of mail: a missing key or a
+    // switched-off channel must never lose the mention.
+    await raiseAlert(c.env.DB, {
+      sub: target.sub,
+      orderId: input.orderId,
+      kind: 'mention',
+      title,
+      body,
+      // One alert per note. due_on carries the note id so two mentions on the
+      // same order on the same day do not collide on the daily UNIQUE key.
+      dueOn: input.noteId,
+    }).catch(() => {});
+    const rows = await queueUserChannels(c.env.DB, settings, target, title, body, input.orderId)
+      .catch(() => [] as QueuedChannel[]);
+    outgoing.push(...rows);
+  }
+  if (!outgoing.length) return;
+
+  // The mail provider is a network call: keep the save and the live-sync nudge
+  // fast, and let the runtime hold the delivery open alongside the response.
+  const delivery = Promise.allSettled(outgoing.map((row) => deliverOne(c.env, settings, row)));
+  let ctx: ExecutionContext | undefined;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(delivery);
+  else await delivery;
 }
 
 // ---------------------------------------------------------------- live sync
@@ -12509,6 +12593,7 @@ app.post('/api/orders/:id/notes', async (c) => {
     authorName: u.name || u.email || 'Someone',
   });
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'note', `Note added to ${order.customer || id}`);
+  await announceNoteMentions(c, { orderId: id, customer: order.customer, noteId, text, author: u });
   return c.json({ ok: true, id: noteId, notes: await orderConversation(c.env.DB, id), ...await receipt(c) });
 });
 
@@ -12528,6 +12613,13 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
     return c.json({ error: 'forbidden', message: 'Only the author or an admin can delete this note' }, 403);
   }
   await deleteOrderNote(c.env.DB, noteId, id);
+  // A deleted note must not leave a "you were mentioned" bell row pointing at
+  // words that no longer exist. due_on is the note id for mention alerts only.
+  await c.env.DB
+    .prepare("DELETE FROM alerts WHERE order_id = ? AND kind = 'mention' AND due_on = ?")
+    .bind(id, noteId)
+    .run()
+    .catch(() => {});
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'note_delete',
     `${u.name || 'Someone'} deleted a note on ${id}`);
   // Not just the trail: the row is gone, so every other open tab has to be told
