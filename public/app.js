@@ -2375,24 +2375,23 @@ async function loadApp(opts = {}) {
  */
 function forgotPasswordFlow(email = '') {
   modal({
-    className: 'auth-modal',
+    className: 'auth-modal auth-reset-request',
     closeX: true,
-    headHtml: `<div class="auth-stack">
-      <span class="auth-icon" aria-hidden="true">${icon('key')}</span>
-      <h3>Forgot your password?</h3>
-      <p class="auth-sub">Enter your email for a 6-digit reset code (valid for 10 mins).</p>
-    </div>`,
+    cancelHtml: S.d && S.d.me ? 'Cancel' : '← Back to sign in',
+    headHtml: `<div class="auth-reset-top"><span class="auth-reset-step">STEP 1 / 2</span></div>
+    <div class="auth-reset-title"><span class="auth-icon" aria-hidden="true">${icon('key')}</span><h3>Reset password</h3></div>
+    <p class="auth-sub">We’ll send a 6-digit verification code to your email. The code is valid for 10 mins.</p>`,
     body: `<label class="field auth-field">
-        <span>Email address</span>
+        <span>Email</span>
         <span class="field-ico">${icon('mail')}
           <input name="email" type="email" required autocomplete="username" autofocus
-                 placeholder="you@arsolartech.com" value="${esc(email)}" />
+                 placeholder="name@arssolartech.com" value="${esc(email)}" />
         </span>
       </label>
       <div class="auth-note">${icon('info')}
         <span>No email linked? Ask the office to reset it under <b>Users &amp; roles</b>.</span>
       </div>`,
-    submitHtml: `Send reset code ${icon('arrowRight')}`,
+    submitHtml: `Send code ${icon('arrowRight')}`,
     busyLabel: 'Sending…',
     async onSubmit(data) {
       const addr = String(data.email || '').trim();
@@ -2822,7 +2821,24 @@ function wireAuthForms() {
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
   const refreshStatus = $('#gateRefreshStatus');
-  if (refreshStatus) refreshStatus.addEventListener('click', () => window.location.reload());
+  if (refreshStatus) refreshStatus.addEventListener('click', async () => {
+    const result = $('#gateRefreshResult');
+    refreshStatus.disabled = true;
+    if (result) { result.hidden = false; result.textContent = 'Checking sign-in status…'; }
+    try {
+      const response = await fetch('/api/auth/sign-in-status', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Status unavailable');
+      const state = await response.json();
+      if (state.everyoneSignIn === true) {
+        if (result) { result.hidden = true; result.textContent = ''; }
+        showSignInAgain();
+      } else if (state.everyoneSignIn === false) {
+        if (result) result.textContent = 'Sign-in is still paused. Please check again shortly.';
+      } else throw new Error('Status unavailable');
+    } catch {
+      if (result) result.textContent = 'Could not check status. Please try again.';
+    } finally { refreshStatus.disabled = false; }
+  });
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
@@ -16241,7 +16257,7 @@ function modal(opts) {
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
         ${opts.footNote ? `<p class="form-foot-note">${opts.footNote}</p>` : ''}
-        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button type="button" class="btn ghost" data-modal-close>${opts.cancelHtml || 'Cancel'}</button>
         <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
     </form>

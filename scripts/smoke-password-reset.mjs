@@ -67,7 +67,7 @@ console.log('the sign-in screen offers a way back in');
   await wait(80);
   const form = q(window, '#modalForm');
   ok(!!form, 'clicking it opens a dialog');
-  ok(/Forgot your password\?/.test(form?.textContent || ''), 'titled clearly');
+  ok(/Reset password/.test(form?.textContent || '') && /STEP 1 \/ 2/.test(form?.textContent || ''), 'titled clearly with the step');
   ok(!!form?.querySelector('[name="email"]'), 'it asks for the email address');
   ok(/10 min/i.test(form?.textContent || ''), 'and says how long the code lasts');
 }
@@ -167,13 +167,14 @@ console.log('\nthe two dialogs carry the design, and every part of it works');
   ok(!!form?.classList.contains('auth-modal'), 'the dialog is the password dialog, not a generic form');
   ok(!!form?.querySelector('.auth-icon svg'), 'a key mark heads it');
   ok(!!form?.querySelector('.field-ico svg'), 'the email field has the envelope inside it');
-  ok(/Email address/i.test(form?.textContent || ''), 'the field is labelled the way the design labels it');
+  ok(/Email/i.test(form?.textContent || ''), 'the field is labelled Email');
   ok(/Users & roles/i.test(form?.textContent || ''), 'and the quiet note says where an admin resets it');
   const firstSubmit = form?.querySelector('button[type="submit"]');
-  ok(/Send reset code/.test(firstSubmit?.textContent || ''), 'the button says what it sends',
+  ok(/Send code/.test(firstSubmit?.textContent || ''), 'the button says what it sends',
     firstSubmit?.textContent);
   ok(!!firstSubmit?.querySelector('svg'), 'and carries the arrow');
   ok(!!form?.querySelector('.modal-x'), 'the corner closes it');
+  ok(/Back to sign in/.test(form?.querySelector('.form-actions [data-modal-close]')?.textContent || ''), 'the back control returns from the dialog');
 
   form.querySelector('[name="email"]').value = 'ravi@ars.test';
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));

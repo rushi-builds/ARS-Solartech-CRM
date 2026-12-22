@@ -81,7 +81,6 @@
       <form id="loginForm" class="gate-form" autocomplete="on">
         <p class="h-eyebrow">Welcome back</p>
         <h1>Sign In</h1>
-        <p class="gate-sub">Continue to the operations workspace.</p>
         <label class="field"><span>Email</span>
           <span class="gate-fld">
             <svg class="gate-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.6" /><path d="m3.8 7.6 8.2 5.5 8.2-5.5" /></svg>
@@ -108,7 +107,7 @@
             <circle cx="12" cy="9.9" r="2.3" />
             <path d="M8.2 15.6c.7-2 3.1-2 3.8-2s3.1 0 3.8 2" />
           </svg>
-          <span>Accounts are managed by your <strong>administration</strong>.</span>
+          <span>Accounts are managed by your administration.</span>
         </p>
         <span class="gate-login-build" data-build-stamp></span>
         </div>
@@ -218,6 +217,7 @@
           </div>
           <p class="gate-denied-description">This workspace is temporarily unavailable due to ongoing system upgrades.<br>Please check back shortly.</p>
           <button class="gate-denied-back" type="button" id="gateRefreshStatus"><span aria-hidden="true">↻</span> Refresh status</button>
+          <p class="gate-refresh-result" id="gateRefreshResult" role="status" aria-live="polite" hidden></p>
           <button class="gate-upgrade-signin" type="button" id="gateDeniedBack">Back to sign in</button>
         </div>
         <div class="gate-upgrade-footer"><p class="gate-denied-sub" id="gateDeniedWhy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 19 5.4v5.7c0 4.8-2.9 8-7 9.7-4.1-1.7-7-4.9-7-9.7V5.4L12 2.5Z"/></svg>Access controlled by administration.</p><span class="gate-login-build" data-build-stamp></span></div>

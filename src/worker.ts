@@ -587,6 +587,30 @@ app.get('/api/auth/state', async (c) => {
   return c.json({ needsSetup: await noUsersYet(c.env.DB) });
 });
 
+// Only the public Everyone tick, never user-specific permissions or identity.
+// Everyone is the intersection of the active floors shown on the access card;
+// it is not a separate persisted switch. Individual access is checked at login.
+app.get('/api/auth/sign-in-status', async (c) => {
+  await ensureSchemaOnce(c.env.DB);
+  const settings = await getSettings(c.env.DB);
+  c.header('Cache-Control', 'no-store');
+  if (!(settings.accessCustom || []).some((item) => item.key === 'login')) return c.json({ everyoneSignIn: true });
+  const users = (await listUsers(c.env.DB)).filter((u) => u.active !== 0);
+  const rules = settings.accessDept || {};
+  const floors = new Set<string>();
+  for (const name of [...Object.keys(rules), ...users.flatMap((u) => departmentsOf(u))]) {
+    const key = foldDept(name).toLowerCase();
+    if (key && !/^(super[\s_-]*admin|admin)$/i.test(key)) floors.add(key);
+  }
+  const everyoneSignIn = floors.size > 0 && [...floors].every((floor) => {
+    const rule = Object.entries(rules).find(([name]) => foldDept(name).toLowerCase() === floor);
+    if (rule && Array.isArray(rule[1])) return rule[1].includes('login');
+    return users.some((u) => departmentsOf(u).some((d) => foldDept(d).toLowerCase() === floor)
+      && ((settings.access || {})[u.role] || []).includes('login'));
+  });
+  return c.json({ everyoneSignIn });
+});
+
 // First run: the very first account becomes the owner (shown as "Admin").
 app.post('/api/auth/setup', async (c) => {
   await ensureSchemaOnce(c.env.DB);
