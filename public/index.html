@@ -209,13 +209,14 @@
       </form>
 
       <div id="gateDenied" class="gate-denied" role="status" aria-live="polite" hidden>
-        <div class="gate-denied-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3.5 26 7.4v7.8c0 6.6-4.1 10.9-10 13-5.9-2.1-10-6.4-10-13V7.4L16 3.5Z"/><rect x="12.3" y="14" width="7.4" height="6.2" rx="1.5"/><path d="M13.9 14v-1.6a2.1 2.1 0 0 1 4.2 0V14"/></svg>
+        <div class="gate-denied-heading">
+          <div class="gate-denied-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3.5 26 7.4v7.8c0 6.6-4.1 10.9-10 13-5.9-2.1-10-6.4-10-13V7.4L16 3.5Z"/><rect x="12.3" y="14" width="7.4" height="6.2" rx="1.5"/><path d="M13.9 14v-1.6a2.1 2.1 0 0 1 4.2 0V14"/></svg>
+          </div>
+          <h1><span>#404</span> Access Denied</h1>
         </div>
-        <p class="gate-denied-label">404</p>
-        <h1>Access denied</h1>
         <button class="gate-denied-back" type="button" id="gateDeniedBack"><span aria-hidden="true">←</span> Back to sign in</button>
-        <p class="gate-denied-sub" id="gateDeniedWhy">For access, contact <strong>administration</strong>.</p>
+        <p class="gate-denied-sub" id="gateDeniedWhy">Access controlled by <strong>administration</strong>.</p>
       </div>
     </section>
   </div>
