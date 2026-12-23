@@ -6139,15 +6139,21 @@ function tdsPartsHtml(o, m, ctx) {
   // first when it has one, the step's own when it does not - so a part is
   // never left without a button, even after it is signed off. The head wears
   // an override tone when its own rule says it should be quiet.
-  const menuHtml = (items, override) => {
+  // A signed-off part reads its state on the button - "Marked Done" - while the
+  // real choices (Reopen, Need Changes) stay behind the same click. The status
+  // head dresses the button only; every menu line keeps its own tone.
+  const menuHtml = (items, override, status) => {
     if (!items.length) return '';
     const head = items[0];
-    const tone = override || head.tone;
+    const tone = status ? status.tone : (override || head.tone);
+    const label = status ? status.label : head.label;
+    const ico = status ? status.icon : head.icon;
+    const title = (status ? [status.label] : []).concat(items.map((a) => a.label)).join(' / ');
     return `<div class="act-menu">
       <button type="button" class="act-btn ${esc(tone)}" data-act="act-menu-open"
-        aria-haspopup="menu" aria-expanded="false" title="${esc(items.map((a) => a.label).join(' / '))}">${icon(head.icon)}<span>${esc(head.label)}</span>${icon('chevron')}</button>
+        aria-haspopup="menu" aria-expanded="false" title="${esc(title)}">${icon(ico)}<span>${esc(label)}</span>${icon('chevron')}</button>
       <div class="act-list" role="menu" hidden>${items.map((a, i) => `
-        <button type="button" class="act-opt ${esc(i === 0 && override ? override : a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+        <button type="button" class="act-opt ${esc(!status && i === 0 && override ? override : a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
           ${icon(a.icon)}<span>${esc(a.label)}</span>
         </button>`).join('')}</div>
     </div>`;
@@ -6158,11 +6164,12 @@ function tdsPartsHtml(o, m, ctx) {
   const phaseTone = !tdsActs.length ? null
     : (gatedAbove || !state) ? 'ok blocked' : tdsActs[0].tone;
   const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest] : ((actual || mayMark) ? act : []);
-  const tdsBtn = menuHtml(tdsItems, phaseTone);
+  const doneStatus = actual ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null;
+  const tdsBtn = menuHtml(tdsItems, phaseTone, doneStatus);
   // The MF half carries the step's own line and tone - green while the step
   // is the one in front of you - and keeps its control after the step is
   // signed off, so Reopen and Need Changes stay on the box they belong to.
-  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, null) : '';
+  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, null, doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
@@ -6317,15 +6324,19 @@ function stageRowHtml(o, m, plan) {
     if (mayWithdraw) act.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
   }
   // Always a menu, and the menu repeats the button's own choice first: the three
-  // lines the shop asked for are the same three lines on every row.
+  // lines the shop asked for are the same three lines on every row. A finished
+  // step wears its state - Marked Done - and the choices live behind the click.
+  const statusHead = actual
+    ? { label: m.key === 'apr' ? 'Approved' : 'Marked Done', icon: 'check', tone: 'ok' }
+    : null;
   const actCell = act.length
     ? `<div class="act-menu">${m.key === 'des'
         // The Design step shows its real tally - the two parts done - as the
         // one control on the row; the actions stay behind the same click.
         ? `<button type="button" class="stage-tally" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(o.tds_state === 'passed' ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
-        : `<button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
-            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${icon(act[0].icon)}<span>${esc(act[0].label)}</span>${icon('chevron')}</button>`}
+        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : act[0].tone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc((statusHead ? [statusHead.label] : []).concat(act.map((a) => a.label)).join(' / '))}">${icon(statusHead ? statusHead.icon : act[0].icon)}<span>${esc(statusHead ? statusHead.label : act[0].label)}</span>${icon('chevron')}</button>`}
         <div class="act-list" role="menu" hidden>${act.map((a) => `
           <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
             ${icon(a.icon)}<span>${esc(a.label)}</span>

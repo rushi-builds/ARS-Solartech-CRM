@@ -262,13 +262,13 @@ if (!/R\. Designer/.test(doneRow.querySelector('.stage-who')?.textContent || '')
 // name are one fact, in one cell.
 const doneBy = doneRow.querySelector('.stage-done-cell .done-by');
 if (doneBy?.textContent.trim() !== 'by R. Checker') problems.push('the signer is not under the done date (' + (doneBy?.textContent || '') + ')');
-// A finished step is reopened by an admin, with a reason - never by a stray
-// Undo beside the tick.
+// A finished step reads its state on the button - Marked Done - and an admin
+// reopens it from the menu, with a reason - never by a stray Undo beside the tick.
 const undo = doneRow.querySelector('.stage-act .act-btn');
 const undoTally = doneRow.querySelector('.stage-act .stage-tally');
 if (undo) {
   if (/Undo/.test(undo.textContent || '')) problems.push('the Undo button is back beside a done step');
-  if (!/Reopen/.test(undo.textContent || '')) problems.push('an admin has no Reopen on a done step');
+  if (!/Marked Done/.test(undo.textContent || '')) problems.push('a done step does not read Marked Done (' + (undo.textContent || '') + ')');
 } else if (!undoTally) problems.push('the done step has no action control');
 const undoList = doneRow.querySelector('.stage-act .act-list');
 if (!undoList) problems.push('the done step has no action menu');
