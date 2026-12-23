@@ -687,7 +687,7 @@ export function leadTimeline(steps: LeadStep[]): LeadStep[] {
  * cannot put a field on the form that the form does not have. */
 export const LEAD_PARSE_TYPES = ['EPC contractor', 'Developer / IPP', 'Dealer', 'Industrial end-user', 'Government / PSU', 'Other'];
 /** HDG = hot-dip galvanised, the usual finish for outdoor structures; GI = pre-galvanised. */
-export const LEAD_PARSE_COATINGS = ['HDG', 'Pre-galvanised', 'Painted'];
+export const LEAD_PARSE_COATINGS = ['HDG', 'Galvanised', 'Pre-galvanised', 'Painted'];
 export const LEAD_PARSE_STRUCTURES = ['MMS', 'Rooftop', 'Ground mount', 'RCC', 'Elevated', 'Carport', 'Canopy'];
 
 export function sanitizeLeadParse(raw: any): Record<string, string> {
@@ -702,7 +702,7 @@ export function sanitizeLeadParse(raw: any): Record<string, string> {
   if (/^[6-9]\d{9}$/.test(phone)) out.phone = phone;
   const mail = clean(raw.email, 120);
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) out.email = mail;
-  for (const [k, max] of [['kwp', 10_000_000], ['mt', 1_000_000]] as const) {
+  for (const [k, max] of [['kwp', 10_000_000], ['mt', 1_000_000], ['rate_kg', 1_000], ['rate_kw', 100_000]] as const) {
     const n = Number(raw[k]);
     if (isFinite(n) && n > 0 && n < max) out[k] = String(Math.round(n * 100) / 100);
   }
@@ -717,5 +717,47 @@ export function sanitizeLeadParse(raw: any): Record<string, string> {
   if (prio) out.priority = prio;
   const days = Number(raw.follow_up_in_days);
   if (Number.isInteger(days) && days >= 0 && days <= 60) out.follow_up_days = String(days);
+  return out;
+}
+
+const asciiDigits = (t: string) => t.replace(/[\u0966-\u096f]/g, (d) => String(d.charCodeAt(0) - 0x966));
+
+/**
+ * What the assistant is allowed to see: the message without its phone numbers and
+ * email addresses. The sheet reads those itself, exactly, so sending them would
+ * hand a customer's contact to a third party for nothing.
+ */
+export function maskLeadContacts(text: string): string {
+  return asciiDigits(text)
+    .replace(/[^\s@,;:<>]+@[^\s@,;:<>]+/g, '[email]')
+    .replace(/(?:\+?\s?91[\s-]*|\b0)?(?<!\d)[6-9](?:[\s.-]?\d){9}(?!\d)/g, '[phone]')
+    .replace(/\+?\d{8,}/g, '[phone]')
+    .replace(/\b0\d{2,4}[\s-]\d{6,8}\b/g, '[phone]');
+}
+
+// "paachshe", "दोनशे", "dedh MW": a size can be written without a single digit.
+// Small words (one, do, एक) count only next to a unit; alone they are ordinary speech.
+const NUMBER_WORDS = new RegExp([
+  '(?<![a-z])(?:hundred|thousand|lakh|hazaa?r|shambh?ar|dedh|deedh?|adhai|dhai|adich)(?![a-z])',
+  '(?:ek|don|teen|tin|char|paa?ch|saha|saat|sat|aath|ath|nau|do|paanch|chh?e)\\s?(?:she|shey|sau|sao)(?![a-z])',
+  '[\u0900-\u097f]{2,}शे(?![\u0900-\u097f])|(?<![\u0900-\u097f])(?:सौ|शंभर|हजार|हज़ार|लाख|दीड|डेढ़|अडीच|ढाई)(?![\u0900-\u097f])',
+  '(?<![a-z\u0900-\u097f])(?:one|two|three|four|five|six|ten|half|ek|do|don|teen|tin|char|paa?n?ch|एक|दो|दोन|तीन|चार|पाच|पांच|पाँच|दहा|दस)\\s?(?:mw|kw|mega|kilo|mt|ton|मेगा|किलो|टन)',
+].join('|'), 'i');
+
+/**
+ * Throw away a number the message does not contain. A model asked for a tonnage
+ * will sometimes work one out, and an invented 28 MT looks exactly like a real one.
+ */
+export function groundLeadNumbers(fields: Record<string, string>, text: string): Record<string, string> {
+  const t = asciiDigits(text).replace(/(\d),(?=\d{2,3}(?!\d)|\d{2},)/g, '$1');
+  if (NUMBER_WORDS.test(t)) return fields;
+  const said = (t.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const out = { ...fields };
+  for (const k of ['kwp', 'mt', 'rate_kg', 'rate_kw']) {
+    if (out[k] === undefined) continue;
+    const n = Number(out[k]);
+    // MW to kW, kg to MT and rupees per watt or per tonne are the same number moved three places.
+    if (!said.some((s) => [s, s * 1000, s / 1000].some((x) => Math.abs(x - n) < 0.011))) delete out[k];
+  }
   return out;
 }

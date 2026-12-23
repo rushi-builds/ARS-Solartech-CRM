@@ -10996,7 +10996,7 @@ function leadSelect(name, label, value, opts) {
 
 const EQ_TYPES = [['EPC contractor'], ['Developer / IPP'], ['Dealer'], ['Industrial end-user'], ['Government / PSU'], ['Other']];
 const EQ_STRUCTURES = [['MMS'], ['Rooftop'], ['Ground mount'], ['RCC'], ['Elevated'], ['Carport'], ['Canopy']];
-const EQ_COATINGS = [['HDG'], ['Pre-galvanised'], ['Painted']];
+const EQ_COATINGS = [['HDG'], ['Galvanised'], ['Pre-galvanised'], ['Painted']];
 const EQ_PRIORITIES = [['Hot', 'bad'], ['Warm', 'warn'], ['Cold', 'cool']];
 const EQ_FOLLOW = [[0, 'Today'], [1, 'Tomorrow'], [3, 'In 3 days'], [7, 'Next week']];
 const EQ_DIRTY_KEYS = ['prospect', 'contact', 'phone', 'whatsapp', 'email', 'city', 'site', 'source', 'campaign',
@@ -11300,8 +11300,7 @@ function leadNewHtml() {
           <textarea class="eq-input" id="eqPaste" rows="2" placeholder="Paste the WhatsApp, IndiaMART or call note here - Hindi and Marathi are fine. Name, phone, city, kWp, MT and structure fill themselves in.">${esc(eqVal(F, 'paste'))}</textarea>
           <button type="button" class="btn small eq-fill" data-act="lead-parse"><span>Auto-fill</span></button>
         </div>
-        <label class="eq-hint"><input type="checkbox" id="eqAiConsent" /> Also send this message to the configured AI provider for assisted filling</label>
-        <div class="eq-hint" id="eqPasteMsg" role="status" aria-live="polite"></div>
+        <div class="eq-hint" id="eqPasteMsg" role="status" aria-live="polite">The assistant reads the message too. Phone and email are never sent to it.</div>
       </div>
 
       <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.user}</span>Customer</h4>
@@ -11406,52 +11405,162 @@ function eqWrite(name, value) {
     .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === value)));
 }
 
+/* ── reading a pasted enquiry ──
+ *
+ * The quick reader: instant, offline, and it never guesses. A wrong fill costs
+ * more than an empty box, so anything ambiguous is left for the assistant or the
+ * person. It reads English, Hindi and Marathi in both scripts, and words that
+ * were run together. Measured by scripts/smoke-enquiry-reader.mjs. */
+
+// What it is called on the form, and every way it is written. Devanagari is
+// matched on the stem, because the ending changes: पुणे, पुण्यात, पुण्याला.
+const EQ_CITIES = [
+  ['Pimpri-Chinchwad', 'pimpri[\\s-]*chinchwad|chinchwad|pimpri', 'पिंपरी|चिंचवड'], ['Navi Mumbai', 'navi\\s*mumbai', 'नवी मुंबई|नवी मुम्बई'],
+  ['Chhatrapati Sambhajinagar', '(?:chh?atrapati\\s*)?sambh?aji\\s*nagar|aurangabad', 'संभाजी\\s*नगर|औरंगाबाद'],
+  ['Pune', 'pune|punya|poona', 'पुणे|पुण्या|पुणें'], ['Mumbai', 'mumbai|bombay', 'मुंबई|मुम्बई'], ['Thane', 'thane|thanya', 'ठाणे|ठाण्या'],
+  ['Nashik', 'nashik|nasik', 'नाशिक|नासिक'], ['Nagpur', 'nagpur', 'नागप[ूु]र'], ['Kolhapur', 'kolhapur', 'कोल्हाप[ूु]र'], ['Satara', 'satara|satarya', 'सातारा|साताऱ्या|सातार्‍या'],
+  ['Sangli', 'sangli', 'सांगली'], ['Solapur', 'solapur|sholapur', 'सोलाप[ूु]र'], ['Ahilyanagar', 'ahmednagar|ahilya\\s*nagar', 'अहमदनगर|अहिल्यानगर'],
+  ['Jalgaon', 'jalgaon', 'जळगाव|जलगांव'], ['Dhule', 'dhule', 'धुळे|धुळ्या'], ['Nandurbar', 'nandurbar', 'नंदुरबार'], ['Jalna', 'jalna', 'जालना|जालन्या'],
+  ['Beed', 'beed', 'बीड'], ['Latur', 'latur', 'लात[ूु]र'], ['Dharashiv', 'dharashiv|osmanabad', 'धाराशिव|उस्मानाबाद'], ['Nanded', 'nanded', 'नांदेड'],
+  ['Parbhani', 'parbhani', 'परभणी'], ['Hingoli', 'hingoli', 'हिंगोली'], ['Amravati', 'amravati', 'अमरावती'], ['Akola', 'akola', 'अकोला|अकोल्या'],
+  ['Yavatmal', 'yavatmal', 'यवतमाळ'], ['Wardha', 'wardha', 'वर्धा'], ['Chandrapur', 'chandrapur', 'चंद्रप[ूु]र'], ['Ratnagiri', 'ratnagiri', 'रत्नागिरी'],
+  ['Baramati', 'baramati', 'बारामती'], ['Karad', 'karad', 'कराड'], ['Ichalkaranji', 'ichalkaranji', 'इचलकरंजी'], ['Chakan', 'chakan', 'चाकण'], ['Ranjangaon', 'ranjangaon', 'रांजणगाव'],
+  ['Panvel', 'panvel', 'पनवेल'], ['Kalyan', 'kalyan', ''], ['Bhiwandi', 'bhiwandi', 'भिवंडी'], ['Vasai', 'vasai', 'वसई'], ['Palghar', 'palghar', 'पालघर'],
+  ['Ahmedabad', 'ahmedabad|amdavad', 'अहमदाबाद'], ['Surat', 'surat', 'सूरत'], ['Vadodara', 'vadodara|baroda', 'वडोदरा|बड़ौदा|बडोदा'], ['Rajkot', 'rajkot', 'राजकोट'], ['Vapi', 'vapi', 'वापी'],
+  ['Delhi', 'delhi', 'दिल्ली'], ['Noida', 'noida', 'नोएडा'], ['Gurugram', 'gurugram|gurgaon', 'गुरुग्राम|गुड़गांव'], ['Jaipur', 'jaipur', 'जयप[ूु]र'], ['Jodhpur', 'jodhpur', 'जोधप[ूु]र'], ['Udaipur', 'udaipur', 'उदयप[ूु]र'],
+  ['Indore', 'indore', 'इंदौर|इंदूर'], ['Bhopal', 'bhopal', 'भोपाल|भोपाळ'], ['Raipur', 'raipur', 'रायप[ूु]र'], ['Lucknow', 'lucknow', 'लखनऊ|लखनौ'], ['Kanpur', 'kanpur', 'कानप[ूु]र'], ['Patna', 'patna', 'पटना'],
+  ['Hyderabad', 'hyderabad', 'हैदराबाद'], ['Bengaluru', 'bengaluru|bangalore', 'बेंगलुरु|बंगलोर|बेंगलोर'], ['Hubballi', 'hubballi|hubli', 'हुबळी|हुबली'], ['Belagavi', 'belagavi|belgaum', 'बेळगाव|बेलगाम'],
+  ['Chennai', 'chennai', 'चेन्नई'], ['Coimbatore', 'coimbatore', 'कोयंबटूर'], ['Kolkata', 'kolkata', 'कोलकाता'], ['Panaji', 'panaji|panjim', 'पणजी'], ['Goa', 'goa', 'गोवा|गोव्या'],
+].map(([name, latin, deva]) => ({ name, latin, deva }));
+
+/** The one place the message is about, or '' when it names none or cannot decide. */
+function eqCity(low) {
+  // "punyat", "nashikmadhe", "satara la": the ending is stuck on. "Puneet" is a person.
+  const tail = '(?:t|at|la|cha|chi|che|hun|madhe|madhye|mein|me|mai)?';
+  let rest = low;
+  const hits = [];
+  for (const c of EQ_CITIES) {
+    const re = new RegExp(`(?<![a-z])(?:${c.latin})${tail}(?![a-z])${c.deva ? `|${c.deva}` : ''}`, 'g');
+    // Blanked once read, so "navi mumbai" is not also Mumbai.
+    rest = rest.replace(re, (m, at) => { hits.push({ name: c.name, at }); return ' '.repeat(m.length); });
+  }
+  if (!hits.length) {
+    // Words run together: only inside a token too long to be a word or a name.
+    for (const token of low.match(/[a-z0-9]{16,}/g) || []) {
+      for (const c of EQ_CITIES) if (new RegExp(c.latin.split('|').filter((x) => x.length > 3).join('|') || '$^').test(token)) hits.push({ name: c.name, at: 0 });
+    }
+  }
+  const names = [...new Set(hits.map((h) => h.name))];
+  if (names.length <= 1) return names[0] || '';
+  // Two places: the site is the one that matters, and only if the message says so.
+  const site = hits.filter((h) => /(?:site|project|plant|location|deliver\w*|साइट|साईट|प्रकल्प|प्रोजेक्ट)[^.\n]{0,18}$/.test(low.slice(0, h.at)));
+  const at = [...new Set(site.map((h) => h.name))];
+  return at.length === 1 ? at[0] : '';
+}
+
 /** Pull what can be pulled out of a pasted message. Labelled lines first, then patterns. */
 function eqParse(text) {
-  const t = String(text || '').replace(/\r/g, '');
+  const t = String(text || '').slice(0, 12000).replace(/\r/g, '').replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966));
   const out = {};
+  const LABEL = "(?:contact|company|firm|customer|buyer|sender|project|mobile|phone|mob|tel|e-?mail|city|location|area|address|site|name|requirement|material|नाव|नाम|कंपनी|शहर|पत्ता|पता|मोबाईल|मोबाइल|फोन)";
   const line = (labels) => {
-    const m = t.match(new RegExp('(?:^|\\n)[ \\t]*(?:' + labels + ')[ \\t]*[:\\-\u2013][ \\t]*([^\\n]+)', 'i'));
-    return m ? m[1].trim().replace(/\s+/g, ' ') : '';
+    const m = t.match(new RegExp('(?:^|[\\n,;|])[ \\t]*(?:' + labels + ')[ \\t]*[:\\-\u2013][ \\t]*([^\\n]+)', 'i'));
+    // "Name: Rajesh, City: Pune" on one line stops at the next label.
+    return m ? m[1].replace(new RegExp(`[ \\t,;|]+${LABEL}[a-z' \\t]{0,14}[:\\-\u2013].*$`, 'i'), '').replace(/[\s,;|]+$/, '').trim().replace(/\s+/g, ' ') : '';
   };
-  const runs = t.match(/\+?\d[\d ().-]{8,18}\d/g) || [];
-  for (const r of runs) {
-    const d = eqDigits(r);
-    if (/^[6-9]\d{9}$/.test(d)) { out.phone = d; break; }
-  }
-  const mail = t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
-  if (mail) out.email = mail[0];
-  const mw = t.match(/(\d+(?:\.\d+)?)\s*(?:mwp|mw)\b/i);
-  const kw = t.match(/(\d+(?:\.\d+)?)\s*(?:kwp|kw|kilowatts?)\b/i);
-  if (mw && Number(mw[1]) > 0) out.kwp = String(Math.round(Number(mw[1]) * 1000));
-  else if (kw && Number(kw[1]) > 0) out.kwp = kw[1];
-  const mt = t.match(/(\d+(?:\.\d+)?)\s*(?:mts?|metric\s*tons?|tonnes?|tons?)\b/i);
-  if (mt && Number(mt[1]) > 0) out.mt = mt[1];
-  const st = structureType(t);   // the same short names the order book uses
+
+  // From here each thing that is read is blanked, so 85/kg cannot also be a weight.
+  let low = t.toLowerCase().replace(/(?<!\d)\d{1,3}(?:,\d{2,3})*,\d{3}(?!\d)/g, (n) => n.replace(/,/g, ''));
+  const take = (re, use) => {
+    const m = low.match(re);
+    if (!m || use(m) === false) return false;
+    low = low.slice(0, m.index) + ' '.repeat(m[0].length) + low.slice(m.index + m[0].length);
+    return true;
+  };
+  const NUM = '(\\d+(?:\\.\\d+)?)';
+  const KG = '(?:kgs?|kilo(?!\\s?w)(?:gram)?s?|किलो(?!\\s?व)|के\\.?जी)';
+  const KW = '(?:k\\.?\\s?w\\.?p?|kilo\\s?watts?|किलो\\s?व्?ह?[ॅाॉ]?ट|के\\.?\\s?डब्ल्यू)(?!h)';
+  const MW = '(?:m\\.?\\s?w\\.?p?|mega\\s?watts?|मेगा\\s?व्?ह?[ॅाॉ]?ट|एम\\.?\\s?डब्ल्यू)(?!h)';
+  const TON = '(?:mts?(?!r|e|\\s*(?:height|high|clear|span|long|wide))|metric\\s*ton(?:ne)?s?|ton(?:ne)?s?|tan(?![a-z])|मेट्रिक\\s*टन|टन|एमटी)';
+
+  const mail = low.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/);
+  if (mail) { out.email = t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)[0]; low = low.replace(mail[0], ' '.repeat(mail[0].length)); }
+
+  // Exactly ten digits, spaced any way. Eleven is a typing mistake and is never cut to fit.
+  const phone = (m) => { out.phone = m[1].replace(/\D/g, ''); };
+  take(/(?<!\d)(?:\+?\s?91[\s-]*|0)?([6-9](?:[\s.-]?\d){9})(?!\d)/, phone) ||
+    take(new RegExp(`(?<!\\d)([6-9]\\d{9})(?=\\d{2,4}\\s?(?:${KW}|${MW}|${TON}))`), phone);
+
+  const RS = '(?:₹|rs\\.?|inr|rupees?|rupaye|rupay|रु\\.?(?!प)|रुपये|रुपए|रुपयें)';
+  const PER = '(?:\\/|per(?![a-z])|prati|प्रति|पर)';
+  const rate = (unit, key, min, max, times = 1) => {
+    const use = (m) => { const v = Number(m[1]); if (v < min || v > max) return false; out[key] = String(Math.round(v * times * 100) / 100); return true; };
+    return take(new RegExp(`${NUM}\\s*(?:\\/-)?\\s*${RS}?\\s*${PER}\\s*(?:1\\s*)?${unit}`), use) ||
+      take(new RegExp(`${RS}\\s*${NUM}\\s*(?:\\/-)?\\s*${unit}`), use) ||
+      take(new RegExp(`${NUM}\\s*(?:\\/-)?\\s*${RS}\\s*${unit}`), use);
+  };
+  rate(KG, 'rate_kg', 20, 1000) || rate(TON, 'rate_kg', 20000, 500000, 0.001) ||
+    take(new RegExp(`(?:rates?|bhaa?v|(?<![a-z])dar|रेट|दर|भाव)[\\s:=-]*${NUM}\\s*${KG}`), (m) => (Number(m[1]) >= 20 && Number(m[1]) <= 150 ? void (out.rate_kg = m[1]) : false));
+  rate(KW, 'rate_kw', 500, 50000) || rate('(?:watts?|wp?(?![a-z])|वॅट|वाट)', 'rate_kw', 0.5, 50, 1000);
+
+  take(new RegExp(NUM + '\\s*-?\\s*' + MW), (m) => (Number(m[1]) > 0 ? void (out.kwp = String(Math.round(Number(m[1]) * 1000))) : false)) ||
+    take(new RegExp(NUM + '\\s*-?\\s*' + KW), (m) => (Number(m[1]) > 0 ? void (out.kwp = m[1]) : false));
+  take(new RegExp(NUM + '\\s*-?\\s*' + TON), (m) => (Number(m[1]) > 0 ? void (out.mt = m[1]) : false)) ||
+    // Under 100 kg is the weight of one panel, not of a structure.
+    take(new RegExp(NUM + '\\s*' + KG), (m) => (Number(m[1]) >= 100 ? void (out.mt = String(Math.round(Number(m[1])) / 1000)) : false));
+
+  const first = (list) => (list.find(([re]) => re.test(low)) || [])[1];
+  const st = first([
+    [/car\s*port|कार\s*पोर्ट/, 'Carport'], [/canopy|कॅनोपी|कैनोपी/, 'Canopy'], [/elevated|एलिव्हेटेड|एलिवेटेड/, 'Elevated'],
+    [/ground[\s-]*(?:mount|par|pe|var)|jamini|(?<![a-z])jamin|zameen|ग्रा[उऊ]ंड|जमिन|जमीन|ज़मीन/, 'Ground mount'],
+    [/(?<!p)roof|chhat(?!ra)|terrace|(?<!प्रू)रू?फ\s*टॉप|रुफ\s*टॉप|छत(?!्र)|छप्पर|टेरेस/, 'Rooftop'],
+    [/(?<![a-z])rcc(?![a-z])|आरसीसी/, 'RCC'],
+  ]) || structureType(t);   // the short names the order book uses
   if (st) out.structure_type = st;
   // HDG is hot-dip galvanised; GI is pre-galvanised. Say HDG and it is HDG.
-  if (/\bhdg\b|hot[\s-]*dip/i.test(t)) out.coating = 'HDG';
-  else if (/pre[\s-]*galv|\bgi\b/i.test(t)) out.coating = 'Pre-galvanised';
-  else if (/\b(painted|paint|epoxy|powder[\s-]*coat\w*)\b/i.test(t)) out.coating = 'Painted';
+  const coat = first([
+    [/hdg|hot[\s-]*dip|एचडीजी|हॉट\s*डि/, 'HDG'],
+    [/pre[\s-]*galv|(?<![a-z])g\.?i\.?(?![a-z])|प्री[\s-]*ग|जीआय|जीआई/, 'Pre-galvanised'],
+    [/galvani[sz]|गॅल्व|गैल्व/, 'Galvanised'],
+    [/(?<![a-z])(?:painted|paint|epoxy|powder[\s-]*coat\w*)(?![a-z])/, 'Painted'],
+  ]);
+  if (coat) out.coating = coat;
+
   const project = line('project name|project');
   if (project) out.project = project;
-  const contact = line('sender name|contact person|contact name|customer name|name');
-  const company = line('company name|company|firm|society name|society|organi[sz]ation|business name|business');
+  let contact = line("sender(?:'s)? name|contact person|contact name|customer name|buyer(?:'s)? name|name|नाव|नाम");
+  let company = line('company name|company|firm|society name|society|organi[sz]ation|business name|business|कंपनी');
+  if (!company) {
+    const m = t.match(/((?:[A-Z][\w&'.-]*[ \t]+){1,5}(?:Pvt\.?[ \t]*Ltd\.?|Private[ \t]+Limited|LLP|Limited|Ltd\.?|Enterprises?|Industries|Traders|Infra\w*|Constructions?|Engineers|Engineering|Associates))(?![a-z])/);
+    if (m) company = m[1].replace(/^(?:(?:Dear|Hi|Hello|From|Regards|Thanks|This|We|Is|Are|At|For|Need|Kindly|Sir|Quote|I|Am)[ \t]+)+/, '').replace(/\.$/, '').trim();
+    if (/^ars\b/i.test(company)) company = '';   // that is us, not the customer
+  }
+  if (!contact) {
+    const m = t.match(/(?:my name is|myself|mera naam|(?:maj[hz]?e|maze|majha) na(?:av|v|w))[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){0,2})/i) ||
+      t.match(/(?:माझे नाव|माझं नाव|मेरा नाम)[ \t]+(\S+(?:[ \t]+\S+){0,2})/) ||
+      t.match(/(?:I am|I'm|This is)[ \t]+([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){1,2})/) ||
+      t.match(/(?:^|\n)[ \t]*([A-Z][a-z]+[ \t]+[A-Z][a-z]+)[ \t]+here\b/);
+    if (m) contact = m[1].split(/[ \t]+(?:hai|aahe|ahe|from|and|here|है|आहे|से|और|आणि)(?![a-z])/i)[0].replace(/[,.;।]+$/, '').trim();
+  }
   if (contact) out.contact = contact;
-  out.prospect = company || contact || '';
-  const city = line('city|location|area|town');
+  if (company || contact) out.prospect = company || contact;
+
+  const said = line('city|location|area|town|शहर|गाव');
+  const city = (said && eqCity(said.toLowerCase())) || said || eqCity(low);
   if (city) out.city = city;
-  const site = line('site address|address|site');
+  const site = line('site address|address|site|पत्ता|पता');
   if (site) out.site = site;
-  const low = t.toLowerCase();
+
   const kinds = [
-    ['EPC contractor', /\bepc\b/],
-    ['Developer / IPP', /\b(developer|ipp|power producer)\b/],
-    ['Dealer', /\b(dealer|distributor|trader|reseller)\b/],
-    ['Industrial end-user', /\b(factory|industrial|manufacturing unit)\b/],
-    ['Government / PSU', /\b(government|govt|psu|mseb|msedcl|nhpc|ntpc)\b/],
+    ['EPC contractor', /(?<![a-z])epc(?![a-z])/],
+    ['Developer / IPP', /(?<![a-z])(developer|ipp|power producer)(?![a-z])/],
+    ['Dealer', /(?<![a-z])(dealer|distributor|trader|reseller)(?![a-z])|डीलर/],
+    ['Industrial end-user', /(?<![a-z])(factory|industrial|manufacturing unit)(?![a-z])|कारखान|फॅक्टरी|फैक्ट्री/],
+    ['Government / PSU', /(?<![a-z])(government|govt|psu|mseb|msedcl|nhpc|ntpc)(?![a-z])|सरकारी/],
   ].filter(([, re]) => re.test(low));
   if (kinds.length === 1) out.segment = kinds[0][0];
+  if (/india\s*mart|इंडिया\s*मार्ट/.test(low)) out.source = 'indiamart';
+  else if (/(?:from|through|via)\s+(?:your|the)\s+website|website\s+(?:enquiry|inquiry|lead)/.test(low)) out.source = 'website';
   return out;
 }
 
@@ -11468,12 +11577,13 @@ async function eqAiParse(raw, requestId) {
   if (!L || L.id !== '__new__' || L.aiOff || raw.trim().length < 12) return;
   const wrap = document.querySelector('#enquiry-portal .eq-paste');
   if (wrap) wrap.setAttribute('data-busy', '1');
-  eqSayPaste('Reading it with the assistant…');
+  const said = (document.querySelector('#enquiry-portal #eqPasteMsg') || {}).textContent || '';
+  eqSayPaste(`${said} Reading it with the assistant…`.trim());
   let res = null;
   let failed = false;
   let unavailable = false;
   try {
-    res = await api('/api/leads/parse', 'POST', { text: raw }, { timeout: 20000 });
+    res = await api('/api/leads/parse', 'POST', { text: raw }, { timeout: 26000 });
   } catch (e) {
     failed = true;
     unavailable = !!(e && (e.code === 'ai_not_configured' || /not switched on/i.test(String(e.message || ''))));
@@ -11504,7 +11614,7 @@ async function eqAiParse(raw, requestId) {
   if (f.email || f.site || f.project) { eqSet({ more: true }); const d = document.querySelector('#enquiry-portal #eqMore'); if (d) d.open = true; }
   eqSayPaste(res
     ? (filled.length ? `Assistant read it too: ${filled.join(', ')}. Check it, then save.` : 'Assistant agrees with the quick reader.')
-    : (L.aiOff ? '' : (failed ? 'The assistant was unavailable - the quick reader filled what it could.' : '')));
+    : `${said}${failed && !L.aiOff ? ' The assistant was unavailable.' : ''}`.trim());
   eqRefresh();
 }
 
@@ -11535,7 +11645,9 @@ function eqRunParse() {
   eqSayPaste(filled.length ? `Filled: ${filled.join(', ')}. Check it, then save.` : 'Nothing recognisable in that text - fill the boxes below.');
   eqRefresh();
   if (!eqVal(eqForm(), 'prospect').trim()) { const f = host.querySelector('[data-lead-field="prospect"]'); if (f) f.focus(); }
-  if (host.querySelector('#eqAiConsent')?.checked) eqAiParse(raw, requestId);
+  // The provider allows the whole company a limited number of questions a day, so
+  // one is only spent when the quick reader left something important empty.
+  if (!['prospect', 'city', 'structure_type'].every((k) => found[k]) || !(found.kwp || found.mt)) eqAiParse(raw, requestId);
 }
 
 /** One tap: the saved contact, phone, email and city of a company already in the books. */
