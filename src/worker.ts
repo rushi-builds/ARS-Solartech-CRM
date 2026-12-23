@@ -309,6 +309,8 @@ import {
   targetPace,
   sanitizeLeadParse,
   LEAD_PARSE_COATINGS,
+  leadAfterQuote,
+  quoteMoveTick,
   LEAD_PARSE_STRUCTURES,
   LEAD_PARSE_TYPES,
 } from './sales';
@@ -2520,10 +2522,11 @@ async function openSalesHandover(db: D1Database, id: string, u: User) {
     .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'sal'")
     .bind(id)
     .first<{ actual_date: string | null }>();
-  if (already && already.actual_date) return;
   // The hand-over is planned for the confirmation date, exactly as the drawer
   // shows it; measured from today it would read as late on a fresh order.
-  await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  if (!(already && already.actual_date)) {
+    await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  }
   // A row in order_stages is per stage, so this one does not create the Design
   // row. It is written here anyway: every caller wants the drawing to be real
   // work the moment the order is - the form relies on it for "not done yet",
@@ -4057,6 +4060,57 @@ app.get('/api/quotes/:id', async (c) => {
   });
 });
 
+type LeadSync = 'moved' | 'linked' | 'unchanged' | 'no_tick' | 'failed';
+
+/**
+ * Move an enquiry because its paper moved. See `leadAfterQuote` for the rule.
+ *  - Permission: only for someone who holds the tick the same move needs by hand (`quoteMoveTick`);
+ *    anyone else leaves the enquiry alone and is told so.
+ *  - Failure: never throws, never fails the quotation or the order that called it. A failure is
+ *    written to the event log and handed back as `failed`, so the screen can say so.
+ *  - Retry: safe to run again for the same quotation; `leadAfterQuote` makes a second run a no-op.
+ */
+async function moveLeadForQuote(c: any, leadId: string, event: 'made' | 'ordered', quoteNo: string, orderId?: string): Promise<{ leadSync: LeadSync; leadNo?: string }> {
+  const db: D1Database = c.env.DB;
+  const me: User = c.get('user');
+  try {
+    const lead = await getLead(db, leadId);
+    if (!lead) return { leadSync: 'unchanged' };
+    const plan = leadAfterQuote(lead.stage, event, !!lead.order_id);
+    if (!plan.stage && !plan.link) return { leadSync: 'unchanged', leadNo: lead.no };
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (salesDenied(c) || !caps[quoteMoveTick(event)]) return { leadSync: 'no_tick', leadNo: lead.no };
+    if (plan.stage && !leadMayMove(lead.stage, plan.stage).ok) return { leadSync: 'unchanged', leadNo: lead.no };
+    const to = plan.stage || lead.stage;
+    const at = nowISO();
+    const guard = 'id = ? AND stage = ? AND order_id IS ? AND updated_at IS ?';
+    const guardArgs = [lead.id, lead.stage, lead.order_id, lead.updated_at];
+    const touches: D1PreparedStatement[] = [];
+    const touch = (kind: string, note: string) => db.prepare(
+      `INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL FROM leads WHERE ${guard}`,
+    ).bind(`LT-${crypto.randomUUID()}`, lead.id, at, kind, to, note, me.sub, me.name || null, ...guardArgs);
+    if (plan.stage) touches.push(touch('stage', event === 'made' ? `Quotation ${quoteNo} made` : `Quotation ${quoteNo} became order ${orderId}`));
+    if (plan.link && orderId) touches.push(touch('converted', `Became order ${orderId}`));
+    const update = db.prepare(
+      `UPDATE leads SET stage = ?, order_id = ?, closed_at = ?, updated_at = ?, updated_by = ? WHERE ${guard}`,
+    ).bind(to, plan.link && orderId ? orderId : lead.order_id,
+      plan.stage === 'won' ? todayISO() : lead.closed_at, at, me.sub, ...guardArgs);
+    // Conditional history and state change commit together; concurrent edits win
+    // rather than being overwritten by an old copy of the entire enquiry.
+    const result = await db.batch([...touches, update]);
+    if (!result[result.length - 1]?.meta?.changes) return { leadSync: 'failed', leadNo: lead.no };
+    await logEvent(db, { sub: me.sub, name: me.name }, 'lead', leadId, 'stage',
+      `${lead.no}: ${leadStageLabel(lead.stage)} -> ${leadStageLabel(to)} (quotation ${quoteNo})`).catch(() => {});
+    return { leadSync: plan.stage ? 'moved' : 'linked', leadNo: lead.no };
+  } catch (e) {
+    await logEvent(db, { sub: me.sub, name: me.name }, 'lead', leadId, 'sync_failed',
+      `Quotation ${quoteNo}: ${String((e as Error)?.message || e).slice(0, 160)}`).catch(() => {});
+    return { leadSync: 'failed' };
+  }
+}
+const syncFields = (s: { leadSync: LeadSync; leadNo?: string } | null) => (s ? { leadSync: s.leadSync, leadNo: s.leadNo } : {});
+
 app.post('/api/quotes', async (c) => {
   const denied = guard(c, 'page_quotations');
   if (denied) return denied;
@@ -4078,11 +4132,14 @@ app.post('/api/quotes', async (c) => {
       }, 409);
     }
   }
+  // A quotation may name the enquiry it was made for; one that does not exist is ignored, not an error.
+  if (body && body.lead_id && !(await getLead(c.env.DB, String(body.lead_id)))) delete body.lead_id;
   const saved = await saveQuote(c.env.DB, body || {}, (body && body.lines) || [], me.sub);
   if (!saved) return c.json({ error: 'bad_request', message: 'A quotation needs a customer' }, 400);
+  const leadSync = body && body.lead_id && !body.id ? await moveLeadForQuote(c, String(body.lead_id), 'made', saved.no) : null;
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
     `Quotation ${saved.no} for ${String((body && body.customer) || '').slice(0, 60)}: ${inr(saved.total)}`);
-  return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...await receipt(c) });
+  return c.json({ ok: true, id: saved.id, no: saved.no, total: saved.total, ...syncFields(leadSync), ...await receipt(c) });
 });
 
 /** Mark it sent - which starts the validity clock, because the customer has it now. */
@@ -4165,8 +4222,16 @@ app.post('/api/quotes/:id/convert', async (c) => {
   const found = await getQuote(c.env.DB, id);
   if (!found) return c.json({ error: 'not_found', message: 'No such quotation' }, 404);
   const q = found.quote;
+  // Never infer that a missing order makes a claim stale: another request may
+  // still be working. New conversions commit the order and quote together.
   if (q.order_id) {
-    return c.json({ error: 'already_converted', message: `${q.no} is already order ${q.order_id}`, orderId: q.order_id }, 409);
+    const existingOrder = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(q.order_id).first();
+    if (!existingOrder) return c.json({ error: 'inconsistent', message: `${q.no} references an order that is missing. Ask an admin to investigate; do not create another order.`, orderId: q.order_id }, 409);
+    let warning = '';
+    try { await openSalesHandover(c.env.DB, q.order_id, me); }
+    catch { warning = `Order ${q.order_id} exists, but its sales hand-over needs attention.`; }
+    const healed = (q as any).lead_id ? await moveLeadForQuote(c, String((q as any).lead_id), 'ordered', q.no, q.order_id) : null;
+    return c.json({ error: 'already_converted', message: warning || `${q.no} is already order ${q.order_id}`, orderId: q.order_id, ...syncFields(healed) }, 409);
   }
   const body = await jsonBody(c).catch(() => ({} as any));
   const check = poCheck(q as any);
@@ -4192,15 +4257,35 @@ app.post('/api/quotes/:id/convert', async (c) => {
   const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(orderId).first();
   if (exists) return c.json({ error: 'duplicate_id', message: `Order ${orderId} already exists` }, 409);
 
-  await saveOrder(c.env.DB, orderId, { ...merged, status: 'open' }, me.sub, true);
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'create',
-    `${me.name || me.email || 'user'} entered order ${orderId} from quotation ${q.no}`);
-  await openSalesHandover(c.env.DB, orderId, me);
-  // The quote is the record of what was offered; it becomes history here.
-  await markQuoteConverted(c.env.DB, id, orderId, me.sub);
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
-    `${q.no} entered as order ${orderId}`);
-  return c.json({ ok: true, orderId, no: q.no, ...await receipt(c) });
+  // One D1 transaction creates the order and converts its quote, or neither.
+  const converted = await saveOrder(c.env.DB, orderId, { ...merged, status: 'open' }, me.sub, true, id);
+  if (!converted) {
+    const now = await getQuote(c.env.DB, id);
+    return c.json({ error: 'already_converted', message: `${q.no} is already order ${now?.quote.order_id || ''}`, orderId: now?.quote.order_id }, 409);
+  }
+  // The order is already committed. Never make the caller think it failed just
+  // because a later audit or handover write failed.
+  let warning = '';
+  try {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'create',
+      `${me.name || me.email || 'user'} entered order ${orderId} from quotation ${q.no}`);
+  } catch {
+    warning = `Order ${orderId} is entered, but its creation audit could not be recorded. Ask an admin to review it.`;
+  }
+  try {
+    await openSalesHandover(c.env.DB, orderId, me);
+  } catch (e) {
+    warning = [warning, `Order ${orderId} is entered, but its sales hand-over could not be opened. Open the order and raise it from there.`].filter(Boolean).join(' ');
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'handover_failed', String((e as Error)?.message || e).slice(0, 160)).catch(() => {});
+  }
+  try {
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', null, 'quote',
+      `${q.no} entered as order ${orderId}`);
+  } catch {
+    warning = [warning, `Quotation ${q.no} was converted, but its audit could not be recorded.`].filter(Boolean).join(' ');
+  }
+  const leadSync = (q as any).lead_id ? await moveLeadForQuote(c, String((q as any).lead_id), 'ordered', q.no, orderId) : null;
+  return c.json({ ok: true, orderId, no: q.no, ...(warning ? { warning } : {}), ...syncFields(leadSync), ...await receipt(c) });
 });
 
 app.post('/api/quotes/:id/status', async (c) => {

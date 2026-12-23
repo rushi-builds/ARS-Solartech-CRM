@@ -1705,13 +1705,14 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   padding: 13px 16px;
   position: relative;
 }
-/* The thread turns into each box at its top-left corner - a rounded elbow,
-   so the two parts read as children of the step above them. */
+/* The thread turns into each box at the middle of its left edge - a rounded
+   elbow, so the two parts read as children of the step above them, branching
+   off the line instead of hanging from its end. */
 .stage-block .stage-part::before {
   content: '';
   position: absolute;
   left: -26px;
-  top: -16px;
+  top: calc(50% - 16px);
   width: 26px;
   height: 16px;
   border-left: 2px solid var(--thread);
@@ -1719,9 +1720,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   border-bottom-left-radius: 10px;
   pointer-events: none;
 }
-/* The part's menu drops from its own button - a control the width of its
-   label, not a bar across the box. */
-.stage-block .stage-part .act-menu { width: auto; flex: 0 1 auto; }
+/* The part's menu drops from its own button - the same fixed width the
+   action cell gives every other row's button, so both boxes carry identical
+   controls instead of shrinking to their labels. */
+.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; }
 /* The tally sits on the same right seam as the boxes under it. */
 .stage-block .stage-act { justify-content: flex-end; }
 .stage-block .stage-act .act-menu { width: auto; }
