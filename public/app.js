@@ -6166,10 +6166,13 @@ function tdsPartsHtml(o, m, ctx) {
   const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest] : ((actual || mayMark) ? act : []);
   const doneStatus = actual ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null;
   const tdsBtn = menuHtml(tdsItems, phaseTone || btnTone, doneStatus);
-  // The MF half carries the step's own line and tone - green while the step
-  // is the one in front of you - and keeps its control after the step is
-  // signed off, so Reopen and Need Changes stay on the box they belong to.
-  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, btnTone, doneStatus) : '';
+  // The MF half waits for its own turn: grey while the TDS half has not
+  // passed (or the design has not come ready-made), then the row's own tone
+  // - and its control stays on the box after sign-off, so Reopen and Need
+  // Changes are never lost.
+  const phaseReady = state === 'passed' || String(o.design_ready || '') === 'yes';
+  const mfBtn = act.length && (actual || mayMark)
+    ? menuHtml(act, phaseReady ? btnTone : 'ok blocked', doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
