@@ -42,6 +42,10 @@ jobs:
         run: node scripts/smoke-order-change-history.mjs
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
+      - name: Auto-fill reads English, Hindi and Marathi, and hides contacts from the assistant
+        run: npm run smoke:enquiry-reader
+      - name: The assistant's questions fit the provider's limit and still carry the answer
+        run: npm run smoke:ai-size
       # The gate and the shell both start hidden, so a boot that never finished
       # was a white page with no words on it. This checks the first-paint card
       # is there before any script, steps aside when the app is up, and turns
