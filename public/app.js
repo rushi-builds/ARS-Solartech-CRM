@@ -6109,11 +6109,14 @@ function tdsPartsHtml(o, m, ctx) {
   const mayChanges = sales && (state === 'sales' || state === 'customer');
   const chip = (label, tone, ico) =>
     `<span class="stage-chip ${tone}">${icon(ico)}<span>${esc(label)}</span></span>`;
-  const tdsChip = !state
-    ? chip('Not started', '', 'clock')
-    : state === 'passed' ? chip('Passed', 'done', 'check')
-      : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
-        : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
+  // A ready-made design and a finished step both mean the phase was settled
+  // without the argument: the half says so instead of reading "Not started".
+  const tdsChip = (desDone || String(o.design_ready || '') === 'yes')
+    ? chip('Passed', 'done', 'check')
+    : !state ? chip('Not started', '', 'clock')
+      : state === 'passed' ? chip('Passed', 'done', 'check')
+        : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
+          : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
   const rev = Number(o.tds_revision) || 1;
   // The mock is name, chip, button - nothing else. The one line that stays
   // is the change note, and it wears "Revision N" like every other entry.
@@ -6132,46 +6135,34 @@ function tdsPartsHtml(o, m, ctx) {
   // The phase carries its own "Need changes" when Sales is reading; the step's
   // line would say the same thing twice, so one ask is enough.
   const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
-  // Quiet until it is this row's turn, exactly like every other Mark Done on
-  // the page: grey while a step above is still open, green when the step in
-  // front of you is the one being asked for.
-  const headTone = gatedAbove ? 'ok blocked' : (tdsActs[0] ? tdsActs[0].tone : 'ok');
-  const tdsItems = [...tdsActs, ...stageRest].map((a, i) => (i === 0 ? { ...a, tone: headTone } : a));
-  const tdsBtn = tdsActs.length
-    ? (() => {
-        const head = tdsActs[0];
-        return `<div class="act-menu">
-          <button type="button" class="act-btn ${esc(headTone)}" data-act="act-menu-open"
-            aria-haspopup="menu" aria-expanded="false" title="${esc(tdsItems.map((a) => a.label).join(' / '))}">${icon(head.icon)}<span>${esc(head.label)}</span>${icon('chevron')}</button>
-          <div class="act-list" role="menu" hidden>${tdsItems.map((a) => `
-            <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
-              ${icon(a.icon)}<span>${esc(a.label)}</span>
-            </button>`).join('')}</div>
-        </div>`;
-      })()
-    : '';
-  // The part's own Mark Done wears the caret too - the mock's grey button.
-  // One control on the box, and the step's choices (On Hold, Need Changes)
-  // sit behind the same click as the header's tally.
-  // The MF half goes green only once the TDS half has passed (or the design
-  // came ready-made): its turn is the second half of the step, so until then
-  // the control wears the same quiet grey the other rows wear while waiting.
-  const phaseReady = state === 'passed' || String(o.design_ready || '') === 'yes';
-  const mfTone = gatedAbove || !phaseReady ? 'ok blocked' : 'ok';
-  const mfBtn = !actual && mayMark && act.length
-    ? (() => {
-        const d = doneOpt('Mark Done', 'ok');
-        const items = [{ ...act[0], tone: mfTone }, ...act.slice(1)];
-        return `<div class="act-menu">
-          <button type="button" class="act-btn ${esc(mfTone)}" data-act="act-menu-open"
-            aria-haspopup="menu" aria-expanded="false" title="${esc(items.map((a) => a.label).join(' / '))}">${icon(d.icon)}<span>${esc(d.label)}</span>${icon('chevron')}</button>
-          <div class="act-list" role="menu" hidden>${items.map((a) => `
-            <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
-              ${icon(a.icon)}<span>${esc(a.label)}</span>
-            </button>`).join('')}</div>
-        </div>`;
-      })()
-    : '';
+  // One control, whichever half of the step is speaking: the phase's own line
+  // first when it has one, the step's own when it does not - so a part is
+  // never left without a button, even after it is signed off. The head wears
+  // an override tone when its own rule says it should be quiet.
+  const menuHtml = (items, override) => {
+    if (!items.length) return '';
+    const head = items[0];
+    const tone = override || head.tone;
+    return `<div class="act-menu">
+      <button type="button" class="act-btn ${esc(tone)}" data-act="act-menu-open"
+        aria-haspopup="menu" aria-expanded="false" title="${esc(items.map((a) => a.label).join(' / '))}">${icon(head.icon)}<span>${esc(head.label)}</span>${icon('chevron')}</button>
+      <div class="act-list" role="menu" hidden>${items.map((a, i) => `
+        <button type="button" class="act-opt ${esc(i === 0 && override ? override : a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+          ${icon(a.icon)}<span>${esc(a.label)}</span>
+        </button>`).join('')}</div>
+    </div>`;
+  };
+  // The TDS half is quiet until the phase has actually been opened - green
+  // comes after the first Mark Done, not before it - and while a step above
+  // is still open, exactly like every other row's button.
+  const phaseTone = !tdsActs.length ? null
+    : (gatedAbove || !state) ? 'ok blocked' : tdsActs[0].tone;
+  const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest] : ((actual || mayMark) ? act : []);
+  const tdsBtn = menuHtml(tdsItems, phaseTone);
+  // The MF half carries the step's own line and tone - green while the step
+  // is the one in front of you - and keeps its control after the step is
+  // signed off, so Reopen and Need Changes stay on the box they belong to.
+  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, null) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
