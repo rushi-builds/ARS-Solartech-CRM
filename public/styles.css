@@ -1725,7 +1725,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    controls instead of shrinking to their labels. The negative margin walks
    the button out past the box's own padding (16px + 1px border) so its edge
    lands on the same seam as every action button below the card. */
-.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; margin-right: -17px; }
+.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; margin-right: -21px; }
 /* The tally sits on the same right seam as the boxes under it. */
 .stage-block .stage-act { justify-content: flex-end; }
 .stage-block .stage-act .act-menu { width: auto; }
