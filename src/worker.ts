@@ -2855,9 +2855,11 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   // Whoever closes a step was on it: marking a stage done by hand is also the
   // act of accepting it, so the name the shop reads afterwards is a real one
   // rather than "the department".
-  if (d && stage !== 'sal' && !onStage.some((p) => p.sub === u.sub)) {
-    await assignStage(c.env.DB, id, stage,
-      [...onStage, { sub: u.sub, name: u.name || u.email || null }].slice(0, 12), u.sub);
+  // Only where nobody was: a TL or an admin ticking a step for the designer on
+  // it did not do the work, and used to be left on the team beside him. Who
+  // pressed the button is kept on the done date (`done_sub`) either way.
+  if (d && stage !== 'sal' && !onStage.length) {
+    await assignStage(c.env.DB, id, stage, [{ sub: u.sub, name: u.name || u.email || null }], u.sub);
   }
   if (stage === 'pf' && d && !onStage.length) {
     const startRow = await c.env.DB
@@ -3485,8 +3487,40 @@ async function tdsHoldsDesign(db: D1Database, order: any): Promise<string | null
   const apr = await db.prepare("SELECT approval_state FROM order_stages WHERE order_id = ? AND stage = 'apr'")
     .bind(order.id).first<{ approval_state: string | null }>();
   if (apr?.approval_state === 'changes') return null;
-  return 'The TDS & BOM has not been started - it comes first, and has to pass before the drawing can be marked done.';
+  return (await designTeam(db, order.id)).length
+    ? 'The TDS & BOM comes first - mark it done, and once Sales and the customer pass it the drawing can be marked done.'
+    : 'The TDS & BOM has not been started - it comes first, and has to pass before the drawing can be marked done.';
 }
+
+/** Who is on the Design row right now. */
+async function designTeam(db: D1Database, id: string): Promise<StageAssignee[]> {
+  return readAssignees(await db
+    .prepare("SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id).first<any>());
+}
+
+/**
+ * News about the sheet goes to whoever is on Design now. The name written when
+ * the phase opened is only the fallback: the TL may have moved the work since.
+ */
+async function tellTdsDesigners(c: any, order: any, by: User, title: string, body: string) {
+  const team = await designTeam(c.env.DB, order.id);
+  const subs = team.length ? team.map((p) => p.sub) : order.tds_sub ? [order.tds_sub] : [];
+  const settings = await getSettings(c.env.DB);
+  for (const sub of subs) {
+    if (sub === by.sub) continue;
+    const person = await getUser(c.env.DB, sub);
+    if (!person || !person.active || mailSilent(settings, person)) continue;
+    await notifyUser(c, person, title, body, order.id).catch(() => {});
+  }
+}
+
+/**
+ * The round of changes a stored revision stands for. The first copy is stored
+ * as 1 and is no round at all; the first send-back is Revision 1, as it is on
+ * the drawing.
+ */
+const tdsRound = (revision: number) => Math.max(0, revision - 1);
 
 /** Sales-side powers: the Sales handover tick or the order desk. */
 function salesCap(c: any): boolean {
@@ -3542,9 +3576,7 @@ app.post('/api/orders/:id/tds/start', async (c) => {
   // the drawing too.
   // Somebody new takes the row over; picking one of a team already on it leads
   // that team and drops nobody.
-  const onIt = readAssignees(await c.env.DB
-    .prepare("SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = 'des'")
-    .bind(id).first<any>());
+  const onIt = await designTeam(c.env.DB, id);
   const mates = onIt.some((p) => p.sub === designer.sub) ? onIt.filter((p) => p.sub !== designer.sub) : [];
   await assignStage(c.env.DB, id, 'des', [{ sub: designer.sub, name: designer.name || designer.email || null }, ...mates], u.sub);
   const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'start', revision: 1 };
@@ -3564,16 +3596,24 @@ app.post('/api/orders/:id/tds/submit', async (c) => {
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);
-  if (!order.tds_state) return c.json({ error: 'tds_not_started', message: 'Sales has not started the TDS & BOM phase on this order' }, 409);
-  if (order.tds_state !== 'building' && order.tds_state !== 'changes') {
+  const team = await designTeam(c.env.DB, id);
+  // A designer on the Design row is already making the sheet: whoever put him
+  // there started the phase, and nobody has to open it a second time.
+  const implied = !order.tds_state && String(order.design_ready || '') === 'no' && team.length > 0
+    && !!(await tdsHoldsDesign(c.env.DB, order));
+  if (!order.tds_state && !implied) {
+    return c.json({ error: 'tds_not_started', message: 'Nobody is making the TDS & BOM yet - put a designer on it first' }, 409);
+  }
+  if (implied) {
+    const des = await c.env.DB.prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'des'").bind(id).first<any>();
+    if (des?.actual_date) return c.json({ error: 'design_done', message: 'Design & BOM is already marked done - TDS & BOM comes before it' }, 409);
+  }
+  if (!implied && order.tds_state !== 'building' && order.tds_state !== 'changes') {
     return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it is not being made right now` }, 409);
   }
   const u: User = c.get('user');
   const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
-  const desRow = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
-    .bind(id, 'des').first<any>();
-  const onTeam = readAssignees(desRow).some((p) => p.sub === u.sub);
+  const onTeam = team.some((p) => p.sub === u.sub);
   // The designer named on the phase and whoever is actually on the Design row
   // for this order - not any designer with a reassign tick, which every account
   // on the floor holds: this TDS belongs to the person Sales picked.
@@ -3583,16 +3623,20 @@ app.post('/api/orders/:id/tds/submit', async (c) => {
   const at = nowISO();
   const revision = Number(order.tds_revision) || 1;
   const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'submit', revision };
+  const maker = team.find((p) => p.sub === u.sub) || team[0] || null;
   await c.env.DB
-    .prepare(`UPDATE orders SET tds_state = 'sales', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
-    .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
+    .prepare(`UPDATE orders SET tds_state = 'sales', tds_revision = ?, tds_sub = COALESCE(tds_sub, ?), tds_name = COALESCE(tds_name, ?),
+      tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
+    .bind(revision, maker?.sub || null, maker?.name || null, at, u.sub, tdsHistory(order.tds_history, entry), id).run();
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_submit',
-    `TDS & BOM submitted for sales verification (revision ${revision})`);
+    `TDS & BOM submitted for sales verification${tdsRound(revision) ? ` (revision ${tdsRound(revision)})` : ''}`);
   // Sales hears: the person who opened the phase first, the order's owner if
   // different, so the verifier is named rather than a floor-wide mail.
   const targets = new Set<string>();
   if (order.tds_by) targets.add(order.tds_by);
   if (order.owner_sub) targets.add(order.owner_sub);
+  // Nobody opened it by hand and no sales owner is on the order: whoever took it.
+  if (!targets.size && order.created_by) targets.add(order.created_by);
   const settings = await getSettings(c.env.DB);
   for (const t of targets) {
     if (t === u.sub) continue;
@@ -3621,15 +3665,9 @@ app.post('/api/orders/:id/tds/verify', async (c) => {
     .prepare(`UPDATE orders SET tds_state = 'customer', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
     .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_verify',
-    `TDS & BOM verified by sales and sent to the customer (revision ${revision})`);
-  if (order.tds_sub) {
-    const designer = await getUser(c.env.DB, order.tds_sub);
-    const settings = await getSettings(c.env.DB);
-    if (designer && designer.active && !mailSilent(settings, designer)) {
-      await notifyUser(c, designer, 'Your TDS & BOM is with the customer',
-        `${id} - ${order.customer || 'customer'} · sales checked it and sent it on. The answer comes back as pass or changes.`, id).catch(() => {});
-    }
-  }
+    `TDS & BOM verified by sales and sent to the customer${tdsRound(revision) ? ` (revision ${tdsRound(revision)})` : ''}`);
+  await tellTdsDesigners(c, order, u, 'Your TDS & BOM is with the customer',
+    `${id} - ${order.customer || 'customer'} · sales checked it and sent it on. The answer comes back as pass or changes.`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
@@ -3650,15 +3688,9 @@ app.post('/api/orders/:id/tds/pass', async (c) => {
     .prepare(`UPDATE orders SET tds_state = 'passed', tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
     .bind(at, u.sub, tdsHistory(order.tds_history, entry), id).run();
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_pass',
-    `Customer passed the TDS & BOM (revision ${revision}) - MF & Design begins`);
-  if (order.tds_sub) {
-    const designer = await getUser(c.env.DB, order.tds_sub);
-    const settings = await getSettings(c.env.DB);
-    if (designer && designer.active && !mailSilent(settings, designer)) {
-      await notifyUser(c, designer, 'Customer passed - start the drawing',
-        `${id} - ${order.customer || 'customer'} · TDS & BOM is approved. MF & Design is yours from here.`, id).catch(() => {});
-    }
-  }
+    `Customer passed the TDS & BOM${tdsRound(revision) ? ` (revision ${tdsRound(revision)})` : ''} - MF & Design begins`);
+  await tellTdsDesigners(c, order, u, 'Customer passed - start the drawing',
+    `${id} - ${order.customer || 'customer'} · TDS & BOM is approved. MF & Design is yours from here.`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 
@@ -3697,22 +3729,11 @@ app.post('/api/orders/:id/tds/changes', async (c) => {
       tds_at = ?, tds_by = ?, tds_history = ? WHERE id = ?`)
     .bind(revision, note.trim(), totalDays, at, u.sub, tdsHistory(order.tds_history, entry), id).run();
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'tds_changes',
-    `TDS & BOM revision ${revision} needed: ${note.trim()} (+${days} working day${days === 1 ? '' : 's'} in the plan)`);
+    `TDS & BOM revision ${tdsRound(revision)} needed: ${note.trim()} (+${days} working day${days === 1 ? '' : 's'} in the plan)`);
   // The designer hears the note and the days together - the note is the work,
   // the days are what the shop has already promised away.
-  const targets = new Set<string>();
-  if (order.tds_sub) targets.add(order.tds_sub);
-  for (const p of readAssignees(await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
-    .bind(id, 'des').first<any>())) targets.add(p.sub);
-  const settings = await getSettings(c.env.DB);
-  for (const t of targets) {
-    if (t === u.sub) continue;
-    const person = await getUser(c.env.DB, t);
-    if (!person || !person.active || mailSilent(settings, person)) continue;
-    await notifyUser(c, person, `TDS & BOM needs changes - revision ${revision}`,
-      `${id} - ${note.trim().slice(0, 200)}${days ? ` (+${days} working day${days === 1 ? '' : 's'} added to the plan)` : ''}`, id).catch(() => {});
-  }
+  await tellTdsDesigners(c, order, u, `TDS & BOM needs changes - revision ${tdsRound(revision)}`,
+    `${id} - ${note.trim().slice(0, 200)}${days ? ` (+${days} working day${days === 1 ? '' : 's'} added to the plan)` : ''}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
 

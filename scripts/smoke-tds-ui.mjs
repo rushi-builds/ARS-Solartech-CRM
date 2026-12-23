@@ -79,7 +79,7 @@ const render = (opts = {}) => window.eval(`(() => {
       tds_sub: 'u2', tds_name: 'Amol Sonar',
       tds_at: '2026-11-20T10:00:00.000Z', tds_by: 'u1',
       tds_history: ${JSON.stringify(opts.hist || [])},` : ''}
-      ${opts.designReady ? "design_ready: 'yes'," : ''}
+      ${opts.designReady ? "design_ready: 'yes'," : opts.toMake ? "design_ready: 'no'," : ''}
       ${opts.late ? `late_change: ${JSON.stringify(JSON.stringify(opts.late))},` : ''}
       live: { stageNo: 1, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', apr: '2026-11-25', pf: '2026-12-20' }, prodDays: 6 },
     }],
@@ -185,7 +185,7 @@ console.log('\nthe card says which part of the argument the shop is on');
   ok(/being redone after changes/.test(ch.tdsCard), 'changes reads as the redo');
   ok(/Mark Done/.test(ch.desParts) && ch.desPartsBtns.includes('tds-submit'),
     'the designer hands the revision back with the same Mark Done');
-  ok(/Revision 2/.test(ch.desParts), 'and the part names the revision');
+  ok(/Revision 1/.test(ch.desParts), 'the first send-back is Revision 1, as it is on the drawing', ch.desParts);
   ok(/6 purlins in the drawing/.test(ch.tdsCard), 'the note travels with it');
   ok(/3/.test(ch.tdsCard), 'and the days already promised');
 
@@ -228,6 +228,40 @@ console.log('\nTDS & BOM first, then MF Design - and the count never contradicts
   ok(!at({ design_ready: 'no', tds_state: 'passed' }).holds, 'and a passed sheet opens the drawing');
   ok(!at({ design_ready: 'no', apr: { apr: { state: 'changes' } } }).holds, 'a drawing sent back for changes may be signed again');
   ok(at({ a: { des: '2026-11-20' } }).settled, 'Design done is 2 / 2, never 1 / 2');
+}
+
+console.log('\na designer on the step is the TDS being made');
+{
+  const team = { des: { sub: 'u2', name: 'Amol Sonar', all: [{ sub: 'u2', name: 'Amol Sonar' }] } };
+  const on = render({ toMake: true, asg: team });
+  ok(/being made by the designer/.test(on.desParts) && on.desPartsBtns.includes('tds-submit') && !on.desPartsBtns.includes('tds-start'),
+    'nobody has to start it: Mark Done hands it to Sales', on.desParts);
+  ok(/Waiting for TDS & BOM/.test(on.desParts), 'and the drawing says it waits, not In Progress', on.desParts);
+  ok(/Amol Sonar/.test(on.tdsCard), 'the card names him');
+  const none = render({ toMake: true });
+  ok(/Not started/.test(none.desParts), 'with nobody on it, it has not started');
+  const passed = render({ toMake: true, tds: 'passed', asg: team });
+  ok(!/Waiting for TDS/.test(passed.desParts) && /Passed\s*Marked Done/.test(passed.desParts),
+    'a passed sheet reads Marked Done and the drawing is on its turn', passed.desParts);
+  ok(passed.desPartsBtns.filter((x) => x === 'stage-set').length === 1, 'and only MF Design carries the Mark Done of the drawing', passed.desPartsBtns.join(','));
+}
+
+console.log('\na TL who gives a drawing away does not stay on it');
+{
+  const ticks = (meOn, target, apr = true) => window.eval(`(() => {
+    const kept = [cap, toast, queueAssignSave, paintPick, S.d];
+    cap = (k) => k === 'apr' ? ${apr} : true; toast = () => {}; queueAssignSave = () => {}; paintPick = () => {};
+    S.d = { ...S.d, me: { sub: 'tl' } };
+    try {
+      const pick = document.createElement('div'); pick.className = 'pick';
+      pick.innerHTML = ['tl', 'u2'].map((x) => '<button class="pick-opt" data-stage="des" data-sub="' + x + '" aria-selected="' + (x === 'tl' && ${meOn}) + '"></button>').join('');
+      ACTIONS['assign-toggle'](pick.querySelector('[data-sub="${target}"]'));
+      return [...pick.querySelectorAll('[aria-selected="true"]')].map((x) => x.dataset.sub).join(',');
+    } finally { [cap, toast, queueAssignSave, paintPick, S.d] = kept; }
+  })()`);
+  ok(ticks(true, 'u2') === 'u2', 'his name comes off with the tick', ticks(true, 'u2'));
+  ok(ticks(false, 'tl') === 'tl', 'ticking himself still puts him on');
+  ok(ticks(true, 'u2', false) === 'tl,u2', 'a designer adding a colleague still shares the step', ticks(true, 'u2', false));
 }
 
 console.log('\nthe badge over the stages agrees with the due date');
