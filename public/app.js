@@ -6284,7 +6284,12 @@ function tdsPartsHtml(o, m, ctx) {
   // The drawing starts after the sheet passes, so until then it is waiting -
   // whatever the step around it says. A hold or a change note still speaks.
   const mfWaits = !actual && !gatedAbove && tdsHoldsDesign(o) && !(o.hold || {}).des;
-  const mfChip = mfWaits ? chip('Waiting for TDS & BOM', '', 'clock') : stateChip;
+  // Sent back by the Design TL: the drawing says so, and which round it is, the
+  // way the sheet above it does. The words of the note are on the approval row.
+  const redo = !actual && !mfWaits && !(o.hold || {}).des ? designChangeRequest(o) : null;
+  const mfChip = mfWaits ? chip('Waiting for TDS & BOM', '', 'clock')
+    : redo ? chip('Changes needed', 'bad', 'warn') : stateChip;
+  const mfNote = redo && redo.rev ? `<span class="stage-note">Revision ${esc(redo.rev)}</span>` : '';
   // The MF half waits for its own turn: grey while the TDS half has not
   // passed (or the design has not come ready-made), then the row's own tone
   // - and its control stays on the box after sign-off, so Reopen and Need
@@ -6301,7 +6306,7 @@ function tdsPartsHtml(o, m, ctx) {
     </div>
     <div class="stage-part">
       <div class="part-info">
-        <span class="part-name">MF Design</span>${mfChip}
+        <span class="part-name">MF Design</span>${mfChip}${mfNote}
       </div>
       <div class="part-act">${mfBtn}</div>
     </div>

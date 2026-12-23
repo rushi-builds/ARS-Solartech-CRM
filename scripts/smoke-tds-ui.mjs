@@ -71,7 +71,7 @@ const render = (opts = {}) => window.eval(`(() => {
       status: 'open',
       a: ${JSON.stringify(Object.assign({ sal: '2026-11-10' }, opts.a || {}))},
       asg: ${JSON.stringify(opts.asg || {})},
-      verif: {}, apr: {}, hold: {}, remarks: '',
+      verif: {}, apr: ${JSON.stringify(opts.apr || {})}, hold: {}, remarks: '',
       ${opts.tds ? `tds_state: ${JSON.stringify(opts.tds)},
       tds_revision: ${Number(opts.rev) || 1},
       tds_days: ${Number(opts.days) || 0},
@@ -244,6 +244,11 @@ console.log('\na designer on the step is the TDS being made');
   ok(!/Waiting for TDS/.test(passed.desParts) && /Passed\s*Marked Done/.test(passed.desParts),
     'a passed sheet reads Marked Done and the drawing is on its turn', passed.desParts);
   ok(passed.desPartsBtns.filter((x) => x === 'stage-set').length === 1, 'and only MF Design carries the Mark Done of the drawing', passed.desPartsBtns.join(','));
+}
+
+{
+  const back = render({ toMake: true, tds: 'passed', apr: { apr: { state: 'changes', note: 'purlin spacing', rev: 2 } } });
+  ok(/MF Design\s*Changes needed\s*Revision 2/.test(back.desParts), 'a drawing the TL sent back says so, with its round', back.desParts);
 }
 
 console.log('\na TL who gives a drawing away does not stay on it');
