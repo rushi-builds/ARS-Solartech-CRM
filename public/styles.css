@@ -1726,8 +1726,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 /* The part's menu drops from its own button - the same fixed width the
    action cell gives every other row's button, so both boxes carry identical
-   controls instead of shrinking to their labels. */
-.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; }
+   controls instead of shrinking to their labels. The negative margin walks
+   the button out past the box's own padding (16px + 1px border) so its edge
+   lands on the same seam as every action button below the card. */
+.stage-block .stage-part .act-menu { width: 134px; flex: 0 0 auto; margin-right: -17px; }
 /* The tally sits on the same right seam as the boxes under it. */
 .stage-block .stage-act { justify-content: flex-end; }
 .stage-block .stage-act .act-menu { width: auto; }
