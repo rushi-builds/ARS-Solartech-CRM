@@ -1415,6 +1415,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   font-size: 11.5px; font-weight: 650; white-space: nowrap;
 }
 .stage-badge svg { width: 13px; height: 13px; flex: none; }
+/* How far the order has got, under the card's title. */
+.order-progress { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.order-progress .bar { width: 120px; }
+.order-progress b { font-weight: 650; color: var(--text-2); }
 .stage-badge.ok { color: #207d4c; background: #e9f7ef; border: 1px solid #d3ecdd; }
 .stage-badge.late { color: #b04a2b; background: #fdf0eb; border: 1px solid #f7d9cf; }
 .stage-badge.hold { color: #8a5a06; background: #fdf6e6; border: 1px solid #f4e3bd; }
@@ -1781,6 +1785,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-sub .stage-chip { flex: none; }
 /* The chip in its own column, sized to fit "Awaiting Approval" at 11px. */
 .stage-state .stage-chip { width: 100%; }
+/* "Changes Requested" is the longest state there is: it gives up padding, not
+   its last letter. */
+.stage-state .stage-chip.bad { padding-inline: 2px; gap: 2px; font-size: 10px; letter-spacing: 0; }
 .stage-chip {
   display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
   padding: 3px 8px; border-radius: 7px; border: 1px solid transparent;
@@ -1823,6 +1830,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .stage-note {
   display: block; margin-top: 2px; font-size: 11px; color: var(--text-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42ch;
+}
+/* Why a step was sent back is the one line its people came to read, so in the
+   stage table it wraps. Four lines; the whole of a longer one is in the title
+   and in the order's notes. */
+.stage-wrap .stage-note {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+  white-space: normal; overflow-wrap: anywhere;
 }
 
 /* TEAM - one line, ellipsised. The full name is on the title. */
@@ -5954,6 +5968,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 @media (max-width: 640px) {
   .stage-wrap { overflow-x: visible; }
   .stage-wrap .stage-list { min-width: 0; }
+  /* The list is as wide as the card and no wider. Its one column used to grow to
+     the longest line inside - a change note, "being made by the designer" - and
+     that took every step's button off the right edge of the phone. */
+  .stage-wrap .stage-list { grid-template-columns: minmax(0, 1fr); }
+  /* A part whose state and button do not fit side by side puts the button under
+     it, and the note is read in full: there is no hover on a phone. */
+  .stage-block .stage-part { flex-wrap: wrap; }
+  .stage-block .part-info { flex: 1 1 auto; max-width: 100%; }
+  .stage-block .part-act { margin-left: auto; }
+  .stage-wrap .stage-note { display: block; overflow: visible; max-width: none; }
 }
 
 /* An order number is one word, even when it is written with slashes: a phone

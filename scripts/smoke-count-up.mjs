@@ -119,7 +119,7 @@ console.log('the card says the real number before any frame runs');
 
 console.log('\na figure that arrived formatted is left exactly as it was');
 {
-  const tile = window.kpiTile('On-time delivery', '97%', 'closed orders', 'green');
+  const tile = window.kpiTile('On-time delivery', '97%', 'completed orders', 'green');
   ok(!/data-count/.test(tile), 'no counter is put on a formatted figure');
   ok(/>97%</.test(tile), 'and it still reads 97%', (tile.match(/k-value[^>]*>([^<]*)</) || [])[1]);
   const word = window.kpiTile('This device', 'Active', 'the one you are using now', 'green');

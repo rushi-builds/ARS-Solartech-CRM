@@ -146,6 +146,16 @@ try {
     check(r.status === 200, 'an order that needs a drawing', `HTTP ${r.status}`);
     tdsId = r.json.id;
 
+    // TDS & BOM first, MF Design after it - also before Sales has opened it.
+    const jump = await api('design1')('POST', `/api/orders/${encodeURIComponent(tdsId)}/stages/des`, { date: '2026-11-20' });
+    check(jump.status === 409 && jump.json.error === 'tds_pending', 'Design cannot be marked done before the TDS is even started', `${jump.status} ${jump.json.error}`);
+    check(/has not been started/.test(String(jump.json.message || '')), 'and the refusal says why', String(jump.json.message || ''));
+    const viaAi = await owner('POST', '/api/ai/act', { act: 'set_stage', params: { id: tdsId, stage: 'des', date: '2026-11-20' } });
+    check(!(await orderNow(tdsId)).a?.des, 'nor through the AI assistant', `HTTP ${viaAi.status} ${JSON.stringify(viaAi.json).slice(0, 120)}`);
+
+    const madeBy = await owner('POST', '/api/orders', { customer: 'Ready Made Co', conf_date: '2026-11-05', mt: 4, design_ready: 'yes', designers: [design1] });
+    check(Boolean((await orderNow(madeBy.json.id)).a?.des), 'a drawing that was ready at intake needs no TDS', `HTTP ${madeBy.status}`);
+
     // A designer without Sales powers may not open the phase.
     const early = await api('design1')('POST', `/api/orders/${encodeURIComponent(tdsId)}/tds/start`, { sub: design1 });
     check(early.status === 403, 'a designer cannot start the Sales phase', `HTTP ${early.status}`);
@@ -271,7 +281,7 @@ try {
     check(o.apr?.apr?.state === 'pending', 'the drawing goes to approval', JSON.stringify(o.apr));
 
     // A finished Design cannot be used to start a TDS phase on another order.
-    const r = await owner('POST', '/api/orders', { customer: 'Late Start Co', conf_date: '2026-11-06', mt: 2, design_ready: 'no' });
+    const r = await owner('POST', '/api/orders', { customer: 'Late Start Co', conf_date: '2026-11-06', mt: 2 });
     const lateId = r.json.id;
     await owner('POST', `/api/orders/${encodeURIComponent(lateId)}/stages/des`, { date: '2026-11-20' });
     const start = await api('sales')('POST', `/api/orders/${encodeURIComponent(lateId)}/tds/start`, { sub: design1 });

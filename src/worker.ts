@@ -2811,16 +2811,11 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
 
   // The drawing cannot be signed off while the TDS & BOM it is built from is
   // still open: sales verifies the sheet, the customer checks it, and only a
-  // passed sheet may become a drawing. Orders that never entered the flow
-  // (`tds_state` null) and drawings that were already ready at intake are
-  // untouched, so the old path behaves exactly as before.
-  if (d && stage === 'des' && order.tds_state && order.tds_state !== 'passed'
-    && String(order.design_ready || '') !== 'yes') {
-    return c.json({
-      error: 'tds_pending',
-      message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it has to pass before the drawing can be marked done.`,
-      tds_state: order.tds_state,
-    }, 409);
+  // passed sheet may become a drawing. Drawings that were already ready at
+  // intake, and orders from before the question was asked, are untouched.
+  if (d && stage === 'des') {
+    const held = await tdsHoldsDesign(c.env.DB, order);
+    if (held) return c.json({ error: 'tds_pending', message: held, tds_state: order.tds_state || null }, 409);
   }
 
   // Taking a done date off is a decision with a reason, not a stray click: the
@@ -3469,6 +3464,30 @@ const TDS_HUMAN: Record<string, string> = {
   passed: 'passed',
 };
 
+/**
+ * TDS & BOM first, MF Design after it: why this drawing may not be signed off
+ * yet, or null when it may. One rule for every door that ticks Design.
+ *
+ * `design_ready` is what Sales answered at intake. "yes" is a drawing that was
+ * made before the order, so there is nothing to wait for. "no" means a designer
+ * has to make it, and that starts with the TDS whether or not Sales has opened
+ * it yet. An order without an answer predates the flow and is held only once its
+ * TDS was opened. A drawing the approver sent back was already made once under
+ * the old rule, so its rework is not stopped for a sheet nobody asked for then.
+ */
+async function tdsHoldsDesign(db: D1Database, order: any): Promise<string | null> {
+  const ready = String(order.design_ready || '');
+  if (ready === 'yes' || order.tds_state === 'passed') return null;
+  if (order.tds_state) {
+    return `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it has to pass before the drawing can be marked done.`;
+  }
+  if (ready !== 'no') return null;
+  const apr = await db.prepare("SELECT approval_state FROM order_stages WHERE order_id = ? AND stage = 'apr'")
+    .bind(order.id).first<{ approval_state: string | null }>();
+  if (apr?.approval_state === 'changes') return null;
+  return 'The TDS & BOM has not been started - it comes first, and has to pass before the drawing can be marked done.';
+}
+
 /** Sales-side powers: the Sales handover tick or the order desk. */
 function salesCap(c: any): boolean {
   const u: User = c.get('user');
@@ -3521,7 +3540,13 @@ app.post('/api/orders/:id/tds/start', async (c) => {
   // step before anything else can assign it, and the auto-assign rule skips a
   // step that already carries a name. Whoever Sales named for the paper does
   // the drawing too.
-  await assignStage(c.env.DB, id, 'des', [{ sub: designer.sub, name: designer.name || designer.email || null }], u.sub);
+  // Somebody new takes the row over; picking one of a team already on it leads
+  // that team and drops nobody.
+  const onIt = readAssignees(await c.env.DB
+    .prepare("SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = 'des'")
+    .bind(id).first<any>());
+  const mates = onIt.some((p) => p.sub === designer.sub) ? onIt.filter((p) => p.sub !== designer.sub) : [];
+  await assignStage(c.env.DB, id, 'des', [{ sub: designer.sub, name: designer.name || designer.email || null }, ...mates], u.sub);
   const entry: TdsEntry = { at, by: u.sub, by_name: u.name || u.email || null, action: 'start', revision: 1 };
   await c.env.DB
     .prepare(`UPDATE orders SET tds_state = 'building', tds_revision = 1, tds_note = NULL,
@@ -11353,6 +11378,10 @@ app.post('/api/ai/act', async (c) => {
         );
         if (d && onIt.length && !onIt.some((p) => p.sub === me.sub) && !full) {
           throw new Error(`${onIt.map((p) => p.name || p.sub).join(', ')} is handling this stage`);
+        }
+        if (d && stage === 'des') {
+          const waiting = await tdsHoldsDesign(c.env.DB, order);
+          if (waiting) throw new Error(waiting);
         }
         await setStage(c.env.DB, id, stage, d, planned ?? null, me.sub, me.name);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, d ? 'stage_done' : 'stage_reopen', desc || `AI set stage ${stage}`);

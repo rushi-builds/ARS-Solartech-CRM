@@ -752,7 +752,7 @@ export async function buildOrderDoc(
       ['Confirmed', t('order.confDate') || dayText(order.conf_date) || '-'],
       ['Due date', t('order.dueDate') || dayText(order.due_date) || '-'],
       ['Sales owner', t('order.salesOwner') || order.sales_owner || '-'],
-      ['Status', t('order.status') || (order.status === 'closed' ? 'Closed' : 'Open')],
+      ['Status', t('order.status') || (order.status === 'closed' ? 'Completed' : 'Open')],
       ['Our reference', t('refs.ourRef') || order.id],
     ],
     // The stage plan is the office's own instrument: it names departments and

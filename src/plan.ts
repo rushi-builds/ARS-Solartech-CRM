@@ -1086,7 +1086,7 @@ export const NUMBERED_STAGES = [
   { no: 4, name: 'Production', dept: 'Production' },
   { no: 5, name: 'QC Inspection', dept: 'QA / QC' },
   { no: 6, name: 'Packing & Dispatch', dept: 'Dispatch' },
-  { no: 7, name: 'Closed (Dispatched)', dept: '-' },
+  { no: 7, name: 'Completed (Dispatched)', dept: '-' },
 ];
 
 /**
@@ -1612,7 +1612,7 @@ export function liveStatus(
     rag === 'RED' ? 'RED - late'
     : rag === 'AMBER' ? (overdue > 0 ? 'AMBER - delayed' : 'AMBER - tight')
     : rag === 'GREEN' ? 'GREEN - on track'
-    : rag === 'CLOSED' ? 'Closed'
+    : rag === 'CLOSED' ? 'Completed'
     : 'Not planned';
 
   const done = STAGE_SEQUENCE.filter((k) => (a as any)[k]).length;

@@ -216,6 +216,42 @@ console.log('\nthe Design row cannot be signed off while the phase is open');
     'and neither is one whose design was ready-made', JSON.stringify(ready.desFirstOpt));
 }
 
+console.log('\nTDS & BOM first, then MF Design - and the count never contradicts the row');
+{
+  const at = (order) => JSON.parse(window.eval(`(() => {
+    const o = Object.assign({ id: 'T-1', a: {}, asg: {}, verif: {}, apr: {}, live: {} }, ${JSON.stringify(order)});
+    return JSON.stringify({ holds: tdsHoldsDesign(o), settled: tdsSettled(o) });
+  })()`));
+  ok(at({ design_ready: 'no' }).holds, 'a drawing somebody has to make waits for a TDS nobody opened yet');
+  ok(!at({}).holds, 'an order from before the question was asked does not');
+  ok(!at({ design_ready: 'yes' }).holds && at({ design_ready: 'yes' }).settled, 'a drawing that was ready counts both parts');
+  ok(!at({ design_ready: 'no', tds_state: 'passed' }).holds, 'and a passed sheet opens the drawing');
+  ok(!at({ design_ready: 'no', apr: { apr: { state: 'changes' } } }).holds, 'a drawing sent back for changes may be signed again');
+  ok(at({ a: { des: '2026-11-20' } }).settled, 'Design done is 2 / 2, never 1 / 2');
+}
+
+console.log('\nthe badge over the stages agrees with the due date');
+{
+  const badge = (order) => window.eval(`stageBadgeHtml(Object.assign({ id: 'T-1', status: 'open', a: {}, live: {} }, ${JSON.stringify(order)}))`)
+    .replace(/<[^>]+>/g, '').trim();
+  const cases = [
+    [{ live: { rag: 'GREEN' } }, 'On schedule'],
+    [{ live: { rag: 'AMBER' } }, 'At risk - little time to spare'],
+    [{ live: { rag: 'RED', daysOverdue: 0 } }, 'Will miss due date'],
+    [{ live: { rag: 'RED', daysOverdue: 4, stage: 'Design' } }, '4 day(s) overdue at Design'],
+    [{ live: { rag: 'NOT PLANNED' } }, 'Not planned yet'],
+    [{ live: { rag: 'RED', held: true } }, 'Paused - nothing is counting'],
+    [{ due_date: '2026-11-25', a: { dsp: '2026-12-20' }, live: { rag: 'CLOSED' } }, 'Completed 25 day(s) late'],
+    [{ due_date: '2026-11-25', a: { dsp: '2026-11-25' }, live: { rag: 'CLOSED' } }, 'Completed on time'],
+    [{ status: 'closed', live: { rag: 'RED', daysOverdue: 9 } }, 'Completed'],
+    [{ status: 'cancelled', live: { rag: 'GREEN' } }, 'Cancelled'],
+  ];
+  for (const [order, want] of cases) { const got = badge(order); ok(got === want, want, got); }
+  const bar = window.eval(`(() => { const kept = S.d; S.d = { meta: { stages: ['sal','des','apr','mat','ps','pf','qc','dsp'].map((key) => ({ key })) } };
+    try { return orderProgressHtml({ a: { sal: 'x', des: 'x', apr: 'x', mat: 'x', ps: 'x' } }); } finally { S.d = kept; } })()`);
+  ok(/5 of 8 done/.test(bar) && /63%/.test(bar), 'and the drawer says how far the order has got', bar);
+}
+
 console.log('\na late change waits on Production, and Production answers it');
 {
   const pending = render({

@@ -204,6 +204,13 @@ console.log('a control that only appears under a pointer does not exist on a pho
     'and never asks for more width than a phone has');
 }
 
+console.log('no stage button leaves the phone');
+{
+  ok(/\.stage-wrap \.stage-list \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css),
+    'the stage list is as wide as its card, not as its longest note');
+  ok(/\.stage-block \.stage-part \{ flex-wrap: wrap; \}/.test(css), 'and a part drops its button under a long state');
+}
+
 console.log('the phone measures itself in what is on the glass, not what could be');
 {
   ok(/\.modal \{[^}]*max-height: 90vh; max-height: 90dvh/.test(css),

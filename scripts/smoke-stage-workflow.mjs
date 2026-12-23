@@ -18,6 +18,15 @@ import { rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
+/** TDS & BOM comes before the drawing: walk it to the customer's pass. */
+async function passTds(call, id, sub) {
+  const at = `/api/orders/${encodeURIComponent(id)}/tds`;
+  for (const [step, body] of [['start', { sub }], ['submit', {}], ['verify', {}], ['pass', {}]]) {
+    const r = await call('POST', `${at}/${step}`, body);
+    if (r.status !== 200) throw new Error(`TDS ${step} on ${id}: HTTP ${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  }
+}
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WIN = process.platform === 'win32';
 const WRANGLER = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
@@ -379,6 +388,7 @@ try {
     // a name on the one below - on that floor, not on this one.
     const purchaseSubs = ((await owner('GET', '/api/bootstrap')).json.users || [])
       .filter((u) => u.dept === 'Purchase' && u.active).map((u) => u.sub);
+    await passTds(owner, auto.json.id, autoWho[0]);
     await owner('POST', `/api/orders/${encodeURIComponent(auto.json.id)}/stages/des`, { date: '2026-11-15' });
     await owner('POST', `/api/orders/${encodeURIComponent(auto.json.id)}/stages/apr`, { date: '2026-11-16' });
     const bootH = (await owner('GET', '/api/bootstrap')).json;
