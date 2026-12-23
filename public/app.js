@@ -6131,7 +6131,7 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) tdsActs.push({ act: 'tds-submit', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayApprove) tdsActs.push({ act: 'tds-approve', label: 'Approve', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayChanges) tdsActs.push({ act: 'tds-changes', label: 'Need changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false } = ctx;
+  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false, btnTone = null } = ctx;
   // The phase carries its own "Need changes" when Sales is reading; the step's
   // line would say the same thing twice, so one ask is enough.
   const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
@@ -6165,11 +6165,11 @@ function tdsPartsHtml(o, m, ctx) {
     : (gatedAbove || !state) ? 'ok blocked' : tdsActs[0].tone;
   const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest] : ((actual || mayMark) ? act : []);
   const doneStatus = actual ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null;
-  const tdsBtn = menuHtml(tdsItems, phaseTone, doneStatus);
+  const tdsBtn = menuHtml(tdsItems, phaseTone || btnTone, doneStatus);
   // The MF half carries the step's own line and tone - green while the step
   // is the one in front of you - and keeps its control after the step is
   // signed off, so Reopen and Need Changes stay on the box they belong to.
-  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, null, doneStatus) : '';
+  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, btnTone, doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
@@ -6294,6 +6294,11 @@ function stageRowHtml(o, m, plan) {
   // still open in front of this one waits first, exactly like the server.
   const tdsBlocks = m.key === 'des' && !!o.tds_state && o.tds_state !== 'passed'
     && String(o.design_ready || '') !== 'yes';
+  // The button's outside wears the state: grey while the step is only waiting
+  // (a step above still open, the TDS holding, or nobody on it), green once the
+  // work sits in front of someone - and green again once it is done. Inside the
+  // menu the primary choice stays green either way.
+  const rowBtnTone = (firstOpenAbove || tdsBlocks || !onStage.length) ? 'ok blocked' : 'ok';
   const doneOpt = (label, tone) => (firstOpenAbove
     ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
     : tdsBlocks
@@ -6335,7 +6340,7 @@ function stageRowHtml(o, m, plan) {
         // one control on the row; the actions stay behind the same click.
         ? `<button type="button" class="stage-tally" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(o.tds_state === 'passed' ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
-        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : act[0].tone)}" data-act="act-menu-open"
+        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : rowBtnTone)}" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc((statusHead ? [statusHead.label] : []).concat(act.map((a) => a.label)).join(' / '))}">${icon(statusHead ? statusHead.icon : act[0].icon)}<span>${esc(statusHead ? statusHead.label : act[0].label)}</span>${icon('chevron')}</button>`}
         <div class="act-list" role="menu" hidden>${act.map((a) => `
           <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
@@ -6360,7 +6365,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove, btnTone: rowBtnTone })}</div>`
     : row;
 }
 
