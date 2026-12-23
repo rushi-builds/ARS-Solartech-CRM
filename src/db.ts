@@ -1627,7 +1627,7 @@ export function enrich(
   });
 }
 
-export async function saveOrder(db: D1Database, id: string, body: Record<string, any>, by: string, isNew: boolean) {
+export async function saveOrder(db: D1Database, id: string, body: Record<string, any>, by: string, isNew: boolean, fromQuoteId?: string): Promise<boolean> {
   const at = nowISO();
   const f = (k: string) => {
     const v = body[k];
@@ -1690,6 +1690,24 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     'pay_advance', 'pay_before_dispatch', 'pay_after_delivery', 'po_date', 'conf_date', 'due_date', 'priority', 'sales_owner', 'owner_sub', 'o_des', 'o_pro', 'o_prd', 'remarks', 'ref', 'status', 'design_ready'];
   if (isNew) {
     const vals = cols.map((c) => (f(c) === undefined ? null : f(c)));
+    if (fromQuoteId) {
+      // D1 batch is transactional: the order is inserted only while this quote
+      // is unconverted, then the same transaction marks the quote converted.
+      // No intermediate claim can be mistaken for an abandoned one.
+      const inserted = db.prepare(
+        `INSERT INTO orders (id, ${cols.join(', ')}, created_at, created_by, updated_at, updated_by)
+         SELECT ?${', ?'.repeat(cols.length)}, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM quotes WHERE id = ? AND (order_id IS NULL OR order_id = '') AND status != 'converted')`,
+      ).bind(id, ...vals, at, by, at, by, fromQuoteId);
+      const converted = db.prepare(
+        `UPDATE quotes SET status = 'converted', order_id = ?, updated_at = ?, updated_by = ?
+         WHERE id = ? AND (order_id IS NULL OR order_id = '') AND status != 'converted'
+         AND EXISTS (SELECT 1 FROM orders WHERE id = ?)`,
+      ).bind(id, at, by, fromQuoteId, id);
+      const result = await db.batch([inserted, converted]);
+      // D1 reports trigger writes in changes too; an untouched statement is zero.
+      return Number(result[0]?.meta?.changes || 0) > 0 && Number(result[1]?.meta?.changes || 0) > 0;
+    }
     await db
       .prepare(
         `INSERT INTO orders (id, ${cols.join(', ')}, created_at, created_by, updated_at, updated_by)
@@ -1710,6 +1728,7 @@ export async function saveOrder(db: D1Database, id: string, body: Record<string,
     vals.push(at, by, id);
     await db.prepare(`UPDATE orders SET ${sets.join(', ')} WHERE id = ?`).bind(...vals).run();
   }
+  return true;
 }
 
 export async function setStage(
@@ -3422,6 +3441,8 @@ export async function saveQuote(
     po_value: input.po_value === null || input.po_value === undefined || input.po_value === ''
       ? null : Math.max(0, Math.round((Number(input.po_value) || 0) * 100) / 100),
     notes: input.notes ? String(input.notes).slice(0, 2000) : null,
+    // Set when the quotation is made from an enquiry; never lost on a later save from a form that does not carry it.
+    lead_id: input.lead_id ? String(input.lead_id).slice(0, 60) : (existing ? ((existing.quote as any).lead_id || null) : null),
   };
 
   if (existing) {

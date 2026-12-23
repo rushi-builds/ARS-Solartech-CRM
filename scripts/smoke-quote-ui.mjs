@@ -185,14 +185,14 @@ const convert = worker.slice(worker.indexOf("app.post('/api/quotes/:id/convert'"
 ok(convert.indexOf('po_differs') < convert.indexOf('saveOrder('), 'the refusal happens before any order is written');
 ok(convert.includes('saveOrder('), 'and the order is created through the same path a typed order takes');
 ok(convert.includes('openSalesHandover('), 'so it gets its sales handover like any other order');
-ok(convert.includes('markQuoteConverted('), 'and the quotation records which order it became');
+ok(convert.includes('saveOrder(') && readFileSync('src/db.ts', 'utf8').includes('db.batch([inserted, converted])'), 'the quotation and order are recorded in one transaction');
 
 /* ── 4. a converted quote is history ─────────────────────────── */
 ok(ctx.converted.includes('does not change any more'), 'a converted quote says it is history');
 ok(!ctx.converted.includes('quote-enter'), 'and offers no second order');
 ok(!ctx.converted.includes('quote-save'), 'and cannot be saved over');
-ok(worker.includes("if (q.order_id)") && worker.includes("error: 'already_converted'"),
-  'the Worker refuses to convert it twice');
+ok(worker.includes("if (q.order_id)") && worker.includes("error: 'already_converted'") && worker.includes('true, id)'),
+  'the Worker refuses a duplicate and requests an atomic quotation conversion');
 ok(worker.includes("error: 'has_order'"), 'and refuses to delete the record of an order that exists');
 // Found live: the screen hides Save on a converted sheet, but a hand-made request
 // could still rewrite its lines and leave an order nobody can explain.

@@ -1025,6 +1025,8 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN structure_type TEXT',
   'ALTER TABLE leads ADD COLUMN mt REAL',
   'ALTER TABLE leads ADD COLUMN coating TEXT',
+  // The enquiry a quotation was made for, so the paper can move the pipeline.
+  'ALTER TABLE quotes ADD COLUMN lead_id TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
 );
 const ALTERS_SALES_INDEXES = [
@@ -1216,7 +1218,7 @@ const REVISION_TABLES = [
 // (1, 2, 3...) so the desk, the stage row and the drawer can each say
 // "Revision 2" instead of making the reader count the notes. Additive, only
 // written when a verdict lands.
-export const SCHEMA_VERSION = 50;
+export const SCHEMA_VERSION = 51;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {

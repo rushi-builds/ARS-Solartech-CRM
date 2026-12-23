@@ -42,6 +42,12 @@ jobs:
         run: node scripts/smoke-order-change-history.mjs
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
+      - name: Verify schema changes have a new version
+        run: npm run smoke:schema-bump
+      - name: Enquiry to order rules
+        run: node scripts/smoke-lead-chain.mjs
+      - name: Enquiry to order in isolated D1
+        run: node scripts/smoke-lead-chain-api.mjs
       # The gate and the shell both start hidden, so a boot that never finished
       # was a white page with no words on it. This checks the first-paint card
       # is there before any script, steps aside when the app is up, and turns
