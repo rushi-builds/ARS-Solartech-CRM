@@ -5979,6 +5979,8 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   .stage-block .stage-part { flex-wrap: wrap; }
   .stage-block .part-info { flex: 1 1 auto; max-width: 100%; }
   .stage-block .part-act { margin-left: auto; }
+  /* The seam it walks out to is a table's; on a phone the button stays in its box. */
+  .stage-block .stage-part .act-menu { margin-right: 0; }
   .stage-wrap .stage-note { display: block; overflow: visible; max-width: none; }
 }
 

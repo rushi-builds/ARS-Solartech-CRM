@@ -6192,6 +6192,14 @@ async function answerWork(el, yes) {
  * table that changes step as you read it is not a table.
  */
 /**
+ * The closed action button is a record, not an invitation: it is green only when
+ * it reads Marked Done or Approved. Until then it is grey on every row and on
+ * both halves of Design - a name on the step, or its turn having come, does not
+ * colour it. Inside the menu the first choice keeps its own green.
+ */
+const WAITING_TONE = 'ok blocked';
+
+/**
  * The two parts inside the Design & BOM stage: TDS & BOM first, MF & Design
  * under it. The row above keeps the one Planned Date, the one assignee and the
  * stage menu; these are the shop's two buttons - one per part - sharing that
@@ -6234,7 +6242,7 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) tdsActs.push({ act: 'tds-submit', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayApprove) tdsActs.push({ act: 'tds-approve', label: 'Approve', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayChanges) tdsActs.push({ act: 'tds-changes', label: 'Need changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false, btnTone = null } = ctx;
+  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false } = ctx;
   // The phase carries its own "Need changes" when Sales is reading; the step's
   // line would say the same thing twice, so one ask is enough.
   const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
@@ -6261,14 +6269,9 @@ function tdsPartsHtml(o, m, ctx) {
         </button>`).join('')}</div>
     </div>`;
   };
-  // The TDS half is quiet until the phase has actually been opened - green
-  // comes after the first Mark Done, not before it - and while a step above
-  // is still open, exactly like every other row's button.
-  const phaseTone = !tdsActs.length ? null
-    : (gatedAbove || !state) ? 'ok blocked' : tdsActs[0].tone;
   // With no move of its own, this half must not borrow the drawing's Mark Done:
-  // a passed sheet says it is done, one lying with Sales says where it is, and
-  // one nobody has taken offers Accept - which is what starts it.
+  // a sheet handed to Sales or passed says it is marked done - the chip beside it
+  // says whose answer it waits for - and one nobody has taken offers Accept - which is what starts it.
   const claim = !state && !gatedAbove && tdsHoldsDesign(o) ? act.find((a) => a.act === 'stage-claim') : null;
   const passedOnly = !actual && tdsSettled(o);
   const withSales = !tdsActs.length && (state === 'sales' || state === 'customer');
@@ -6278,9 +6281,9 @@ function tdsPartsHtml(o, m, ctx) {
         : passedOnly || withSales ? act.slice(1)
           : act;
   const doneStatus = actual ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null;
-  const tdsStatus = doneStatus || (passedOnly ? { label: 'Marked Done', icon: 'check', tone: 'ok' }
-    : withSales ? { label: 'With Sales', icon: 'clock', tone: 'ok blocked' } : null);
-  const tdsBtn = menuHtml(tdsItems, phaseTone || (claim ? claim.tone : btnTone), tdsStatus);
+  const tdsStatus = doneStatus
+    || (passedOnly || withSales ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null);
+  const tdsBtn = menuHtml(tdsItems, WAITING_TONE, tdsStatus);
   // The drawing starts after the sheet passes, so until then it is waiting -
   // whatever the step around it says. A hold or a change note still speaks.
   const mfWaits = !actual && !gatedAbove && tdsHoldsDesign(o) && !(o.hold || {}).des;
@@ -6290,13 +6293,9 @@ function tdsPartsHtml(o, m, ctx) {
   const mfChip = mfWaits ? chip('Waiting for TDS & BOM', '', 'clock')
     : redo ? chip('Changes needed', 'bad', 'warn') : stateChip;
   const mfNote = redo && redo.rev ? `<span class="stage-note">Revision ${esc(redo.rev)}</span>` : '';
-  // The MF half waits for its own turn: grey while the TDS half has not
-  // passed (or the design has not come ready-made), then the row's own tone
-  // - and its control stays on the box after sign-off, so Reopen and Need
-  // Changes are never lost. A drawing sent back for changes is on its turn too.
-  const phaseReady = tdsSettled(o) || (!tdsHoldsDesign(o) && !!designChangeRequest(o));
-  const mfBtn = act.length && (actual || mayMark)
-    ? menuHtml(act, phaseReady ? btnTone : 'ok blocked', doneStatus) : '';
+  // The control stays on the box after sign-off, so Reopen and Need Changes are
+  // never lost.
+  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, WAITING_TONE, doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
@@ -6420,11 +6419,6 @@ function stageRowHtml(o, m, plan) {
   // phase existed, or whose design was ready-made, is not gated by it. The step
   // still open in front of this one waits first, exactly like the server.
   const tdsBlocks = m.key === 'des' && tdsHoldsDesign(o);
-  // The button's outside wears the state: grey while the step is only waiting
-  // (a step above still open, the TDS holding, or nobody on it), green once the
-  // work sits in front of someone - and green again once it is done. Inside the
-  // menu the primary choice stays green either way.
-  const rowBtnTone = (firstOpenAbove || tdsBlocks || !onStage.length) ? 'ok blocked' : 'ok';
   const doneOpt = (label, tone) => (firstOpenAbove
     ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
     : tdsBlocks
@@ -6466,7 +6460,7 @@ function stageRowHtml(o, m, plan) {
         // one control on the row; the actions stay behind the same click.
         ? `<button type="button" class="stage-tally" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(tdsSettled(o) ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
-        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : rowBtnTone)}" data-act="act-menu-open"
+        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : WAITING_TONE)}" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc((statusHead ? [statusHead.label] : []).concat(act.map((a) => a.label)).join(' / '))}">${icon(statusHead ? statusHead.icon : act[0].icon)}<span>${esc(statusHead ? statusHead.label : act[0].label)}</span>${icon('chevron')}</button>`}
         <div class="act-list" role="menu" hidden>${act.map((a) => `
           <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
@@ -6491,7 +6485,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove, btnTone: rowBtnTone })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove })}</div>`
     : row;
 }
 

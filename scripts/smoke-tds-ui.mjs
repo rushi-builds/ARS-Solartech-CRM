@@ -251,6 +251,29 @@ console.log('\na designer on the step is the TDS being made');
   ok(/MF Design\s*Changes needed\s*Revision 2/.test(back.desParts), 'a drawing the TL sent back says so, with its round', back.desParts);
 }
 
+console.log('\nthe button is green only when it reads Marked Done or Approved');
+{
+  const rows = window.eval(`(() => {
+    const kept = [cap, S.d.me]; const out = [];
+    const asg = { sub: 'u2', name: 'Amol', all: [{ sub: 'u2', name: 'Amol' }] };
+    const base = (x) => ({ id: 'G', status: 'open', a: { sal: 'x' }, asg: { des: asg, apr: asg }, verif: {}, apr: {}, hold: {}, live: { countdown: {}, plan: {} }, design_ready: 'no', ...x });
+    const cases = [base({ asg: {} }), base({}), base({ tds_state: 'sales' }), base({ tds_state: 'changes', tds_revision: 2 }), base({ tds_state: 'passed' }),
+      base({ tds_state: 'passed', a: { sal: 'x', des: 'x' } }), base({ tds_state: 'passed', a: { sal: 'x', des: 'x', apr: 'x' }, apr: { apr: { state: 'approved' } } })];
+    for (const designer of [false, true]) {
+      if (designer) { S.d.me = { sub: 'u2', role: 'editor' }; cap = (k) => k === 'des' || k === 'das'; }
+      cases.forEach((o, n) => S.d.meta.stages.forEach((m) => {
+        const d = document.createElement('div'); d.innerHTML = stageRowHtml(o, m, {});
+        d.querySelectorAll('.act-btn').forEach((b) => out.push({ n, designer, key: m.key, text: b.textContent.trim(), green: b.classList.contains('ok') && !b.classList.contains('blocked') }));
+      }));
+    }
+    [cap, S.d.me] = kept; return out;
+  })()`);
+  const wrong = rows.filter((x) => x.green !== /^(Marked Done|Approved)$/.test(x.text));
+  ok(rows.length > 40 && !wrong.length, 'on every row, for the owner and for the designer', JSON.stringify(wrong.slice(0, 4)));
+  const sent = rows.filter((x) => x.designer && x.n === 2 && x.key === 'des');
+  ok(sent[0].text === 'Marked Done' && sent[1].text === 'Mark Done', 'a designer who handed the TDS over sees it Marked Done, the drawing still to do', JSON.stringify(sent));
+}
+
 console.log('\na TL who gives a drawing away does not stay on it');
 {
   const ticks = (meOn, target, apr = true) => window.eval(`(() => {
