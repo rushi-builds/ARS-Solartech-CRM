@@ -191,8 +191,8 @@ ok(convert.includes('markQuoteConverted('), 'and the quotation records which ord
 ok(ctx.converted.includes('does not change any more'), 'a converted quote says it is history');
 ok(!ctx.converted.includes('quote-enter'), 'and offers no second order');
 ok(!ctx.converted.includes('quote-save'), 'and cannot be saved over');
-ok(worker.includes("if (q.order_id)") && worker.includes("error: 'already_converted'"),
-  'the Worker refuses to convert it twice');
+ok(worker.includes("if (q.order_id && !staleClaim)") && worker.includes("error: 'already_converted'") && worker.includes('QUOTE_CLAIM_SQL'),
+  'the Worker refuses to convert it twice, and claims the quotation before it writes the order');
 ok(worker.includes("error: 'has_order'"), 'and refuses to delete the record of an order that exists');
 // Found live: the screen hides Save on a converted sheet, but a hand-made request
 // could still rewrite its lines and leave an order nobody can explain.
