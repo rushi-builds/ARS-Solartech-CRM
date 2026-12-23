@@ -6285,10 +6285,13 @@ function tdsPartsHtml(o, m, ctx) {
   // whatever the step around it says. A hold or a change note still speaks.
   const mfWaits = !actual && !gatedAbove && tdsHoldsDesign(o) && !(o.hold || {}).des;
   const mfChip = mfWaits ? chip('Waiting for TDS & BOM', '', 'clock') : stateChip;
-  // The MF half carries the step's own line and tone - green while the step
-  // is the one in front of you - and keeps its control after the step is
-  // signed off, so Reopen and Need Changes stay on the box they belong to.
-  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, btnTone, doneStatus) : '';
+  // The MF half waits for its own turn: grey while the TDS half has not
+  // passed (or the design has not come ready-made), then the row's own tone
+  // - and its control stays on the box after sign-off, so Reopen and Need
+  // Changes are never lost. A drawing sent back for changes is on its turn too.
+  const phaseReady = tdsSettled(o) || (!tdsHoldsDesign(o) && !!designChangeRequest(o));
+  const mfBtn = act.length && (actual || mayMark)
+    ? menuHtml(act, phaseReady ? btnTone : 'ok blocked', doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
