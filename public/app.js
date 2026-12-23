@@ -12091,6 +12091,16 @@ function recentRateNote(type) {
   return `Your last ${pool.length} ${same ? type + ' ' : ''}orders ran about ${inr(r[Math.floor(r.length / 2)])} per MT`;
 }
 
+/** What the paper did to the enquiry behind it, said out loud: a silent miss is how a pipeline drifts from the books. */
+function leadSyncToast(res, event) {
+  if (!res || !res.leadSync || res.leadSync === 'unchanged') return;
+  const no = res.leadNo || 'The enquiry';
+  if (res.leadSync === 'moved') toast(event === 'made' ? `${no} moved to Quoted` : `${no} is won and linked to this order`, 'ok', 'Enquiry');
+  else if (res.leadSync === 'linked') toast(`${no} linked to this order`, 'ok', 'Enquiry');
+  else if (res.leadSync === 'no_tick') toast(`${no} was not moved: ${event === 'made' ? 'moving a deal along' : 'closing a deal as won'} needs its own tick in Access control. Someone who has it can move it.`, '', 'Enquiry');
+  else if (res.leadSync === 'failed') toast(`${no} could not be updated. ${event === 'made' ? 'Open it and move it to Quoted by hand.' : 'Open it and use "Link the order".'}`, 'err', 'Enquiry');
+}
+
 function openQuoteEditor(id, prefill) {
   if (!id) {
     const draft = prefill || {};
@@ -12178,6 +12188,8 @@ function quoteEnterModal(id) {
           S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
           S.quotes = { ...S.quotes, fresh: false };
           toast(`Order ${res.orderId} entered`, 'ok', 'From the quotation');
+          leadSyncToast(res, 'ordered');
+          if (res.warning) toast(res.warning, 'err', 'From the quotation');
           setTimeout(() => { location.hash = '#/orders'; }, 400);
           return res;
         });
@@ -25648,6 +25660,7 @@ const ACTIONS = {
           // PO block and the actions appear without leaving the page.
           S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft', lead_id: S.qedit.quote && S.qedit.quote.lead_id } };
           loadQuoteSheet(res.id);
+          leadSyncToast(res, 'made');
         } else {
           S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
           loadQuoteSheet(res.id);
