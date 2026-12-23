@@ -71,7 +71,7 @@ const render = (opts = {}) => window.eval(`(() => {
       status: 'open',
       a: ${JSON.stringify(Object.assign({ sal: '2026-11-10' }, opts.a || {}))},
       asg: ${JSON.stringify(opts.asg || {})},
-      verif: {}, apr: {}, hold: {}, remarks: '',
+      verif: {}, apr: ${JSON.stringify(opts.apr || {})}, hold: {}, remarks: '',
       ${opts.tds ? `tds_state: ${JSON.stringify(opts.tds)},
       tds_revision: ${Number(opts.rev) || 1},
       tds_days: ${Number(opts.days) || 0},
@@ -79,7 +79,7 @@ const render = (opts = {}) => window.eval(`(() => {
       tds_sub: 'u2', tds_name: 'Amol Sonar',
       tds_at: '2026-11-20T10:00:00.000Z', tds_by: 'u1',
       tds_history: ${JSON.stringify(opts.hist || [])},` : ''}
-      ${opts.designReady ? "design_ready: 'yes'," : ''}
+      ${opts.designReady ? "design_ready: 'yes'," : opts.toMake ? "design_ready: 'no'," : ''}
       ${opts.late ? `late_change: ${JSON.stringify(JSON.stringify(opts.late))},` : ''}
       live: { stageNo: 1, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', apr: '2026-11-25', pf: '2026-12-20' }, prodDays: 6 },
     }],
@@ -185,7 +185,7 @@ console.log('\nthe card says which part of the argument the shop is on');
   ok(/being redone after changes/.test(ch.tdsCard), 'changes reads as the redo');
   ok(/Mark Done/.test(ch.desParts) && ch.desPartsBtns.includes('tds-submit'),
     'the designer hands the revision back with the same Mark Done');
-  ok(/Revision 2/.test(ch.desParts), 'and the part names the revision');
+  ok(/Revision 1/.test(ch.desParts), 'the first send-back is Revision 1, as it is on the drawing', ch.desParts);
   ok(/6 purlins in the drawing/.test(ch.tdsCard), 'the note travels with it');
   ok(/3/.test(ch.tdsCard), 'and the days already promised');
 
@@ -214,6 +214,104 @@ console.log('\nthe Design row cannot be signed off while the phase is open');
   const ready = render({ tds: 'building', designReady: true });
   ok(ready.desFirstOpt && ready.desFirstOpt.act === 'stage-set',
     'and neither is one whose design was ready-made', JSON.stringify(ready.desFirstOpt));
+}
+
+console.log('\nTDS & BOM first, then MF Design - and the count never contradicts the row');
+{
+  const at = (order) => JSON.parse(window.eval(`(() => {
+    const o = Object.assign({ id: 'T-1', a: {}, asg: {}, verif: {}, apr: {}, live: {} }, ${JSON.stringify(order)});
+    return JSON.stringify({ holds: tdsHoldsDesign(o), settled: tdsSettled(o) });
+  })()`));
+  ok(at({ design_ready: 'no' }).holds, 'a drawing somebody has to make waits for a TDS nobody opened yet');
+  ok(!at({}).holds, 'an order from before the question was asked does not');
+  ok(!at({ design_ready: 'yes' }).holds && at({ design_ready: 'yes' }).settled, 'a drawing that was ready counts both parts');
+  ok(!at({ design_ready: 'no', tds_state: 'passed' }).holds, 'and a passed sheet opens the drawing');
+  ok(!at({ design_ready: 'no', apr: { apr: { state: 'changes' } } }).holds, 'a drawing sent back for changes may be signed again');
+  ok(at({ a: { des: '2026-11-20' } }).settled, 'Design done is 2 / 2, never 1 / 2');
+}
+
+console.log('\na designer on the step is the TDS being made');
+{
+  const team = { des: { sub: 'u2', name: 'Amol Sonar', all: [{ sub: 'u2', name: 'Amol Sonar' }] } };
+  const on = render({ toMake: true, asg: team });
+  ok(/being made by the designer/.test(on.desParts) && on.desPartsBtns.includes('tds-submit') && !on.desPartsBtns.includes('tds-start'),
+    'nobody has to start it: Mark Done hands it to Sales', on.desParts);
+  ok(/Waiting for TDS & BOM/.test(on.desParts), 'and the drawing says it waits, not In Progress', on.desParts);
+  ok(/Amol Sonar/.test(on.tdsCard), 'the card names him');
+  const none = render({ toMake: true });
+  ok(/Not started/.test(none.desParts), 'with nobody on it, it has not started');
+  const passed = render({ toMake: true, tds: 'passed', asg: team });
+  ok(!/Waiting for TDS/.test(passed.desParts) && /Passed\s*Marked Done/.test(passed.desParts),
+    'a passed sheet reads Marked Done and the drawing is on its turn', passed.desParts);
+  ok(passed.desPartsBtns.filter((x) => x === 'stage-set').length === 1, 'and only MF Design carries the Mark Done of the drawing', passed.desPartsBtns.join(','));
+}
+
+{
+  const back = render({ toMake: true, tds: 'passed', apr: { apr: { state: 'changes', note: 'purlin spacing', rev: 2 } } });
+  ok(/MF Design\s*Changes needed\s*Revision 2/.test(back.desParts), 'a drawing the TL sent back says so, with its round', back.desParts);
+}
+
+console.log('\nthe button is green only when it reads Marked Done or Approved');
+{
+  const rows = window.eval(`(() => {
+    const kept = [cap, S.d.me]; const out = [];
+    const asg = { sub: 'u2', name: 'Amol', all: [{ sub: 'u2', name: 'Amol' }] };
+    const base = (x) => ({ id: 'G', status: 'open', a: { sal: 'x' }, asg: { des: asg, apr: asg }, verif: {}, apr: {}, hold: {}, live: { countdown: {}, plan: {} }, design_ready: 'no', ...x });
+    const cases = [base({ asg: {} }), base({}), base({ tds_state: 'sales' }), base({ tds_state: 'changes', tds_revision: 2 }), base({ tds_state: 'passed' }),
+      base({ tds_state: 'passed', a: { sal: 'x', des: 'x' } }), base({ tds_state: 'passed', a: { sal: 'x', des: 'x', apr: 'x' }, apr: { apr: { state: 'approved' } } })];
+    for (const designer of [false, true]) {
+      if (designer) { S.d.me = { sub: 'u2', role: 'editor' }; cap = (k) => k === 'des' || k === 'das'; }
+      cases.forEach((o, n) => S.d.meta.stages.forEach((m) => {
+        const d = document.createElement('div'); d.innerHTML = stageRowHtml(o, m, {});
+        d.querySelectorAll('.act-btn').forEach((b) => out.push({ n, designer, key: m.key, text: b.textContent.trim(), green: b.classList.contains('ok') && !b.classList.contains('blocked') }));
+      }));
+    }
+    [cap, S.d.me] = kept; return out;
+  })()`);
+  const wrong = rows.filter((x) => x.green !== /^(Marked Done|Approved)$/.test(x.text));
+  ok(rows.length > 40 && !wrong.length, 'on every row, for the owner and for the designer', JSON.stringify(wrong.slice(0, 4)));
+  const sent = rows.filter((x) => x.designer && x.n === 2 && x.key === 'des');
+  ok(sent[0].text === 'Marked Done' && sent[1].text === 'Mark Done', 'a designer who handed the TDS over sees it Marked Done, the drawing still to do', JSON.stringify(sent));
+}
+
+console.log('\na TL who gives a drawing away does not stay on it');
+{
+  const ticks = (meOn, target, apr = true) => window.eval(`(() => {
+    const kept = [cap, toast, queueAssignSave, paintPick, S.d];
+    cap = (k) => k === 'apr' ? ${apr} : true; toast = () => {}; queueAssignSave = () => {}; paintPick = () => {};
+    S.d = { ...S.d, me: { sub: 'tl' } };
+    try {
+      const pick = document.createElement('div'); pick.className = 'pick';
+      pick.innerHTML = ['tl', 'u2'].map((x) => '<button class="pick-opt" data-stage="des" data-sub="' + x + '" aria-selected="' + (x === 'tl' && ${meOn}) + '"></button>').join('');
+      ACTIONS['assign-toggle'](pick.querySelector('[data-sub="${target}"]'));
+      return [...pick.querySelectorAll('[aria-selected="true"]')].map((x) => x.dataset.sub).join(',');
+    } finally { [cap, toast, queueAssignSave, paintPick, S.d] = kept; }
+  })()`);
+  ok(ticks(true, 'u2') === 'u2', 'his name comes off with the tick', ticks(true, 'u2'));
+  ok(ticks(false, 'tl') === 'tl', 'ticking himself still puts him on');
+  ok(ticks(true, 'u2', false) === 'tl,u2', 'a designer adding a colleague still shares the step', ticks(true, 'u2', false));
+}
+
+console.log('\nthe badge over the stages agrees with the due date');
+{
+  const badge = (order) => window.eval(`stageBadgeHtml(Object.assign({ id: 'T-1', status: 'open', a: {}, live: {} }, ${JSON.stringify(order)}))`)
+    .replace(/<[^>]+>/g, '').trim();
+  const cases = [
+    [{ live: { rag: 'GREEN' } }, 'On schedule'],
+    [{ live: { rag: 'AMBER' } }, 'At risk - little time to spare'],
+    [{ live: { rag: 'RED', daysOverdue: 0 } }, 'Will miss due date'],
+    [{ live: { rag: 'RED', daysOverdue: 4, stage: 'Design' } }, '4 day(s) overdue at Design'],
+    [{ live: { rag: 'NOT PLANNED' } }, 'Not planned yet'],
+    [{ live: { rag: 'RED', held: true } }, 'Paused - nothing is counting'],
+    [{ due_date: '2026-11-25', a: { dsp: '2026-12-20' }, live: { rag: 'CLOSED' } }, 'Completed 25 day(s) late'],
+    [{ due_date: '2026-11-25', a: { dsp: '2026-11-25' }, live: { rag: 'CLOSED' } }, 'Completed on time'],
+    [{ status: 'closed', live: { rag: 'RED', daysOverdue: 9 } }, 'Completed'],
+    [{ status: 'cancelled', live: { rag: 'GREEN' } }, 'Cancelled'],
+  ];
+  for (const [order, want] of cases) { const got = badge(order); ok(got === want, want, got); }
+  const bar = window.eval(`(() => { const kept = S.d; S.d = { meta: { stages: ['sal','des','apr','mat','ps','pf','qc','dsp'].map((key) => ({ key })) } };
+    try { return orderProgressHtml({ a: { sal: 'x', des: 'x', apr: 'x', mat: 'x', ps: 'x' } }); } finally { S.d = kept; } })()`);
+  ok(/5 of 8 done/.test(bar) && /63%/.test(bar), 'and the drawer says how far the order has got', bar);
 }
 
 console.log('\na late change waits on Production, and Production answers it');

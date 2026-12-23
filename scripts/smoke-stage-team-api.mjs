@@ -20,6 +20,15 @@ import { rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
+/** TDS & BOM comes before the drawing: walk it to the customer's pass. */
+async function passTds(call, id, sub) {
+  const at = `/api/orders/${encodeURIComponent(id)}/tds`;
+  for (const [step, body] of [['start', { sub }], ['submit', {}], ['verify', {}], ['pass', {}]]) {
+    const r = await call('POST', `${at}/${step}`, body);
+    if (r.status !== 200) throw new Error(`TDS ${step} on ${id}: HTTP ${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  }
+}
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WIN = process.platform === 'win32';
 const WRANGLER = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
@@ -153,6 +162,8 @@ try {
   console.log('one of them closes the step: the list is the permission');
   const nehaIn = await signIn('neha', 'neha@test.local', 'TestPass123!');
   check(nehaIn.status === 200, 'Neha signs in', `HTTP ${nehaIn.status}`);
+  await passTds(owner, orderId, nehaSub);
+  check(teamOn(orderFrom(await state(), orderId), 'des').length === 2, 'naming one of them for the TDS keeps the other on Design');
   const done = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, { date: '2026-12-03' });
   check(done.status === 200, 'she may mark Design done', `HTTP ${done.status} ${String(done.json.message || '').slice(0, 60)}`);
   const afterDone = orderFrom(await state(), orderId);

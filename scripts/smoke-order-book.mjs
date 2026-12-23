@@ -50,7 +50,7 @@ window.eval(`
   S.picked = new Set();
   S.d = {
     me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Management' },
-    orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, created_at: '2026-12-01T10:00:00.000Z', live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
+    orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, created_at: '2026-12-01T10:00:00.000Z', live: { rag: 'CLOSED', stage: 'Completed (Dispatched)', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
     meta: { stages: [{ no: 0, label: 'Sales handover' }, { no: 1, label: 'Sales order' }, { no: 7, label: 'Dispatch' }] },
     capabilities: { order: true, disp: true, dsp: true, qc: true, settings: true, users: true, delete: true },
     settings: { tight: 3 }, users: [], notices: [], alerts: [],
@@ -149,12 +149,12 @@ console.log('\na row answers the same questions in the same order');
   ok(/\.order-book \.prog \.bar \{ width/.test(css), 'the bar is the width the mock draws');
 }
 
-console.log('\nthe closed order reads as closed, not as a late one');
+console.log('\nthe finished order reads as completed, not as a late one');
 {
   const rows = [...d.querySelectorAll('.order-book tbody tr')];
   const closed = rows[1];
   ok(!!closed && /ARS-2627-004/.test(closed.textContent), 'the second row');
-  ok(/Closed/.test(closed.textContent) && !!closed.querySelector('.badge.green'), 'a green Closed chip');
+  ok(/Completed/.test(closed.querySelector('.badge.green')?.textContent || '') && !/Closed/.test(closed.textContent), 'a green Completed chip, and the word Closed is gone');
   ok(!closed.querySelector('.dleft'), 'and no days-left chip on a finished order');
 }
 
@@ -208,6 +208,17 @@ console.log('\nsorting uses CRM creation time and respects existing filters');
   ok(ids() === 'A-3,A-2,A-1,A-4', 'customer sorting ignores case and leaves empty names last', ids());
   window.eval("S.q = 'power'; S.status = 'closed'; S.orderListSort = 'newest'");
   ok(ids() === 'A-2', 'search and status filters still work with sorting', ids());
+  // Dispatched but not signed off yet: the stored status still says open.
+  window.eval("S.q = ''; S.status = 'closed'; S.d.orders.find((o) => o.id === 'A-1').live.rag = 'CLOSED'");
+  ok(ids() === 'A-2,A-1', 'Completed lists a dispatched order before its sign-off too', ids());
+  window.eval("S.status = 'open'");
+  ok(ids() === 'A-3,A-4', 'and Open no longer does', ids());
+  ok(window.eval('liveKpis().closed') === 2 && window.eval('liveKpis().active') === 2, 'the dashboard counts the same orders the two lists show');
+  window.eval("S.status = 'all'; S.rag = 'CLOSED'");
+  ok(ids() === 'A-2,A-1', 'the timeline filter agrees', ids());
+  window.eval("S.rag = 'all'; S.d.orders.find((o) => o.id === 'A-1').live.rag = 'GREEN'");
+  const statusOptions = window.eval("(() => { const h = document.createElement('div'); h.innerHTML = viewOrders(); return [...h.querySelectorAll('#fStatus option, #fRag option')].map((x) => x.textContent).join('|'); })()");
+  ok((statusOptions.match(/Completed/g) || []).length === 2 && !/Closed/.test(statusOptions), 'both filters say Completed', statusOptions);
   window.eval("S.q = ''; S.status = 'all'; S.orderListSort = 'newest'; S.d.orders.push(" + JSON.stringify(order({ id: 'A-5', created_at: '2026-03-01T00:00:00Z' })) + ")");
   ok(ids().startsWith('A-5,'), 'a newly added order rises to the top');
   window.eval("S.d.orders.find((o) => o.id === 'A-1').updated_at = '2028-01-01T00:00:00Z'");

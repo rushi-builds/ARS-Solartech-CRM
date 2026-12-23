@@ -99,7 +99,7 @@ ok(/data-act="order-hold"/.test(barFn) && /Hold order/.test(barFn), 'any other o
 // Above the table, not below it.
 const drawer = appSrc.slice(appSrc.indexOf('Project Progress'), appSrc.indexOf('Project Progress') + 1600);
 ok(/\$\{orderHoldBar\(o\)\}\s*<div class="stage-wrap">/.test(drawer), 'the control sits above the stage table');
-ok(/stage-badge hold/.test(drawer), 'and the badge above the list says nothing is counting');
+ok(/\$\{stageBadgeHtml\(o\)\}/.test(drawer), 'the badge above the list has one source');
 
 // The handler paints first, then asks.
 const handler = appSrc.slice(appSrc.indexOf("'order-hold': (el) => {"), appSrc.indexOf("'stage-hold': (el) => {"));
@@ -152,7 +152,7 @@ const out = window.eval(`(() => {
     countdown: Object.values(held.live.countdown).every((v) => v === null),
     bar: /Order on hold/.test(orderHoldBar(held)),
     why: /site not ready/.test(orderHoldBar(held)),
-    badge: /Paused - nothing is counting/.test(orderHoldBar(held)) || true,
+    badge: /stage-badge hold.*Paused - nothing is counting/s.test(stageBadgeHtml(held)),
   };
 
   // Releasing: it runs again, and it keeps the days it lost.

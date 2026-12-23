@@ -1773,6 +1773,49 @@ function orderHoldBar(o) {
  * order's Details and its Stages because it gates the first of them.
  */
 
+/**
+ * The TDS half of Design needs nothing more: the customer passed it, the drawing
+ * was ready before the order, or the drawing built from it is signed off.
+ */
+function tdsSettled(o) {
+  return o.tds_state === 'passed' || String(o.design_ready || '') === 'yes' || !!(o.a || {}).des;
+}
+
+/**
+ * TDS & BOM first, MF Design after it - the Worker holds the same rule
+ * (`tdsHoldsDesign`). An order whose intake said "No, a designer makes it" is
+ * held from the start; one that predates that question is held only once its TDS
+ * was opened, and a drawing already sent back for changes may be signed again.
+ */
+function tdsHoldsDesign(o) {
+  const ready = String(o.design_ready || '');
+  if (ready === 'yes') return false;
+  if (o.tds_state) return o.tds_state !== 'passed';
+  return ready === 'no' && ((o.apr || {}).apr || {}).state !== 'changes';
+}
+
+/**
+ * Where the TDS & BOM stands, as every screen should read it.
+ *
+ * A designer on the Design step IS the TDS being made: the sheet is the first
+ * thing they do, so it starts the moment the TL (or Sales, or they themselves)
+ * puts a name there. Waiting for somebody to also press a start button left the
+ * designer holding an order they could not move. The Worker reads it the same
+ * way in `tds/submit`.
+ */
+function tdsStateOf(o) {
+  if (o.tds_state) return o.tds_state;
+  if (String(o.design_ready || '') !== 'no' || !tdsHoldsDesign(o) || (o.a || {}).des) return null;
+  return designPeople(o).length ? 'building' : null;
+}
+
+/**
+ * Which round of changes the sheet is on: 0 while it is being made the first
+ * time, then 1, 2, 3 - the same count the drawing itself wears. The stored
+ * number starts at 1 for the first copy, so the round is one less.
+ */
+const tdsRound = (revision) => Math.max(0, (Number(revision) || 1) - 1);
+
 /** Sales-side power on the phase: the handover tick or the order desk. */
 function tdsSalesCap() {
   const me = S.d.me || {};
@@ -1816,6 +1859,12 @@ function previewLateChange(orderId, decision, note) {
   });
 }
 
+/** Who is on it now: the Design row, which the TL may have moved since the start. */
+function tdsMakers(o) {
+  const on = designPeople(o).map((p) => p.name || p.sub).filter(Boolean);
+  return on.length ? on.join(', ') : (o.tds_name || '');
+}
+
 /** One timeline line: what happened, and which revision of the argument. */
 function tdsEntryLine(e) {
   const words = {
@@ -1823,7 +1872,7 @@ function tdsEntryLine(e) {
     pass: 'customer passed', changes: 'changes asked',
   };
   const what = words[e.action] || e.action || '';
-  const rev = e.revision ? ` · Revision ${e.revision}` : '';
+  const rev = tdsRound(e.revision) ? ` · Revision ${tdsRound(e.revision)}` : '';
   const days = e.days ? ` · +${e.days}d` : '';
   return `${what}${rev}${days}`;
 }
@@ -1837,10 +1886,9 @@ function tdsEntryLine(e) {
 function tdsCardHtml(o) {
   const me = S.d.me || {};
   const full = FULL_ROLES.includes(me.role);
-  const state = o.tds_state || null;
+  const state = tdsStateOf(o);
   const sales = tdsSalesCap();
-  const desDone = !!(o.a || {}).des;
-  const canStart = sales && !state && !desDone;
+  const canStart = sales && !state && !tdsSettled(o);
   if (!state && !canStart) return '';
   const badge = state
     ? `<span class="stage-badge ${state === 'passed' ? 'ok' : state === 'changes' ? 'late' : ''}">`
@@ -1873,13 +1921,13 @@ function tdsCardHtml(o) {
     : '';
   const note = o.tds_note ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
   const fields = state ? `<div class="kv">
-      <div><div class="k">Designer</div><div class="v">${esc(o.tds_name || 'not named')}</div></div>
-      <div><div class="k">Revision</div><div class="v">${esc(o.tds_revision || '1')}</div></div>
+      <div><div class="k">Designer</div><div class="v">${esc(tdsMakers(o) || 'not named')}</div></div>
+      <div><div class="k">Revision</div><div class="v">${tdsRound(o.tds_revision) || 'first copy'}</div></div>
       <div><div class="k">Days in the plan</div><div class="v">${esc(o.tds_days || '0')}</div></div>
       ${o.tds_at ? `<div><div class="k">Last move</div><div class="v">${esc(fmt(o.tds_at))}</div></div>` : ''}
-    </div>` : `<p class="sub-line">Sales opens it when the order is confirmed: the designer makes the TDS &amp; BOM first, Sales verifies it, the customer passes it - and then MF &amp; Design begins with the same designer.</p>`;
+    </div>` : `<p class="sub-line">It starts when a designer is put on Design, or Sales opens it when the order is confirmed: the designer makes the TDS &amp; BOM first, Sales verifies it, the customer passes it - and then MF &amp; Design begins with the same designer.</p>`;
   const afterPass = state === 'passed'
-    ? `<p class="sub-line">MF &amp; Design follows - ${esc(o.tds_name || 'the same designer')} carries the order through both parts.</p>`
+    ? `<p class="sub-line">MF &amp; Design follows - ${esc(tdsMakers(o) || 'the same designer')} carries the order through both parts.</p>`
     : '';
   return `<div class="card tight" style="margin-bottom:14px">
     <div class="drawer-sec-head">
@@ -3412,7 +3460,7 @@ function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
   // RED is an order whose forecast misses its due date, so the badge says that
   // instead of the word "Late", which sat beside "Delayed" and meant neither.
-  const label = ({ RED: 'Misses date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
+  const label = ({ RED: 'Misses date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Completed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -3818,7 +3866,7 @@ function viewDashboard() {
       { view: 'orders', status: 'open', rag: 'RED' })}
     ${kpiTile('Steps overdue', k.overdue, 'live steps past their planned date', 'amber', 'past plan',
       { view: 'orders', status: 'open', late: true })}
-    ${kpiTile('On track', k.green, `${k.closed} dispatched / closed`, 'green', 'on schedule',
+    ${kpiTile('On track', k.green, `${k.closed} completed`, 'green', 'on schedule',
       { view: 'orders', status: 'open', rag: 'GREEN' })}
   </div>
 
@@ -4131,11 +4179,32 @@ function compareOrderList(a, b, sort) {
   }
   return orderCreatedCompare(a, b);
 }
+/** Every step done, or the order marked completed by hand. */
+function orderCompleted(o) {
+  return o.status !== 'cancelled' && (o.status === 'closed' || !!(o.live && o.live.rag === 'CLOSED'));
+}
+
+/**
+ * Which of Open / Completed / Cancelled an order is filed under.
+ *
+ * Dispatch finishes an order days before an admin signs it off, and the stored
+ * status only moves at the sign-off. Filtering on that field alone left every
+ * finished order under Open and showed an empty Completed list.
+ */
+function orderBookStatus(o) {
+  return orderCompleted(o) ? 'closed' : (o.status || 'open');
+}
+
+/** The timeline answer for the order book: a finished order is never "Late". */
+function orderRag(o) {
+  return orderCompleted(o) ? 'CLOSED' : (o.live || {}).rag;
+}
+
 function filteredOrders() {
   const q = S.q.trim().toLowerCase();
   return S.d.orders.filter((o) => {
-    if (S.status !== 'all' && (o.status || 'open') !== S.status) return false;
-    if (S.rag !== 'all' && o.live.rag !== S.rag) return false;
+    if (S.status !== 'all' && orderBookStatus(o) !== S.status) return false;
+    if (S.rag !== 'all' && orderRag(o) !== S.rag) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
     // A step that is past its planned date. Not the rag colour - that is the
     // forecast - so it is its own switch, and the dashboard's Delayed card is
@@ -4156,7 +4225,7 @@ function viewOrders() {
   const emptyMsg = total === 0
     ? 'No orders yet. Import a PO or press New order.'
     : `No orders match this filter - ${total} order${total === 1 ? '' : 's'} in the book.`;
-  const open = rows.filter((o) => o.live.rag !== 'CLOSED');
+  const open = rows.filter((o) => !orderCompleted(o));
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
 
   return `
@@ -4166,10 +4235,10 @@ function viewOrders() {
       <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
     </label>
     <select id="fStatus" class="ob-sel">
-      ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
+      ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Completed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
     <select id="fRag" class="ob-sel">
-      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Will miss due date', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
+      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Will miss due date', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Completed', S.rag)}
     </select>
     <select id="fStage" class="ob-sel">
       ${opt('all', 'Any stage', S.stage)}
@@ -4184,7 +4253,7 @@ function viewOrders() {
       <select id="bulkAction">
         <option value="">Bulk action…</option>
         <option value="status:open">Reopen</option>
-        <option value="status:closed">Mark closed</option>
+        <option value="status:closed">Mark completed</option>
         <option value="status:cancelled">Mark cancelled</option>
         <option value="priority:Urgent">Priority → Urgent</option>
         <option value="priority:High">Priority → High</option>
@@ -4239,7 +4308,7 @@ function opt(value, label, current) {
 }
 
 function bufferCell(o) {
-  if (o.live.rag === 'CLOSED') return '<span class="badge green">Closed</span>';
+  if (orderCompleted(o)) return '<span class="badge green">Completed</span>';
   const b = o.live.bufferDays;
   if (b === null) return '<span class="sub-line">-</span>';
   if (b < 0) return `<span class="badge red">${b}d</span>`;
@@ -4270,7 +4339,7 @@ function salesOwnerCell(o) {
 }
 
 function daysLeftChip(o) {
-  if (o.live.rag === 'CLOSED') return '';
+  if (orderCompleted(o)) return '';
   const d = o.live.daysLeft;
   if (d === null || d === undefined) return '';
   if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
@@ -4378,7 +4447,7 @@ function lateProduction(o) {
   const plan = (o.live && o.live.plan) || {};
   const due = plan.pf;
   if (!due) return null;
-  if ((o.a && o.a.pf) || (o.live && o.live.rag === 'CLOSED')) return null;
+  if ((o.a && o.a.pf) || orderCompleted(o)) return null;
   const days = daysBetween(due, S.d.today || todayLocal());
   if (!Number.isFinite(days) || days <= 0) return null;
   return { due, days };
@@ -4425,7 +4494,7 @@ function orderRow(o) {
     <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num" data-label="Buffer">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${ragBadge(o.live.rag)}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
+    <td data-label="Status">${ragBadge(orderRag(o))}${o.live.rag === 'CLOSED' && o.approval !== 'approved' ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
   </tr>`;
 }
 
@@ -5470,7 +5539,7 @@ function openDrawer(id, silent) {
     </div>
 
     <div class="inline" style="margin-bottom:16px">
-      ${ragBadge(o.live.rag)}
+      ${ragBadge(orderRag(o))}
       <span class="badge grey">${esc(o.live.stage)}</span>
       ${o.live.sopFlag ? `<span class="badge amber">${esc(o.live.sopFlag)}</span>` : ''}
       ${lateProductionTag(o)}
@@ -5539,7 +5608,7 @@ function openDrawer(id, silent) {
            </div>`
         : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
              <b>Waiting for final approval</b>
-             <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
+             <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to complete the order.</p>
              <div class="inline" style="margin-top:10px">
                ${cap('approve')
                  ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
@@ -5581,12 +5650,8 @@ function openDrawer(id, silent) {
     <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
-          <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div></div>
-        ${o.live.held
-          ? `<span class="stage-badge hold">${icon('pause')}Paused - nothing is counting</span>`
-          : o.live.daysOverdue > 0
-            ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-            : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
+          <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3>${orderProgressHtml(o)}</div></div>
+        ${stageBadgeHtml(o)}
       </div>
       ${orderHoldBar(o)}
       <div class="stage-wrap">
@@ -5696,6 +5761,45 @@ function openDrawer(id, silent) {
   $$('[data-drawer-close]', host).forEach((el) => {
     el.onclick = el.onclick || closeDrawer;
   });
+}
+
+/**
+ * The one sentence over the stage list.
+ *
+ * It used to know a single fact - is the step in hand past its date - and called
+ * everything else "On schedule": an order whose forecast misses the customer's
+ * date, one dispatched weeks late, one with no plan at all. It now agrees with
+ * the badge at the top of the same drawer.
+ */
+function stageBadgeHtml(o) {
+  const live = o.live || {};
+  const badge = (tone, ico, text) => `<span class="stage-badge ${tone}">${icon(ico)}${esc(text)}</span>`;
+  if (o.status === 'cancelled') return badge('late', 'warn', 'Cancelled');
+  if (orderCompleted(o)) {
+    const sent = String((o.a || {}).dsp || '').slice(0, 10);
+    const due = String(o.due_date || '').slice(0, 10);
+    const late = sent && due ? Math.round((Date.parse(sent) - Date.parse(due)) / 86400000) : NaN;
+    if (!Number.isFinite(late)) return badge('ok', 'check', 'Completed');
+    return late > 0
+      ? badge('late', 'clock', `Completed ${late} day(s) late`)
+      : badge('ok', 'check', 'Completed on time');
+  }
+  if (live.held) return badge('hold', 'pause', 'Paused - nothing is counting');
+  if (live.daysOverdue > 0) return badge('late', 'clock', `${live.daysOverdue} day(s) overdue at ${live.stage}`);
+  if (live.rag === 'RED') return badge('late', 'clock', 'Will miss due date');
+  if (live.rag === 'NOT PLANNED') return badge('hold', 'calendar', 'Not planned yet');
+  if (live.rag === 'AMBER') return badge('hold', 'clock', 'At risk - little time to spare');
+  return badge('ok', 'check', 'On schedule');
+}
+
+/** How far the order has got, counted from the steps on screen under it. */
+function orderProgressHtml(o) {
+  const stages = (S.d.meta && S.d.meta.stages) || [];
+  if (!stages.length) return '';
+  const done = stages.filter((m) => (o.a || {})[m.key]).length;
+  const pct = Math.round((done / stages.length) * 100);
+  return `<span class="order-progress" role="img" aria-label="${done} of ${stages.length} stages done, ${pct} percent">
+    <span class="bar"><i style="width:${pct}%"></i></span><b>${done} of ${stages.length} done</b><span>${pct}%</span></span>`;
 }
 
 const VERDICT_LABEL = { pass: 'Pass', fail: 'Fail', review: 'Under review' };
@@ -6012,11 +6116,11 @@ function designReadyField(v) {
   const opt = (value, text) => `<option value="${value}"${yes === (value === 'yes') ? ' selected' : ''}>${text}</option>`;
   return `<label class="field"><span>Design already done?</span>
     <select name="design_ready" data-pick="design_ready">
-      ${opt('no', 'No - a designer has to make it')}
-      ${opt('yes', 'Yes - the drawing is ready')}
+      ${opt('no', 'No - designer makes TDS & BOM, then the drawing')}
+      ${opt('yes', 'Yes - TDS & BOM and drawing are both ready')}
     </select>
     <small class="sub-line">${yes
-      ? 'Design opens finished, dated the confirmation date, and the drawing goes straight to the TL for approval.'
+      ? 'TDS & BOM and the drawing both open finished, dated the confirmation date, and the drawing goes straight to the TL for approval.'
       : 'Design opens as work: it sits in Open orders on the Design desk until a designer accepts it.'}</small></label>`;
 }
 
@@ -6088,6 +6192,14 @@ async function answerWork(el, yes) {
  * table that changes step as you read it is not a table.
  */
 /**
+ * The closed action button is a record, not an invitation: it is green only when
+ * it reads Marked Done or Approved. Until then it is grey on every row and on
+ * both halves of Design - a name on the step, or its turn having come, does not
+ * colour it. Inside the menu the first choice keeps its own green.
+ */
+const WAITING_TONE = 'ok blocked';
+
+/**
  * The two parts inside the Design & BOM stage: TDS & BOM first, MF & Design
  * under it. The row above keeps the one Planned Date, the one assignee and the
  * stage menu; these are the shop's two buttons - one per part - sharing that
@@ -6096,10 +6208,9 @@ async function answerWork(el, yes) {
 function tdsPartsHtml(o, m, ctx) {
   const me = S.d.me || {};
   const full = FULL_ROLES.includes(me.role);
-  const state = o.tds_state || null;
+  const state = tdsStateOf(o);
   const sales = tdsSalesCap();
-  const desDone = !!(o.a || {}).des;
-  const canStart = sales && !state && !desDone;
+  const canStart = sales && !state && !tdsSettled(o);
   const dasg = (o.asg || {}).des || {};
   const onDes = (Array.isArray(dasg.all) ? dasg.all : dasg.sub ? [{ sub: dasg.sub }] : [])
     .some((p) => p && p.sub === me.sub);
@@ -6111,17 +6222,17 @@ function tdsPartsHtml(o, m, ctx) {
     `<span class="stage-chip ${tone}">${icon(ico)}<span>${esc(label)}</span></span>`;
   // A ready-made design and a finished step both mean the phase was settled
   // without the argument: the half says so instead of reading "Not started".
-  const tdsChip = (desDone || String(o.design_ready || '') === 'yes')
+  const tdsChip = tdsSettled(o)
     ? chip('Passed', 'done', 'check')
     : !state ? chip('Not started', '', 'clock')
       : state === 'passed' ? chip('Passed', 'done', 'check')
         : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
           : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
-  const rev = Number(o.tds_revision) || 1;
+  const rev = tdsRound(o.tds_revision);
   // The mock is name, chip, button - nothing else. The one line that stays
   // is the change note, and it wears "Revision N" like every other entry.
   const tdsNote = state === 'changes' && o.tds_note
-    ? `<span class="stage-note" title="${esc(o.tds_note)}">Revision ${rev} · "${esc(o.tds_note)}"</span>` : '';
+    ? `<span class="stage-note" title="${esc(o.tds_note)}">${rev ? `Revision ${rev} · ` : ''}"${esc(o.tds_note)}"</span>` : '';
   // One control for the phase, with the rest behind the caret - the same
   // shape every other Mark Done on the page wears: the phase's own choice
   // first (start it, hand it over, approve it), then the step's (On Hold,
@@ -6131,7 +6242,7 @@ function tdsPartsHtml(o, m, ctx) {
   else if (maySubmit) tdsActs.push({ act: 'tds-submit', label: 'Mark Done', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayApprove) tdsActs.push({ act: 'tds-approve', label: 'Approve', icon: 'check', tone: 'ok', extra: `data-id="${esc(o.id)}"` });
   if (mayChanges) tdsActs.push({ act: 'tds-changes', label: 'Need changes', icon: 'reopen', tone: 'bad', extra: `data-id="${esc(o.id)}"` });
-  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false, btnTone = null } = ctx;
+  const { stateChip, actual, mayMark, doneOpt, act = [], gatedAbove = false } = ctx;
   // The phase carries its own "Need changes" when Sales is reading; the step's
   // line would say the same thing twice, so one ask is enough.
   const stageRest = mayChanges ? act.slice(1).filter((a) => a.act !== 'stage-changes') : act.slice(1);
@@ -6158,21 +6269,33 @@ function tdsPartsHtml(o, m, ctx) {
         </button>`).join('')}</div>
     </div>`;
   };
-  // The TDS half is quiet until the phase has actually been opened - green
-  // comes after the first Mark Done, not before it - and while a step above
-  // is still open, exactly like every other row's button.
-  const phaseTone = !tdsActs.length ? null
-    : (gatedAbove || !state) ? 'ok blocked' : tdsActs[0].tone;
-  const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest] : ((actual || mayMark) ? act : []);
+  // With no move of its own, this half must not borrow the drawing's Mark Done:
+  // a sheet handed to Sales or passed says it is marked done - the chip beside it
+  // says whose answer it waits for - and one nobody has taken offers Accept - which is what starts it.
+  const claim = !state && !gatedAbove && tdsHoldsDesign(o) ? act.find((a) => a.act === 'stage-claim') : null;
+  const passedOnly = !actual && tdsSettled(o);
+  const withSales = !tdsActs.length && (state === 'sales' || state === 'customer');
+  const tdsItems = tdsActs.length ? [...tdsActs, ...stageRest]
+    : !(actual || mayMark) ? []
+      : claim ? [claim, ...act.slice(1).filter((a) => a !== claim)]
+        : passedOnly || withSales ? act.slice(1)
+          : act;
   const doneStatus = actual ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null;
-  const tdsBtn = menuHtml(tdsItems, phaseTone || btnTone, doneStatus);
-  // The MF half waits for its own turn: grey while the TDS half has not
-  // passed (or the design has not come ready-made), then the row's own tone
-  // - and its control stays on the box after sign-off, so Reopen and Need
-  // Changes are never lost.
-  const phaseReady = state === 'passed' || String(o.design_ready || '') === 'yes';
-  const mfBtn = act.length && (actual || mayMark)
-    ? menuHtml(act, phaseReady ? btnTone : 'ok blocked', doneStatus) : '';
+  const tdsStatus = doneStatus
+    || (passedOnly || withSales ? { label: 'Marked Done', icon: 'check', tone: 'ok' } : null);
+  const tdsBtn = menuHtml(tdsItems, WAITING_TONE, tdsStatus);
+  // The drawing starts after the sheet passes, so until then it is waiting -
+  // whatever the step around it says. A hold or a change note still speaks.
+  const mfWaits = !actual && !gatedAbove && tdsHoldsDesign(o) && !(o.hold || {}).des;
+  // Sent back by the Design TL: the drawing says so, and which round it is, the
+  // way the sheet above it does. The words of the note are on the approval row.
+  const redo = !actual && !mfWaits && !(o.hold || {}).des ? designChangeRequest(o) : null;
+  const mfChip = mfWaits ? chip('Waiting for TDS & BOM', '', 'clock')
+    : redo ? chip('Changes needed', 'bad', 'warn') : stateChip;
+  const mfNote = redo && redo.rev ? `<span class="stage-note">Revision ${esc(redo.rev)}</span>` : '';
+  // The control stays on the box after sign-off, so Reopen and Need Changes are
+  // never lost.
+  const mfBtn = act.length && (actual || mayMark) ? menuHtml(act, WAITING_TONE, doneStatus) : '';
   return `<div class="stage-parts">
     <div class="stage-part">
       <div class="part-info">
@@ -6182,7 +6305,7 @@ function tdsPartsHtml(o, m, ctx) {
     </div>
     <div class="stage-part">
       <div class="part-info">
-        <span class="part-name">MF Design</span>${stateChip}
+        <span class="part-name">MF Design</span>${mfChip}${mfNote}
       </div>
       <div class="part-act">${mfBtn}</div>
     </div>
@@ -6292,16 +6415,10 @@ function stageRowHtml(o, m, plan) {
   const waitLabel = firstOpenAbove ? (firstOpenAbove.label || firstOpenAbove.actual || 'the step above') : '';
   const blockedExtra = `data-wait="${esc(waitLabel)}"`;
   // The TDS & BOM has to pass before the drawing may be signed off - the same
-  // rule the Worker enforces (409 tds_pending). An order that never entered
-  // the phase, or whose design was ready-made, is not gated by it. The step
+  // rule the Worker enforces (409 tds_pending). An order from before the
+  // phase existed, or whose design was ready-made, is not gated by it. The step
   // still open in front of this one waits first, exactly like the server.
-  const tdsBlocks = m.key === 'des' && !!o.tds_state && o.tds_state !== 'passed'
-    && String(o.design_ready || '') !== 'yes';
-  // The button's outside wears the state: grey while the step is only waiting
-  // (a step above still open, the TDS holding, or nobody on it), green once the
-  // work sits in front of someone - and green again once it is done. Inside the
-  // menu the primary choice stays green either way.
-  const rowBtnTone = (firstOpenAbove || tdsBlocks || !onStage.length) ? 'ok blocked' : 'ok';
+  const tdsBlocks = m.key === 'des' && tdsHoldsDesign(o);
   const doneOpt = (label, tone) => (firstOpenAbove
     ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
     : tdsBlocks
@@ -6342,8 +6459,8 @@ function stageRowHtml(o, m, plan) {
         // The Design step shows its real tally - the two parts done - as the
         // one control on the row; the actions stay behind the same click.
         ? `<button type="button" class="stage-tally" data-act="act-menu-open"
-            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(o.tds_state === 'passed' ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
-        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : rowBtnTone)}" data-act="act-menu-open"
+            aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">${(tdsSettled(o) ? 1 : 0) + (actual ? 1 : 0)} / 2 Done</button>`
+        : `<button type="button" class="act-btn ${esc(statusHead ? statusHead.tone : WAITING_TONE)}" data-act="act-menu-open"
             aria-haspopup="menu" aria-expanded="false" title="${esc((statusHead ? [statusHead.label] : []).concat(act.map((a) => a.label)).join(' / '))}">${icon(statusHead ? statusHead.icon : act[0].icon)}<span>${esc(statusHead ? statusHead.label : act[0].label)}</span>${icon('chevron')}</button>`}
         <div class="act-list" role="menu" hidden>${act.map((a) => `
           <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
@@ -6368,7 +6485,7 @@ function stageRowHtml(o, m, plan) {
   // The Design & BOM step reads as one card: the row is its header, the two
   // parts live inside it under a divider - not as a second box below.
   return m.key === 'des'
-    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove, btnTone: rowBtnTone })}</div>`
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsPartsHtml(o, m, { stateChip, actual, mayMark, doneOpt, act, gatedAbove: !!firstOpenAbove })}</div>`
     : row;
 }
 
@@ -6576,6 +6693,10 @@ function refreshRowState(pick, orderId, stageKey) {
   const a = holder.querySelector('.stage-state');
   const b = src.querySelector('.stage-state');
   if (a && b) a.innerHTML = b.innerHTML;
+  // On Design the name is also what starts the TDS, so its two halves move too.
+  const partsNow = holder.closest('.stage-block')?.querySelector('.stage-parts');
+  const partsNext = src.querySelector('.stage-parts');
+  if (partsNow && partsNext) partsNow.innerHTML = partsNext.innerHTML;
 }
 
 function closePicks() {
@@ -7665,18 +7786,19 @@ function viewDesign() {
     // The order's two design parts, side by side: TDS & BOM first, MF Design
     // under it - each with its own state and its own revision, so "where are
     // the changes" answers per part instead of in one lump.
-    const tdsState2 = o.tds_state || null;
+    const tdsState2 = tdsStateOf(o) || (tdsSettled(o) ? 'passed' : null);
     const tdsTone = tdsState2 === 'passed' ? 'done' : tdsState2 === 'changes' ? 'bad' : '';
     const tdsIco = tdsState2 === 'passed' ? 'check' : tdsState2 === 'changes' ? 'warn' : 'clock';
     const tdsLabel = !tdsState2 ? 'Not started'
       : tdsState2 === 'passed' ? 'Passed'
         : tdsState2 === 'changes' ? 'Changes needed'
           : TDS_HUMAN_UI[tdsState2] || tdsState2;
-    const tdsRev2 = Number(o.tds_revision) || 1;
-    const tdsSub2 = !tdsState2 ? 'Sales opens it'
+    const tdsRev2 = tdsRound(o.tds_revision);
+    const tdsRevText = tdsRev2 ? `Revision ${tdsRev2}` : '';
+    const tdsSub2 = !tdsState2 ? (people.length ? '' : 'Starts when a designer takes it')
       : tdsState2 === 'changes'
-        ? `Revision ${tdsRev2}${o.tds_note ? ` · ${String(o.tds_note).slice(0, 90)}` : ''}`
-        : `Revision ${tdsRev2}`;
+        ? [tdsRevText, o.tds_note ? String(o.tds_note).slice(0, 90) : ''].filter(Boolean).join(' · ')
+        : tdsRevText;
     const dasg2 = (o.asg || {}).des || {};
     const onDes2 = (Array.isArray(dasg2.all) ? dasg2.all : dasg2.sub ? [{ sub: dasg2.sub }] : [])
       .some((p) => p && p.sub === me);
@@ -7717,7 +7839,9 @@ function viewDesign() {
           </div>
           <div class="dsg-part">
             <div class="part-head"><span class="part-name">MF Design</span>
-              <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span></div>
+              ${!o.a.des && tdsHoldsDesign(o)
+                ? `<span class="stage-chip">${icon('clock')}<span>Waiting for TDS &amp; BOM</span></span>`
+                : `<span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span>`}</div>
             ${mfSub2 ? `<span class="part-meta">${esc(mfSub2)}</span>` : ''}
           </div>
         </div>
@@ -10367,7 +10491,7 @@ function dashTdsPage() {
       <p class="sub-line">Approve and MF &amp; Design begins with the same designer. Need changes sends it back with the days you name - every round is Revision 1, 2, 3...</p>
     </div>
     ${pending.map((o) => {
-      const rev = Number(o.tds_revision) || 1;
+      const rev = tdsRound(o.tds_revision);
       const days = Number(o.tds_days) || 0;
       const note = o.tds_state === 'changes' && o.tds_note
         ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
@@ -10376,8 +10500,8 @@ function dashTdsPage() {
           <div class="tds-q-line">
             <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
             <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
-            <span class="dsg-by">${icon('user')}${esc(o.tds_name || 'designer not named')}</span>
-            <span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) added to the plan` : ''}</span>
+            <span class="dsg-by">${icon('user')}${esc(tdsMakers(o) || 'designer not named')}</span>
+            <span class="part-meta">${rev ? `Revision ${rev}` : 'First copy'}${days ? ` · ${days} day(s) added to the plan` : ''}</span>
           </div>
           ${note}
         </div>
@@ -12337,8 +12461,8 @@ function viewChips() {
 function describeFilters(f) {
   const parts = [];
   if (f.q) parts.push(`search “${f.q}”`);
-  if (f.status && f.status !== 'all') parts.push(f.status);
-  if (f.rag && f.rag !== 'all') parts.push(f.rag.toLowerCase());
+  if (f.status && f.status !== 'all') parts.push(f.status === 'closed' ? 'completed' : f.status);
+  if (f.rag && f.rag !== 'all') parts.push(f.rag === 'CLOSED' ? 'completed' : f.rag.toLowerCase());
   if (f.stage && f.stage !== 'all') parts.push('stage ' + f.stage);
   return parts.length ? parts.join(' · ') : 'everything';
 }
@@ -12425,7 +12549,7 @@ function viewAnalytics() {
 
   return `
   <div class="grid cols-4">
-    ${kpiTile('On-time delivery', del.otif === null ? '-' : del.otif + '%', del.decided ? `${del.onTime} of ${del.decided} closed orders` : 'no closed orders yet', del.otif === null ? 'blue' : del.otif >= 90 ? 'green' : del.otif >= 75 ? 'amber' : 'red')}
+    ${kpiTile('On-time delivery', del.otif === null ? '-' : del.otif + '%', del.decided ? `${del.onTime} of ${del.decided} completed orders` : 'no completed orders yet', del.otif === null ? 'blue' : del.otif >= 90 ? 'green' : del.otif >= 75 ? 'amber' : 'red')}
     ${kpiTile('Lead time', del.leadTime === null ? '-' : del.leadTime + ' d', 'confirmation to dispatch', 'accent')}
     ${kpiTile('Book to ship', del.monthsOfBook === null ? '-' : del.monthsOfBook + ' mo', 'open MT at recent throughput', 'blue')}
     ${kpiTile('Peak month', n1(peak.mt) + ' MT', peak.label || '-', 'dispatched in the window', 'green')}
@@ -20629,7 +20753,7 @@ function importDesignCard() {
     <div class="imp-design-row">
       <label class="imp-design-opt">
         <input type="radio" name="imp_design_ready" value="no" checked />
-        <span>No<em>A designer has to make it</em></span>
+        <span>No<em>A designer makes the TDS &amp; BOM, then the drawing</em></span>
       </label>
       <label class="imp-design-opt">
         <input type="radio" name="imp_design_ready" value="yes" />
@@ -21594,7 +21718,7 @@ function repTag(word, tone) {
 
 function repStatus(o) {
   if (o.status === 'cancelled') return repTag('Cancelled', 'grey');
-  if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) return repTag('Closed', 'grey');
+  if (o.status === 'closed' || (o.live && o.live.rag === 'CLOSED')) return repTag('Completed', 'grey');
   if (o.live && o.live.rag === 'RED') return repTag('Misses date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
@@ -25827,7 +25951,8 @@ const ACTIONS = {
             tds_state: 'building', tds_revision: 1, tds_note: null,
             tds_sub: sub, tds_name: (who && who.name) || sub, tds_at: S.d.today,
           });
-          previewStage(id, 'des', { subs: [sub] });
+          const on = designPeople((S.d.orders || []).find((x) => x.id === id) || {}).map((p) => p.sub);
+          previewStage(id, 'des', { subs: on.includes(sub) ? [sub, ...on.filter((x) => x !== sub)] : [sub] });
         });
         try {
           const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/start`, 'POST', { sub });
@@ -26160,6 +26285,19 @@ const ACTIONS = {
     const on = el.getAttribute('aria-selected') === 'true';
     const clear = !!el.dataset.clear;
     const target = el.dataset.sub || '';
+    // A Design TL who gives a drawing to somebody is handing it over, not
+    // joining it: his own name, left there from accepting it or from the
+    // automatic assignment, comes off with the tick. To draw it together he
+    // ticks himself after, and then he stays.
+    const me = (S.d.me || {}).sub;
+    const mine = Array.from(pick.querySelectorAll('.pick-opt[data-sub]')).find((o) => me && o.dataset.sub === me);
+    const handsOver = !clear && !on && el.dataset.stage === 'des' && target !== me && cap('apr')
+      && !!mine && mine.getAttribute('aria-selected') === 'true';
+    if (handsOver) {
+      mine.setAttribute('aria-selected', 'false');
+      mine.classList.remove('on');
+      toast('Handed over - your name is off it. Tick yourself again to stay on it too', 'ok');
+    }
     pick.querySelectorAll('.pick-opt[data-sub]').forEach((o) => {
       const tick = clear
         ? o.dataset.sub === ''
