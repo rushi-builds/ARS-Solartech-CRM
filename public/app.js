@@ -259,7 +259,9 @@ document.addEventListener('error', (ev) => {
 
 /* ── top bar popovers ──────────────────────────────────────── */
 function closePanels() {
-  ['#notifPanel', '#accountMenu'].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+  ['#notifPanel', '#accountMenu', '#herePanel'].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+  const here = $('#presenceBtn');
+  if (here) here.setAttribute('aria-expanded', 'false');
 }
 
 /* ── live sync ─────────────────────────────────────────────────
@@ -828,28 +830,39 @@ function docAlsoEditing(kind, id) {
   return (LIVE.here || []).filter((p) => p.sub !== me && (p.doc === raw || p.doc === key));
 }
 
-/** Renders "who is here" beside the record being viewed. */
-function paintPresence() {
-  const host = $('#presence');
-  if (!host) return;
+/** The other people online or, while an order is open, on that order. */
+function peopleHere() {
   const me = S.d && S.d.me ? S.d.me.sub : null;
-  const others = (LIVE.here || []).filter((p) => p.sub !== me);
   const orderId = typeof S.open === 'string' ? S.open : null;
-  const here = others.filter((p) => !orderId || p.orderId === orderId);
+  return (LIVE.here || []).filter((p) => p.sub !== me && (!orderId || p.orderId === orderId));
+}
 
-  if (!here.length) { host.hidden = true; host.innerHTML = ''; return; }
-  host.hidden = false;
-  // Initials in a small dot, the way Figma and Linear do it: readable at a
-  // glance, no layout shift, and nothing that looks like a control.
-  host.innerHTML = here.slice(0, 3).map((p) => {
-    const initials = String(p.name || '?').trim().split(/\s+/).slice(0, 2)
-      .map((w) => w[0] || '').join('').toUpperCase() || '?';
-    return `<span class="presence-dot" title="${esc(p.name || 'Someone')} is here${p.stage ? ' · ' + esc(p.stage) : ''}">${esc(initials)}</span>`;
-  }).join('') + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
-  // The devices screen draws the same list in full. It is only on screen for an
-  // admin, and only for as long as they are looking at it - a repaint here is
-  // one innerHTML write, not a view render.
+/** The dots in the top bar, and the list of names behind them. */
+function paintPresence() {
+  // The devices screen draws the same list in full, and it has to hear about the
+  // last person leaving too, so this comes before anything returns.
   paintLiveNow();
+  const host = $('#presence');
+  const btn = $('#presenceBtn');
+  const panel = $('#herePanel');
+  if (!host || !btn || !panel) return;
+  const here = peopleHere();
+  host.hidden = !here.length;
+  if (!here.length) { btn.innerHTML = ''; panel.innerHTML = ''; panel.hidden = true; return; }
+
+  const users = new Map(((S.d && S.d.users) || []).map((u) => [String(u.sub), u]));
+  const nameOf = (p) => (users.get(String(p.sub)) || {}).name || p.name || 'Someone';
+  const title = typeof S.open === 'string' ? 'On this order' : 'Online now';
+  const dots = here.slice(0, 3).map((p) => `<span class="presence-dot">${esc(initials(nameOf(p)))}</span>`).join('')
+    + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
+  if (btn.innerHTML !== dots) btn.innerHTML = dots;   // never swapped out from under the press that opened the list
+  btn.title = `${title}: ${here.map(nameOf).join(', ')}`;
+  btn.setAttribute('aria-label', `${title}, ${here.length}. Show names`);
+  btn.setAttribute('aria-expanded', String(!panel.hidden));
+  // Names only. Which page a colleague is on is not everybody's business; an
+  // admin has it on Sessions & devices.
+  patchHtml(panel, `<div class="pop-head"><strong>${title}</strong><span class="hint">${here.length}</span></div>
+    <ul class="pop-body here-list">${here.map((p) => `<li>${avatarOf(p.sub, nameOf(p), '', 'team-ava')}<span>${esc(nameOf(p))}</span></li>`).join('')}</ul>`);
 }
 
 /* ── live timestamps ────────────────────────────────────────────
@@ -27260,6 +27273,7 @@ const ACTIONS = {
     }
   },
   notif: () => togglePanel('#notifPanel'),
+  presence: () => { togglePanel('#herePanel'); paintPresence(); },
   // The menu is also the only place the like count is read, so it is read when
   // the menu opens and not on a poll: a heart count is not worth a query a
   // minute for a panel nobody has open.
@@ -27584,7 +27598,7 @@ document.addEventListener('click', async (ev) => {
   if (!fn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
+  if (!['notif', 'account', 'theme', 'presence'].includes(el.dataset.act)) closePanels();
   await fn(el);
 });
 
@@ -27606,7 +27620,7 @@ document.addEventListener('focusin', (ev) => {
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.pick')) closePicks();
   if (!ev.target.closest('.act-menu')) closeActMenus();
-  if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
+  if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]') || ev.target.closest('[data-act="presence"]')) return;
   closePanels();
 });
 
@@ -28338,7 +28352,7 @@ document.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowRight') { ev.preventDefault(); lookStep(1); return; }
     if (ev.key === 'ArrowLeft') { ev.preventDefault(); lookStep(-1); return; }
   }
-  if (ev.key === 'Escape' && !document.getElementById('enquiry-portal')) { closeModal(); closeDrawer(); }
+  if (ev.key === 'Escape' && !document.getElementById('enquiry-portal')) { closePanels(); closeModal(); closeDrawer(); }
   // A single "/" focuses the search box on the screen you are on.
   if (ev.key === '/' && !PLAINTEXT.includes(document.activeElement && document.activeElement.tagName)) {
     const box = $('#q') || $('#custQ');
