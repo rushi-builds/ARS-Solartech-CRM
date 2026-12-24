@@ -7531,7 +7531,7 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
   animation: eq-fade .18s ease-out both;
 }
 .enquiry-dialog {
-  position: relative; width: min(1080px, 100%); max-height: min(92vh, 920px); max-height: min(92dvh, 920px);
+  position: relative; width: min(880px, 100%); max-height: min(86vh, 800px); max-height: min(86dvh, 800px);
   overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0;
   background: var(--surface); color: var(--text);
   border: 1px solid var(--line-2); border-radius: 22px;
@@ -7543,14 +7543,14 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 
 .eq-head {
   position: sticky; top: 0; z-index: 4; display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 16px; padding: 20px 28px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+  gap: 16px; padding: 18px 24px 14px; background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .eq-head::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; border-radius: 22px 22px 0 0;
   background: linear-gradient(90deg, var(--accent), transparent 70%); opacity: .85;
 }
 .eq-eyebrow { margin: 0 0 4px; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-text); }
-.eq-head h3 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; color: var(--text); }
+.eq-head h3 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.02em; color: var(--text); }
 .eq-sub { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-3); }
 .eq-x {
   flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -6px -10px 0 0; padding: 0;
@@ -7559,8 +7559,8 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 }
 .eq-x:hover { background: var(--surface-2); color: var(--text); }
 
-.eq-main { display: grid; grid-template-columns: minmax(0, 1fr) 316px; align-items: start; }
-.eq-body { display: grid; gap: 26px; padding: 22px 28px 30px; min-width: 0; }
+.eq-main { display: grid; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; }
+.eq-body { display: grid; gap: 24px; padding: 20px 24px 28px; min-width: 0; }
 .eq-sec { display: grid; gap: 14px; }
 .eq-sec-title {
   display: flex; align-items: center; gap: 10px; margin: 0; font-size: 11px; font-weight: 650;
@@ -7680,8 +7680,8 @@ textarea.eq-input { padding: 12px 14px; min-height: 0; resize: vertical; }
 
 /* the live brief */
 .eq-brief {
-  position: sticky; top: 94px; display: grid; gap: 14px; align-content: start; margin: 22px 28px 30px 0; padding: 18px;
-  max-height: calc(min(92vh, 920px) - 190px); overflow-y: auto;
+  position: sticky; top: 94px; display: grid; gap: 14px; align-content: start; margin: 20px 24px 28px 0; padding: 16px;
+  max-height: calc(min(86vh, 800px) - 190px); overflow-y: auto;
   border: 1px solid var(--line); border-radius: 18px; background: var(--surface-2);
 }
 #eqBriefBody { display: grid; gap: 14px; }
@@ -7730,7 +7730,7 @@ textarea.eq-input { padding: 12px 14px; min-height: 0; resize: vertical; }
 
 .eq-foot {
   position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px;
-  padding: 14px 28px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line);
+  padding: 12px 24px calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line);
 }
 .eq-foot .btn { min-height: 44px; padding: 0 18px; }
 .eq-keys { margin-right: auto; font-size: 12px; color: var(--text-3); }
