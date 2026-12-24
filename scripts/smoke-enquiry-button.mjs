@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/** Regression test: the enquiry action opens the real form from each sales tab,
- * and the form sends the supported fields without inventing a lead source. */
+/** Drives the enquiry form and the follow-up card in a DOM: what a person sees,
+ * what is stopped, and exactly what is sent. */
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
@@ -54,7 +54,7 @@ const boot = {
 
 
 boot.me.role = 'admin';
-boot.capabilities.lead = true;
+Object.assign(boot.capabilities, { lead: true, lfup: true, lwon: true });
 const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
   url: 'https://x.test/#/sales', runScripts: 'dangerously', pretendToBeVisual: true,
 });
@@ -62,150 +62,211 @@ const { window } = dom;
 const d = window.document;
 window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
 window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-let savedBody; let parseCalls = 0;
+
+// ── a small stand-in for the desk: it keeps rows, and records what it was sent ──
+const STAGE = [['new', 'New', true], ['contacted', 'Under discussion', true], ['quoted', 'Quotation sent', true], ['won', 'Won', false], ['lost', 'Lost', false], ['closed', 'Closed', false]]
+  .map(([key, label, open]) => ({ key, label, open }));
+const lead = (o) => ({ rev: 1, stage: 'new', open: true, value_calc: 0, value_source: 'none', touches: 0, chase: 'undated', ...o });
+let rows = [lead({ id: 'L1', no: 'LD-001', prospect: 'Existing Co', phone: '9820011111', whatsapp: '9820011111', city: 'Pune', owner_name: 'Amol', owner_sub: 'u1', kwp: 100, enquiry_on: '2026-11-01' })];
+let sent = []; let parseCalls = 0; let refuse = null;
+const answer = (b, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, text: async () => JSON.stringify(b), json: async () => b });
 window.fetch = async (p, options = {}) => {
-  const url = String(p);
-  const json = (b) => ({ ok: true, status: 200, json: async () => b });
-  if (url.includes('/api/bootstrap')) return json(boot);
-  if (url.includes('/api/leads/parse')) { parseCalls++; return window.__parse ? window.__parse() : { ok: false, status: 400, headers: { get: () => null }, text: async () => '', json: async () => ({ error: 'ai_not_configured', message: 'The assistant is not switched on.' }) }; }
-  if (url.includes('/api/leads') && options.method === 'POST') { savedBody = JSON.parse(options.body); return json({ ok:true, no:'LD-test' }); }
-  if (url.includes('/api/leads')) return json({ leads: [], stages: [], sources: [{key:'phone',label:'Phone'}], reps: [] });
-  if (url.includes('/api/delta')) return json({ revision: '5', seq: 5, changes: {} });
-  return json({ ok: true });
+  const url = String(p); const post = options.method === 'POST';
+  const body = post && options.body ? JSON.parse(options.body) : null;
+  if (url.includes('/api/bootstrap')) return answer(boot);
+  if (url.includes('/api/leads/parse')) { parseCalls += 1; return window.__parse ? window.__parse(body) : answer({ error: 'ai_not_configured', message: 'The assistant is not switched on.' }, 400); }
+  if (url.includes('/follow')) {
+    sent.push({ url, body });
+    if (refuse) { const r = refuse; refuse = null; return r; }
+    return answer({ ok: true });
+  }
+  if (/\/api\/leads$/.test(url) && post) {
+    sent.push({ url, body });
+    if (refuse) { const r = refuse; refuse = null; return r; }
+    if (body.id) { rows = rows.map((r) => (r.id === body.id ? { ...r, ...body, rev: r.rev + 1 } : r)); return answer({ ok: true, id: body.id }); }
+    const id = 'N' + rows.length;
+    rows = [lead({ ...body, id, no: `LD-00${rows.length + 1}` }), ...rows];
+    return answer({ ok: true, id, no: rows[0].no });
+  }
+  const one = /\/api\/leads\/([^/?]+)$/.exec(url);
+  if (one) return answer({ lead: rows.find((r) => r.id === one[1]), touches: [{ id: 't1', kind: 'new', note: 'Enquiry recorded', at: '2026-11-01T05:00:00Z', by_name: 'Amol' }] });
+  if (url.includes('/api/leads')) {
+    return answer({ leads: rows, stages: STAGE, sources: [{ key: 'indiamart', label: 'IndiaMART', pick: true }, { key: 'website', label: 'Website', pick: true }, { key: 'phone', label: 'Phone call', pick: true }, { key: 'other', label: 'Other', pick: true }],
+      lostReasons: [{ key: 'price', label: 'Rate too high' }, { key: 'other', label: 'Other' }], closeReasons: [{ key: 'wrong', label: 'Wrong number' }], reps: [], targets: {} });
+  }
+  if (url.includes('/api/delta')) return answer({ revision: '5', seq: 5, changes: {} });
+  return answer({ ok: true });
 };
 const script = d.createElement('script');
 script.textContent = readFileSync('public/app.js', 'utf8');
 d.body.appendChild(script);
 const wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
-await wait(400);
-window.eval("S.twoStepSkip = true; S.view = 'sales'; S.sales = {...S.sales, fresh:true, loading:false, rows:[], sources:[{key:'phone',label:'Phone'}]};");
-for (const tab of ['board', 'pipeline', 'members', 'desk']) {
-  window.eval(`S.dash = {...S.dash, tab:${JSON.stringify(tab)}}; S.lead = {id:null,row:null,touches:[],loading:false,error:'',form:null}; render();`);
-  const button = d.querySelector('.dash-new[data-act="lead-new"]');
-  ok(!!button, `Enquiry button exists on ${tab}`);
-  button?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait();
-  ok(!!d.querySelector('[data-lead-field="prospect"]'), `click from ${tab} displays the form`);
-  ok(window.eval("S.dash.tab") === 'desk', `click from ${tab} selects Enquiries`);
-  ok(!!d.querySelector('.enquiry-dialog[role="dialog"]'), 'a visible enquiry dialog opens');
-  ok(d.querySelector('#enquiry-portal')?.parentElement === d.body, 'the fixed overlay is mounted at the viewport, outside animated page containers');
-  const prospect = d.querySelector('[data-lead-field="prospect"]');
-  prospect.value = 'Unfinished enquiry';
-  const dialog = d.querySelector('.enquiry-dialog');
-  dialog.scrollTop = 120;
-  window.eval('render()');
-  ok(d.querySelector('[data-lead-field="prospect"]')?.value === 'Unfinished enquiry', 'repainting preserves typed details');
-  ok(d.querySelector('.enquiry-dialog') === dialog && dialog.scrollTop === 120, 'repainting preserves the dialog and its scroll position');
-  ok(['email', 'follow_up_on', 'follow_up_time', 'whatsapp', 'city', 'campaign', 'segment', 'priority', 'mt', 'structure_type', 'owner_sub', 'stage'].every((field) => d.querySelector(`[data-lead-field="${field}"]`)), 'the detailed enquiry fields are available');
-  ok(d.querySelector('[data-lead-field="source"]')?.value === '', 'source is not invented');
-  d.querySelector('.lead-back')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await wait();
-  ok(!d.querySelector('[data-lead-field="prospect"]') && !d.querySelector('#enquiry-portal'), 'Back removes the form and its overlay');
-}
-window.eval("S.dash = {...S.dash, tab:'board'}; render();");
-d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await wait();
-window.eval("S.dash = {...S.dash, tab:'pipeline'}; render();");
-ok(!d.querySelector('#enquiry-portal'), 'leaving the Enquiries tab removes the full-screen overlay');
-window.eval("S.dash = {...S.dash, tab:'board'}; render();");
-d.querySelector('.dash-new').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await wait();
-for (const [name, value] of Object.entries({ prospect: 'Test customer', phone: '+91 98200 11111', whatsapp: '+91 98200 22222', email: 'test@example.com', city: 'Pune', campaign: 'Search', segment: 'Commercial', priority: 'Warm', mt: '6.5', structure_type: 'Ground mount', follow_up_on: '2027-01-12', follow_up_time: '11:30', source: 'phone' })) {
-  d.querySelector(`[data-lead-field="${name}"]`).value = value;
-}
-d.querySelector('[data-act="lead-create"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await wait(250);
-ok(savedBody?.prospect === 'Test customer', 'Save sends the customer');
-ok(savedBody?.phone === '9820011111', 'Save sends ten phone digits');
-ok(savedBody?.email === 'test@example.com' && savedBody?.follow_up_on === '2027-01-12', 'Save sends email and follow-up');
-ok(savedBody?.source === 'phone', 'Save sends the chosen source');
-ok(savedBody?.whatsapp === '9820022222' && savedBody?.city === 'Pune', 'Save sends WhatsApp and city');
-ok(savedBody?.campaign === 'Search' && savedBody?.segment === 'Commercial' && savedBody?.priority === 'Warm', 'Save sends campaign, segment and priority');
-ok(savedBody?.mt === 6.5 && savedBody?.structure_type === 'Ground mount' && savedBody?.follow_up_time === '11:30', 'Save sends bill and follow-up time');
-
-// ── redesign: smart paste, duplicate warning, validation, discard guard, Esc ──
 const fire = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
-const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-const field = (n) => d.querySelector(`[data-lead-field="${n}"]`);
-window.eval("S.sales = {...S.sales, rows:[{id:'L1',no:'LD-1',prospect:'Existing Co',phone:'9820011111',stage:'new',owner_name:'Amol'}]}; S.lead={id:null,row:null,touches:[],loading:false,error:'',form:null}; S.dash={...S.dash,tab:'board'}; render();");
-click(d.querySelector('.dash-new')); await wait();
-const box = d.querySelector('#eqPaste');
-box.value = 'Name: Ravi Patil\nPhone: +91 98200 33333\nCity: Baramati\nNeed 500 kWp ground mount structure, HDG, about 28 MT\nravi@example.com';
-fire(box, 'paste'); await wait(60);
-ok(field('prospect').value === 'Ravi Patil' && field('contact').value === 'Ravi Patil', 'smart paste fills the name');
-ok(field('phone').value === '9820033333' && field('city').value === 'Baramati', 'smart paste fills phone (no +91) and city');
-ok(field('kwp').value === '500' && field('mt').value === '28' && field('structure_type').value === 'Ground mount' && field('email').value === 'ravi@example.com', 'smart paste fills kWp, MT, structure and email');
-ok(field('coating').value === 'HDG', 'smart paste reads HDG as the coating');
-ok(field('whatsapp').value === '' && /Will use the phone number/.test(d.querySelector('#eq-slot-whatsapp').textContent), 'empty WhatsApp says it will use the phone');
-field('phone').value = '+91 98200 11111'; fire(field('phone'), 'input');
-ok(field('phone').value === '9820011111', 'typing or pasting +91 is stripped to ten digits');
-ok(/Already on file/.test(d.querySelector('#eqDup').textContent), 'a number already on file is warned about');
-window.eval("S.d.orders = [1,2,3].map((i) => ({ id: 'O' + i, kwp: 100, mt: 4, structure_type: 'Ground mount' }))");
-field('mt').value = ''; fire(field('mt'), 'input');
-ok(d.querySelector('[data-act="lead-est"]')?.dataset.mt === '20', 'a size with no tonnage offers MT from the shop own past orders');
-window.eval("S.d.orders = []");   // stand-ins have no `live` block; the page behind must not see them
-field('prospect').value = ''; fire(field('prospect'), 'input'); savedBody = null;
-click(d.querySelector('[data-act="lead-create"]')); await wait(60);
-ok(savedBody === null && field('prospect').getAttribute('aria-invalid') === 'true', 'saving without a name is stopped, next to the field');
-field('prospect').value = 'Ravi'; fire(field('prospect'), 'input'); field('phone').value = '12345'; fire(field('phone'), 'input');
-click(d.querySelector('[data-act="lead-create"]')); await wait(60);
-ok(savedBody === null && /10-digit/.test(d.querySelector('#eq-slot-phone').textContent), 'a short phone number is stopped');
-window.confirm = () => false; click(d.querySelector('.lead-back')); await wait(60);
-ok(!!d.querySelector('#enquiry-portal'), 'closing a typed draft asks first, and Cancel keeps it');
-window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
-ok(!d.querySelector('#enquiry-portal'), 'and confirming closes it');
-click(d.querySelector('.dash-new')); await wait();
+const click = (el) => el && el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const act = (name, more = '') => d.querySelector(`#enquiry-portal [data-act="${name}"]${more}`);
+const field = (n) => d.querySelector(`#enquiry-portal [data-lead-field="${n}"]`);
+const type = (n, v) => { const el = field(n); el.value = v; fire(el, 'input'); if (el.tagName === 'SELECT') fire(el, 'change'); };
+const text = (sel) => (d.querySelector(sel) ? d.querySelector(sel).textContent.replace(/\s+/g, ' ').trim() : '');
+const holder = (n) => d.querySelector(`#enquiry-portal [data-f="${n}"]`);
+const say = () => text('#eqMsg');
+const openForm = async () => { click(d.querySelector('[data-act="lead-new"]')); await wait(); };
+const shut = async (yes = true) => { window.confirm = () => yes; click(d.querySelector('#enquiry-portal .eq-x')); await wait(60); };
+
+await wait(400);
+window.eval("S.twoStepSkip = true; S.view = 'sales'; S.dash = {...S.dash, tab:'desk'}; render(); loadSales(true);");
+await wait(250);
+
+// ── one button, in one place ──
+for (const tab of ['board', 'pipeline', 'members', 'desk']) {
+  window.eval(`S.dash = {...S.dash, tab:${JSON.stringify(tab)}}; render();`);
+  const n = d.querySelectorAll('[data-act="lead-new"]').length;
+  ok(n === (tab === 'desk' ? 1 : 0), `${tab} has ${tab === 'desk' ? 'the one' : 'no'} New Enquiry button`, `found ${n}`);
+}
+await openForm();
+const dialog = d.querySelector('.enquiry-dialog[role="dialog"]');
+ok(!!dialog && d.querySelector('#enquiry-portal').parentElement === d.body, 'it opens a dialog, mounted outside the animated page');
+ok(['prospect', 'phone', 'source', 'city', 'segment', 'structure_type', 'coating', 'kwp', 'qty', 'unit', 'rate_kw', 'rate_kg', 'enquiry_on'].every(field), 'the approved boxes are there');
+ok(!field('owner_sub') && !field('stage') && !field('follow_up_on') && !field('contact'), 'no Assigned to, stage, next call or second name box');
+ok([...field('source').options].map((o) => o.text).slice(1, 3).join() === 'IndiaMART,Website' && field('source').value === '', 'IndiaMART then Website, and none is chosen for them');
+ok(['HDG', 'Galvanised', 'Pre-galvanised'].every((c) => [...field('coating').options].some((o) => o.value === c)), 'the three coatings are three choices');
+ok(field('enquiry_on').value.length === 10, 'the date is already today');
+type('prospect', 'Unfinished');
+dialog.scrollTop = 120; window.eval('render()');
+ok(field('prospect').value === 'Unfinished' && d.querySelector('.enquiry-dialog') === dialog && dialog.scrollTop === 120, 'a repaint keeps the text, the dialog and the scroll');
+await shut(false);
+ok(!!d.querySelector('#enquiry-portal') && field('prospect').value === 'Unfinished', 'closing asks first, and No keeps what was typed');
+await shut(true);
+ok(!d.querySelector('#enquiry-portal'), 'and Yes closes it');
+await openForm();
 d.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(60);
-ok(!d.querySelector('#enquiry-portal'), 'Esc closes a clean sheet');
+ok(!d.querySelector('#enquiry-portal'), 'Esc closes an empty form');
+await openForm();
+click(d.querySelector('[data-act="dash-tab"][data-tab="pipeline"]')); await wait(60);
+ok(!d.querySelector('#enquiry-portal'), 'leaving the tab takes the form with it');
+window.eval("S.lead = eqNone(); S.dash = {...S.dash, tab:'desk'}; render();");
 
+// ── all boxes are needed, and one of each pair is enough ──
+await openForm();
+click(act('lead-create')); await wait(60);
+ok(!sent.length && /9 boxes left/.test(say()), 'an empty form is not saved, and says how many are left', say());
+ok(holder('prospect').classList.contains('miss') && holder('prospect').classList.contains('blink'), 'the empty boxes turn red and blink');
+type('prospect', 'Test customer');
+ok(holder('prospect').classList.contains('ok') && !holder('prospect').classList.contains('miss'), 'a filled one turns green');
+type('phone', '+91 98200 1111'); click(act('lead-create')); await wait(60);
+ok(!sent.length && holder('phone').classList.contains('miss'), 'a short phone number is stopped');
+type('phone', '+91 98200 33333');
+ok(field('phone').value === '9820033333', '+91 and spaces go as they are typed');
+type('city', 'Pune'); type('segment', 'EPC contractor'); type('coating', 'HDG');
+type('structure_type', '__other'); await wait(30);
+ok(field('structure_type').tagName === 'INPUT', 'Other turns the list into a typing box');
+type('structure_type', 'Tracker');
+type('source', 'other'); await wait(30);
+type('campaign', 'Google');
+type('qty', '6.5'); type('unit', '1000');
+ok(holder('kwp') === null || !holder('kwp').classList.contains('miss'), 'with the material filled, the kW box is not red');
+type('rate_kg', '80');
+ok(text('#eqScoreNum') === '100', 'the ring reads 100', text('#eqScoreNum'));
+ok(/5\.20 L/.test(text('#eqSide')), 'and the value is weight times rate', text('#eqSide').slice(0, 80));
+click(act('lead-create')); click(act('lead-create')); await wait(300);
+const made = sent[0] && sent[0].body;
+ok(sent.length === 1, 'two quick presses save once', `sent ${sent.length}`);
+ok(made && made.prospect === 'Test customer' && made.phone === '9820033333' && made.whatsapp === '9820033333', 'name and phone are sent, and WhatsApp is the same number');
+ok(made && made.mt === 6.5 && made.rate_kg === 80 && made.kwp === null && made.rate_kw === null, 'weight and rate go as numbers, empty ones as empty');
+ok(made && made.structure_type === 'Tracker' && made.source === 'other' && made.campaign === 'Google' && made.priority === 'Medium', 'typed choices, source and priority are sent');
+ok(made && made.client_key && made.enquiry_on && !('owner_sub' in made) && !('stage' in made), 'with the key that stops a double, and no owner or stage');
 
-// ── live brief, repeat customer, suggestions, assistant fill ──
-const jsonOk = (b) => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '', json: async () => b });
-click(d.querySelector('.dash-new')); await wait();
-ok(parseCalls === 0, 'a message the quick reader read in full costs no assistant question');
-window.eval("S.sales.rate = 50000; S.d.orders = Array.from({ length: 9 }, (_, i) => ({ id: 'O' + i, customer: 'Sunrise EPC Pvt Ltd', kwp: 100 * (i + 1), mt: 4 * (i + 1), structure_type: 'Ground mount', po_date: '2026-11-1' + (i % 9) }))");
-field('prospect').value = 'Sunrise EPC Private Limited'; fire(field('prospect'), 'input');
-const brief = () => d.querySelector('#eqBriefBody').textContent;
-ok(/Known customer/.test(brief()) && /9 orders/.test(brief()), 'a company in the order book is recognised however it is spelled');
-ok(!!d.querySelector('[data-act="lead-suggest"][data-field="priority"][data-value="Hot"]'), 'a repeat customer gets a priority suggestion with its reason');
-click(d.querySelector('[data-act="lead-suggest"][data-field="priority"]'));
-ok(field('priority').value === 'Hot', 'tapping the suggestion sets it');
-click(d.querySelector('[data-act="lead-suggest"][data-field="follow_up_on"]'));
-ok(field('follow_up_on').value.length === 10, 'and the suggested call date');
-field('kwp').value = '500'; fire(field('kwp'), 'input');
-ok(/₹2\.50 Cr/.test(brief()) && /size × shop rate/.test(brief()), 'value is size times the shop rate, and says so');
-ok(/from your last 9 orders/.test(brief()), 'steel is guessed from past orders, and says so');
-field('phone').value = '9820099999'; fire(field('phone'), 'input');
-field('city').value = 'Pune'; fire(field('city'), 'input');
-click(d.querySelector('[data-act="lead-pick"][data-field="structure_type"][data-value="Ground mount"]'));
-click(d.querySelector('[data-act="lead-pick"][data-field="segment"][data-value="EPC contractor"]'));
-click(d.querySelector('[data-act="lead-pick"][data-field="coating"][data-value="HDG"]'));
-ok(d.querySelector('#eqScoreNum').textContent === '100' && /Complete/.test(d.querySelector('#eqTier').textContent), 'a complete enquiry reads 100, Complete');
-window.eval("S.d.orders = []");   // stand-ins have no `live` block; the page behind must not see them
-window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
-window.eval("S.sales.rate = 0");
-click(d.querySelector('.dash-new')); await wait();
-field('prospect').value = 'Typed Co'; fire(field('prospect'), 'input');
-window.__parse = async () => jsonOk({ fields: { prospect: 'AI Co', city: 'Pune', contact: 'Amit', follow_up_days: '1', structure_type: 'Carport' }, source: 'ai' });
-const box2 = d.querySelector('#eqPaste'); box2.value = 'bhai 100kw carport chahiye pune me kal call karna'; fire(box2, 'paste'); await wait(250);
-ok(parseCalls === 1, 'one it could not read in full is passed to the assistant, once, without asking');
-ok(field('prospect').value === 'Typed Co', 'the assistant never overwrites what the rep typed');
-ok(field('city').value === 'Pune' && field('contact').value === 'Amit' && field('structure_type').value === 'Carport', 'it fills what the pattern reader could not');
-ok(field('follow_up_on').value.length === 10, 'a "call tomorrow" in the message sets the call date');
-window.__parse = async () => ({ ok: false, status: 502, headers: { get: () => null }, text: async () => '', json: async () => ({ error: 'ai_failed', message: 'down' }) });
-d.querySelector('#eqPaste').value = 'mail a@b.co for 100 kw'; click(d.querySelector('[data-act="lead-parse"]')); await wait(60);
-ok(!!d.querySelector('#enquiry-portal') && field('prospect').value === 'Typed Co', 'an assistant that is down leaves the sheet as it was');
-ok(/Filled: email/.test(d.querySelector('#eqPasteMsg').textContent) && /unavailable/.test(d.querySelector('#eqPasteMsg').textContent), 'and still says what the quick reader filled', d.querySelector('#eqPasteMsg').textContent);
-window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
+// ── the card opens by itself ──
+ok(!!d.querySelector('.eq-fu') && /Test customer/.test(text('.eq-fu .eq-head')), 'the follow-up card opens after saving');
+ok(d.querySelectorAll('.eq-stages button').length === 6, 'with the six stages');
+ok(!d.querySelector('.eq-fu [data-card="reason"]'), 'and no Reason until it is Lost or Closed');
+click(act('lead-day', '[data-days="1"]')); click(act('lead-stage', '[data-stage="contacted"]')); await wait(40);
+const note = d.querySelector('.eq-fu [data-card="note"]'); note.value = 'Send drawing'; fire(note, 'input');
+click(act('lead-follow')); await wait(250);
+const f1 = sent[1] && sent[1].body;
+ok(f1 && f1.stage === 'contacted' && f1.next_on.length === 10 && f1.note === 'Send drawing' && f1.rev === 1, 'stage, date and note are saved together', JSON.stringify(f1));
+ok(!d.querySelector('#enquiry-portal'), 'and the card closes');
 
-click(d.querySelector('.dash-new')); await wait();
-let finishOld;
-window.__parse = () => new Promise((resolve) => { finishOld = resolve; });
-const oldBox = d.querySelector('#eqPaste'); oldBox.value = 'A customer message with sufficient length'; fire(oldBox, 'paste'); await wait(60);
-oldBox.value = 'A newer customer message'; fire(oldBox, 'input');
-finishOld(jsonOk({ fields: { contact: 'Stale contact' }, source: 'ai' })); await wait(100);
-ok(field('contact').value !== 'Stale contact', 'a late assistant response cannot fill a newer message');
-window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
+click(d.querySelector('.sales-row[data-id="L1"]') || [...d.querySelectorAll('.sales-row')].find((r) => /Existing Co/.test(r.textContent))); await wait(200);
+ok(/Existing Co/.test(text('.eq-fu .eq-head')) && /History/.test(text('.eq-fu')), 'pressing an enquiry in the list opens its card and history');
+click(act('lead-stage', '[data-stage="lost"]')); await wait(40);
+click(act('lead-follow')); await wait(60);
+ok(sent.length === 2 && /Choose a reason/.test(say()), 'Lost without a reason is stopped');
+const why = d.querySelector('.eq-fu [data-card="reason"]'); why.value = 'other'; fire(why, 'change');
+click(act('lead-follow')); await wait(60);
+ok(sent.length === 2 && /reason in the note/.test(say()), 'and Other needs a note');
+const n2 = d.querySelector('.eq-fu [data-card="note"]'); n2.value = 'Bought local'; fire(n2, 'input');
+refuse = answer({ error: 'stale', message: 'Somebody else changed this enquiry.', lead: { ...rows.find((r) => r.id === 'L1'), rev: 5, city: 'Nashik' } }, 409);
+click(act('lead-follow')); await wait(200);
+ok(/Somebody else changed/.test(say()) && d.querySelector('.eq-fu [data-card="note"]').value === 'Bought local' && /Nashik/.test(text('.eq-fu .eq-head')), 'a stale save shows the newest version and keeps the note');
+click(act('lead-follow')); await wait(200);
+ok(sent.at(-1).body.rev === 5 && sent.at(-1).body.stage === 'lost' && sent.at(-1).body.reason === 'other', 'and saves on top of it the second time');
+
+// ── editing sends only what changed ──
+click([...d.querySelectorAll('.sales-row')].find((r) => /Existing Co/.test(r.textContent))); await wait(200);
+click(act('lead-edit')); await wait(100);
+ok(field('prospect').value === 'Existing Co', 'Edit details opens the same form, filled');
+type('city', 'Satara'); click(act('lead-create')); await wait(300);
+ok(JSON.stringify(Object.keys(sent.at(-1).body).sort()) === '["city","id","rev"]', 'an edit sends the changed box and nothing else', JSON.stringify(sent.at(-1).body));
+ok(!!d.querySelector('.eq-fu'), 'and goes back to the card');
+await shut();
+
+// ── a number already on file ──
+await openForm();
+type('prospect', 'Second Co'); type('phone', '9820011111');
+ok(/already on file/.test(text('#eqDup')) && /Existing Co/.test(text('#eqDup')), 'a number on file is said at once');
+const before = sent.length;
+window.confirm = () => false; click(act('lead-dup-open') || [...d.querySelectorAll('#eqDup button')][0]); await wait(100);
+ok(field('prospect') && field('prospect').value === 'Second Co', 'Open it asks before the typed text goes');
+type('city', 'Pune'); type('source', 'phone'); type('segment', 'EPC contractor'); type('structure_type', 'Ground mount'); type('coating', 'HDG'); type('kwp', '100'); type('rate_kw', '4000');
+click(act('lead-create')); await wait(60);
+ok(sent.length === before, 'and it is not saved until one is chosen', say());
+click(act('lead-dup-new')); click(act('lead-create')); await wait(300);
+ok(sent.length === before + 1, 'Continue as new saves it');
+await shut();
+
+// ── auto-fill ──
+await openForm();
+const box = () => d.querySelector('#eqPaste');
+const paste = async (v, ms = 80) => { box().value = v; fire(box(), 'input'); fire(box(), 'paste'); await wait(ms); };
+parseCalls = 0;
+await paste('Name: Ravi Patil\nPhone: +91 98200 44444\nCity: Baramati\nNeed 500 kWp ground mount structure, HDG, about 28 MT');
+ok(field('prospect').value === 'Ravi Patil' && field('phone').value === '9820044444' && field('city').value === 'Baramati', 'pasting fills name, phone and city');
+ok(field('kwp').value === '500' && field('qty').value === '28' && field('structure_type').value === 'Ground mount' && field('coating').value === 'HDG', 'size, weight, structure and coating');
+ok(holder('source').classList.contains('miss') && holder('source').classList.contains('blink') && holder('city').classList.contains('ok'), 'what is left blinks red, what is filled is green');
+ok(parseCalls === 0, 'a message read in full costs no assistant question');
+await shut();
+
+await openForm();
+type('prospect', 'Typed Co');
+window.__parse = async (b) => { window.__sent = b; return answer({ fields: { prospect: 'AI Co', city: 'Pune', structure_type: 'Carport' }, source: 'ai' }); };
+await paste('bhai shed ke upar lagana hai, 100kw, kal call karna', 250);
+ok(parseCalls === 1 && field('prospect').value === 'Typed Co', 'the assistant is asked once, and never overwrites what was typed');
+ok(field('city').value === 'Pune' && field('structure_type').value === 'Carport', 'it fills what the quick reader could not');
+window.__parse = async () => answer({ error: 'ai_failed', message: 'down' }, 502);
+await paste('ek mail aaya hai, 200 kw ka kaam hai', 200);
+ok(field('prospect').value === 'Typed Co' && field('kwp').value === '200' && field('city').value === '', 'another message replaces what the last one filled, and the assistant being down changes nothing');
+ok(/filled/.test(text('#eqPasteMsg')), 'and it still says what was filled', text('#eqPasteMsg'));
+let finish;
+window.__parse = () => new Promise((r) => { finish = r; });
+await paste('A customer message with sufficient length');
+box().value = 'A newer customer message'; fire(box(), 'input');
+finish(answer({ fields: { city: 'Stale city' }, source: 'ai' })); await wait(100);
+ok(field('city').value !== 'Stale city', 'a late answer cannot fill a newer message');
+await shut();
+
+// ── the list ──
+const tab = (k) => d.querySelector(`[data-act="sales-tab"][data-tab="${k}"]`);
+rows = [
+  lead({ id: 'a', no: 'LD-1', prospect: 'Late Co', chase: 'chase', overdue: 3, follow_up_on: '2026-11-24', owner_sub: 'u1', owner_name: 'Amol' }),
+  lead({ id: 'b', no: 'LD-2', prospect: 'No date Co', phone: '9811122233', owner_sub: 'u2', owner_name: 'Amol' }),
+  lead({ id: 'c', no: 'LD-3', prospect: 'Later Co', chase: 'ahead', follow_up_on: '2099-01-01', owner_sub: 'u1', owner_name: 'Amol' }),
+];
+window.eval('loadSales(true)'); await wait(200);
+const count = (k) => Number((/\d+/.exec(tab(k).textContent) || [0])[0]);
+ok(count('overdue') + count('today') + count('ahead') + count('undated') === count('open') && count('open') === 3, 'every open enquiry is in exactly one of the four day tabs', ['overdue', 'today', 'ahead', 'undated', 'open'].map(count).join('/'));
+click(tab('open')); await wait(60);
+const q = d.querySelector('#salesQ'); q.value = '98111 22233'; fire(q, 'input'); await wait(60);
+ok(d.querySelectorAll('.sales-row').length === 1 && /No date Co/.test(text('.sales-row')), 'search finds a phone number however it is spaced');
 
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 dom.window.close();

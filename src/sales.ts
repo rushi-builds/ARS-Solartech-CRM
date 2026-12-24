@@ -44,10 +44,9 @@
 /**
  * The funnel, in the order a lead actually travels through it.
  *
- * `quoted` sits between `measured` and `won` and is not optional: the shop's own
- * sales instrument is a quotation (see `quote.ts`), so a lead that skipped it
- * would be a lead whose price nobody wrote down. A deal that closes without a
- * quote is entered as a quote anyway, because the customer will ask for one.
+ * The shop makes structures; it does not survey sites. There was a "Site measured"
+ * stage here and nobody used it, so it is retired: a row that still carries the
+ * key is read as Under discussion (see `leadStageOf`).
  */
 export const LEAD_STAGES = [
   {
@@ -59,16 +58,9 @@ export const LEAD_STAGES = [
   },
   {
     key: 'contacted',
-    label: 'Contacted',
-    short: 'Contacted',
+    label: 'Under discussion',
+    short: 'Discussion',
     note: 'They are reachable and the requirement is being discussed.',
-    open: true,
-  },
-  {
-    key: 'measured',
-    label: 'Site measured',
-    short: 'Measured',
-    note: 'Somebody has seen the roof or the ground and counted the tables.',
     open: true,
   },
   {
@@ -92,33 +84,50 @@ export const LEAD_STAGES = [
     note: 'They said no, or stopped answering. The reason is the useful part.',
     open: false,
   },
+  {
+    key: 'closed',
+    label: 'Closed',
+    short: 'Closed',
+    // Not a loss: a wrong number or a duplicate was never a deal, and counting it
+    // as one would drag down the win rate of whoever tidied it away.
+    note: 'It was never a deal: a wrong number, a duplicate, or not our product.',
+    open: false,
+  },
 ] as const;
 
 export type LeadStage = (typeof LEAD_STAGES)[number]['key'];
 
+/** The stage as it is used today. Old rows may carry one that is retired. */
+export function leadStageOf(stage: unknown): string {
+  return String(stage || '') === 'measured' ? 'contacted' : String(stage || '');
+}
+
 /** A lead in play: still being worked. The only kind that can be followed up. */
 export function leadIsOpen(stage: string): boolean {
-  const found = LEAD_STAGES.find((s) => s.key === stage);
+  const key = leadStageOf(stage);
+  const found = LEAD_STAGES.find((s) => s.key === key);
   return !!(found && found.open);
 }
 
 /** A lead that reached an end. It does not move again (see `leadMayMove`). */
 export function leadIsClosed(stage: string): boolean {
-  return stage === 'won' || stage === 'lost';
+  return stage === 'won' || stage === 'lost' || stage === 'closed';
 }
 
 export function leadStageLabel(stage: string): string {
+  // History keeps the word that was true when it was written.
+  if (stage === 'measured') return 'Site measured';
   return LEAD_STAGES.find((s) => s.key === stage)?.label || stage || 'New';
 }
 
 /** How far along the funnel a lead is, for sorting and for a bar's width. */
 export function leadProgress(stage: string): number {
-  const i = LEAD_STAGES.findIndex((s) => s.key === stage);
+  const i = LEAD_STAGES.findIndex((s) => s.key === leadStageOf(stage));
   if (i < 0) return 0;
   // `lost` is not "the far end". It is off the funnel, and drawing it as the
   // rightmost step would make a loss look like the most progressed deal.
-  if (stage === 'lost') return 0;
-  return Math.round((i / (LEAD_STAGES.length - 1)) * 100);
+  if (stage === 'lost' || stage === 'closed') return 0;
+  return Math.round((i / LEAD_STAGES.findIndex((s) => s.key === 'won')) * 100);
 }
 
 /**
@@ -130,25 +139,34 @@ export function leadProgress(stage: string): number {
  * a deal back into discussion, and a field nobody may correct is a field people
  * lie in. What is refused is leaving an end: a won lead is an order and a lost
  * lead is a decision.
+ *
+ * `correct` is the one way out, for a button pressed by mistake. It is refused
+ * once an order hangs on the lead: that is no longer a mistake to undo here.
  */
-export function leadMayMove(from: string, to: string): { ok: boolean; why?: string } {
+export function leadMayMove(
+  from: string, to: string, opts: { correct?: boolean; orderId?: string | null } = {},
+): { ok: boolean; why?: string } {
   if (from === to) return { ok: true };
-  const known = LEAD_STAGES.some((s) => s.key === to);
+  // `measured` is retired, not unknown: an old tab may still send it.
+  const known = LEAD_STAGES.some((s) => s.key === leadStageOf(to));
   if (!known) return { ok: false, why: `"${to}" is not a stage a lead can be in.` };
-  if (leadIsClosed(from)) {
+  if (leadIsClosed(from) && opts.orderId) {
+    return { ok: false, why: `This enquiry is linked to order ${opts.orderId}. Make the change on the order.` };
+  }
+  if (leadIsClosed(from) && !opts.correct) {
     const label = leadStageLabel(from);
     return {
       ok: false,
       why: from === 'won'
         ? 'This lead is won and is an order now. Put the change on the order, not on the enquiry that produced it.'
-        : 'This lead is closed as lost. If the customer has come back, open a new enquiry against them - the old one is the record of why it was lost.',
+        : `This enquiry is ${label.toLowerCase()}. If the customer has come back, add a new enquiry. If it was marked by mistake, correct it with a reason.`,
     };
   }
   if (to === 'won' && from === 'new') {
     // Not an error, a warning worth saying out loud: a win with no contact and
     // no measurement is almost always a mis-click, and if it is real the record
     // simply has an empty history.
-    return { ok: true, why: 'Moving straight to won from New. That is allowed, but there is no contact, measurement or quotation on this lead.' };
+    return { ok: true, why: 'Moving straight to won from New. That is allowed, but there is no discussion or quotation on this lead.' };
   }
   return { ok: true };
 }
@@ -163,20 +181,38 @@ export function leadMayMove(from: string, to: string): { ok: boolean; why?: stri
  * getting the phone to ring is worth the money.
  */
 export const LEAD_SOURCES = [
-  { key: 'referral', label: 'Referral', note: 'Somebody who has already bought sent them.' },
-  { key: 'repeat', label: 'Repeat customer', note: 'They bought before.' },
-  { key: 'walk-in', label: 'Walk-in', note: 'They turned up at the works.' },
-  { key: 'tender', label: 'Tender', note: 'A quoted tender, public or private.' },
-  { key: 'digital', label: 'Digital', note: 'Website, Google, IndiaMART, a WhatsApp group.' },
-  { key: 'dealer', label: 'Dealer / channel', note: 'Through somebody who sells on the shop\'s behalf.' },
-  { key: 'field', label: 'Field visit', note: 'Somebody from the shop found them.' },
-  { key: 'other', label: 'Other', note: 'Anything the list does not name.' },
+  { key: 'indiamart', label: 'IndiaMART', note: 'An IndiaMART enquiry.', pick: true },
+  { key: 'website', label: 'Website', note: 'The enquiry form on the site.', pick: true },
+  { key: 'whatsapp', label: 'WhatsApp', note: 'They messaged first.', pick: true },
+  { key: 'phone', label: 'Phone call', note: 'They rang.', pick: true },
+  { key: 'referral', label: 'Reference', note: 'Somebody who knows the shop sent them.', pick: true },
+  { key: 'repeat', label: 'Old customer', note: 'They bought before.', pick: true },
+  { key: 'exhibition', label: 'Exhibition', note: 'Met at a show.', pick: true },
+  { key: 'dealer', label: 'Dealer', note: 'Through somebody who sells on the shop\'s behalf.', pick: true },
+  { key: 'other', label: 'Other', note: 'Anything the list does not name; the words go beside it.', pick: true },
+  // Not offered any more. Old enquiries still carry them and still read properly.
+  { key: 'digital', label: 'Online', note: 'Recorded before the channels were told apart.', pick: false },
+  { key: 'walk-in', label: 'Walk-in', note: 'They turned up at the works.', pick: false },
+  { key: 'tender', label: 'Tender', note: 'A quoted tender, public or private.', pick: false },
+  { key: 'field', label: 'Field visit', note: 'Somebody from the shop found them.', pick: false },
 ] as const;
 
 export type LeadSource = (typeof LEAD_SOURCES)[number]['key'];
 
 export function leadSourceLabel(key: string): string {
   return LEAD_SOURCES.find((s) => s.key === key)?.label || (key || 'Other');
+}
+
+// ------------------------------------------------------------------ priority
+
+export const LEAD_PRIORITIES = ['High', 'Medium', 'Low'] as const;
+
+/** Old enquiries were marked Hot, Warm or Cold. Same three steps, plainer words. */
+export function leadPriorityOf(v: unknown): string | null {
+  const t = String(v ?? '').trim();
+  if (!t) return null;
+  const old: Record<string, string> = { hot: 'High', warm: 'Medium', cold: 'Low' };
+  return old[t.toLowerCase()] || LEAD_PRIORITIES.find((p) => p.toLowerCase() === t.toLowerCase()) || t;
 }
 
 // ------------------------------------------------------------ why it was lost
@@ -192,8 +228,8 @@ export function leadSourceLabel(key: string): string {
  */
 export const LOST_REASONS = [
   { key: 'rate', label: 'Rate too high', fixes: 'Pricing' },
-  { key: 'competitor', label: 'Competitor won it', fixes: 'Offer' },
-  { key: 'no-decision', label: 'Went quiet', fixes: 'Follow-up' },
+  { key: 'competitor', label: 'Went to a competitor', fixes: 'Offer' },
+  { key: 'no-decision', label: 'No response', fixes: 'Follow-up' },
   { key: 'site', label: 'Site not ready', fixes: 'Timing' },
   { key: 'finance', label: 'Their finance fell through', fixes: 'Timing' },
   { key: 'capacity', label: 'We could not take it on', fixes: 'Capacity' },
@@ -201,10 +237,19 @@ export const LOST_REASONS = [
   { key: 'other', label: 'Other', fixes: '-' },
 ] as const;
 
+/** Why an enquiry was closed without ever being a deal. */
+export const CLOSE_REASONS = [
+  { key: 'wrong-number', label: 'Wrong number' },
+  { key: 'duplicate', label: 'Duplicate' },
+  { key: 'cancelled', label: 'Requirement cancelled' },
+  { key: 'not-ours', label: 'Not our product' },
+  { key: 'other', label: 'Other' },
+] as const;
+
 export type LostReason = (typeof LOST_REASONS)[number]['key'];
 
 export function lostReasonLabel(key: string): string {
-  return LOST_REASONS.find((r) => r.key === key)?.label || '';
+  return [...LOST_REASONS, ...CLOSE_REASONS].find((r) => r.key === key)?.label || '';
 }
 
 /**
@@ -215,13 +260,14 @@ export function lostReasonLabel(key: string): string {
  * it is refused at the door rather than left to be filled in later, which it
  * never is.
  */
-export function leadLostProblem(reason: string | null | undefined, note?: string | null): string {
+export function leadLostProblem(
+  reason: string | null | undefined, note?: string | null, stage: 'lost' | 'closed' = 'lost',
+): string {
   const key = String(reason || '').trim();
-  if (!key) return 'A lost lead needs a reason. "Went quiet" is a reason; an empty box is not.';
-  if (!LOST_REASONS.some((r) => r.key === key)) return `"${key}" is not one of the reasons a deal is marked lost.`;
-  if (key === 'other' && !String(note || '').trim()) {
-    return 'Choose "Other" and then say what happened - the box beside it is the whole value of that option.';
-  }
+  if (!key) return `Choose a reason for ${stage === 'closed' ? 'Closed' : 'Lost'}.`;
+  const list: ReadonlyArray<{ key: string }> = stage === 'closed' ? CLOSE_REASONS : LOST_REASONS;
+  if (!list.some((r) => r.key === key)) return `"${key}" is not one of the reasons for ${stage === 'closed' ? 'Closed' : 'Lost'}.`;
+  if (key === 'other' && !String(note || '').trim()) return 'For "Other", write what happened in the note.';
   return '';
 }
 
@@ -332,6 +378,10 @@ export type LeadMoney = {
   value?: number | null;
   /** What a quotation for this lead actually came to, when one went out. */
   quoted?: number | null;
+  /** The price given to the customer, per kg or per kW, and the steel in MT. */
+  rate_kg?: number | null;
+  rate_kw?: number | null;
+  mt?: number | null;
 };
 
 /**
@@ -342,6 +392,8 @@ export type LeadMoney = {
  * it were one kind of fact:
  *
  *  - `quoted`   - a quotation went out; that is the number the customer saw.
+ *  - `rate`     - the price per kg or per kW told to the customer, times the
+ *                 size. Per kg wins when both are there: steel is what is sold.
  *  - `estimate` - the rep typed a value.
  *  - `kwp`      - nothing else, so the shop's own rate per kWp is applied.
  *
@@ -352,9 +404,12 @@ export type LeadMoney = {
 export function leadValue(
   lead: LeadMoney,
   ratePerKwp: number,
-): { amount: number; source: 'quoted' | 'estimate' | 'kwp' | 'none' } {
+): { amount: number; source: 'quoted' | 'rate' | 'estimate' | 'kwp' | 'none' } {
   const quoted = Number(lead.quoted);
   if (isFinite(quoted) && quoted > 0) return { amount: round2(quoted), source: 'quoted' };
+  const pos = (v: unknown) => (Number(v) > 0 && isFinite(Number(v)) ? Number(v) : 0);
+  if (pos(lead.rate_kg) && pos(lead.mt)) return { amount: round2(pos(lead.rate_kg) * pos(lead.mt) * 1000), source: 'rate' };
+  if (pos(lead.rate_kw) && pos(lead.kwp)) return { amount: round2(pos(lead.rate_kw) * pos(lead.kwp)), source: 'rate' };
   const typed = Number(lead.value);
   if (isFinite(typed) && typed > 0) return { amount: round2(typed), source: 'estimate' };
   const kwp = Number(lead.kwp);
@@ -472,7 +527,8 @@ export function leadFunnel(leads: LeadRow[], today: string, ratePerKwp: number) 
   let dueToday = 0;
 
   for (const lead of leads) {
-    const stage = LEAD_STAGES.some((s) => s.key === lead.stage) ? lead.stage : 'new';
+    const known = leadStageOf(lead.stage);
+    const stage = LEAD_STAGES.some((s) => s.key === known) ? known : 'new';
     const money = leadValue(lead as any, ratePerKwp);
     if (!by[stage]) by[stage] = { count: 0, amount: 0 };
     by[stage].count += 1;
@@ -554,10 +610,8 @@ export function repScoreboard(leads: LeadRow[], today: string, ratePerKwp: numbe
     // hides the quotes behind the outcome rewards only the wins.
     const stageIdx = LEAD_STAGES.findIndex((s) => s.key === lead.stage);
     const quotedIdx = LEAD_STAGES.findIndex((s) => s.key === 'quoted');
-    if (lead.stage === 'lost' || stageIdx >= quotedIdx) {
-      if (stageIdx >= quotedIdx && lead.stage !== 'lost') line.quoted += 1;
-      else if (lead.stage === 'lost' && lead.quoted) line.quoted += 1;
-    }
+    const ended = lead.stage === 'lost' || lead.stage === 'closed';
+    if (ended ? lead.quoted : stageIdx >= quotedIdx) line.quoted += 1;
     if (leadIsOpen(lead.stage)) {
       line.open += 1;
       line.inPlayAmount = round2(line.inPlayAmount + money.amount);
@@ -593,7 +647,7 @@ export function leadProblems(lead: Partial<LeadRow> & { customer?: string | null
   const out: string[] = [];
   const name = String((lead as any).prospect || lead.customer || '').trim();
   if (!name) out.push('Who is it? A lead needs a name - the company, or the person who rang.');
-  const stage = String(lead.stage || 'new');
+  const stage = leadStageOf(lead.stage) || 'new';
   if (!LEAD_STAGES.some((s) => s.key === stage)) {
     out.push(`"${stage}" is not a stage a lead can be in.`);
   }
@@ -608,8 +662,12 @@ export function leadProblems(lead: Partial<LeadRow> & { customer?: string | null
   if (String(lead.source || '').trim() && !LEAD_SOURCES.some((s) => s.key === lead.source)) {
     out.push(`"${lead.source}" is not one of the ways an enquiry arrives.`);
   }
-  if (stage === 'lost') {
-    const why = leadLostProblem(field(lead, 'lostReason', 'lost_reason'), field(lead, 'lostNote', 'lost_note'));
+  for (const [k, label] of [['mt', 'Steel tonnage'], ['rate_kg', 'Rate per kg'], ['rate_kw', 'Rate per kW'], ['monthly_bill', 'Monthly bill']] as const) {
+    const v = (lead as any)[k];
+    if (v != null && String(v) !== '' && (!isFinite(Number(v)) || Number(v) < 0)) out.push(`${label} must be zero or more.`);
+  }
+  if (stage === 'lost' || stage === 'closed') {
+    const why = leadLostProblem(field(lead, 'lostReason', 'lost_reason'), field(lead, 'lostNote', 'lost_note'), stage);
     if (why) out.push(why);
   }
   // A lead in play with no next date is a lead nobody will ring. It is not an
@@ -646,9 +704,10 @@ export function leadNext(lead: LeadRow, today: string): string {
       ? 'Won, and the order is raised.'
       : 'Won, but no order is raised yet. That is the next form.';
   }
-  if (lead.stage === 'lost') {
+  if (lead.stage === 'lost' || lead.stage === 'closed') {
+    const word = leadStageLabel(lead.stage);
     const why = lostReasonLabel(String(field(lead, 'lostReason', 'lost_reason') || ''));
-    return why ? `Closed: ${why.toLowerCase()}.` : 'Closed as lost.';
+    return why ? `${word}: ${why.toLowerCase()}.` : `${word}.`;
   }
   const chase = leadChase(lead, today);
   if (chase === 'undated') return 'No follow-up date. Nobody is going to ring them.';
@@ -713,8 +772,8 @@ export function sanitizeLeadParse(raw: any): Record<string, string> {
   if (coating) out.coating = coating;
   const kind = pick(raw.segment, LEAD_PARSE_TYPES);
   if (kind) out.segment = kind;
-  const prio = pick(raw.priority, ['Hot', 'Warm', 'Cold']);
-  if (prio) out.priority = prio;
+  const prio = leadPriorityOf(raw.priority);
+  if (prio && (LEAD_PRIORITIES as readonly string[]).includes(prio)) out.priority = prio;
   const days = Number(raw.follow_up_in_days);
   if (Number.isInteger(days) && days >= 0 && days <= 60) out.follow_up_days = String(days);
   return out;

@@ -9256,49 +9256,59 @@ function quoteRowHtml(q, today) {
  */
 
 async function loadSales(force) {
-  const D = S.sales;
-  if (D.loading || (D.fresh && !force)) return;
-  S.sales = { ...D, loading: true, error: '' };
+  if (S.sales.loading || (S.sales.fresh && !force)) return;
+  S.sales = { ...S.sales, loading: true, error: '' };
   if (S.view === 'sales') render();
   try {
     const res = await api('/api/leads');
+    // Spread what is there *now*: the search and the tab may have changed while
+    // the request was out, and the copy from before it would put them back.
     S.sales = {
-      ...D,
+      ...S.sales,
       rows: res.leads || [],
       stages: res.stages || [],
       sources: res.sources || [],
       lostReasons: res.lostReasons || [],
-      funnel: res.funnel || null,
+      closeReasons: res.closeReasons || [],
       lost: res.lost || null,
       reps: res.reps || [],
       targets: res.targets || null,
-      rate: Number(res.ratePerKwp) || 0,
       today: res.today || '',
       fresh: true, loading: false, failed: false, error: '',
     };
   } catch (e) {
-    S.sales = { ...D, rows: [], fresh: false, loading: false, failed: true, error: e.message };
+    // A list already on screen is better than an error where it was.
+    S.sales = { ...S.sales, loading: false, failed: !S.sales.fresh, error: e.message };
   }
   if (S.view === 'sales') render();
 }
 
-async function loadLead(id) {
-  S.lead = { ...S.lead, id, loading: true, error: '', row: null, touches: [] };
+let leadRequestSeq = 0;
+/** One enquiry, opened as the follow-up card over whatever is on screen. */
+async function loadLead(id, o = {}) {
+  const seq = ++leadRequestSeq;
+  if (!eqHost()) EQ_OPENER = document.activeElement;   // focus goes back here when the card closes
+  S.lead = { ...eqNone(), id, loading: true, fresh: !!o.fresh };
   if (S.view === 'sales') render();
+  let next;
   try {
-    const res = await api('/api/leads/' + encodeURIComponent(id));
-    S.lead = { id, row: res.lead, touches: res.touches || [], loading: false, error: '', form: null };
+    // The card's stages and reasons come with the list, which the other tabs do not load.
+    const [res] = await Promise.all([api('/api/leads/' + encodeURIComponent(id)), S.sales.fresh ? null : loadSales()]);
+    next = { row: res.lead, touches: res.touches || [], card: eqCardOf(res.lead, o.callIn) };
   } catch (e) {
-    S.lead = { id, row: null, touches: [], loading: false, error: e.message, form: null };
+    next = { error: e.message };
   }
+  if (seq !== leadRequestSeq || S.lead.id !== id) return;   // closed, or another one opened meanwhile
+  S.lead = { ...eqNone(), id, fresh: !!o.fresh, ...next };
   if (S.view === 'sales') render();
 }
 
 /** How a lead's money is described, in the shop's words rather than in code. */
 const VALUE_SOURCE = {
   quoted: 'quoted',
-  estimate: 'estimate',
-  kwp: 'at your rate',
+  rate: 'quoted rate',
+  estimate: 'estimated',
+  kwp: 'at shop rate',
   none: 'not valued',
 };
 
@@ -9311,42 +9321,10 @@ function inrShort(n) {
   return '₹' + Math.round(v);
 }
 
-/** The dates a shop actually types, as buttons: today, tomorrow, next week. */
-function quickDateButtons(id) {
-  const today = (S.sales && S.sales.today) || todayLocal();
-  const add = (iso, d) => {
-    const t = Date.parse(iso + 'T00:00:00Z');
-    return new Date(t + d * 86400000).toISOString().slice(0, 10);
-  };
-  return `
-    <span class="inline" style="gap:6px">
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="1">Tomorrow</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="3">In 3 days</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="7">Next week</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="0" title="${esc(add(today, 0))}">Today</button>
-    </span>`;
-}
-
 /** The whole desk. */
 function viewSales() {
   const D = S.sales;
   if (!D.fresh && !D.loading && !D.failed) loadSales();
-  // An open lead is a drawer over the board, not a separate page: a rep works
-  // down a call list and opens four in a row, and losing the list between them
-  // is the difference between a tool and a form.
-  if (S.lead.id === '__new__') {
-    // A sheet nobody may save is a form that lies. The button is hidden without
-    // `lead`, and this is the second half of that: reaching it by any other way
-    // gets a sentence rather than a save that fails.
-    if (!cap('lead')) {
-      return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
-        An admin can give it in Access control, under Sales & CRM.</div></div>`;
-    }
-    // Draw the list behind the sheet. The sheet itself is mounted at body level
-    // so an animated page cannot become the containing block for a fixed overlay.
-  }
-  if (S.lead.id && S.lead.id !== '__new__') return leadDrawerHtml();
-
   if (!D.fresh) {
     return `<div class="card">${D.failed
       ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span>
@@ -9357,29 +9335,26 @@ function viewSales() {
   }
 
   const today = D.today || todayLocal();
-  const rows = (D.rows || []).filter((l) => {
-    if (D.owner && String(l.owner_name || '') !== D.owner) return false;
-    const q = String(D.q || '').trim().toLowerCase();
-    if (!q) return true;
-    return [l.no, l.prospect, l.project, l.site, l.phone, l.contact, l.owner_name]
-      .filter(Boolean).join(' ').toLowerCase().includes(q);
-  });
+  // The person filter is about whose work this is, so the figures above follow it.
+  // The search is about finding one row, so they do not.
+  const mine = (D.rows || []).filter((l) => !D.owner || String(l.owner_sub || 'none') === D.owner);
+  const rows = mine.filter((l) => salesFound(l, D.q));
 
+  // Every open enquiry is in exactly one of the first four, so nobody is missed.
+  const by = (key) => salesFiltered(rows, key).length;
   const tabs = [
-    { key: 'today', label: 'Today', count: rows.filter((l) => l.chase === 'chase' || l.chase === 'today').length },
-    { key: 'open', label: 'Open', count: rows.filter((l) => l.open).length },
-    // "No date" left the reader asking *date of what*. Every tab here is a state
-    // of the follow-up, so the label says so.
-    { key: 'undated', label: 'Date pending', count: rows.filter((l) => l.chase === 'undated').length },
-    { key: 'won', label: 'Won', count: rows.filter((l) => l.stage === 'won').length },
-    { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
-    { key: 'all', label: 'All enquiries', count: rows.length },
-  ];
+    { key: 'overdue', label: 'Overdue' }, { key: 'today', label: 'Today' },
+    { key: 'ahead', label: 'Upcoming' }, { key: 'undated', label: 'No date' },
+    { key: 'open', label: 'All open' }, { key: 'won', label: 'Won' }, { key: 'lost', label: 'Lost' },
+    { key: 'closed', label: 'Closed' }, { key: 'all', label: 'All enquiries' },
+  ].map((t) => ({ ...t, count: by(t.key) })).filter((t) => t.key !== 'closed' || t.count || D.filter === 'closed');
   const tab = tabs.find((t) => t.key === D.filter) ? D.filter
     : (tabs.find((t) => t.count > 0) || tabs[0]).key;
-  const shown = salesFiltered(rows, tab, today);
+  const shown = salesFiltered(rows, tab);
+  const page = shown.slice(0, D.limit || 100);
+  const people = salesOwners(D.rows || []);
 
-  const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
+  const fn = salesCount(mine);
 
   // Four facts about the month, and the foot of each says what the number means
   // rather than what it is worth. Two rules, and they are the same rule twice:
@@ -9399,49 +9374,48 @@ function viewSales() {
         // A value of zero on work that exists is not "worth nothing": nobody has
         // priced it yet. Saying so is the difference between a quiet month and a
         // pipeline nobody has quoted.
-        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value` : 'value not quoted yet'),
+        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value${fn.guessed ? `, ${fn.guessed} estimated` : ''}` : 'value not quoted yet'),
       'accent')}
-    ${kpiTile('Converted', fn.won,
-      fn.won ? `${inrShort(fn.wonAmount)} won` : 'no enquiries converted yet', 'green')}
+    ${kpiTile('Won', fn.won,
+      fn.won ? `${inrShort(fn.wonAmount)}, ${fn.ordered} with an order` : 'no enquiries won yet', 'green')}
     ${kpiTile('Follow-ups due', calls,
       fn.overdue ? `${fn.overdue} overdue, ${fn.dueToday || 0} due today` : (calls ? 'all due today' : 'nothing due today'),
       fn.overdue ? 'amber' : 'blue')}
     ${kpiTile('Win rate', fn.winRate === null || fn.winRate === undefined ? '-' : `${fn.winRate}%`,
-      fn.decided ? `from ${fn.decided} closed enquir${fn.decided === 1 ? 'y' : 'ies'}` : 'no enquiry closed yet',
+      fn.decided ? `from ${fn.decided} won or lost` : 'nothing won or lost yet',
       fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'))}
   </div>
 
   ${salesTargetBand(D, today)}
 
   <div class="card flush" style="margin-top:14px">
-    <div class="card-head">
+    <div class="card-head sales-listhead">
       <div class="lead">
         <span class="head-ico grey">${icon('rupee')}</span>
-        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} lead${shown.length === 1 ? '' : 's'}</h3></div>
+        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} enquir${shown.length === 1 ? 'y' : 'ies'}</h3></div>
       </div>
       <div class="inline">
         <label class="search-wrap">${icon('search')}
-          <input class="search" id="salesQ" placeholder="Search name, site, phone, rep…" value="${esc(D.q || '')}" />
+          <input class="search" id="salesQ" placeholder="Search name, phone, city, LD no…" value="${esc(D.q || '')}" />
         </label>
-        ${cap('lead') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
       </div>
     </div>
     <div class="sales-tabs">
       ${tabs.map((t) => `<button class="sales-tab${t.key === tab ? ' on' : ''}" data-act="sales-tab" data-tab="${t.key}">
         ${esc(t.label)}<b>${t.count}</b></button>`).join('')}
-      ${D.reps.length > 1 ? `<label class="sales-owner">
-        <span class="hint">Rep</span>
+      ${people.length > 1 ? `<label class="sales-owner">
+        <span class="hint">Sales person</span>
         <select data-act="sales-owner">
           <option value="">Everybody</option>
-          ${D.reps.map((r) => `<option value="${esc(r.name)}"${D.owner === r.name ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}
+          ${people.map((p) => `<option value="${esc(p.sub)}"${D.owner === p.sub ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
         </select></label>` : ''}
     </div>
-    ${shown.length ? `<div class="sales-list">${shown.map((l) => salesRowHtml(l, today)).join('')}</div>`
+    ${shown.length ? `<div class="sales-list">${page.map((l) => salesRowHtml(l, today)).join('')}</div>
+        ${shown.length > page.length ? `<div class="sales-more"><button class="btn small" data-act="sales-more">Show ${Math.min(100, shown.length - page.length)} more</button>
+          <small class="hint">${page.length} of ${shown.length}</small></div>` : ''}`
       : `<div class="empty"><span class="empty-ico">${icon('rupee')}</span>
-           <div>${rows.length ? 'Nothing in this tab.' : 'No enquiry is recorded yet.'}</div>
-           <small class="hint">${rows.length ? 'Try another tab, or clear the search.'
-             : 'Every order starts as a phone call. Record it here and it will not be forgotten.'}</small>
-           ${rows.length ? '' : (cap('lead') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
+           <div>${rows.length ? 'Nothing in this tab.' : (D.q ? 'No enquiry matches this search.' : 'No enquiries yet.')}</div>
+           ${D.q && rows.length ? `<button class="btn small" data-act="sales-tab" data-tab="all" style="margin-top:12px">Show ${rows.length} found in other tabs</button>` : ''}
          </div>`}
   </div>
 
@@ -9644,7 +9618,7 @@ function dashMember(D) {
   const name = (file && file.name) || (line && line.name) || team.name || 'This member';
   const leads = (file && file.leads) || [];
   const orders = (file && file.recent) || [];
-  const open = leads.filter((l) => !l.closed_at && l.stage !== 'won' && l.stage !== 'lost');
+  const open = leads.filter((l) => !l.closed_at && !['won', 'lost', 'closed'].includes(l.stage));
   const won = leads.filter((l) => l.stage === 'won');
   const lost = leads.filter((l) => l.stage === 'lost');
   const openValue = open.reduce((n, l) => n + (Number(l.value) || 0), 0);
@@ -9659,9 +9633,8 @@ function dashMember(D) {
   // of names is a directory; this is the file somebody reads before a review.
   const stageRows = [
     { key: 'new', label: 'New' },
-    { key: 'contacted', label: 'Contacted' },
-    { key: 'measured', label: 'Measured' },
-    { key: 'quoted', label: 'Quoted' },
+    { key: 'contacted', label: 'Under discussion' },
+    { key: 'quoted', label: 'Quotation sent' },
   ].map((r) => {
     const here = open.filter((l) => l.stage === r.key);
     return { ...r, count: here.length, value: here.reduce((n, l) => n + (Number(l.value) || 0), 0) };
@@ -10103,7 +10076,6 @@ function dashStar(D) {
         <div><p class="sc-eyebrow">${esc(when)}</p><h2>Nothing booked yet</h2></div></div></div>
       <div class="star-body">
         <p class="star-quiet">The first order of the day lands here with the person who brought it.</p>
-        <button class="sc-btn" data-act="lead-new">${icon('plus')} Add an enquiry</button>
       </div>
     </div>`;
   }
@@ -10273,7 +10245,6 @@ function dashDay(d, date, month) {
     </div>
     <div class="sc-day-foot">
       <span class="sc-day-foot-time">All times in India time</span>
-      ${cap('lead') ? `<button class="sc-day-add" data-act="lead-new">${icon('plus')} Add for this day</button>` : ''}
     </div>
   </div>`;
 }
@@ -10521,7 +10492,7 @@ function dashForecast(D) {
     </div>
     <div class="fc-odds">
       ${(p.odds || []).filter((o) => o.key !== 'won').map((o) => `<span class="${o.assumed ? 'thin' : ''}">
-        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Contacted' : (o.key === 'measured' ? 'Measured' : 'Quoted')))}
+        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Under discussion' : 'Quotation sent'))}
         <b>${o.rate}%</b>${o.assumed ? '<i>assumed</i>' : ''}</span>`).join('')}
     </div>
   </div>`;
@@ -10601,7 +10572,7 @@ function viewSalesDash() {
         data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>
     <div class="dash-bar-tools">
-      ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
+      ${tab === 'desk' && cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>New Enquiry</span></button>` : ''}
     </div>
   </div>
   <div class="dash-body">
@@ -10614,35 +10585,72 @@ function viewSalesDash() {
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
-function salesFiltered(rows, tab, today) {
-  const list = [...rows];
-  if (tab === 'today') {
-    return list.filter((l) => l.chase === 'chase' || l.chase === 'today')
-      .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+function salesFiltered(rows, tab) {
+  const soonest = (a, b) => (String(a.follow_up_on || '9999') + (a.follow_up_time || '99')).localeCompare(String(b.follow_up_on || '9999') + (b.follow_up_time || '99'));
+  if (tab === 'overdue') return rows.filter((l) => l.chase === 'chase').sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  if (tab === 'today') return rows.filter((l) => l.chase === 'today').sort(soonest);
+  if (tab === 'ahead') return rows.filter((l) => l.chase === 'ahead').sort(soonest);
+  if (tab === 'undated') return rows.filter((l) => l.chase === 'undated');
+  if (tab === 'open') return rows.filter((l) => l.open).sort(soonest);
+  if (tab === 'won' || tab === 'lost' || tab === 'closed') return rows.filter((l) => l.stage === tab);
+  return [...rows];
+}
+
+/** Whether a row is what was typed. Every word has to be somewhere in it, and a
+ * number is matched on its digits, so 98200 11111 finds 9820011111. */
+function salesFound(l, q) {
+  const text = String(q || '').trim().toLowerCase();
+  if (!text) return true;
+  const digits = text.replace(/\D/g, '');
+  if (digits.length >= 4 && /^[\d\s+()-]+$/.test(text)
+    && [l.phone, l.whatsapp].some((p) => String(p || '').replace(/\D/g, '').includes(eqDigits(digits)))) return true;
+  const hay = [l.no, l.prospect, l.project, l.site, l.city, l.phone, l.whatsapp, l.email, l.contact, l.owner_name,
+    l.source_label, l.segment, l.structure_type, l.coating, l.order_id].filter(Boolean).join(' ').toLowerCase();
+  return text.split(/\s+/).every((w) => hay.includes(w));
+}
+
+/** Who the enquiries on this list belong to, by account, so a renamed person keeps their rows. */
+function salesOwners(rows) {
+  const map = new Map();
+  rows.forEach((l) => map.set(String(l.owner_sub || 'none'), l.owner_sub ? (l.owner_name || 'Former user') : 'Not assigned'));
+  return [...map].map(([sub, name]) => ({ sub, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The figures over the list, counted from the rows it shows. */
+function salesCount(rows) {
+  const fn = { by: {}, inPlay: 0, inPlayAmount: 0, guessed: 0, won: 0, wonAmount: 0, ordered: 0, lost: 0, overdue: 0, dueToday: 0 };
+  for (const l of rows) {
+    const amount = Number(l.value_calc) || 0;
+    const step = fn.by[l.stage] || (fn.by[l.stage] = { count: 0, amount: 0 });
+    step.count += 1;
+    step.amount += amount;
+    if (l.open) {
+      fn.inPlay += 1;
+      fn.inPlayAmount += amount;
+      if (l.value_source === 'estimate' || l.value_source === 'kwp') fn.guessed += 1;
+      if (l.chase === 'chase') fn.overdue += 1;
+      if (l.chase === 'today') fn.dueToday += 1;
+    } else if (l.stage === 'won') {
+      fn.won += 1;
+      fn.wonAmount += amount;
+      if (l.order_id) fn.ordered += 1;
+    } else if (l.stage === 'lost') fn.lost += 1;
   }
-  if (tab === 'open') {
-    return list.filter((l) => l.open)
-      .sort((a, b) => (a.chase === 'undated' ? 1 : 0) - (b.chase === 'undated' ? 1 : 0)
-        || String(a.follow_up_on || '9999').localeCompare(String(b.follow_up_on || '9999')));
-  }
-  if (tab === 'undated') return list.filter((l) => l.chase === 'undated');
-  if (tab === 'won') return list.filter((l) => l.stage === 'won');
-  if (tab === 'lost') return list.filter((l) => l.stage === 'lost');
-  void today;
-  return list;
+  fn.decided = fn.won + fn.lost;
+  fn.winRate = fn.decided ? Math.round((fn.won / fn.decided) * 100) : null;
+  return fn;
 }
 
 /** One lead, as a line on the board. */
 function salesRowHtml(l, today) {
   const late = l.chase === 'chase';
   const tone = late ? 'late' : (l.chase === 'today' ? 'today' : (l.chase === 'undated' ? 'undated' : ''));
-  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}" role="button" tabindex="0">
     <div class="sales-who">
-      <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
-        : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
+      <div class="sales-name">${esc(l.prospect)}</div>
       <small class="sub-line">
         ${l.channel ? `<span class="src-chip" title="Arrived by itself from ${esc(l.channel_label)}">${esc(l.channel_label)}</span>` : ''}
-        ${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}
+        ${esc([l.no, l.city || l.site, l.project].filter(Boolean).join(' · '))}
       </small>
     </div>
     <div class="sales-stage">
@@ -10651,23 +10659,23 @@ function salesRowHtml(l, today) {
     </div>
     <div class="sales-money">
       <b>${inrShort(l.value_calc)}</b>
-      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kWp' : ''}</small>
+      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kW' : ''}</small>
     </div>
     <div class="sales-when">
       ${l.open
         ? (late ? `<span class="sales-due late">${l.overdue}d late</span>`
-          : (l.chase === 'today' ? `<span class="sales-due today">today</span>`
+          : (l.chase === 'today' ? `<span class="sales-due today">${l.follow_up_time ? esc(eqClock(l.follow_up_time)) : 'today'}</span>`
             : (l.chase === 'undated' ? `<span class="sales-due undated">no date</span>`
-              : `<span class="sales-due">${fmt(String(l.follow_up_on || ''))}</span>`)))
+              : `<span class="sales-due">${eqWhen(l)}</span>`)))
         : `<span class="sales-due">${l.closed_at ? fmt(String(l.closed_at)) : ''}</span>`}
-      <small class="sub-line">${esc(l.owner_name || 'unassigned')}</small>
+      <small class="sub-line">${esc(l.owner_name || 'Not assigned')}</small>
     </div>
   </div>`;
 }
 
 /** The funnel, drawn as a row of counters rather than a chart nobody reads. */
 function salesFunnelCard(D, fn) {
-  const stages = (D.stages || []).filter((s) => s.key !== 'lost');
+  const stages = (D.stages || []).filter((s) => s.key !== 'lost' && s.key !== 'closed');
   const total = Math.max(1, ...stages.map((s) => (fn.by[s.key] || {}).count || 0));
   return `<div class="card" style="margin-top:14px">
     <div class="drawer-sec-head">
@@ -10685,7 +10693,7 @@ function salesFunnelCard(D, fn) {
         </div>`;
       }).join('')}
     </div>
-    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided dealt${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
+    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided deal${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
   </div>`;
 }
 
@@ -10736,294 +10744,95 @@ function salesRepCard(D) {
   </div>`;
 }
 
-/** Target against what has actually been booked. */
+/** The month's target against what was won, for the company and for each person who has one. */
 function salesTargetBand(D, today) {
   const T = (D.targets || {}).shop;
+  const reps = (D.targets || {}).reps || [];
   const month = (D.targets || {}).month || today.slice(0, 7);
   const monthLabel = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric' });
-  if (!T || !T.target) {
+  const has = T && T.target;
+  if (!has && !reps.length) {
     return `<div class="card" style="margin-top:14px">
       <div class="note"><strong>No target for ${esc(monthLabel)}.</strong>
-        A target is what turns "we booked twelve" into "we are behind".
         ${cap('ovr') ? `<div style="flex:1"></div><button class="btn small" data-act="sales-target">Set the month's target</button>` : ''}</div>
     </div>`;
   }
-  const ahead = Number(T.ahead) >= 0;
+  const names = new Map(salesPeople().map((p) => [p.sub, p.name]));
+  const ahead = has && Number(T.ahead) >= 0;
   return `<div class="card" style="margin-top:14px">
     <div class="drawer-sec-head">
       <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
         <div><p class="h-eyebrow">Target</p><h3>${esc(monthLabel)}</h3></div></div>
       <div class="inline">
-        <span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${ahead ? '+' : ''}${inrShort(T.ahead)} ${ahead ? 'ahead of pace' : 'behind pace'}</span>
+        ${has ? `<span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${inrShort(Math.abs(T.ahead))} ${ahead ? 'ahead of pace' : 'behind pace'}</span>` : ''}
         ${cap('ovr') ? `<button class="btn ghost small" data-act="sales-target">Change</button>` : ''}
       </div>
     </div>
-    <div class="sales-target-bar">
+    ${has ? `<div class="sales-target-bar">
       <div class="sales-target-fill" style="width:${Math.min(100, Number(T.pct) || 0)}%"></div>
       <div class="sales-target-pace" style="left:${Math.min(100, Math.round((T.expected / (T.target || 1)) * 100))}%" title="where the month should be by today"></div>
     </div>
     <div class="sales-target-legend">
-      <span><b>${inrShort(T.booked)}</b> booked of ${inrShort(T.target)}</span>
+      <span><b>${inrShort(T.booked)}</b> won of ${inrShort(T.target)}</span>
       <span class="hint">${T.pct}% · day ${T.elapsed} of ${T.days} · ${inrShort(T.left)} to go</span>
-    </div>
+    </div>` : ''}
+    ${reps.length ? `<div class="sales-rep-targets">${reps.map((r) => `<div>
+      <span>${esc(names.get(r.owner) || 'Former user')}</span>
+      <div class="sales-step-bar"><i style="width:${Math.min(100, Number(r.pct) || 0)}%"></i></div>
+      <small><b>${inrShort(r.booked)}</b> of ${inrShort(r.target)}</small></div>`).join('')}</div>` : ''}
+    <p class="hint sales-target-basis">Counts enquiries marked Won this month. Orders entered are on the Overview tab.</p>
   </div>`;
 }
 
-/** One lead open: what is known, what happened, and what to do next. */
-function leadDrawerHtml() {
-  const L = S.lead;
-  if (L.loading || !L.row) {
-    return `<div class="card">
-      <div class="drawer-sec-head">
-        <div class="lead">
-          <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
-            ${icon('back')}<span>Back</span></button>
-          <span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div>
-        </div>
-        <button class="btn ghost small" data-act="lead-close">Close</button>
-      </div>
-      <div class="empty">${L.error ? esc(L.error) : 'Reading the lead…'}</div>
-    </div>`;
-  }
-  const l = L.row;
-  const form = L.form || {};
-  // Read-only here is "holds none of the desk's three acts", not "cannot raise an
-  // order". A telecaller has `lead` and not `order`, and the drawer used to hide
-  // every control from them - a screen where the person doing the work saw no
-  // way to do it.
-  const readOnly = !(cap('lead') || cap('lfup') || cap('lwon'));
-  const v = (k, d) => (k in form ? form[k] : (l[k] === null || l[k] === undefined ? (d === undefined ? '' : d) : l[k]));
-  const stages = (S.sales.stages || []);
-  const open = l.open;
-  const nextStage = stages.filter((s) => s.key !== l.stage && (s.key !== 'won' || l.stage !== 'lost'));
-
-  return `
-  <div class="card flush lead-drawer">
-    <div class="card-head">
-      <div class="lead">
-        <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
-          ${icon('back')}<span>Back</span></button>
-        <span class="head-ico grey">${icon('rupee')}</span>
-        <div>
-          <p class="h-eyebrow">${esc(l.no)} · ${esc(l.stage_label)}</p>
-          <h3>${esc(l.prospect)}</h3>
-          <small class="sub-line">${esc(l.next || '')}</small>
-        </div>
-      </div>
-      <div class="inline">
-        ${open && l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')} Call</a>` : ''}
-        ${open && cap('send') && l.phone ? `<a class="btn ghost small" href="https://wa.me/91${esc(String(l.phone).replace(/\\D/g, '').slice(-10))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
-        <button class="btn ghost small" data-act="lead-close">Close</button>
-      </div>
-    </div>
-
-    <div class="lead-facts">
-      <div><span class="hint">Value</span><b>${inrShort(l.value_calc)}</b>
-        <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}</small></div>
-      <div><span class="hint">Size</span><b>${l.kwp ? n1(l.kwp) + ' kWp' : '-'}</b></div>
-      <div><span class="hint">Rep</span><b>${esc(l.owner_name || '-')}</b></div>
-      <div><span class="hint">Source</span><b>${esc(l.source_label || '-')}</b></div>
-      <div><span class="hint">Next call</span><b>${l.follow_up_on ? fmt(String(l.follow_up_on)) : 'not set'}</b>
-        ${l.overdue ? `<small class="sub-line">${l.overdue}d late</small>` : ''}</div>
-    </div>
-
-    ${open && !readOnly && (cap('lead') || cap('lfup')) ? `<div class="lead-followup">
-      <strong>${cap('lfup') ? 'Log a call and set the next one.' : 'Log a call.'}</strong>
-      <div class="inline" style="margin-top:8px">
-        <input class="input" id="leadNote" placeholder="They said…" value="${esc(v('note') || '')}" style="flex:1" />
-        ${cap('lfup') ? `<input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />` : ''}
-        ${cap('lead') ? `<button class="btn primary small" data-act="lead-touch">Log it</button>` : ''}
-      </div>
-      ${cap('lfup') ? `<div style="margin-top:8px">${quickDateButtons(l.id)}</div>`
-        : `<p class="hint" style="margin-top:6px">Logging the call is yours. Setting the next date belongs to somebody with Follow-up.</p>`}
-    </div>` : ''}
-
-    ${open && !readOnly && (cap('lfup') || cap('lwon')) ? `<div class="lead-move">
-      <strong>Move it</strong>
-      <div class="inline" style="margin-top:8px;flex-wrap:wrap">
-        ${nextStage.map((s) => {
-          // Moving a deal along is Follow-up work; ending it - won, or lost with
-          // a reason - is the tick that moves the numbers a review is held on.
-          const needs = (s.key === 'won' || s.key === 'lost') ? 'lwon' : 'lfup';
-          if (!cap(needs)) return '';
-          return `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
-          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`;
-        }).join('')}
-      </div>
-    </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
-      <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
-
-    ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
-      <strong>Won - but no order yet.</strong>
-      <small class="hint">That is the next form. Raise the order on the order book, then point this lead at it.</small>
-      <div class="inline" style="margin-top:8px">
-        <input class="input" id="leadOrder" placeholder="Order id, e.g. ARS-2627-004" />
-        <button class="btn primary small" data-act="lead-convert" data-id="${esc(l.id)}">Link the order</button>
-      </div>
-    </div>` : (l.order_id ? `<div class="note" style="margin:0 16px 14px">
-      <strong>Became order ${esc(l.order_id)}.</strong> The order book is where the work lives now.</div>` : '')}
-
-    ${l.stage === 'lost' ? `<div class="note" style="margin:0 16px 14px">
-      <strong>Closed: ${esc(l.lost_label || 'lost')}.</strong> ${esc(l.lost_note || '')}</div>` : ''}
-
-    ${open && readOnly ? `<div class="note" style="margin:0 16px 14px">
-      <strong>A read-only seat on the desk.</strong> You can see every enquiry, its stage and its history. Recording an enquiry, setting a follow-up and closing a deal are three separate ticks - ask an admin for the ones your work needs.</div>` : ''}
-
-    <div class="drawer-sec-head" style="padding:0 16px">
-      <div class="lead"><div><p class="h-eyebrow">History</p><h3>${L.touches.length} entries</h3></div></div>
-    </div>
-    <div class="lead-history">
-      ${L.touches.length ? L.touches.map((t) => `<div class="lead-touch">
-        <span class="lead-touch-at">${esc(fmt(String(t.at || '').slice(0, 10)))}</span>
-        <span class="lead-touch-kind">${esc(t.kind)}</span>
-        <span class="lead-touch-note">${esc(t.note || '')}</span>
-        <small class="hint">${esc(t.by_name || '')}${t.next_on ? ' · next ' + esc(String(t.next_on)) : ''}</small>
-      </div>`).join('') : `<div class="empty"><span>Nothing recorded yet.</span></div>`}
-    </div>
-
-    ${!readOnly && cap('lead') ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
-      <div class="lead"><div><p class="h-eyebrow">The record</p><h3>Edit the enquiry</h3></div></div>
-    </div>
-    <div class="lead-edit">
-      ${leadField('prospect', 'Name', v('prospect'), 'text', 'Company, or the person who rang')}
-      ${leadField('project', 'Project', v('project'), 'text', 'What are they building')}
-      ${leadField('site', 'Site', v('site'), 'text', 'Where it goes')}
-      ${leadField('contact', 'Contact person', v('contact'), 'text')}
-      ${leadField('phone', 'Phone', v('phone'), 'tel')}
-      ${leadField('email', 'Email', v('email'), 'email')}
-      ${leadPhoneField('whatsapp', 'WhatsApp number', v('whatsapp'))}
-      ${leadField('city', 'City / area', v('city'), 'text')}
-      ${leadField('campaign', 'Marketing campaign', v('campaign'), 'text')}
-      ${leadField('segment', 'Customer type', v('segment'), 'text')}
-      ${leadField('priority', 'Priority', v('priority'), 'text')}
-      ${leadField('structure_type', 'Structure type', v('structure_type'), 'text')}
-      ${leadField('coating', 'Coating', v('coating'), 'text')}
-      ${leadField('follow_up_time', 'Follow-up time', v('follow_up_time'), 'time')}
-      ${leadField('kwp', 'Project size (kWp)', v('kwp'), 'number')}
-      ${leadField('mt', 'Steel needed (MT)', v('mt'), 'number')}
-      ${leadField('value', 'Value (₹)', v('value'), 'number', 'Leave empty and the shop rate is used')}
-      ${leadField('follow_up_on', 'Next follow-up', v('follow_up_on'), 'date')}
-      ${leadSelect('source', 'Came from', v('source'), [{ key: '', label: 'Not recorded' }, ...(S.sales.sources || [])])}
-      ${leadSelect('owner_sub', 'Sales owner', v('owner_sub'), [{ key: '', label: 'Unassigned' },
-        ...((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false)
-          .map((u) => ({ key: u.sub, label: u.name }))])}
-      <label class="field span2"><span>Notes</span>
-        <textarea class="input" id="leadNotesField" rows="3">${esc(v('notes') || '')}</textarea></label>
-      <div class="span2 inline" style="justify-content:flex-end">
-        ${cap('delete') && l.stage !== 'won' && !l.order_id ? `<button class="btn ghost small" data-act="lead-del" data-id="${esc(l.id)}" data-name="${esc(l.prospect)}">Delete</button>` : ''}
-        <button class="btn primary small" data-act="lead-save" data-id="${esc(l.id)}">Save</button>
-      </div>
-    </div>` : ''}
-  </div>`;
-}
-
-function leadField(name, label, value, type, hint) {
-  return `<label class="field"><span>${esc(label)}</span>
-    <input class="input" data-lead-field="${esc(name)}" type="${esc(type || 'text')}"
-      value="${esc(value === null || value === undefined ? '' : value)}"${hint ? ` title="${esc(hint)}"` : ''} />
-    ${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</label>`;
-}
-
-/**
- * One row of the sheet, four fields across.
+/* ═══ The enquiry: one form, one card ══════════════════════════════════════
  *
- * The form used to be one `auto-fit` grid of eight boxes, so the row breaks fell
- * wherever the window happened to be wide and the second row sat a few pixels
- * lower than the first - the fields looked like they were drifting. Four named
- * columns and a row per line means the alignment is the layout's job, not the
- * viewport's. `.lead-row` carries the columns (see styles.css), and a field with
- * a hint keeps its box the same height as its neighbours because the hint is
- * drawn under every box whether it has one or not.
- */
-function leadRow(fields) {
-  return `<div class="lead-row">${fields.join('')}</div>`;
-}
-
-/**
- * The phone box, with the country code written on it.
+ * Two small windows over the list, and nothing else:
  *
- * The digits are stored as they were typed - `phoneKey()` on the server folds
- * `+91`, a leading `0` and the bare ten digits onto one number for matching, so
- * what goes in the record does not have to be what the rep sees. `+91` is a
- * prefix on the field rather than text inside it, so nobody has to delete it
- * before typing ten digits, and a number pasted with the code already on it is
- * stripped of the duplicate before it is saved.
- */
-function leadPhoneField(name, label, value) {
-  const digits = String(value === null || value === undefined ? '' : value).replace(/[^\d]/g, '');
-  const local = digits.replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '').slice(0, 10);
-  return `<label class="field"><span>${esc(label)}</span>
-    <span class="phone-box">
-      <span class="phone-code" aria-hidden="true">+91</span>
-      <input class="input" data-lead-field="${esc(name)}" type="tel" inputmode="numeric"
-        autocomplete="tel-national" maxlength="14" placeholder="98200 11111"
-        value="${esc(local)}" title="Ten digits. +91 is added for you." />
-    </span>
-    <small class="hint">Ten digits, or paste with +91</small></label>`;
-}
-
-function leadSelect(name, label, value, opts) {
-  return `<label class="field"><span>${esc(label)}</span>
-    <select class="input" data-lead-field="${esc(name)}">
-      ${opts.map((o) => `<option value="${esc(o.key)}"${String(value || '') === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-    </select></label>`;
-}
-
-/* ═══ The new-enquiry sheet ═══════════════════════════════════════════════
+ *  - **The form** (`leadFormHtml`) says who is asking and for what. It is used to
+ *    add an enquiry and, later, to correct one. Paste a message and it fills
+ *    itself. A filled box turns light green; an empty one turns light red after
+ *    Auto-fill or Save. The panel beside it scores the record and prices it.
+ *  - **The card** (`leadCardHtml`) says what happens next: the stage, the next
+ *    call and what the customer said. It opens after saving and from the list.
  *
- * Built for the call that has just ended. Three ideas, in this order:
+ * Both drafts live in `S.lead` (`form` and `card`), so a live update never loses
+ * what was typed. `S.lead.auto` remembers which boxes Auto-fill wrote: a second
+ * message may replace those, and never anything the person typed.
  *
- *  1. Type less. Paste the message and the sheet fills itself (a pattern reader
- *     first, instantly; the assistant after it for Hindi, Marathi and chat
- *     shorthand). A company already in the books brings its contact, phone and
- *     city back with one tap.
- *  2. See what the enquiry is worth while it is being typed. The right-hand
- *     brief shows steel, value, the customer's history and how complete the
- *     record is - every number comes from this shop's own orders and rate, and
- *     says where it came from.
- *  3. Never decide for the rep. Priority and the next call are *suggested* with
- *     the reason beside them; nothing is written until it is tapped.
- *
- * The draft lives in `S.lead.form`, so a repaint, a poll or a reopened tab never
- * loses what was typed, and the same object tells us whether closing needs a
- * "discard?" question. `S.lead.auto` remembers which boxes the readers filled, so
- * a better reading may replace those - and never anything the rep typed.
- *
- * Everything is namespaced `eq*` / `.eq-*`: the sheet used to share the global
- * `.field` rules of the sign-in page, which is what pushed its labels off their
- * boxes and collapsed the phone number box.
+ * Everything is namespaced `eq*` / `.eq-*`, away from the global `.field` rules.
  */
 
-const EQ_TYPES = [['EPC contractor'], ['Developer / IPP'], ['Dealer'], ['Industrial end-user'], ['Government / PSU'], ['Other']];
-const EQ_STRUCTURES = [['MMS'], ['Rooftop'], ['Ground mount'], ['RCC'], ['Elevated'], ['Carport'], ['Canopy']];
-const EQ_COATINGS = [['HDG'], ['Galvanised'], ['Pre-galvanised'], ['Painted']];
-const EQ_PRIORITIES = [['Hot', 'bad'], ['Warm', 'warn'], ['Cold', 'cool']];
-const EQ_FOLLOW = [[0, 'Today'], [1, 'Tomorrow'], [3, 'In 3 days'], [7, 'Next week']];
-const EQ_DIRTY_KEYS = ['prospect', 'contact', 'phone', 'whatsapp', 'email', 'city', 'site', 'source', 'campaign',
-  'project', 'segment', 'structure_type', 'coating', 'priority', 'kwp', 'mt', 'value', 'follow_up_on', 'follow_up_time', 'notes', 'paste'];
-const EQ_PARSED = { prospect: 'company', contact: 'contact', phone: 'phone', email: 'email', city: 'city', site: 'address',
-  kwp: 'kWp', mt: 'MT', structure_type: 'structure', coating: 'coating', project: 'project', segment: 'customer type', priority: 'priority' };
+const EQ_TYPES = ['EPC contractor', 'Developer / IPP', 'Dealer', 'Industrial end-user', 'Government / PSU'];
+const EQ_STRUCTURES = ['MMS', 'Rooftop', 'Ground mount', 'RCC', 'Elevated', 'Carport', 'Canopy'];
+const EQ_COATINGS = ['HDG', 'Galvanised', 'Pre-galvanised'];
+const EQ_PRIORITIES = [['High', 'bad'], ['Medium', 'accent'], ['Low', 'ok']];
+/** What has to be filled, what it is worth on the ring, and the box to go to. A pair counts once. */
+const EQ_TRACK = [
+  ['prospect', 'Company / customer name', 20, ['prospect']], ['phone', 'Phone no.', 15, ['phone']],
+  ['source', 'Lead source', 5, ['source']], ['city', 'City / area', 10, ['city']],
+  ['segment', 'Customer type', 5, ['segment']], ['structure_type', 'Structure type', 10, ['structure_type']],
+  ['coating', 'Coating', 5, ['coating']], ['qty', 'Project size or material', 20, ['kwp', 'qty']],
+  ['rate', 'Rate per kW or kg', 10, ['rate_kg', 'rate_kw']],
+];
+/** What a reader may fill. `contact`, `email`, `site` and `project` have no box here; they are kept and shown on the card. */
+const EQ_READS = ['prospect', 'phone', 'city', 'segment', 'structure_type', 'coating', 'kwp', 'mt', 'rate_kw', 'rate_kg', 'source',
+  'contact', 'email', 'site', 'project'];
+const EQ_NUMBERS = ['kwp', 'mt', 'rate_kw', 'rate_kg'];
 let EQ_OPENER = null;
 
-const eqIcon = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const EQ_X = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-const EQ_CHEV = '<svg class="eq-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-const EQ_SPARK = eqIcon('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/>');
-const EQ_ICO = {
-  user: eqIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.5-5.4 7-5.4s6.2 1.8 7 5.4"/>'),
-  box: eqIcon('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
-  clock: eqIcon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
-};
 
-const eqBlank = (carry) => ({ stage: 'new', more: false, ...(carry || {}) });
+const eqNone = () => ({ id: null, mode: '', row: null, touches: [], loading: false, error: '', form: null, card: null });
 const eqForm = () => (S.lead && S.lead.form) || {};
 const eqSet = (patch) => { S.lead.form = { ...eqForm(), ...patch }; };
 const eqVal = (F, k) => (F[k] === null || F[k] === undefined ? '' : String(F[k]));
+const eqNum = (v) => (Number(v) > 0 && Number.isFinite(Number(v)) ? Number(v) : 0);
+const eqEditing = () => !!(S.lead && S.lead.mode === 'edit');
 
-/** Ten digits whatever shape they arrived in: +91, a leading 0, spaces, dashes. */
+/** Digits only: +91 and a leading 0 are dropped. Never shortened - eleven digits is a mistake to show, not to cut. */
 function eqDigits(v) {
   return String(v === null || v === undefined ? '' : v).replace(/[^\d]/g, '')
-    .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '').slice(0, 10);
+    .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
 }
 const eqToday = () => (S.sales && S.sales.today) || todayLocal();
 function eqFuDate(days) {
@@ -11035,6 +10844,22 @@ function eqMoney(n) {
   if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
   if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
   return `₹${Math.round(n).toLocaleString('en-IN')}`;
+}
+/** Steel as typed, in tonnes. The box holds the number and the unit beside it says kg or MT. */
+const eqMt = (F) => Math.round(eqNum(F.qty) * (F.unit === '1000' ? 1000 : 1) * 1000) / 1e6;
+const eqSteel = (mt) => (mt < 1 ? `${Math.round(mt * 1000)} kg` : `${+mt.toFixed(2)} MT`);
+
+function eqBlank() {
+  return { priority: 'Medium', enquiry_on: eqToday(), unit: '1' };
+}
+/** A saved enquiry as the form holds it. */
+function eqFromRow(l) {
+  const mt = eqNum(l.mt);
+  const F = { unit: mt >= 1 ? '1000' : '1', qty: mt ? String(mt >= 1 ? mt : Math.round(mt * 1000)) : '' };
+  for (const k of ['prospect', 'phone', 'whatsapp', 'email', 'contact', 'city', 'site', 'project', 'source', 'campaign', 'segment',
+    'structure_type', 'coating', 'kwp', 'rate_kw', 'rate_kg', 'priority', 'enquiry_on', 'notes', 'owner_sub']) F[k] = eqVal(l, k);
+  for (const k of ['phone', 'whatsapp']) if (eqDigits(F[k]).length === 10) F[k] = eqDigits(F[k]);
+  return F;
 }
 
 /* ── what the books already know ── */
@@ -11049,7 +10874,7 @@ function eqNameMatch(a, b) {
   return x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x)));
 }
 
-/** Every company the shop has met, for the company box to complete. */
+/** Every company the shop has met, for the name box to complete. */
 function eqKnown() {
   const names = new Map();
   const add = (n) => { const t = String(n || '').trim(); if (t) names.set(eqNorm(t) || t.toLowerCase(), t); };
@@ -11064,194 +10889,336 @@ function eqMatch(F) {
   const name = eqVal(F, 'prospect').trim();
   if (name.length < 3) return null;
   const orders = ((S.d && S.d.orders) || []).filter((o) => eqNameMatch(o.customer, name));
-  const leads = ((S.sales && S.sales.rows) || []).filter((l) => eqNameMatch(l.prospect, name));
+  const leads = ((S.sales && S.sales.rows) || []).filter((l) => l.id !== S.lead.id && eqNameMatch(l.prospect, name));
   const cust = ((S.customers && S.customers.rows) || []).find((c) => eqNameMatch(c.name, name));
   if (!orders.length && !leads.length && !cust) return null;
-  const src = cust || leads.find((l) => l.phone || l.contact || l.city) || {};
+  const src = cust || leads.find((l) => l.phone || l.city) || {};
   const reuse = {};
-  for (const k of ['contact', 'phone', 'email', 'city']) if (src[k]) reuse[k] = k === 'phone' ? eqDigits(src[k]) : String(src[k]);
-  for (const k of Object.keys(reuse)) if (!reuse[k] || eqVal(F, k).trim() !== '') delete reuse[k];   // only what would fill an empty box
-  return {
-    name: (cust && cust.name) || (orders[0] && orders[0].customer) || (leads[0] && leads[0].prospect) || name,
-    orders: orders.length,
-    mt: Math.round(orders.reduce((s, o) => s + (Number(o.mt) || 0), 0) * 10) / 10,
-    last: orders.map((o) => o.po_date || o.conf_date || '').filter(Boolean).sort().pop() || '',
-    leads: leads.length,
-    reuse,
-  };
+  for (const k of ['phone', 'city']) {   // only what would fill an empty box
+    const v = k === 'phone' ? eqDigits(src[k]) : String(src[k] || '');
+    if (v && eqVal(F, k).trim() === '') reuse[k] = v;
+  }
+  return { orders: orders.length, leads: leads.length, reuse };
 }
 
-/** The same number already on file: say so before a second record is made. */
-function eqDup(F) {
+/** The same number already on file, as the row itself. A deal still open comes first. */
+function eqDupRow(F) {
   const key = eqDigits(F.phone);
-  if (key.length !== 10) return '';
-  const rows = (S.sales && S.sales.rows) || [];
-  const hit = rows.find((l) => eqDigits(l.phone) === key || eqDigits(l.whatsapp) === key);
-  if (!hit) return '';
-  const st = ((S.sales && S.sales.stages) || []).find((s) => s.key === hit.stage);
-  const bits = [hit.prospect || hit.no, st ? st.label : hit.stage, hit.owner_name].filter(Boolean).map(esc).join(' · ');
-  return `<div class="eq-note" role="status"><span><b>Already on file:</b> ${bits}</span>
-    <button type="button" class="eq-link" data-act="lead-open" data-id="${esc(hit.id)}">Open it</button></div>`;
+  if (key.length !== 10) return null;
+  const hits = ((S.sales && S.sales.rows) || []).filter((l) => l.id !== S.lead.id
+    && (eqDigits(l.phone) === key || eqDigits(l.whatsapp) === key));
+  return hits.find((l) => l.open) || hits[0] || null;
+}
+function eqDup(F) {
+  const hit = eqDupRow(F);
+  if (!hit || S.lead.dupOk === hit.id) return '';
+  const bits = [hit.prospect || hit.no, hit.project, hit.stage_label, hit.owner_name].filter(Boolean).map(esc).join(' · ');
+  return `<div class="eq-note" role="status"><span><b>This number is already on file</b>${bits}</span>
+    <span class="eq-note-acts"><button type="button" class="eq-link" data-act="lead-dup-open" data-id="${esc(hit.id)}">Open it</button>
+    ${eqEditing() ? '' : `<button type="button" class="eq-link" data-act="lead-dup-new" data-id="${esc(hit.id)}">Continue as new</button>`}</span></div>`;
 }
 
-/** Steel for a project size, from the shop's own books: the median MT per kWp of past
- * orders (the same structure type when there are enough of them). It is offered, never typed in. */
-function eqMtGuess(F) {
-  const kwp = Number(F.kwp);
-  if (!(kwp > 0) || eqVal(F, 'mt').trim() !== '') return null;
+/** Tonnes per kW in this shop's own books: the median of past orders, the same
+ * structure type when there are enough of them. Null when there is nothing to go on. */
+function eqRatio(F) {
   const done = ((S.d && S.d.orders) || []).filter((o) => Number(o.kwp) > 0 && Number(o.mt) > 0);
   const type = eqVal(F, 'structure_type');
   let pool = type ? done.filter((o) => structureType(o.structure_type) === type) : [];
-  const same = pool.length >= 3;
-  if (!same) pool = done;
+  if (pool.length < 3) pool = done;
   if (pool.length < 3) return null;
   const r = pool.map((o) => Number(o.mt) / Number(o.kwp)).sort((x, y) => x - y);
-  return { mt: Math.max(0.1, Math.round(kwp * r[Math.floor(r.length / 2)] * 10) / 10), n: pool.length, same };
-}
-function eqEstimate(F) {
-  const g = eqMtGuess(F);
-  if (!g) return '';
-  return `<button type="button" class="eq-suggest" data-act="lead-est" data-mt="${g.mt}">${icon('plus')}
-    <span>Your last ${g.n} ${g.same ? esc(eqVal(F, 'structure_type')) + ' ' : ''}orders suggest about <b>${g.mt} MT</b> - use it</span></button>`;
+  return { r: r[Math.floor(r.length / 2)], n: pool.length };
 }
 
-/** Priority and the next call, offered with the reason. Size is judged against this shop's own
- * order book (needs eight orders to mean anything); a repeat customer needs no history of size. */
-function eqSuggest(F, match) {
-  const kwp = Number(F.kwp) || 0;
+/** Steel and value, with where each came from. Per kg wins when both rates are filled,
+ * as it does on the server. An estimate is said to be one. */
+function eqCalc(F) {
+  const kw = eqNum(F.kwp);
+  const typed = eqMt(F);
+  const kg = eqNum(F.rate_kg);
+  const rw = eqNum(F.rate_kw);
+  const ratio = (kw && !typed) || (typed && !kw) ? eqRatio(F) : null;
+  const guess = kw && !typed && ratio ? Math.max(0.1, Math.round(kw * ratio.r * 10) / 10) : 0;
+  const steel = typed ? { mt: typed, how: 'As entered' }
+    : guess ? { mt: guess, how: `From ${ratio.n} past orders`, est: true } : null;
+  let value = null;
+  if (kg && typed) value = { amount: kg * typed * 1000, how: 'By rate / kg' };
+  else if (rw && kw) value = { amount: rw * kw, how: 'By rate / kW' };
+  else if (kg && guess) value = { amount: kg * guess * 1000, how: 'Estimated', est: true };
+  else if (rw && typed && ratio) value = { amount: rw * typed / ratio.r, how: 'Estimated', est: true };
+  else if (S.lead.row && Number(S.lead.row.value_calc) > 0 && !kg && !rw) value = { amount: Number(S.lead.row.value_calc), how: VALUE_SOURCE[S.lead.row.value_source] || '' };
+  if (value) value.amount = Math.round(value.amount);
+  return { steel, value, why: !kw && !typed ? 'Add a size' : (!kg && !rw ? 'Add a rate' : (kg ? 'Add the material' : 'Add the kW')) };
+}
+
+/** What could be filled with one tap, each with its reason. Nothing is written until it is pressed. */
+function eqSuggest(F, calc) {
+  const out = [];
+  const m = eqMatch(F);
+  const kwp = eqNum(F.kwp);
   const sizes = ((S.d && S.d.orders) || []).map((o) => Number(o.kwp)).filter((n) => n > 0).sort((a, b) => a - b);
-  let priority = null;
-  if (match && match.orders >= 2) priority = { label: 'Hot', why: `Repeat customer, ${match.orders} orders` };
-  else if (kwp > 0 && sizes.length >= 8) {
-    const q = (p) => sizes[Math.min(sizes.length - 1, Math.floor(sizes.length * p))];
-    if (kwp >= q(0.75)) priority = { label: 'Hot', why: `Bigger than three in four of your orders` };
-    else if (kwp >= q(0.5)) priority = { label: 'Warm', why: 'Above your usual order size' };
+  if (m && Object.keys(m.reuse).length) {
+    const had = m.orders ? `${m.orders} past order${m.orders > 1 ? 's' : ''}` : `${m.leads || 1} past enquir${m.leads > 1 ? 'ies' : 'y'}`;
+    out.push(['reuse', '', `Use saved ${Object.keys(m.reuse).join(' and ')}`, `Known customer, ${had}`]);
   }
-  if (priority && eqVal(F, 'priority') === priority.label) priority = null;   // already chosen
-  const p = eqVal(F, 'priority') || (priority && priority.label) || '';
-  const days = p === 'Hot' ? 1 : p === 'Warm' ? 3 : p === 'Cold' ? 7 : null;
-  const follow = days !== null && eqVal(F, 'follow_up_on') === ''
-    ? { days, label: days === 1 ? 'Tomorrow' : days === 3 ? 'In 3 days' : 'Next week', why: `For ${p} priority` } : null;
-  return { priority, follow };
+  if (calc.steel && calc.steel.est) out.push(['qty', String(calc.steel.mt), `Material: ${calc.steel.mt} MT`, calc.steel.how]);
+  if (eqVal(F, 'priority') !== 'High') {
+    if (m && m.orders >= 2) out.push(['priority', 'High', 'Priority: High', `Repeat customer, ${m.orders} orders`]);
+    else if (kwp && sizes.length >= 8 && kwp >= sizes[Math.floor(sizes.length * 0.75)]) out.push(['priority', 'High', 'Priority: High', 'Above your usual order size']);
+  }
+  return out;
 }
 
-/** Everything the brief shows, worked out once. */
-function eqIntel(F) {
-  const kwp = Number(F.kwp) > 0 ? Number(F.kwp) : 0;
-  const mt = Number(F.mt) > 0 ? Number(F.mt) : 0;
-  const checks = [
-    ['prospect', 'Company name', 15, eqVal(F, 'prospect').trim() !== ''],
-    ['phone', 'Phone number', 20, eqDigits(F.phone).length === 10],
-    ['kwp', 'Project size', 20, kwp > 0 || mt > 0],
-    ['structure_type', 'Structure type', 10, eqVal(F, 'structure_type') !== ''],
-    ['coating', 'Coating', 5, eqVal(F, 'coating') !== ''],
-    ['segment', 'Customer type', 5, eqVal(F, 'segment') !== ''],
-    ['city', 'City / location', 10, eqVal(F, 'city').trim() !== ''],
-    ['follow_up_on', 'Next call date', 15, eqVal(F, 'follow_up_on') !== ''],
-  ];
-  const typed = Number(F.value);
-  const rate = Number(S.sales && S.sales.rate) || 0;
-  const guess = eqMtGuess(F);
-  const match = eqMatch(F);
-  return {
-    score: checks.reduce((s, c) => s + (c[3] ? c[2] : 0), 0),
-    checks,
-    value: typed > 0 ? { amount: typed, how: 'as typed' } : (kwp > 0 && rate > 0 ? { amount: kwp * rate, how: 'size × shop rate' } : null),
-    steel: mt > 0 ? { mt, how: 'as typed' } : (guess ? { mt: guess.mt, how: `from your last ${guess.n} orders` } : null),
-    match,
-    ...eqSuggest(F, match),
-  };
-}
-const eqTier = (score) => (score >= 90 ? 'Complete' : score >= 70 ? 'Strong' : score >= 40 ? 'Good start' : 'Just started');
-const eqMini = (I) => `<b>${I.score}</b>% ready${I.value ? ` · ${eqMoney(I.value.amount)}` : ''}`;
+/* ── is it filled ── */
 
-/** The right-hand brief, below the ring: numbers, the customer, suggestions, what is left. */
-function eqBriefBody(I) {
-  const m = I.match;
-  const missing = I.checks.filter((c) => !c[3]);
-  const sug = [];
-  if (I.priority) sug.push(`<button type="button" class="eq-sug" data-act="lead-suggest" data-field="priority" data-value="${esc(I.priority.label)}"><b>Priority: ${esc(I.priority.label)}</b><small>${esc(I.priority.why)}</small></button>`);
-  if (I.follow) sug.push(`<button type="button" class="eq-sug" data-act="lead-suggest" data-field="follow_up_on" data-days="${I.follow.days}"><b>Call: ${esc(I.follow.label)}</b><small>${esc(I.follow.why)}</small></button>`);
-  return `<div class="eq-stats">
-      <div><span>Steel</span><b>${I.steel ? `${I.steel.mt} MT` : '-'}</b><small>${I.steel ? esc(I.steel.how) : 'Add a size'}</small></div>
-      <div><span>Value</span><b>${I.value ? eqMoney(I.value.amount) : '-'}</b><small>${I.value ? esc(I.value.how) : 'Add a size'}</small></div>
+function eqGood(F, k) {
+  if (k === 'qty') return eqMt(F) > 0;
+  if (k === 'kwp' || k === 'rate_kg' || k === 'rate_kw') return eqNum(F[k]) > 0;
+  if (k === 'phone') {
+    if (eqEditing() && eqDigits(F.phone) && eqDigits(F.phone) === eqDigits(S.lead.row.phone)) return true;   // an old landline stays
+    return /^[6-9]\d{9}$/.test(eqDigits(F.phone));
+  }
+  if (k === 'source') return eqVal(F, 'source') !== '' && (F.source !== 'other' || eqVal(F, 'campaign').trim() !== '');
+  return eqVal(F, k).trim() !== '';
+}
+const eqMissing = (F) => EQ_TRACK.filter(([, , , boxes]) => !boxes.some((b) => eqGood(F, b)));
+function eqState(F, k) {
+  if (eqGood(F, k)) return ' ok';
+  if (!S.lead.checked) return '';
+  const row = EQ_TRACK.find(([, , , boxes]) => boxes.includes(k));
+  return row && !row[3].some((b) => eqGood(F, b)) ? ' miss' : '';
+}
+
+/* ── the boxes ── */
+
+const eqTag = (k) => `id="eq-${k}" data-lead-field="${k}"`;
+function eqWrap(F, k, label, inner, cls) {
+  return `<div class="eq-f${cls ? ' ' + cls : ''}${eqState(F, k)}" data-f="${k}"><label for="eq-${k}">${esc(label)}</label>${inner}</div>`;
+}
+function eqText(F, k, label, cls, o = {}) {
+  return eqWrap(F, k, label, `<div class="eq-box">${o.pre ? `<span class="eq-pre">${o.pre}</span>` : ''}
+    <input ${eqTag(k)} type="${o.type || 'text'}" value="${esc(eqVal(F, k))}"${o.type === 'number' ? ' min="0" step="any" inputmode="decimal"' : ''}${o.mode ? ` inputmode="${o.mode}"` : ''}${o.list ? ` list="${o.list}"` : ''}${o.ph ? ` placeholder="${esc(o.ph)}"` : ''} autocomplete="off" />${o.post || ''}</div>${o.after || ''}`, cls);
+}
+/** A dropdown whose last choice, Other, turns the same box into a typing box. */
+function eqList(F, k, label, items, cls) {
+  const cur = eqVal(F, k);
+  const typing = !!(S.lead.typing || {})[k] || (cur !== '' && !items.includes(cur));
+  return eqWrap(F, k, label, typing
+    ? `<div class="eq-box"><input ${eqTag(k)} type="text" value="${esc(cur)}" placeholder="Type here" autocomplete="off" /><button type="button" class="eq-back" data-act="lead-list" data-field="${k}">List</button></div>`
+    : `<div class="eq-box eq-sel"><select ${eqTag(k)}${cur ? '' : ' class="none"'}><option value="">Select</option>
+      ${items.map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other">Other</option></select></div>`, cls);
+}
+/** The same for the source, which is stored as a key with the typed words beside it. */
+function eqSource(F, cls) {
+  const cur = eqVal(F, 'source');
+  const all = (S.sales && S.sales.sources) || [];
+  const items = all.filter((s) => s.key !== 'other' && (s.pick !== false || s.key === cur));
+  return eqWrap(F, 'source', 'Lead source', cur === 'other'
+    ? `<div class="eq-box"><input id="eq-source" data-lead-field="campaign" type="text" value="${esc(eqVal(F, 'campaign'))}" placeholder="Type here" autocomplete="off" /><button type="button" class="eq-back" data-act="lead-list" data-field="source">List</button></div>`
+    : `<div class="eq-box eq-sel"><select ${eqTag('source')}${cur ? '' : ' class="none"'}><option value="">Select</option>
+      ${items.map((s) => `<option value="${esc(s.key)}"${s.key === cur ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="other">Other</option></select></div>`, cls);
+}
+
+function eqPhoneHint(F) {
+  const d = eqDigits(F.phone);
+  if (!d || eqGood(F, 'phone') || !S.lead.phoneSeen) return '';
+  return d.length === 10 ? 'Mobile numbers start with 6 to 9.' : `${d.length} digits, needs 10.`;
+}
+
+/* ── the panel beside the form ── */
+
+const eqScore = (F) => EQ_TRACK.reduce((s, [, , p, boxes]) => s + (boxes.some((b) => eqGood(F, b)) ? p : 0), 0);
+const eqTier = (n) => (n === 100 ? 'Complete' : n >= 70 ? 'Almost done' : n >= 40 ? 'Good start' : 'Just started');
+function eqSideHtml(F) {
+  const c = eqCalc(F);
+  const sug = eqSuggest(F, c);
+  const left = eqMissing(F);
+  return `<div class="eq-tiles">
+      <div class="eq-card"><h4>Steel</h4><b>${c.steel ? eqSteel(c.steel.mt) : '-'}</b><small>${c.steel ? esc(c.steel.how) : (eqNum(F.kwp) ? 'Add the material' : 'Add a size')}</small></div>
+      <div class="eq-card"><h4>Value</h4><b>${c.value ? eqMoney(c.value.amount) : '-'}</b><small>${esc(c.value ? c.value.how : c.why)}</small></div>
     </div>
-    ${m ? `<div class="eq-card eq-known"><h4>Known customer</h4>
-      <p class="eq-known-name">${esc(m.name)}</p>
-      <p>${[m.orders ? `${m.orders} order${m.orders > 1 ? 's' : ''}` : '', m.mt ? `${m.mt} MT` : '', m.last ? `last ${esc(m.last)}` : '', m.leads ? `${m.leads} enquir${m.leads > 1 ? 'ies' : 'y'}` : ''].filter(Boolean).join(' · ')}</p>
-      ${Object.keys(m.reuse).length ? `<button type="button" class="eq-link2" data-act="lead-reuse">Use saved ${Object.keys(m.reuse).map((k) => k === 'contact' ? 'contact' : k).join(', ')}</button>` : ''}</div>` : ''}
-    ${sug.length ? `<div class="eq-card"><h4>Suggested</h4><div class="eq-sugs">${sug.join('')}</div></div>` : ''}
-    ${missing.length ? `<div class="eq-card"><h4>To complete</h4><ul class="eq-todo">${missing.map((c) =>
-      `<li><button type="button" data-act="lead-focus" data-field="${c[0]}"><span>${esc(c[1])}</span><i>+${c[2]}</i></button></li>`).join('')}</ul></div>`
-      : '<p class="eq-done">Everything the sales desk needs is here.</p>'}`;
+    ${sug.length ? `<div class="eq-card eq-only"><h4>Suggested</h4>${sug.map(([k, v, label, why]) =>
+      `<button type="button" class="eq-sug" data-act="lead-suggest" data-field="${k}" data-value="${esc(v)}"><b>${esc(label)}</b><small>${esc(why)}</small></button>`).join('')}</div>` : ''}
+    <div class="eq-card eq-only">${left.length ? `<h4>To complete</h4><ul class="eq-todo">${left.map(([, label, p, boxes]) =>
+      `<li><button type="button" data-act="lead-focus" data-field="${boxes[0]}"><span>${esc(label)}</span><i>+${p}</i></button></li>`).join('')}</ul>`
+      : '<span class="eq-ready">Ready to save</span>'}</div>`;
 }
 
-/* ── the sheet ── */
+/* ── the form ── */
 
-/** The line under a box: an error first, else the useful hint, else nothing. */
-function eqHint(name, F, base) {
-  const err = ((S.lead && S.lead.errors) || {})[name];
-  if (err) return `<small class="eq-hint bad" role="alert">${esc(err)}</small>`;
-  if (name === 'follow_up_on') {
-    const d = eqVal(F, 'follow_up_on');
-    if (d && d < eqToday()) return '<small class="eq-hint warn">That date has already passed.</small>';
-    if (eqVal(F, 'follow_up_time') && !d) return '<small class="eq-hint warn">Pick a date to go with this time.</small>';
-    return '';
+function leadFormHtml() {
+  const F = eqForm();
+  const L = S.lead;
+  const edit = eqEditing();
+  const score = eqScore(F);
+  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
+  const owner = eqVal(F, 'owner_sub');
+  const canDelete = edit && cap('delete') && L.row.stage !== 'won' && !L.row.order_id;
+  return `<div class="enquiry-overlay"><section class="enquiry-dialog eq" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" tabindex="-1">
+    <header class="eq-head"><h3 id="enquiry-title">${edit ? `Edit enquiry <small>${esc(L.row.no)}</small>` : 'New enquiry'}</h3>
+      <button type="button" class="eq-x" data-act="lead-close" aria-label="Close">${EQ_X}</button></header>
+    <div class="eq-main">
+    <div class="eq-body">
+      ${edit ? '' : `<div class="eq-paste">
+        <textarea class="eq-area" id="eqPaste" aria-label="Enquiry message to fill from" placeholder="Paste the IndiaMART or WhatsApp message here">${esc(eqVal(F, 'paste'))}</textarea>
+        <button type="button" class="btn" data-act="lead-parse">Auto-fill</button>
+        <p id="eqPasteMsg" role="status">${esc(L.said || 'Paste, press Auto-fill, check, save.')}</p>
+      </div>`}
+
+      <section><h4 class="eq-title">Customer</h4><div class="eq-grid">
+        ${eqText(F, 'prospect', 'Company / customer name', 'm1', { list: 'eqCustomers' })}
+        ${eqText(F, 'phone', 'Phone no.', 'm1', { type: 'tel', mode: 'numeric', pre: '+91', after: `<small class="eq-err" id="eqPhoneErr">${eqPhoneHint(F)}</small>` })}
+        <div class="eq-wide" id="eqDup">${eqDup(F)}</div>
+        ${eqSource(F, '')}
+        ${eqText(F, 'city', 'City / area', '')}
+      </div></section>
+
+      <section><h4 class="eq-title">Requirement</h4><div class="eq-grid">
+        ${eqList(F, 'segment', 'Customer type', EQ_TYPES, 't m1')}
+        ${eqList(F, 'structure_type', 'Structure type', EQ_STRUCTURES, 't')}
+        ${eqList(F, 'coating', 'Coating', EQ_COATINGS, 't')}
+      </div></section>
+
+      <section><h4 class="eq-title">Size and rate</h4><div class="eq-grid">
+        ${eqText(F, 'kwp', 'Project size', '', { type: 'number', post: '<span class="eq-pre end">kW</span>' })}
+        ${eqText(F, 'qty', 'Material needed', '', { type: 'number', post: `<select class="eq-unit" id="eq-unit" data-lead-field="unit" aria-label="Material unit">
+          <option value="1"${F.unit === '1000' ? '' : ' selected'}>kg</option><option value="1000"${F.unit === '1000' ? ' selected' : ''}>Ton / MT</option></select>` })}
+        <p class="eq-tip">Fill any one.</p>
+        ${eqText(F, 'rate_kw', 'Rate per kW', '', { type: 'number', pre: '₹' })}
+        ${eqText(F, 'rate_kg', 'Rate per kg', '', { type: 'number', pre: '₹' })}
+        <p class="eq-tip">Fill any one rate. If both are filled, rate per kg is used.</p>
+        <div class="eq-f m1"><span class="eq-lab" id="eq-prio">Priority</span><div class="eq-seg" role="group" aria-labelledby="eq-prio">
+          ${EQ_PRIORITIES.map(([p, tone]) => `<button type="button" data-act="lead-pick" data-value="${p}" aria-pressed="${eqVal(F, 'priority') === p}"><i style="background:var(--${tone})"></i>${p}</button>`).join('')}</div></div>
+        ${eqText(F, 'enquiry_on', 'Enquiry date', 'm1', { type: 'date' })}
+      </div></section>
+
+      ${edit ? `<section><h4 class="eq-title">Other details</h4><div class="eq-grid">
+        ${eqText(F, 'contact', 'Contact person', '')}
+        ${eqText(F, 'whatsapp', 'WhatsApp no.', '', { type: 'tel', mode: 'numeric' })}
+        ${eqText(F, 'email', 'Email', 'm1', { type: 'email' })}
+        <div class="eq-f m1"><label for="eq-owner_sub">Sales person</label><div class="eq-box eq-sel"><select ${eqTag('owner_sub')}>
+          <option value="">Not assigned</option>
+          ${owner && !users.some((u) => u.sub === owner) ? `<option value="${esc(owner)}" selected>${esc(L.row.owner_name || 'Former user')}</option>` : ''}
+          ${users.map((u) => `<option value="${esc(u.sub)}"${u.sub === owner ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div></div>
+        ${eqText(F, 'project', 'Project', 'm1')}
+        ${eqText(F, 'site', 'Site address', 'm1')}
+        <div class="eq-f eq-wide"><label for="eq-notes">Details</label><textarea class="eq-area" ${eqTag('notes')}>${esc(eqVal(F, 'notes'))}</textarea></div>
+      </div></section>` : ''}
+    </div>
+    <aside class="eq-side" aria-label="Readiness"><div class="eq-sidein">
+      <div class="eq-score"><div class="eq-ring${score === 100 ? ' full' : ''}" id="eqRing" style="--p:${score}" role="img" aria-label="Readiness ${score} out of 100"><b id="eqScoreNum">${score}</b></div>
+        <div><b id="eqTier">${eqTier(score)}</b><small>Readiness</small></div></div>
+      <div id="eqSide">${eqSideHtml(F)}</div>
+    </div></aside>
+    </div>
+    <footer class="eq-foot">
+      <button type="button" class="btn quiet" data-act="lead-close">Cancel</button>
+      ${canDelete ? `<button type="button" class="btn quiet eq-del" data-act="lead-del" data-id="${esc(L.row.id)}" data-name="${esc(L.row.prospect)}">Delete</button>` : ''}
+      <span class="eq-msg" id="eqMsg" role="alert">${esc(L.msg || '')}</span>
+      <button type="button" class="btn primary" data-act="lead-create"${L.saving ? ' disabled' : ''}>${L.saving ? 'Saving…' : (edit ? 'Save changes' : 'Save enquiry')}</button>
+    </footer>
+    <datalist id="eqCustomers">${eqKnown().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+  </section></div>`;
+}
+
+/* ── the follow-up card ── */
+
+const EQ_DAYS = [[0, 'Today'], [1, 'Tomorrow'], [3, 'In 3 days'], [7, 'In 1 week']];
+const eqCardOf = (l, days) => ({
+  stage: l.stage, reason: '', note: '', correct: false,
+  next_on: l.follow_up_on || (days >= 0 && l.open ? eqFuDate(days) : ''), next_time: l.follow_up_time || '',
+});
+const eqStageOpen = (key) => !!((S.sales.stages || []).find((s) => s.key === key) || { open: key !== 'won' && key !== 'lost' && key !== 'closed' }).open;
+const eqClock = (t) => {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(t || ''));
+  return m ? `${(Number(m[1]) % 12) || 12}:${m[2]} ${Number(m[1]) < 12 ? 'am' : 'pm'}` : '';
+};
+const eqWhen = (l) => (l.follow_up_on ? fmt(String(l.follow_up_on)) + (l.follow_up_time ? `, ${eqClock(l.follow_up_time)}` : '') : '');
+const eqTouchName = (t) => ({
+  created: 'Added', call: 'Call', edit: 'Details edited', correct: 'Corrected', converted: 'Order linked', inbound: 'Came in again',
+}[t.kind] || '');
+function eqTouchHtml(t) {
+  const stage = t.kind === 'stage' || t.kind === 'correct' ? ((S.sales.stages || []).find((s) => s.key === t.stage) || {}).label || t.stage || '' : '';
+  const head = [eqTouchName(t), stage].filter(Boolean).join(': ') || t.kind;
+  return `<li><div><b>${esc(head)}</b><small>${esc(fmt(String(t.at || '').slice(0, 10)))}${t.by_name ? ' · ' + esc(t.by_name) : ''}</small></div>
+    ${t.note ? `<p>${esc(t.note)}</p>` : ''}${t.next_on ? `<small>Next call ${esc(fmt(String(t.next_on)))}</small>` : ''}</li>`;
+}
+
+function leadCardHtml() {
+  const L = S.lead;
+  const l = L.row;
+  const shell = (head, body, foot) => `<div class="enquiry-overlay"><section class="enquiry-dialog eq eq-fu" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" tabindex="-1">
+    <header class="eq-head"><div>${head}</div><button type="button" class="eq-x" data-act="lead-close" aria-label="Close">${EQ_X}</button></header>
+    <div class="eq-fubody">${body}</div>${foot}</section></div>`;
+  if (!l) {
+    return shell('<h3 id="enquiry-title">Enquiry</h3>', `<p class="eq-quiet">${esc(L.error || 'Loading…')}</p>`, '');
   }
-  if (name === 'phone' || name === 'whatsapp') {
-    const n = eqDigits(F[name]).length;
-    if (n > 0 && n < 10) return `<small class="eq-hint">${n} of 10 digits</small>`;
-    if (name === 'whatsapp' && n === 0) {
-      return eqDigits(F.phone).length === 10 ? '<small class="eq-hint">Will use the phone number</small>'
-        : '<small class="eq-hint">Leave empty if it is the same number</small>';
-    }
-    return '';
-  }
-  return base ? `<small class="eq-hint">${esc(base)}</small>` : '';
-}
-function eqSlot(name, F, base) {
-  return `<span class="eq-slot" id="eq-slot-${esc(name)}"${base ? ` data-base="${esc(base)}"` : ''}>${eqHint(name, F, base)}</span>`;
-}
-const eqInvalid = (name) => (((S.lead && S.lead.errors) || {})[name] ? ' aria-invalid="true"' : '');
+  const C = L.card || eqCardOf(l);
+  const ended = !l.open;
+  const mayMove = (key) => cap(eqStageOpen(key) && l.open ? 'lfup' : 'lwon');
+  const locked = ended && !C.correct;
+  const stages = (S.sales.stages || []).filter((s) => s.key === C.stage || s.key === l.stage || mayMove(s.key));
+  const reasons = C.stage === l.stage ? [] : (C.stage === 'lost' ? S.sales.lostReasons : C.stage === 'closed' ? S.sales.closeReasons : []) || [];
+  const canDate = cap('lfup') && eqStageOpen(C.stage) && !locked;
+  const canNote = cap('lead') || cap('lfup') || cap('lwon');
+  const mt = eqNum(l.mt);
+  const facts = [
+    l.kwp ? `${n1(l.kwp)} kW` : '', mt ? eqSteel(mt) : '', l.structure_type, l.coating, l.segment,
+    l.rate_kg ? `₹${Number(l.rate_kg).toLocaleString('en-IN')} per kg` : (l.rate_kw ? `₹${Number(l.rate_kw).toLocaleString('en-IN')} per kW` : ''),
+    l.priority ? `${l.priority} priority` : '',
+  ].filter(Boolean);
+  const people = [l.contact === l.prospect ? '' : l.contact, l.source_label && l.source ? l.source_label : '', l.owner_name || 'Not assigned', l.enquiry_on ? `Enquired ${fmt(String(l.enquiry_on))}` : ''].filter(Boolean);
+  const wa = eqDigits(l.whatsapp || l.phone);
+  const last = [...L.touches].reverse().find((t) => t.kind === 'call' || t.kind === 'stage');
+  const orders = l.stage === 'won' && !l.order_id && cap('order')
+    ? ((S.d && S.d.orders) || []).slice().sort((a, b) => Number(eqNameMatch(b.customer, l.prospect)) - Number(eqNameMatch(a.customer, l.prospect))).slice(0, 60) : null;
 
-function eqField(F, name, label, o = {}) {
-  return `<div class="eq-field${o.wide ? ' eq-wide' : ''}">
-    <label class="eq-label" for="eq-${esc(name)}">${esc(label)}${o.req ? ' <i class="eq-req" aria-hidden="true">*</i>' : ''}</label>
-    <input class="eq-input" id="eq-${esc(name)}" data-lead-field="${esc(name)}" type="${esc(o.type || 'text')}"${o.type === 'number' ? ' step="any"' : ''}
-      value="${esc(eqVal(F, name))}"${o.ph ? ` placeholder="${esc(o.ph)}"` : ''}${o.mode ? ` inputmode="${o.mode}"` : ''} autocomplete="${esc(o.auto || 'off')}"${o.list ? ` list="${o.list}"` : ''}${o.req ? ' aria-required="true"' : ''}${eqInvalid(name)} aria-describedby="eq-slot-${esc(name)}" />
-    ${eqSlot(name, F, o.hint)}</div>`;
-}
-function eqPhone(F, name, label, ph) {
-  return `<div class="eq-field">
-    <label class="eq-label" for="eq-${esc(name)}">${esc(label)}</label>
-    <div class="eq-phone"><b aria-hidden="true">+91</b>
-      <input class="eq-input" id="eq-${esc(name)}" data-lead-field="${esc(name)}" type="tel" inputmode="numeric"
-        autocomplete="${name === 'phone' ? 'tel-national' : 'off'}" maxlength="20" placeholder="${esc(ph || '98200 11111')}"
-        value="${esc(eqVal(F, name))}"${eqInvalid(name)} aria-describedby="eq-slot-${esc(name)}" /></div>
-    ${eqSlot(name, F)}</div>`;
-}
-function eqSelect(F, name, label, opts) {
-  const cur = eqVal(F, name);
-  return `<div class="eq-field">
-    <label class="eq-label" for="eq-${esc(name)}">${esc(label)}</label>
-    <span class="eq-sel"><select class="eq-input" id="eq-${esc(name)}" data-lead-field="${esc(name)}">
-      ${opts.map((o) => `<option value="${esc(o.key)}"${cur === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-    </select></span></div>`;
-}
-/** A choice of a few words is a row of buttons, not a dropdown: one tap, and tap again to clear. */
-function eqChips(F, name, label, items) {
-  const cur = eqVal(F, name);
-  return `<div class="eq-field eq-wide" role="group" aria-labelledby="eq-lbl-${name}">
-    <span class="eq-label" id="eq-lbl-${name}">${esc(label)}</span>
-    <div class="eq-chips">${items.map(([key, tone]) => `<button type="button" class="eq-chip" data-act="lead-pick"
-      data-field="${name}" data-value="${esc(key)}" aria-pressed="${cur === key}"${tone ? ` data-tone="${tone}"` : ''}>${tone ? '<i aria-hidden="true"></i>' : ''}${esc(key)}</button>`).join('')}</div>
-    <input type="hidden" data-lead-field="${name}" value="${esc(cur)}" /></div>`;
+  const head = `<h3 id="enquiry-title">${esc(l.prospect)}</h3>
+    <p>${esc([l.no, l.city].filter(Boolean).join(' · '))}${l.value_calc > 0 ? ` · ${eqMoney(l.value_calc)} <span>${esc(VALUE_SOURCE[l.value_source] || '')}</span>` : ''}</p>`;
+  const body = `
+    <div class="eq-about">
+      ${facts.length ? `<p>${esc(facts.join(' · '))}</p>` : ''}<p>${esc(people.join(' · '))}</p>
+      ${l.project || l.site ? `<p>${esc([l.project, l.site].filter(Boolean).join(', '))}</p>` : ''}
+      <div class="eq-acts">
+        ${l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')}<span>Call ${esc(l.phone)}</span></a>` : ''}
+        ${wa.length === 10 && cap('send') ? `<a class="btn small" href="https://wa.me/91${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        ${cap('lead') ? '<button type="button" class="btn small" data-act="lead-edit">Edit details</button>' : ''}
+      </div>
+    </div>
+    <div class="eq-f"><span class="eq-lab" id="eq-stage">Stage</span>
+      ${locked ? `<p class="eq-ended">${esc(l.stage_label)}${l.lost_label ? `: ${esc(l.lost_label)}` : ''}${l.closed_at ? ` <small>${esc(fmt(String(l.closed_at)))}</small>` : ''}
+          ${!l.order_id && cap('lwon') ? '<button type="button" class="eq-link" data-act="lead-correct">Marked by mistake?</button>' : ''}</p>`
+        : `<div class="eq-stages" role="group" aria-labelledby="eq-stage">${stages.map((s) =>
+          `<button type="button" data-act="lead-stage" data-stage="${esc(s.key)}" aria-pressed="${C.stage === s.key}"${mayMove(s.key) || s.key === l.stage ? '' : ' disabled'}>${esc(s.label)}</button>`).join('')}</div>`}</div>
+    ${l.order_id ? `<p class="eq-ended">Order <b>${esc(l.order_id)}</b></p>` : ''}
+    ${orders ? `<div class="eq-f"><label for="leadOrder">Link the order</label><div class="eq-box"><input id="leadOrder" data-card="order" list="eqOrders" value="${esc(C.order || '')}" placeholder="Order no." autocomplete="off" />
+        <button type="button" class="eq-back" data-act="lead-convert">Link</button></div>
+      <datalist id="eqOrders">${orders.map((o) => `<option value="${esc(o.id)}">${esc(o.customer || '')}</option>`).join('')}</datalist></div>` : ''}
+    ${reasons.length ? `<div class="eq-f"><label for="eqReason">Reason</label><div class="eq-box eq-sel"><select id="eqReason" data-card="reason"${C.reason ? '' : ' class="none"'}><option value="">Select</option>
+      ${reasons.map((r) => `<option value="${esc(r.key)}"${C.reason === r.key ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div></div>` : ''}
+    ${canDate ? `<div class="eq-f"><span class="eq-lab" id="eq-next">Next call</span>
+      ${last || l.overdue ? `<p class="eq-tip">${last ? `Last update ${esc(fmt(String(last.at || '').slice(0, 10)))}` : ''}${l.overdue ? `${last ? '. ' : ''}<b>${l.overdue} day${l.overdue > 1 ? 's' : ''} late</b>` : ''}</p>` : ''}
+      <div class="eq-days" role="group" aria-labelledby="eq-next">${EQ_DAYS.map(([d, label]) =>
+        `<button type="button" data-act="lead-day" data-days="${d}" aria-pressed="${C.next_on === eqFuDate(d)}">${label}</button>`).join('')}</div>
+      <div class="eq-pair"><div class="eq-box"><input type="date" data-card="next_on" aria-label="Next call date" value="${esc(C.next_on)}" /></div>
+        <div class="eq-box"><input type="time" data-card="next_time" aria-label="Next call time" value="${esc(C.next_time)}" /></div></div></div>` : ''}
+    ${canNote ? `<div class="eq-f"><label for="eqNote">${C.correct ? 'Why is this being corrected?' : 'Note'}</label>
+      <textarea class="eq-area" id="eqNote" data-card="note" placeholder="${C.correct ? '' : 'What did the customer say?'}">${esc(C.note)}</textarea></div>` : ''}
+    ${l.notes ? `<details class="eq-more"><summary>Enquiry message</summary><p>${esc(l.notes)}</p></details>` : ''}
+    ${L.touches.length ? `<details class="eq-more"${L.fresh ? '' : ' open'}><summary>History (${L.touches.length})</summary><ol class="eq-history">${[...L.touches].reverse().map(eqTouchHtml).join('')}</ol></details>` : ''}`;
+  const foot = `<footer class="eq-foot"><button type="button" class="btn quiet" data-act="lead-close">${L.fresh ? 'Skip' : 'Close'}</button>
+    <span class="eq-msg" id="eqMsg" role="alert">${esc(L.msg || '')}</span>
+    ${canNote ? `<button type="button" class="btn primary" data-act="lead-follow"${L.saving ? ' disabled' : ''}>${L.saving ? 'Saving…' : 'Save follow-up'}</button>` : ''}</footer>`;
+  return shell(head, body, foot);
 }
 
-/** Keep the fixed sheet outside animated page containers and their stacking contexts. */
+/* ── showing them ── */
+
+/** Keep the window outside animated page containers and their stacking contexts. */
 function syncEnquiryDialog() {
   let host = document.getElementById('enquiry-portal');
-  if (!(S.view === 'sales' && S.dash.tab === 'desk' && S.lead.id === '__new__' && cap('lead'))) {
+  const id = S.view === 'sales' && S.lead && S.lead.id;
+  if (!id || (id === '__new__' && !cap('lead'))) {
     if (host) {
       host.remove();
       const back = EQ_OPENER;
@@ -11260,150 +11227,69 @@ function syncEnquiryDialog() {
     }
     return;
   }
-  const fresh = !host;
-  if (fresh) {
+  if (!host) {
     host = document.createElement('div');
     host.id = 'enquiry-portal';
     document.body.appendChild(host);
   }
+  const form = id === '__new__' || eqEditing();
+  const what = `${id}${form ? ':form' : (S.lead.row ? '' : ':loading')}`;
   // Patch instead of replacing on each refresh, preserving typed input and scroll.
-  patchHtml(host, leadNewHtml());
-  if (fresh) {
-    setTimeout(() => {
-      const first = host.querySelector('[data-lead-field="prospect"]');
-      if (first && host.isConnected) first.focus({ preventScroll: true });
-    }, 40);
-  }
+  if (host.dataset.what !== what) host.innerHTML = '';
+  patchHtml(host, form ? leadFormHtml() : leadCardHtml());
+  if (host.dataset.what === what) return;
+  host.dataset.what = what;
+  setTimeout(() => {
+    if (!host.isConnected) return;
+    const touch = window.matchMedia && window.matchMedia('(hover: none)').matches;   // no keyboard over a phone screen nobody asked for
+    const first = !touch && id === '__new__' ? host.querySelector('#eq-prospect') : host.querySelector('.enquiry-dialog');
+    if (first) first.focus({ preventScroll: true });
+  }, 40);
 }
 
-/** The new-enquiry sheet for the Enquiries tab. */
-function leadNewHtml() {
-  const F = eqForm();
-  const L = S.lead || {};
-  const I = eqIntel(F);
-  const sources = S.sales.sources || [];
-  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
-  const stages = [{ key: 'new', label: 'New' }, ...(cap('lfup') ? (S.sales.stages || []).filter((st) => ['contacted', 'measured', 'quoted'].includes(st.key)) : [])];
-  const owners = [{ key: '', label: 'Me' }, ...users.filter((u) => u.sub !== S.d.me.sub).map((u) => ({ key: u.sub, label: u.name }))];
-  const dis = L.saving ? ' disabled' : '';
-  return `<div class="enquiry-overlay"><section class="enquiry-dialog eq" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" aria-describedby="eqSub">
-    <header class="eq-head">
-      <div><p class="eq-eyebrow">Sales &amp; CRM</p><h3 id="enquiry-title">New enquiry</h3>
-        <p class="eq-sub" id="eqSub">Only the company name is required. Paste a message and the rest fills itself.</p></div>
-      <button type="button" class="eq-x lead-back" data-act="lead-close" aria-label="Close enquiry form">${EQ_X}</button>
-    </header>
-    <div class="eq-main">
-    <div class="eq-body">
-      <div class="eq-paste">
-        <label class="eq-label" for="eqPaste">${EQ_SPARK}<span>Quick fill</span></label>
-        <div class="eq-paste-row">
-          <textarea class="eq-input" id="eqPaste" rows="2" placeholder="Paste the WhatsApp, IndiaMART or call note here - Hindi and Marathi are fine. Name, phone, city, kWp, MT and structure fill themselves in.">${esc(eqVal(F, 'paste'))}</textarea>
-          <button type="button" class="btn small eq-fill" data-act="lead-parse"><span>Auto-fill</span></button>
-        </div>
-        <div class="eq-hint" id="eqPasteMsg" role="status" aria-live="polite">The assistant reads the message too. Phone and email are never sent to it.</div>
-      </div>
-
-      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.user}</span>Customer</h4>
-        <div class="eq-grid">
-          ${eqField(F, 'prospect', 'Company / customer', { req: true, list: 'eqCustomers' })}
-          ${eqField(F, 'contact', 'Contact person', { auto: 'name' })}
-          ${eqPhone(F, 'phone', 'Phone / mobile')}
-          ${eqPhone(F, 'whatsapp', 'WhatsApp', 'Same as phone')}
-          <div class="eq-wide" id="eqDup">${eqDup(F)}</div>
-          ${eqField(F, 'city', 'City / area', { auto: 'address-level2' })}
-          ${eqSelect(F, 'source', 'Lead source', [{ key: '', label: 'Select source' }, ...sources])}
-        </div>
-      </section>
-
-      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.box}</span>Requirement</h4>
-        <div class="eq-grid">
-          ${eqChips(F, 'segment', 'Customer type', EQ_TYPES)}
-          ${eqChips(F, 'structure_type', 'Structure', EQ_STRUCTURES)}
-          ${eqChips(F, 'coating', 'Coating', EQ_COATINGS)}
-          ${eqField(F, 'kwp', 'Project size (kWp)', { type: 'number', mode: 'decimal', ph: 'e.g. 500' })}
-          ${eqField(F, 'mt', 'Steel needed (MT)', { type: 'number', mode: 'decimal', ph: 'e.g. 28' })}
-          <div class="eq-wide" id="eqEst">${eqEstimate(F)}</div>
-          ${eqChips(F, 'priority', 'Priority', EQ_PRIORITIES)}
-        </div>
-      </section>
-
-      <section class="eq-sec"><h4 class="eq-sec-title"><span class="eq-ico">${EQ_ICO.clock}</span>Follow-up</h4>
-        <div class="eq-grid">
-          <div class="eq-field eq-wide" role="group" aria-labelledby="eq-lbl-fu"><span class="eq-label" id="eq-lbl-fu">Next call</span>
-            <div class="eq-chips">${EQ_FOLLOW.map(([d, label]) => `<button type="button" class="eq-chip" data-act="lead-fu" data-fu="${d}"
-              aria-pressed="${eqVal(F, 'follow_up_on') === eqFuDate(d)}">${label}</button>`).join('')}</div></div>
-          ${eqField(F, 'follow_up_on', 'Date', { type: 'date' })}
-          ${eqField(F, 'follow_up_time', 'Time (optional)', { type: 'time' })}
-          <div class="eq-field eq-wide"><label class="eq-label" for="leadNotesField">Note / next action</label>
-            <textarea class="eq-input" id="leadNotesField" rows="3" placeholder="e.g. 2PX4 15°, HDG, drawing awaited, needed by 15 Jan">${esc(eqVal(F, 'notes'))}</textarea></div>
-        </div>
-      </section>
-
-      <details class="eq-more" id="eqMore"${F.more ? ' open' : ''}>
-        <summary><span>More details</span><small>Email, delivery address, campaign, project, deal value, stage, owner</small>${EQ_CHEV}</summary>
-        <div class="eq-grid">
-          ${eqField(F, 'email', 'Email', { type: 'email', auto: 'email' })}
-          ${eqField(F, 'campaign', 'Marketing campaign')}
-          ${eqField(F, 'site', 'Delivery / site address', { wide: true, auto: 'street-address' })}
-          ${eqField(F, 'project', 'Project')}
-          ${eqField(F, 'value', 'Deal value (₹)', { type: 'number', mode: 'numeric', hint: 'Leave empty to use the shop rate' })}
-          ${eqSelect(F, 'stage', 'Pipeline stage', stages)}
-          ${eqSelect(F, 'owner_sub', 'Sales owner', owners)}
-        </div>
-      </details>
-    </div>
-    <aside class="eq-brief" aria-label="Live brief">
-      <div class="eq-score">
-        <div class="eq-ring" id="eqRing" style="--p:${I.score}" role="img" aria-label="Readiness ${I.score} out of 100"><b id="eqScoreNum">${I.score}</b></div>
-        <div><span class="eq-tier" id="eqTier">${eqTier(I.score)}</span><small>Readiness</small></div>
-      </div>
-      <div id="eqBriefBody">${eqBriefBody(I)}</div>
-    </aside>
-    </div>
-    <footer class="eq-foot">
-      <span class="eq-mini" id="eqMini">${eqMini(I)}</span>
-      <span class="eq-keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save</span>
-      <button type="button" class="btn ghost" data-act="lead-close">Cancel</button>
-      <button type="button" class="btn" data-act="lead-create-more"${dis}>Save &amp; add another</button>
-      <button type="button" class="btn primary" data-act="lead-create"${dis}>${L.saving ? 'Saving…' : `${icon('plus')} Save enquiry`}</button>
-    </footer>
-    <datalist id="eqCustomers">${eqKnown().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
-  </section></div>`;
+const eqHost = () => document.getElementById('enquiry-portal');
+function eqSay(text) {
+  S.lead.msg = text;
+  const n = eqHost() && eqHost().querySelector('#eqMsg');
+  if (n) n.textContent = text;
 }
 
-/* ── live pieces: updated in place so typing never repaints the sheet ── */
-
+/** Colours, ring and panel, updated in place so typing never repaints the form. */
 function eqRefresh() {
-  const host = document.getElementById('enquiry-portal');
-  if (!host) return;
+  const host = eqHost();
+  if (!host || !S.lead.form) return;
   const F = eqForm();
   const put = (id, html) => { const n = host.querySelector('#' + id); if (n && n.innerHTML !== html) n.innerHTML = html; };
+  host.querySelectorAll('[data-f]').forEach((n) => {
+    const st = eqState(F, n.dataset.f).trim();
+    n.classList.toggle('ok', st === 'ok');
+    n.classList.toggle('miss', st === 'miss');
+    if (st !== 'miss') n.classList.remove('blink');
+  });
+  host.querySelectorAll('.eq-box select').forEach((s) => s.classList.toggle('none', !s.value));
+  host.querySelectorAll('[data-act="lead-pick"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === eqVal(F, 'priority'))));
   put('eqDup', eqDup(F));
-  put('eqEst', eqEstimate(F));
-  for (const name of ['phone', 'whatsapp', 'follow_up_on']) put('eq-slot-' + name, eqHint(name, F));
-  host.querySelectorAll('[data-act="lead-fu"]').forEach((b) =>
-    b.setAttribute('aria-pressed', String(eqVal(F, 'follow_up_on') === eqFuDate(Number(b.dataset.fu)))));
-  const I = eqIntel(F);
+  put('eqPhoneErr', eqPhoneHint(F));
+  put('eqSide', eqSideHtml(F));
+  const n = eqScore(F);
   const ring = host.querySelector('#eqRing');
-  if (ring) { ring.style.setProperty('--p', String(I.score)); ring.setAttribute('aria-label', `Readiness ${I.score} out of 100`); }
-  const num = host.querySelector('#eqScoreNum');
-  if (num) num.textContent = String(I.score);
-  const tier = host.querySelector('#eqTier');
-  if (tier) tier.textContent = eqTier(I.score);
-  put('eqBriefBody', eqBriefBody(I));
-  put('eqMini', eqMini(I));
+  if (ring) { ring.style.setProperty('--p', String(n)); ring.classList.toggle('full', n === 100); ring.setAttribute('aria-label', `Readiness ${n} out of 100`); }
+  put('eqScoreNum', String(n));
+  put('eqTier', eqTier(n));
 }
-
-/** Write one value into the draft and into the box (and chips) that show it. */
-function eqWrite(name, value) {
-  eqSet({ [name]: value });
-  const host = document.getElementById('enquiry-portal');
-  if (!host) return;
-  const el = name === 'notes' ? host.querySelector('#leadNotesField') : host.querySelector(`[data-lead-field="${name}"]`);
-  if (el) el.value = value;
-  host.querySelectorAll(`[data-act="lead-pick"][data-field="${name}"]`)
-    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === value)));
+/** Empty boxes blink light red four times, then stay light red. */
+function eqBlink() {
+  const host = eqHost();
+  if (host) host.querySelectorAll('.eq-f.miss').forEach((n) => { n.classList.remove('blink'); void n.offsetWidth; n.classList.add('blink'); });
 }
+function eqFocus(k) {
+  const el = eqHost() && eqHost().querySelector(`#eq-${k}`);
+  if (!el) return;
+  el.focus();
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+/** One box redrawn, for when a dropdown becomes a typing box or back. */
+function eqRedraw() { syncEnquiryDialog(); eqRefresh(); }
 
 /* ── reading a pasted enquiry ──
  *
@@ -11565,229 +11451,327 @@ function eqParse(text) {
 }
 
 function eqSayPaste(text) {
-  const n = document.querySelector('#enquiry-portal #eqPasteMsg');
+  S.lead.said = text;
+  const n = eqHost() && eqHost().querySelector('#eqPasteMsg');
   if (n) n.textContent = text;
 }
 
-/** The assistant's reading of the same text. It only ever fills boxes that are empty or that a
- * reader filled; whatever the rep typed stays. It is optional: with no key, no network, or a
- * limit reached, the pattern reader's result simply stands. */
+/** Put what a reader found into the boxes that are empty or that a reader filled. Returns how many it changed. */
+function eqTake(found) {
+  const auto = S.lead.auto || (S.lead.auto = {});
+  const F = { ...eqForm() };
+  const typing = { ...(S.lead.typing || {}) };
+  let n = 0;
+  for (const k of EQ_READS) {
+    if (found[k] === undefined || found[k] === null || found[k] === '') continue;
+    if (EQ_NUMBERS.includes(k) && !(Number(found[k]) > 0)) continue;
+    const box = k === 'mt' ? 'qty' : k;
+    if (eqVal(F, box).trim() !== '' && !auto[box]) continue;   // typed by the person: never overwritten
+    if (k === 'mt') {
+      const mt = Number(found.mt);
+      F.unit = mt >= 1 ? '1000' : '1';
+      F.qty = String(mt >= 1 ? mt : Math.round(mt * 1000));
+    } else F[k] = String(found[k]);
+    if (['segment', 'structure_type', 'coating'].includes(k)) typing[k] = false;
+    if (!auto[box]) n += 1;
+    auto[box] = true;
+  }
+  S.lead.form = F;
+  S.lead.typing = typing;
+  return n;
+}
+/** How many boxes on the form a reader has filled, and how many are still empty. */
+function eqFilledSay() {
+  const auto = S.lead.auto || {};
+  const n = EQ_TRACK.reduce((s, [, , , boxes]) => s + boxes.filter((b) => auto[b]).length, 0);
+  const left = eqMissing(eqForm()).length;
+  if (!n) return left ? `Nothing to fill from this message, ${left} left.` : 'Everything is filled.';
+  return `${n} box${n > 1 ? 'es' : ''} filled${left ? `, ${left} left` : ''}. Check before saving.`;
+}
+
+/** The assistant's reading of the same text, for what the quick reader left empty. It is
+ * optional: with no key, no network or a limit reached, the quick reader's result stands. */
 async function eqAiParse(raw, requestId) {
   const L = S.lead;
   if (!L || L.id !== '__new__' || L.aiOff || raw.trim().length < 12) return;
-  const wrap = document.querySelector('#enquiry-portal .eq-paste');
-  if (wrap) wrap.setAttribute('data-busy', '1');
-  const said = (document.querySelector('#enquiry-portal #eqPasteMsg') || {}).textContent || '';
-  eqSayPaste(`${said} Reading it with the assistant…`.trim());
+  eqSayPaste(`${eqFilledSay()} Still reading…`);
   let res = null;
-  let failed = false;
-  let unavailable = false;
   try {
     res = await api('/api/leads/parse', 'POST', { text: raw }, { timeout: 26000 });
   } catch (e) {
-    failed = true;
-    unavailable = !!(e && (e.code === 'ai_not_configured' || /not switched on/i.test(String(e.message || ''))));
+    if (e && (e.code === 'ai_not_configured' || /not switched on/i.test(String(e.message || '')))) L.aiOff = true;
   }
-  if (S.lead !== L || L.parseRequest !== requestId || !document.getElementById('enquiry-portal')) return;
-  if (unavailable) L.aiOff = true;
-  if (wrap) wrap.removeAttribute('data-busy');
+  if (S.lead !== L || L.parseRequest !== requestId || !eqHost()) return;
   const f = (res && res.fields) || {};
-  const auto = L.auto || (L.auto = {});
-  const filled = [];
-  for (const k of Object.keys(EQ_PARSED)) {
-    if (!f[k]) continue;
-    const cur = eqVal(eqForm(), k).trim();
-    if (cur === String(f[k])) continue;
-    if (cur !== '' && !auto[k]) continue;   // typed by the rep: never overwritten
-    eqWrite(k, String(f[k]));
-    auto[k] = true;
-    filled.push(EQ_PARSED[k]);
-  }
-  if (f.follow_up_days !== undefined && eqVal(eqForm(), 'follow_up_on') === '') {
-    eqWrite('follow_up_on', eqFuDate(Number(f.follow_up_days)));
-    filled.push('call date');
-  }
-  if (f.notes && (eqVal(eqForm(), 'notes').trim() === '' || auto.notes)) {
-    eqWrite('notes', `${f.notes}\n\n${raw.trim().slice(0, 1200)}`);   // a one-line summary, with the original kept under it
-    auto.notes = true;
-  }
-  if (f.email || f.site || f.project) { eqSet({ more: true }); const d = document.querySelector('#enquiry-portal #eqMore'); if (d) d.open = true; }
-  eqSayPaste(res
-    ? (filled.length ? `Assistant read it too: ${filled.join(', ')}. Check it, then save.` : 'Assistant agrees with the quick reader.')
-    : `${said}${failed && !L.aiOff ? ' The assistant was unavailable.' : ''}`.trim());
-  eqRefresh();
+  eqTake(f);
+  if (f.priority && L.auto && !L.prioSet) eqSet({ priority: String(f.priority) });
+  if (Number(f.follow_up_days) >= 0 && f.follow_up_days !== undefined) L.callIn = Number(f.follow_up_days);   // offered on the card
+  eqRedraw();
+  eqSayPaste(eqFilledSay());
 }
 
 function eqRunParse() {
-  const host = document.getElementById('enquiry-portal');
-  if (!host) return;
+  const host = eqHost();
+  if (!host || S.lead.id !== '__new__') return;
   const box = host.querySelector('#eqPaste');
   const raw = String(box ? box.value : eqVal(eqForm(), 'paste'));
   const requestId = S.lead.parseRequest = (S.lead.parseRequest || 0) + 1;
-  const busy = host.querySelector('.eq-paste');
-  if (busy) busy.removeAttribute('data-busy');
-  if (!raw.trim()) { eqSayPaste('Paste a message first.'); return; }
+  if (!raw.trim()) { eqSayPaste('Paste a message first.'); if (box) box.focus(); return; }
+  // Another message is another customer: what the last one filled goes first, so
+  // two people are never mixed into one enquiry. What was typed stays.
+  if (S.lead.readRaw !== undefined && S.lead.readRaw !== raw) {
+    const gone = {};
+    for (const k of Object.keys(S.lead.auto || {})) gone[k] = '';
+    eqSet(gone);
+    S.lead.auto = {};
+    delete S.lead.callIn;
+  }
+  S.lead.readRaw = raw;
   const found = eqParse(raw);
-  const auto = S.lead.auto || (S.lead.auto = {});
-  const filled = [];
-  for (const [k, label] of Object.entries(EQ_PARSED)) {
-    if (!found[k] || eqVal(eqForm(), k).trim() !== '') continue;   // never overwrite what the rep typed
-    eqWrite(k, String(found[k]));
-    auto[k] = true;
-    filled.push(label);
-  }
-  if (filled.length) {
-    if (!eqVal(eqForm(), 'notes').trim()) { eqWrite('notes', raw.trim().slice(0, 1500)); auto.notes = true; }   // the original stays on the record
-    if (found.email || found.site || found.project) { eqSet({ more: true }); const d = host.querySelector('#eqMore'); if (d) d.open = true; }
-    eqSet({ paste: '' });
-    if (box) box.value = '';
-  }
-  eqSayPaste(filled.length ? `Filled: ${filled.join(', ')}. Check it, then save.` : 'Nothing recognisable in that text - fill the boxes below.');
-  eqRefresh();
-  if (!eqVal(eqForm(), 'prospect').trim()) { const f = host.querySelector('[data-lead-field="prospect"]'); if (f) f.focus(); }
+  eqTake(found);
+  eqSet({ paste: raw, notes: raw.trim().slice(0, 3000) });   // the message itself stays on the record
+  S.lead.checked = true;
+  S.lead.phoneSeen = true;
+  eqRedraw();
+  eqBlink();
+  eqSayPaste(eqFilledSay());
   // The provider allows the whole company a limited number of questions a day, so
   // one is only spent when the quick reader left something important empty.
   if (!['prospect', 'city', 'structure_type'].every((k) => found[k]) || !(found.kwp || found.mt)) eqAiParse(raw, requestId);
 }
 
-/** One tap: the saved contact, phone, email and city of a company already in the books. */
-function eqReuse() {
-  const m = eqMatch(eqForm());
-  if (!m) return;
-  const auto = S.lead.auto || (S.lead.auto = {});
-  for (const [k, v] of Object.entries(m.reuse)) { eqWrite(k, v); auto[k] = true; }
-  eqRefresh();
-}
+/* ── save, close ── */
 
-/* ── validate, save, close ── */
-
-function eqValidate(body) {
-  const errs = {};
-  if (!String(body.prospect || '').trim()) errs.prospect = 'Enter the company or customer name.';
-  for (const k of ['phone', 'whatsapp']) {
-    if (body[k] && String(body[k]).replace(/\D/g, '').length !== 10) errs[k] = 'Enter the 10-digit mobile number.';
-  }
-  if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.email).trim())) errs.email = 'That email address looks incomplete.';
-  if (body.follow_up_time && !body.follow_up_on) errs.follow_up_on = 'Pick a date to go with this time.';
-  for (const k of ['kwp', 'mt', 'value']) {
-    if (body[k] !== null && body[k] !== undefined && !(Number.isFinite(body[k]) && body[k] >= 0)) errs[k] = 'Enter a number, or leave it empty.';
-  }
-  return errs;
-}
-
-function eqShowErrors(errs) {
-  S.lead.errors = errs;
-  const host = document.getElementById('enquiry-portal');
-  if (!host) return;
-  host.querySelectorAll('[aria-invalid]').forEach((n) => n.removeAttribute('aria-invalid'));
+/** The form as the API wants it. */
+function eqBody() {
   const F = eqForm();
-  host.querySelectorAll('.eq-slot').forEach((s) => { s.innerHTML = eqHint(s.id.replace('eq-slot-', ''), F, s.dataset.base); });
-  let first = null;
-  for (const k of Object.keys(errs)) {
-    const el = host.querySelector(`[data-lead-field="${k}"]`);
-    if (el) { el.setAttribute('aria-invalid', 'true'); first = first || el; }
-  }
-  if (first) {
-    const more = first.closest('details');
-    if (more) { more.open = true; eqSet({ more: true }); }
-    first.focus();
-    if (first.scrollIntoView) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
+  const text = (k) => eqVal(F, k).trim();
+  const num = (k) => (eqNum(F[k]) ? Number(F[k]) : null);
+  const calc = eqCalc(F);
+  const out = {
+    prospect: text('prospect'), phone: eqDigits(F.phone), whatsapp: eqDigits(F.whatsapp), email: text('email'), contact: text('contact') === text('prospect') && S.lead.id === '__new__' ? '' : text('contact'),
+    city: text('city'), site: text('site'), project: text('project'), source: text('source'), segment: text('segment'),
+    structure_type: text('structure_type'), coating: text('coating'), kwp: num('kwp'), mt: eqMt(F) || null,
+    rate_kw: num('rate_kw'), rate_kg: num('rate_kg'), priority: text('priority'), enquiry_on: text('enquiry_on') || eqToday(), notes: eqVal(F, 'notes'),
+  };
+  if (F.source === 'other') out.campaign = text('campaign');
+  // The list must show the figure the form showed. When it was worked out from past
+  // orders the server cannot repeat it, so it is saved as the estimate it is.
+  if (calc.value && calc.value.est) out.value = calc.value.amount;
+  return out;
 }
 
-const eqDirty = () => EQ_DIRTY_KEYS.some((k) => eqVal(eqForm(), k).trim() !== '');
+/** Only what was changed, so a colleague's edit to another box is never undone. */
+function eqChanges() {
+  const before = eqFromRow(S.lead.row);
+  const F = eqForm();
+  const body = eqBody();
+  const out = {};
+  const moved = (k) => eqVal(F, k).trim() !== eqVal(before, k).trim();
+  for (const k of ['prospect', 'phone', 'whatsapp', 'email', 'contact', 'city', 'site', 'project', 'source', 'segment', 'structure_type',
+    'coating', 'kwp', 'rate_kw', 'rate_kg', 'priority', 'enquiry_on', 'notes']) if (moved(k)) out[k] = body[k];
+  if (eqMt(F) !== eqMt(before)) out.mt = body.mt;
+  if (moved('owner_sub')) out.owner_sub = eqVal(F, 'owner_sub');
+  if (F.source === 'other' && (moved('campaign') || moved('source'))) out.campaign = body.campaign;
+  // One number for both unless somebody gave a second one.
+  if (out.phone && !('whatsapp' in out) && eqDigits(before.whatsapp) === eqDigits(before.phone)) out.whatsapp = out.phone;
+  if (body.value && ['kwp', 'mt', 'rate_kw', 'rate_kg'].some((k) => k in out)) out.value = body.value;
+  return out;
+}
+
+const eqDirty = () => {
+  const L = S.lead || {};
+  if (L.id === '__new__') return ['paste', 'prospect', 'phone', 'source', 'city', 'segment', 'structure_type', 'coating', 'kwp', 'qty', 'rate_kw', 'rate_kg'].some((k) => eqVal(eqForm(), k).trim() !== '');
+  if (eqEditing()) return Object.keys(eqChanges()).length > 0;
+  return !!(L.card && L.card.note.trim());
+};
 function eqClose() {
-  S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-  loadSales(true);
+  S.lead = eqEditing() && S.lead.row
+    ? { ...S.lead, mode: '', form: null, msg: '', saving: false } : eqNone();
   render();
 }
 function eqRequestClose() {
-  if (eqDirty() && !confirm('Discard this enquiry? What you typed will be lost.')) return false;
+  if (S.lead.saving) return false;
+  const what = S.lead.id === '__new__' ? 'Close without saving this enquiry?' : (eqEditing() ? 'Close without saving the changes?' : 'Close without saving the note?');
+  if (eqDirty() && !confirm(what)) return false;
   eqClose();
   return true;
 }
-
-async function eqSubmit(more) {
-  if (S.lead.saving) return null;
-  const body = readLeadForm();
-  const errs = eqValidate(body);
-  if (Object.keys(errs).length) { eqShowErrors(errs); return null; }
-  S.lead.errors = {};
-  S.lead.saving = true;
-  const res = await paintThen(
-    () => render(),
-    () => apiWithDelta('/api/leads', 'POST', body),
-    async (r) => {
-      toast(`${r && r.no ? r.no : 'Enquiry'} recorded`, 'ok', 'Sales');
-      if (more) {
-        // Same sheet, fresh draft. The source, campaign and owner carry over: a
-        // run of calls from one campaign should not have to be re-told each time.
-        const F = eqForm();
-        const carry = { source: F.source, campaign: F.campaign, owner_sub: F.owner_sub };
-        S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: eqBlank(carry), errors: {}, saving: false, auto: {} };
-        const old = document.getElementById('enquiry-portal');
-        if (old) old.remove();   // a clean sheet, not a repaint over typed boxes
-      } else {
-        S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-      }
-      await loadSales(true);
-      return render();
-    },
-  );
-  if (res === null && S.lead && S.lead.id === '__new__') { S.lead.saving = false; syncEnquiryDialog(); }
-  return res;
+/** After any save: the list, and the other tabs' figures the next time they are opened. */
+async function eqSaved() {
+  S.dash = { ...S.dash, data: null };
+  await loadSales(true);
 }
 
-/* ── events: one set of listeners for the sheet, added once ── */
+async function eqSubmit() {
+  const L = S.lead;
+  if (!L || !L.form || L.saving) return null;
+  const F = eqForm();
+  const edit = eqEditing();
+  L.phoneSeen = true;
+  const stop = (msg, k) => { eqRefresh(); eqSay(msg); if (k) eqFocus(k); return null; };
+  let body;
+  if (edit) {
+    body = eqChanges();
+    if (!eqVal(F, 'prospect').trim()) return stop('Enter the company or customer name.', 'prospect');
+    if (body.phone && !eqGood(F, 'phone')) return stop('Check the phone number.', 'phone');
+    if (!Object.keys(body).length) { eqClose(); return null; }
+    body = { ...body, id: L.id, rev: L.row.rev };
+  } else {
+    L.checked = true;
+    const left = eqMissing(F);
+    if (left.length) { stop(`${left.length} box${left.length > 1 ? 'es' : ''} left`, left[0][3][0]); eqBlink(); return null; }
+    const dup = eqDupRow(F);
+    if (dup && L.dupOk !== dup.id) return stop('This number is already on file. Open it, or continue as new.');
+    body = { ...eqBody(), whatsapp: eqDigits(F.whatsapp) || eqDigits(F.phone), client_key: L.key };
+    if (dup && !dup.open) body.prev_lead_id = dup.id;   // the same customer coming back
+  }
+  if (eqVal(F, 'enquiry_on') > eqToday()) return stop('The enquiry date is in the future.', 'enquiry_on');
+  L.saving = true;
+  L.msg = '';
+  syncEnquiryDialog();
+  try {
+    const r = await apiWithDelta('/api/leads', 'POST', body);
+    toast(edit ? 'Changes saved' : `${(r && r.no) || 'Enquiry'} saved`, 'ok', 'Enquiry');
+    const callIn = L.callIn;
+    if (S.lead === L) S.lead = { ...eqNone(), id: (r && r.id) || L.id, loading: true, fresh: !edit };
+    await eqSaved();
+    if (S.lead.id === ((r && r.id) || L.id)) await loadLead(S.lead.id, { fresh: !edit, callIn });
+    return r;
+  } catch (e) {
+    if (S.lead !== L) { toast(e.message, 'err', 'Enquiry'); return null; }
+    L.saving = false;
+    if (e.code === 'stale' && e.data && e.data.lead) {
+      // Take the newest version and lay this person's own changes back over it.
+      const mine = eqFromRow(L.row);
+      const next = eqFromRow(e.data.lead);
+      for (const k of Object.keys(next)) if (eqVal(F, k) !== eqVal(mine, k)) next[k] = F[k];
+      L.row = e.data.lead;
+      L.form = next;
+    }
+    L.msg = e.message;
+    eqRedraw();
+    return null;
+  }
+}
 
-function eqOpen() { return !!(S.lead && S.lead.id === '__new__' && document.getElementById('enquiry-portal')); }
+async function eqFollow() {
+  const L = S.lead;
+  const l = L.row;
+  const C = L.card;
+  if (!l || !C || L.saving) return null;
+  const moving = C.stage !== l.stage;
+  const note = C.note.trim();
+  if (C.correct && moving && !note) { eqSay('Write why this is being corrected.'); return null; }
+  if (moving && (C.stage === 'lost' || C.stage === 'closed')) {
+    if (!C.reason) { eqSay('Choose a reason.'); return null; }
+    if (C.reason === 'other' && !note) { eqSay('Write the reason in the note.'); return null; }
+  }
+  const body = { rev: l.rev, note };
+  if (moving) Object.assign(body, { stage: C.stage, reason: C.reason || undefined, correct: C.correct || undefined });
+  if (eqStageOpen(C.stage) && cap('lfup')) {
+    if (C.next_time && !C.next_on) { eqSay('Choose a date with the time.'); return null; }
+    if (C.next_on && C.next_on !== (l.follow_up_on || '') && C.next_on < eqToday()) { eqSay('The next call date has already passed.'); return null; }
+    if (C.next_on !== (l.follow_up_on || '') || C.next_time !== (l.follow_up_time || '')) {
+      if (C.next_on) Object.assign(body, { next_on: C.next_on, next_time: C.next_time });
+      else body.clear_next = true;
+    }
+  }
+  if (!note && !moving && !('next_on' in body) && !body.clear_next) { eqClose(); return null; }
+  L.saving = true;
+  L.msg = '';
+  syncEnquiryDialog();
+  try {
+    const r = await apiWithDelta(`/api/leads/${encodeURIComponent(l.id)}/follow`, 'POST', body);
+    toast('Follow-up saved', 'ok', 'Enquiry');
+    // Won leads straight to the next thing to do: linking the order.
+    const stay = moving && C.stage === 'won' && cap('order') && S.lead === L;
+    if (S.lead === L) S.lead = stay ? { ...eqNone(), id: l.id, loading: true } : eqNone();
+    render();
+    await eqSaved();
+    if (stay) await loadLead(l.id);
+    return r;
+  } catch (e) {
+    if (S.lead !== L) { toast(e.message, 'err', 'Enquiry'); return null; }
+    L.saving = false;
+    L.msg = e.message;
+    if (e.code === 'stale' && e.data && e.data.lead) {
+      const now = e.data.lead;
+      const old = eqCardOf(l);
+      const latest = eqCardOf(now);
+      for (const k of ['stage', 'next_on', 'next_time']) if (C[k] === old[k]) C[k] = latest[k];   // untouched here: show theirs
+      L.row = now;
+      api('/api/leads/' + encodeURIComponent(l.id)).then((d) => { if (S.lead === L) { L.touches = d.touches || []; syncEnquiryDialog(); } }).catch(() => {});
+    }
+    syncEnquiryDialog();
+    return null;
+  }
+}
+
+/* ── events: one set of listeners, added once ── */
+
+const eqOpen = () => !!(S.lead && S.lead.id && eqHost());
 
 function eqOnInput(ev) {
   const el = ev.target;
   if (!eqOpen() || !el.closest || !el.closest('#enquiry-portal')) return;
-  if (el.id === 'eqPaste') { S.lead.parseRequest = (S.lead.parseRequest || 0) + 1; const wrap = el.closest('.eq-paste'); if (wrap) wrap.removeAttribute('data-busy'); eqSet({ paste: el.value }); return; }
-  if (el.id === 'leadNotesField') { eqSet({ notes: el.value }); if (S.lead.auto) delete S.lead.auto.notes; eqRefresh(); return; }
-  const name = el.dataset && el.dataset.leadField;
+  if (el.dataset.card) {
+    const C = S.lead.card;
+    if (!C) return;
+    C[el.dataset.card] = el.value;
+    if (S.lead.msg) eqSay('');
+    if (el.dataset.card === 'next_on') eqHost().querySelectorAll('[data-act="lead-day"]').forEach((b) => b.setAttribute('aria-pressed', String(eqFuDate(Number(b.dataset.days)) === el.value)));
+    if (el.tagName === 'SELECT') el.classList.toggle('none', !el.value);
+    return;
+  }
+  if (!S.lead.form) return;
+  if (el.id === 'eqPaste') { S.lead.parseRequest = (S.lead.parseRequest || 0) + 1; eqSet({ paste: el.value }); return; }
+  const name = el.dataset.leadField;
   if (!name) return;
+  if (S.lead.msg) eqSay('');
   let v = el.value;
   if (name === 'phone' || name === 'whatsapp') {
     v = eqDigits(v);
-    if (el.value !== v) el.value = v;   // +91, spaces and a leading 0 are stripped as they are typed or pasted
+    if (el.value !== v) el.value = v;   // +91, spaces and a leading 0 go as they are typed or pasted
   }
-  if (S.lead.auto) delete S.lead.auto[name];   // typed by the rep from here on
-  if (S.lead.errors && S.lead.errors[name]) {
-    delete S.lead.errors[name];
-    el.removeAttribute('aria-invalid');
+  const box = name === 'unit' ? 'qty' : (name === 'campaign' ? 'source' : name);
+  if (S.lead.auto) delete S.lead.auto[box];   // the person's own from here on
+  if (v === '__other' || (name === 'source' && v === 'other')) {
+    S.lead.typing = { ...(S.lead.typing || {}), [name]: true };
+    eqSet(name === 'source' ? { source: 'other', campaign: '' } : { [name]: '' });
+    el.blur();   // a box with focus is never redrawn, and this one has to change
+    eqRedraw();
+    eqFocus(name);
+    return;
   }
   eqSet({ [name]: v });
   eqRefresh();
 }
 
-/** Check a box as the rep leaves it, not only at Save. */
+/** The phone is checked as the person leaves it, not only at Save. */
 function eqOnBlur(ev) {
-  const el = ev.target;
-  const name = el && el.dataset && el.dataset.leadField;
-  if (!eqOpen() || !['phone', 'whatsapp', 'email'].includes(name)) return;
-  const err = eqValidate(readLeadForm())[name];
-  const errors = S.lead.errors || (S.lead.errors = {});
-  if (err) { errors[name] = err; el.setAttribute('aria-invalid', 'true'); } else { delete errors[name]; el.removeAttribute('aria-invalid'); }
-  const slot = document.querySelector('#enquiry-portal #eq-slot-' + name);
-  if (slot) slot.innerHTML = eqHint(name, eqForm(), slot.dataset.base);
+  if (!eqOpen() || !S.lead.form || !ev.target.dataset || ev.target.dataset.leadField !== 'phone') return;
+  S.lead.phoneSeen = !!ev.target.value;
+  eqRefresh();
 }
 
 function eqOnKey(ev) {
-  if (!eqOpen()) return;
-  const host = document.getElementById('enquiry-portal');
+  if (!eqOpen()) {
+    const row = (ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.classList && ev.target.classList.contains('sales-row') ? ev.target : null;
+    if (row) { ev.preventDefault(); row.click(); }
+    return;
+  }
+  const host = eqHost();
   if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); eqRequestClose(); return; }
   if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
     ev.preventDefault();
-    const save = host.querySelector('[data-act="lead-create"]');
+    const save = host.querySelector('.eq-foot .btn.primary');
     if (save) save.click();
     return;
   }
   if (ev.key !== 'Tab') return;
   const items = Array.from(host.querySelectorAll('button, input, select, textarea, summary, a[href]'))
-    .filter((n) => !n.disabled && n.type !== 'hidden' && !n.closest('[hidden]') && n.getClientRects().length);
+    .filter((n) => !n.disabled && n.getClientRects().length);
   if (!items.length) return;
   const first = items[0];
   const last = items[items.length - 1];
@@ -11807,70 +11791,25 @@ let EQ_DOWN = null;
   document.addEventListener('paste', (ev) => {
     if (ev.target && ev.target.id === 'eqPaste') setTimeout(eqRunParse, 0);   // pasting is the request: fill straight away
   }, true);
-  document.addEventListener('toggle', (ev) => {
-    if (ev.target && ev.target.id === 'eqMore' && eqOpen()) eqSet({ more: ev.target.open });
-  }, true);
   // Only a press that both starts and ends on the dim backdrop closes it, so
-  // dragging a text selection out of a box never throws the sheet away.
+  // dragging a text selection out of a box never throws the form away.
   document.addEventListener('pointerdown', (ev) => { EQ_DOWN = ev.target; }, true);
   document.addEventListener('click', (ev) => {
     if (eqOpen() && ev.target && ev.target.classList && ev.target.classList.contains('enquiry-overlay') && EQ_DOWN === ev.target) eqRequestClose();
   });
 })();
 
-function quickDateLabel(today) {
-  return 'It will be yours, and it will be at the top of your call list until somebody gives it a date.';
+
+/* ── the month's target ── */
+
+/** Everybody an enquiry can belong to, by account: the users, and whoever already has one. */
+function salesPeople() {
+  const map = new Map();
+  ((S.sales && S.sales.rows) || []).forEach((l) => { if (l.owner_sub) map.set(String(l.owner_sub), l.owner_name || 'Former user'); });
+  (((S.sales || {}).targets || {}).reps || []).forEach((t) => { if (t.owner && !map.has(t.owner)) map.set(t.owner, ''); });
+  ((S.d && S.d.users) || []).forEach((u) => { if (u.sub && u.name && (map.has(u.sub) || (u.active !== 0 && u.active !== false))) map.set(String(u.sub), u.name); });
+  return [...map].map(([sub, name]) => ({ sub, name: name || 'Former user' })).sort((a, b) => a.name.localeCompare(b.name));
 }
-
-
-/* ── the sales desk's two small forms ─────────────────────────
- * Both are `modal()`, because both are one decision each: why this deal died,
- * and what this month is worth. Anything longer belongs on the page.
- */
-
-/**
- * Why a deal was lost.
- *
- * Eight reasons and a box for the one that is not among them, because the tally
- * is the whole point - a "lost" with no reason is a row that teaches the shop
- * nothing, and it is refused on the server too rather than only here.
- */
-function leadLostModal(id) {
-  const reasons = S.sales.lostReasons || [];
-  modal({
-    title: 'Why was it lost?',
-    sub: 'The reason is the useful part. It is what next quarter\'s rate is decided on.',
-    body: `<div class="pod-form">
-      <label class="field"><span>What happened</span>
-        <select data-lost="reason">${reasons.map((r) =>
-          `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('')}</select></label>
-      <label class="field"><span>In your words</span>
-        <textarea data-lost="note" rows="3" placeholder="They went with a cheaper fabricator in Bhosari."></textarea></label>
-      <label class="field"><span>Anything to do about it later?</span>
-        <input data-lost="later" placeholder="Optional - a note for whoever rings them next" /></label>
-    </div>`,
-    submit: 'Close it as lost',
-    submitClass: 'primary',
-    onSubmit: async () => {
-      const get = (k) => document.querySelector(`[data-lost="${k}"]`)?.value || '';
-      const reason = get('reason');
-      const note = get('note');
-      if (reason === 'other' && !note.trim()) {
-        toast('Choose "Other" and then say what happened', 'err', 'Sales');
-        return;
-      }
-      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', {
-        stage: 'lost', lost_reason: reason, lost_note: note,
-      });
-      toast('Closed as lost', 'warn', 'Sales');
-      closeModal();
-      await loadLead(id);
-      await loadSales(true);
-      render();
-    },
-  });
-}
-
 /**
  * This month's number.
  *
@@ -11882,15 +11821,15 @@ function salesTargetModal() {
   const D = S.sales;
   const month = (D.targets || {}).month || (D.today || '').slice(0, 7);
   const shop = (D.targets || {}).shop || {};
-  const reps = D.reps || [];
+  const reps = salesPeople();
   modal({
     title: 'A target for the month',
     sub: `What ${month} is supposed to be worth. A target is what turns a count into a pace.`,
     body: `<div class="pod-form">
       <label class="field"><span>For</span>
         <select data-target="sub">
-          <option value="">The whole shop</option>
-          ${reps.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join('')}
+          <option value="">The whole company</option>
+          ${reps.map((r) => `<option value="${esc(r.sub)}">${esc(r.name)}</option>`).join('')}
         </select></label>
       <label class="field"><span>Month</span>
         <input data-target="month" type="month" value="${esc(month)}" /></label>
@@ -11898,7 +11837,7 @@ function salesTargetModal() {
         <input data-target="amount" type="number" min="0" step="1000"
           value="${Number(shop.target) || ''}" placeholder="e.g. 25000000" /></label>
     </div>
-    <p class="hint">The bar on the desk fills from what has actually been won this month, against this number.</p>`,
+    <p class="hint">The bar fills from enquiries marked Won this month.</p>`,
     submit: 'Save the target',
     submitClass: 'primary',
     onSubmit: async () => {
@@ -11913,34 +11852,13 @@ function salesTargetModal() {
       render();
     },
   });
-}
-
-/** Everything typed into the lead form, as the API wants it. */
-function readLeadForm() {
-  const out = {};
-  document.querySelectorAll('[data-lead-field]').forEach((el) => {
-    const key = el.dataset.leadField;
-    const raw = el.value === undefined ? '' : el.value;
-    if (key === 'kwp' || key === 'value' || key === 'monthly_bill' || key === 'mt') out[key] = raw === '' ? null : Number(raw);
-    else if (key === 'phone' || key === 'whatsapp') {
-      // Ten digits, whatever form they arrived in. A number typed as
-      // `+91 98200 11111` or `098200 11111` is stored as `9820011111` - the
-      // server can match either, but one shape in the column is one shape to
-      // read, export and dial.
-      const ten = String(raw || '').replace(/[^\d]/g, '')
-        .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
-      out[key] = ten ? ten.slice(-10) : '';
-    } else out[key] = raw;
+  // The amount shown is the one being changed: picking a person brings their own.
+  const pick = document.querySelector('[data-target="sub"]');
+  if (pick) pick.addEventListener('change', () => {
+    const mine = ((D.targets || {}).reps || []).find((r) => r.owner === pick.value);
+    const box = document.querySelector('[data-target="amount"]');
+    if (box) box.value = Number(pick.value ? (mine || {}).target : shop.target) || '';
   });
-  const notes = document.getElementById('leadNotesField');
-  if (notes) out.notes = notes.value || '';
-  // New enquiry: an empty WhatsApp box means the same number as the phone (the box says so).
-  if (S.lead && S.lead.id === '__new__' && !out.whatsapp && out.phone) out.whatsapp = out.phone;
-  if (out.owner_sub) {
-    const person = ((S.d && S.d.users) || []).find((u) => u.sub === out.owner_sub);
-    if (person) out.owner_name = person.name;
-  }
-  return out;
 }
 
 function viewQuotes() {
@@ -16837,7 +16755,7 @@ document.addEventListener('input', (ev) => {
   // whole board is already in the browser.
   const salesQ = ev.target && ev.target.closest ? ev.target.closest('#salesQ') : null;
   if (salesQ) {
-    S.sales = { ...S.sales, q: String(salesQ.value || '') };
+    S.sales = { ...S.sales, q: String(salesQ.value || ''), limit: 0 };
     const host = $('#view');
     if (host) {
       const live = $('#salesQ');
@@ -16863,7 +16781,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const owner = ev.target && ev.target.closest ? ev.target.closest('[data-act="sales-owner"]') : null;
   if (owner) {
-    S.sales = { ...S.sales, owner: owner.value || '' };
+    S.sales = { ...S.sales, owner: owner.value || '', limit: 0 };
     render();
     return;
   }
@@ -25362,15 +25280,16 @@ const ACTIONS = {
   /* ── the sales desk ───────────────────────────────────────── */
   'sales-reload': () => loadSales(true),
   'sales-tab': (el) => {
-    S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
+    S.sales = { ...S.sales, filter: el.dataset.tab || '', limit: 0 };
     render();
   },
+  'sales-more': () => { S.sales = { ...S.sales, limit: (S.sales.limit || 100) + 100 }; render(); },
   // The list is its own dataset, loaded on demand: opening it is a request, not
   // only a repaint, or the page shows an empty table that reads as a CRM with no
   // customers in it.
   'sales-open': () => {
     S.dash = { ...S.dash, tab: 'desk', member: '' };
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    S.lead = eqNone();
     S.sales = { ...S.sales, filter: 'open' };
     render();
     loadSales();
@@ -25381,7 +25300,7 @@ const ACTIONS = {
     // a tab is leaving the panel - without this it stayed on screen and the tab
     // did nothing anybody could see, which is how a shop gets stuck on a form
     // with no way back to the list.
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    S.lead = eqNone();
     render();
     // Enquiries is a request, not only a repaint: the list is its own dataset
     // and opening the tab without fetching it drew an empty table, which reads
@@ -25564,127 +25483,99 @@ const ACTIONS = {
   },
   'dash-reload': () => loadDash(true),
   'lead-new': () => {
-    // The form is rendered by the Enquiries tab, including when this button is
-    // pressed from Overview, Pipeline or Members.
     S.dash = { ...S.dash, tab: 'desk', member: '' };
-    S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: eqBlank(), errors: {}, saving: false };
-    EQ_OPENER = document.activeElement;   // focus goes back here when the sheet closes
+    EQ_OPENER = document.activeElement;   // focus goes back here when the form closes
+    // One key per opened form: Save pressed twice, or retried after a timeout, is one enquiry.
+    S.lead = { ...eqNone(), id: '__new__', form: eqBlank(), key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}` };
     render();
   },
   'lead-open': (el) => loadLead(el.dataset.id),
-  'lead-close': () => {
-    // A new enquiry with something typed asks before it is thrown away; the
-    // detail drawer of a saved lead closes as before.
-    if (S.lead.id === '__new__') { eqRequestClose(); return; }
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-    loadSales(true);
+  'lead-close': () => { eqRequestClose(); },
+  'lead-edit': () => {
+    const L = S.lead;
+    if (!L.row || (L.card && L.card.note.trim() && !confirm('Leave without saving the note?'))) return;
+    S.lead = { ...L, mode: 'edit', form: eqFromRow(L.row), typing: {}, msg: '', card: eqCardOf(L.row) };
     render();
   },
-  'lead-pick': (el) => {
-    const cur = eqVal(eqForm(), el.dataset.field);
-    eqWrite(el.dataset.field, cur === el.dataset.value ? '' : el.dataset.value);   // tap again to clear
-    eqRefresh();
+  'lead-dup-open': (el) => {
+    if (eqDirty() && !confirm('Open the saved enquiry? What you typed here will be lost.')) return;
+    return loadLead(el.dataset.id);
   },
-  'lead-fu': (el) => {
-    const day = eqFuDate(Number(el.dataset.fu));
-    eqWrite('follow_up_on', eqVal(eqForm(), 'follow_up_on') === day ? '' : day);
-    eqRefresh();
+  'lead-dup-new': (el) => { S.lead.dupOk = el.dataset.id; eqSay(''); eqRefresh(); },
+  'lead-list': (el) => {
+    const k = el.dataset.field;
+    S.lead.typing = { ...(S.lead.typing || {}), [k]: false };
+    eqSet(k === 'source' ? { source: '', campaign: '' } : { [k]: '' });
+    if (S.lead.auto) delete S.lead.auto[k];
+    eqRedraw();
+    eqFocus(k);
   },
-  'lead-est': (el) => { eqWrite('mt', el.dataset.mt); eqRefresh(); },
+  'lead-pick': (el) => { S.lead.prioSet = true; eqSet({ priority: el.dataset.value }); eqRefresh(); },
   'lead-parse': () => eqRunParse(),
-  'lead-focus': (el) => {
-    const host = document.getElementById('enquiry-portal');
-    if (!host) return;
-    const f = el.dataset.field;
-    let t = host.querySelector(`[data-lead-field="${f}"]`);
-    if (t && t.type === 'hidden') t = host.querySelector(`[data-act="lead-pick"][data-field="${f}"]`);
-    if (!t) return;
-    const more = t.closest('details');
-    if (more) { more.open = true; eqSet({ more: true }); }
-    t.focus();
-    if (t.scrollIntoView) t.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  },
+  'lead-focus': (el) => eqFocus(el.dataset.field),
   'lead-suggest': (el) => {
-    if (el.dataset.field === 'priority') eqWrite('priority', el.dataset.value);
-    else eqWrite('follow_up_on', eqFuDate(Number(el.dataset.days)));
-    eqRefresh();
+    const { field, value } = el.dataset;
+    if (field === 'priority') { S.lead.prioSet = true; eqSet({ priority: value }); }
+    else if (field === 'qty') eqSet({ qty: value, unit: '1000' });
+    else {
+      const m = eqMatch(eqForm());
+      if (m) eqSet(m.reuse);
+    }
+    eqRedraw();
   },
-  'lead-reuse': () => eqReuse(),
-  'lead-create-more': () => eqSubmit(true),
-  'lead-date': (el) => {
-    // The three buttons under the follow-up box write straight into it. They do
-    // not save: the date belongs with the note that explains why, and saving a
-    // date on its own is how a call list fills with dates nobody remembers
-    // agreeing to.
-    const box = document.getElementById('leadNext');
-    if (!box) return;
-    const days = Number(el.dataset.days) || 0;
-    const today = (S.sales && S.sales.today) || todayLocal();
-    const t = Date.parse(today + 'T00:00:00Z');
-    box.value = new Date(t + days * 86400000).toISOString().slice(0, 10);
-    box.focus();
-  },
-  'lead-touch': (el) => {
-    void el;
-    const note = (document.getElementById('leadNote') || {}).value || '';
-    const next = (document.getElementById('leadNext') || {}).value || '';
-    const id = S.lead.id;
-    if (!id || id === '__new__') return;
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/touch`, 'POST', { kind: 'call', note, next_on: next }),
-      () => { toast(next ? `Follow-up logged, next on ${next}` : 'Follow-up logged', 'ok', 'Sales'); return loadLead(id); },
-    );
-  },
+  'lead-create': () => eqSubmit(),
   'lead-stage': (el) => {
-    const { id, stage } = el.dataset;
-    // `lost` needs a reason, so it opens a small form rather than silently
-    // recording the one thing that teaches the shop nothing.
-    if (stage === 'lost') return leadLostModal(id);
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', { stage }),
-      async (res) => {
-        toast(`${String(stage).replace(/^./, (c) => c.toUpperCase())}${res && res.note ? ' - ' + res.note : ''}`, 'ok', 'Sales');
-        return loadLead(id);
-      },
-    );
+    const C = S.lead.card;
+    if (!C || !S.lead.row) return;
+    if (C.stage !== el.dataset.stage) C.reason = '';
+    C.stage = el.dataset.stage;
+    S.lead.msg = '';
+    syncEnquiryDialog();
   },
-  'lead-save': (el) => {
-    const id = el.dataset.id;
-    const body = readLeadForm();
-    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads`, 'POST', { ...body, id, stage: S.lead.row.stage }),
-      () => { toast('Enquiry saved', 'ok', 'Sales'); return loadLead(id).then(() => loadSales(true)); },
-    );
+  'lead-correct': () => { if (S.lead.card) { S.lead.card.correct = true; syncEnquiryDialog(); } },
+  'lead-day': (el) => {
+    const C = S.lead.card;
+    if (!C) return;
+    C.next_on = eqFuDate(Number(el.dataset.days));
+    S.lead.msg = '';
+    syncEnquiryDialog();
   },
-  'lead-create': () => eqSubmit(false),
-  'lead-del': (el) => {
+  'lead-follow': () => eqFollow(),
+  'lead-del': async (el) => {
     const { id, name } = el.dataset;
     if (!confirm(`Delete the enquiry from ${name}? Its history goes with it.`)) return;
-    return (() =>
-      paintThen(
-        () => render(),
-        () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE'),
-        async () => {
-          toast('Enquiry deleted', 'warn', 'Sales');
-          S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-          await loadSales(true);
-          return render();
-        },
-      ))();
+    S.lead.saving = true;
+    render();
+    try {
+      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE');
+    } catch (e) { S.lead.saving = false; S.lead.msg = e.message; render(); return; }
+    toast('Enquiry deleted', 'warn', 'Enquiry');
+    S.lead = eqNone();
+    render();
+    await eqSaved();
   },
-  'lead-convert': () => {
+  'lead-convert': async () => {
     const id = S.lead.id;
-    const orderId = ((document.getElementById('leadOrder') || {}).value || '').trim();
-    if (!orderId) return toast('Which order? Type its id.', 'warn', 'Sales');
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId }),
-      () => { toast(`Linked to ${orderId}`, 'ok', 'Sales'); return loadLead(id); },
-    );
+    const orderId = String((S.lead.card || {}).order || '').trim();
+    if (!orderId) { eqSay('Choose the order.'); return; }
+    const L = S.lead;
+    const send = (confirmed) => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId, confirm: confirmed });
+    L.saving = true;
+    render();
+    try {
+      await send(false).catch((e) => {
+        if (e.code !== 'other_customer' || !confirm(e.message)) throw e;
+        return send(true);
+      });
+    } catch (e) {
+      L.saving = false;
+      L.msg = e.code === 'other_customer' ? '' : e.message;
+      render();
+      return;
+    }
+    toast(`Linked to ${orderId}`, 'ok', 'Enquiry');
+    await eqSaved();
+    if (S.lead.id === id) await loadLead(id);
   },
   'sales-target': () => salesTargetModal(),
   'quote-reload': () => loadQuotes(true),
@@ -28410,7 +28301,7 @@ function routeFromHash() {
   // An enquiry panel belongs to the desk. Walking out of it - any other screen in
   // the sidebar - puts it away, so coming back lands on the list rather than on
   // a form somebody had forgotten was open.
-  if (S.view !== 'sales') S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+  if (S.view !== 'sales') S.lead = eqNone();
   // Every visit to the log is a fresh question. Cached for a whole session, the
   // page answered last week's.
   if (S.view === 'activity') S.activity.dirty = true;

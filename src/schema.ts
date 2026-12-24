@@ -911,6 +911,14 @@ export const ALTERS: string[] = [
     next_on TEXT
   )`,
 
+  // The last enquiry number given out. Reading the highest number in the list
+  // instead handed two people the same one when they saved together, and gave a
+  // deleted enquiry's number to the next customer.
+  `CREATE TABLE IF NOT EXISTS lead_numbers (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    n INTEGER NOT NULL
+  )`,
+
   // A month's number for one person, or for the shop when `owner_sub` is ''.
   // Separate from `settings` because it is a row per month per person and
   // rewriting a JSON blob to change one number is how two people's targets get
@@ -1026,6 +1034,19 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN mt REAL',
   'ALTER TABLE leads ADD COLUMN coating TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
+  // The version of the row. Every change that somebody could be overwriting adds
+  // one, and a form saves only against the version it was opened on.
+  'ALTER TABLE leads ADD COLUMN rev INTEGER NOT NULL DEFAULT 1',
+  // The price told to the customer. Per kg is used when both are there.
+  'ALTER TABLE leads ADD COLUMN rate_kw REAL',
+  'ALTER TABLE leads ADD COLUMN rate_kg REAL',
+  // The day the customer asked, which is not always the day it was typed in.
+  'ALTER TABLE leads ADD COLUMN enquiry_on TEXT',
+  // The finished enquiry this customer came back from.
+  'ALTER TABLE leads ADD COLUMN prev_lead_id TEXT',
+  // One per opened form (or per message from a channel), so a double click or a
+  // retry finds the row it already made.
+  'ALTER TABLE leads ADD COLUMN client_key TEXT',
 );
 const ALTERS_SALES_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
@@ -1034,6 +1055,8 @@ const ALTERS_SALES_INDEXES = [
   // so they are indexed like any other lookup a request makes.
   'CREATE INDEX IF NOT EXISTS idx_leads_external ON leads(external_id)',
   'CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_client_key ON leads(client_key)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_order ON leads(order_id)',
 ];
 
 /**
@@ -1216,7 +1239,12 @@ const REVISION_TABLES = [
 // (1, 2, 3...) so the desk, the stage row and the drawer can each say
 // "Revision 2" instead of making the reader count the notes. Additive, only
 // written when a verdict lands.
-export const SCHEMA_VERSION = 50;
+//
+// 51: enquiries that two people can work on. `leads.rev` is the version a form
+// saves against, `lead_numbers` hands out LD numbers once, `client_key` stops a
+// double save, `prev_lead_id` links a returning customer to the old enquiry, and
+// `rate_kw`, `rate_kg` and `enquiry_on` hold what the new form asks. Additive only.
+export const SCHEMA_VERSION = 51;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
