@@ -167,6 +167,38 @@ console.log('\n0 ms: a presence frame repaints without a view render');
     tile ? tile.querySelector('.k-value').textContent.trim() : '');
 }
 
+console.log('\nthe dots in the top bar name everybody, "+1" included');
+{
+  const frame = (here) => FakeSocket.last.deliver({ t: 'presence', here: here.map(([sub, name, view, orderId, stage]) => ({ sub, name, view, orderId, stage, at: Date.now() })) });
+  const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const panel = d.querySelector('#herePanel');
+  const names = () => [...panel.querySelectorAll('li')].map((n) => n.lastElementChild.textContent);
+  const five = [['u1', 'Amol Sonar', 'sessions'], ['u2', 'Ravi Kumar', 'orders', 'ARS-2627-001', 'des'], ['u3', 'Ketan Patil', 'sales'], ['x4', 'Sunil Unde', 'qc'], ['x5', '<b>Seema</b> Chavan', 'dashboard']];
+  frame(five); await wait(60);
+  const btn = d.querySelector('#presenceBtn');
+  ok(btn.querySelectorAll('.presence-dot').length === 3 && /\+1/.test(btn.textContent), 'four others online is three dots and +1', btn.textContent);
+  ok(panel.hidden, 'the list is closed until it is asked for');
+  click(btn.querySelector('.presence-more')); await wait(60);
+  ok(!panel.hidden && btn.getAttribute('aria-expanded') === 'true', 'pressing +1 opens the list, and it stays open');
+  ok(names().length === 4 && names().includes('Sunil Unde') && names().includes('<b>Seema</b> Chavan'), 'with all four full names, written as text', names().join(', '));
+  ok(!names().includes('Amol Sonar'), 'and not my own');
+  ok(!/Orders|Sales|QC|Dashboard|ARS-2627/.test(panel.textContent), 'and nothing about which page or order they are on', panel.textContent.replace(/\s+/g, ' '));
+  frame(five.slice(0, 3)); await wait(60);
+  ok(!panel.hidden && names().length === 2 && !/\+1/.test(btn.textContent), 'somebody leaving updates the open list');
+  window.eval("S.open = 'ARS-2627-001'; paintPresence();");
+  ok(/On this order/.test(panel.textContent) && names().join() === 'Ravi Kumar', 'with an order open it lists who is on that order, and says so');
+  window.eval('S.open = null; paintPresence();');
+  click(btn); await wait(40);
+  ok(panel.hidden, 'pressing again closes it');
+  click(btn); await wait(40); click(d.body); await wait(40);
+  ok(panel.hidden, 'and so does pressing anywhere else');
+  click(btn); await wait(40);
+  frame(five.slice(0, 1)); await wait(60);
+  ok(d.querySelector('#presence').hidden && panel.hidden, 'when the last other person leaves, both go away');
+  ok(d.querySelectorAll('.live-row').length === 1, 'and the devices screen hears about it too', String(d.querySelectorAll('.live-row').length));
+  frame([five[1], five[2], five[0]]); await wait(60);
+}
+
 console.log('\nclicking a name opens the detail it promises');
 {
   const ravi = [...d.querySelectorAll('.live-row')].find((r) => /Ravi Kumar/.test(r.textContent));

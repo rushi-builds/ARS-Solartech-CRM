@@ -267,8 +267,12 @@
           <span class="sync-date" id="todayPill" title="Today">-</span>
         </div>
 
-        <!-- Who else is looking at this order. -->
-        <span class="presence" id="presence" hidden></span>
+        <!-- Who else is online, or on the open order. The dots are a glance;
+             pressing them names everybody, the ones behind "+1" included. -->
+        <div class="menu-wrap" id="presence" hidden>
+          <button class="presence" id="presenceBtn" data-act="presence" type="button" aria-haspopup="true" aria-expanded="false"></button>
+          <div class="popover here-pop" id="herePanel" hidden></div>
+        </div>
 
         <div class="seg">
           <div class="menu-wrap">
