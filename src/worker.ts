@@ -202,7 +202,7 @@ import {
   markQuoteConverted,
   deleteQuote,
   listOutsideJobs,
-  listLeads, getLead, saveLead, deleteLead, listLeadTouches, addLeadTouch,
+  listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches,
   listSalesTargets, setSalesTarget,
   listConnections, getConnection, saveConnection, markConnection,
   recordIntake, listIntake,
@@ -303,7 +303,7 @@ import {
   outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent,
 } from './outside';
 import {
-  LEAD_STAGES, LEAD_SOURCES, LOST_REASONS,
+  LEAD_STAGES, LEAD_SOURCES, LOST_REASONS, CLOSE_REASONS, leadStageOf,
   leadIsOpen, leadStageLabel, leadProgress, leadMayMove, leadSourceLabel,
   lostReasonLabel, leadLostProblem, leadOverdue, leadChase, leadNext,
   leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline,
@@ -316,7 +316,7 @@ import {
   LEAD_PARSE_TYPES,
 } from './sales';
 import {
-  CHANNELS, channelOf, sourceFor, readArrival, sameLead, mergeArrival, phoneKey,
+  CHANNELS, channelOf, sourceFor, readArrival, placeArrival, mergeArrival, phoneKey,
   type Arrival,
 } from './intake';
 import {
@@ -4557,20 +4557,18 @@ function shopRatePerKwp(settings: any): number {
  * conversation to expect and "digital" does not. The row carries both, labelled,
  * and the label falls back to the source when a lead was typed by hand.
  */
-function channelLabel(channel: string, source: string): string {
+function channelLabel(channel: string, source: string, typed = ''): string {
   const ch = String(channel || '').trim();
   if (ch) {
     const hit = CHANNELS.find((c) => c.key === ch);
     if (hit) return hit.label;
     return ch.charAt(0).toUpperCase() + ch.slice(1);
   }
-  return source ? leadSourceLabel(source) : '';
+  return source ? (source === 'other' && typed) || leadSourceLabel(source) : '';
 }
 
 function leadView(row: any, today: string, ratePerKwp: number) {
-  const money = leadValue({
-    kwp: row.kwp, value: row.value, quoted: row.quoted_amount,
-  }, ratePerKwp);
+  const money = leadValue({ ...row, quoted: row.quoted_amount }, ratePerKwp);
   return {
     ...row,
     stage_label: leadStageLabel(row.stage),
@@ -4580,10 +4578,11 @@ function leadView(row: any, today: string, ratePerKwp: number) {
     next: leadNext(row, today),
     value_calc: money.amount,
     value_source: money.source,
-    source_label: leadSourceLabel(row.source || ''),
+    // "Other" is a word that says nothing, so the words typed beside it are shown.
+    source_label: (row.source === 'other' && row.campaign) || leadSourceLabel(row.source || ''),
     // The machine it arrived from, and whether that arrival is what created it.
     channel: row.channel || '',
-    channel_label: channelLabel(row.channel || '', row.source || ''),
+    channel_label: channelLabel(row.channel || '', row.source || '', row.campaign || ''),
     inbound_at: row.last_inbound_at || null,
     lost_label: lostReasonLabel(row.lost_reason || ''),
     progress: leadProgress(row.stage),
@@ -4641,6 +4640,7 @@ app.get('/api/leads', async (c) => {
     stages: LEAD_STAGES,
     sources: LEAD_SOURCES,
     lostReasons: LOST_REASONS,
+    closeReasons: CLOSE_REASONS,
     funnel: leadFunnel(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
     lost: lostBreakdown(enriched as any),
     reps: repScoreboard(enriched.map((r) => ({ ...r, quoted: r.quoted_amount, owner: r.owner_name })) as any, today, ratePerKwp),
@@ -4673,14 +4673,15 @@ async function targetBoard(db: D1Database, today: string) {
   const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
   const targets = await listSalesTargets(db);
 
-  const wonIn = (ownerName: string | null) =>
+  // By account. This compared the target's account id with the lead's typed name,
+  // so a person's own target never moved, and renaming somebody lost their wins.
+  const wonIn = (ownerSub: string | null) =>
     rows.filter((r) =>
       r.stage === 'won' &&
       String(r.closed_at || '').slice(0, 7) === month &&
-      (ownerName === null || String(r.owner_name || '') === ownerName))
+      (ownerSub === null || String(r.owner_sub || '') === ownerSub))
       .reduce((s, r) => s + leadValue({
-        kwp: r.kwp, value: r.value,
-        quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
+        ...(r as any), quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
       }, ratePerKwp).amount, 0);
 
   const shopTarget = Number(targets.find((t) => t.owner_sub === '' && t.month === month)?.amount) || 0;
@@ -4816,7 +4817,7 @@ app.get('/api/sales/board', async (c) => {
     const money = dealValue({
       rate: o.rate, mt: o.mt,
       quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
-      leadValue: lead ? leadValue({ kwp: lead.kwp, value: lead.value }, ratePerKwp).amount : 0,
+      leadValue: lead ? leadValue({ ...lead, quoted: 0 }, ratePerKwp).amount : 0,
     });
     // Attribution: the account on the order, else the account on the lead that
     // became it, else the typed name resolved through the refusing attributor.
@@ -4906,16 +4907,16 @@ app.get('/api/sales/board', async (c) => {
    * answers "where is the work standing right now", and the win rate beside it
    * is computed over decided leads only, never over the whole list.
    */
-  const stageOrder = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'];
+  const stageOrder = ['new', 'contacted', 'quoted', 'won', 'lost', 'closed'];
   const stageCount = new Map<string, { count: number; amount: number }>();
   for (const k of stageOrder) stageCount.set(k, { count: 0, amount: 0 });
   for (const l of (leadRows || []) as any[]) {
     const stage = stageOrder.includes(String(l.stage)) ? String(l.stage) : 'new';
     const row = stageCount.get(stage)!;
     row.count += 1;
-    row.amount += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    row.amount += leadValue(l, ratePerKwp).amount;
   }
-  const funnelSteps = ['new', 'contacted', 'measured', 'quoted', 'won'].map((k, i, all) => {
+  const funnelSteps = ['new', 'contacted', 'quoted', 'won'].map((k, i, all) => {
     const here = stageCount.get(k)!;
     // Won is reached by every lead that is won; every other step is "this far or
     // further", which is what a funnel means. Lost leads never reach it.
@@ -4955,7 +4956,7 @@ app.get('/api/sales/board', async (c) => {
     ...l,
     last_touch_at: lastTouch.get(String(l.id)) || l.created_at || null,
   }));
-  const cardValue = (l: any) => leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+  const cardValue = (l: any) => leadValue(l, ratePerKwp).amount;
   const cards = pipelineCards(leadsForBoard, today, {
     valueOf: cardValue,
     // The board is read, not queried: a card whose owner line says a UUID is a
@@ -5001,7 +5002,7 @@ app.get('/api/sales/board', async (c) => {
     if (!sub) continue;
     if (!byPerson.has(sub)) byPerson.set(sub, { open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0, lostValue: 0, leads: [] });
     const box = byPerson.get(sub)!;
-    const worth = leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    const worth = leadValue(l, ratePerKwp).amount;
     if (leadIsOpen(String(l.stage))) { box.open += 1; box.openValue += worth; }
     else if (l.stage === 'won') { box.won += 1; box.wonValue += worth; }
     else if (l.stage === 'lost') { box.lost += 1; box.lostValue += worth; }
@@ -5086,7 +5087,7 @@ app.get('/api/sales/board', async (c) => {
     if (!lossBy.has(key)) lossBy.set(key, { label: lostReasonLabel(key), count: 0, value: 0 });
     const row = lossBy.get(key)!;
     row.count += 1;
-    row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+    row.value += leadValue(l, ratePerKwp).amount;
   }
   const sourceRows = new Map<string, { label: string; leads: number; won: number; value: number }>();
   for (const l of (leadRows || []) as any[]) {
@@ -5096,7 +5097,7 @@ app.get('/api/sales/board', async (c) => {
     row.leads += 1;
     if (l.stage === 'won') {
       row.won += 1;
-      row.value += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+      row.value += leadValue(l, ratePerKwp).amount;
     }
   }
 
@@ -5112,7 +5113,7 @@ app.get('/api/sales/board', async (c) => {
    */
   const wonLeads = stageCount.get('won') || { count: 0, amount: 0 };
   const lostLeads = stageCount.get('lost') || { count: 0, amount: 0 };
-  const openLeads = ['new', 'contacted', 'measured', 'quoted']
+  const openLeads = ['new', 'contacted', 'quoted']
     .reduce((acc, k) => {
       const row = stageCount.get(k) || { count: 0, amount: 0 };
       return { count: acc.count + row.count, amount: acc.amount + row.amount };
@@ -5201,7 +5202,7 @@ app.get('/api/sales/board', async (c) => {
       for (const l of (leadRows || []) as any[]) {
         const i = at.get(String(l.created_at || '').slice(0, 10));
         if (i === undefined) continue;
-        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+        out[i].open += leadValue(l, ratePerKwp).amount;
       }
     } else {
       for (const b of buckets) {
@@ -5211,7 +5212,7 @@ app.get('/api/sales/board', async (c) => {
       for (const l of (leadRows || []) as any[]) {
         const i = at.get(String(l.created_at || '').slice(0, 7));
         if (i === undefined) continue;
-        out[i].open += leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount;
+        out[i].open += leadValue(l, ratePerKwp).amount;
       }
     }
     return { grain, bars: out.map((b) => ({ ...b, won: Math.round(b.won), open: Math.round(b.open) })) };
@@ -5239,7 +5240,7 @@ app.get('/api/sales/board', async (c) => {
     });
   }
   for (const l of (leadRows || []) as any[]) {
-    const worth = Math.round(leadValue({ kwp: l.kwp, value: l.value, quoted: l.quoted }, ratePerKwp).amount);
+    const worth = Math.round(leadValue(l, ratePerKwp).amount);
     const landed = String(l.created_at || '').slice(0, 10);
     if (landed) {
       pushDay(landed, {
@@ -5683,30 +5684,33 @@ app.all('/api/intake/:key', async (c) => {
   } catch { defaultOwner = ''; }
 
   const all = await listLeads(c.env.DB);
-  const matchId = sameLead(arrival, all as any[]);
+  const { id: matchId, previous } = placeArrival(arrival, all as any[], leadIsOpen);
   const nowIso = nowISO();
 
   if (matchId) {
     const before = all.find((l: any) => String(l.id) === matchId) as any;
-    // A closed lead is a decision somebody took. A new enquiry from the same
-    // person is a new conversation, not a reason to reopen the old one - so the
-    // note is written and the stage is left alone.
-    const patch: Record<string, any> = mergeArrival(before || {}, arrival);
-    patch.last_inbound_at = nowIso;
-    if (!before.channel) patch.channel = key;
-    if (arrival.external_id && !before.external_id) patch.external_id = arrival.external_id;
-    const saved = await saveLead(c.env.DB, { ...(before || {}), ...patch, id: matchId }, before.created_by || 'intake');
-    await addLeadTouch(c.env.DB, {
-      leadId: matchId, kind: 'inbound', stage: before.stage,
-      note: `Came in again from ${ch.label}${arrival.notes ? ` - ${arrival.notes.slice(0, 200)}` : ''}`,
-      bySub: null, byName: ch.label, at: nowIso,
-    });
+    // Still open, or the same message delivered twice: the note is written on the
+    // enquiry that is there and its stage is left alone.
+    const saved = await updateLead(c.env.DB, matchId, 'intake', (now) => ({
+      // Only empty boxes are filled, judged on the row as it is at the write.
+      set: {
+        ...mergeArrival(now as any, arrival),
+        last_inbound_at: nowIso,
+        channel: (now as any).channel || key,
+        external_id: (now as any).external_id || arrival.external_id || null,
+      },
+      touch: {
+        kind: 'inbound', stage: now.stage,
+        note: `Came in again from ${ch.label}${arrival.notes ? ` - ${arrival.notes.slice(0, 200)}` : ''}`,
+        bySub: null, byName: ch.label,
+      },
+    }));
     await recordIntake(c.env.DB, {
       channel: key, externalId: arrival.external_id, leadId: matchId,
       outcome: 'updated', note: `Matched ${before.no}`, payload: body,
     });
     await markConnection(c.env.DB, key, true, `Updated ${before.no}`);
-    return c.json({ ok: true, action: 'updated', id: matchId, no: saved ? saved.no : before.no });
+    return c.json({ ok: true, action: 'updated', id: matchId, no: saved.ok ? saved.no : before.no });
   }
 
   const input: Record<string, any> = {
@@ -5722,26 +5726,31 @@ app.all('/api/intake/:key', async (c) => {
     value: arrival.value,
     notes: arrival.notes,
     last_inbound_at: nowIso,
+    prev_lead_id: previous,
+    // The sender's own id for this message, so one delivered twice in the same
+    // second still makes one enquiry.
+    client_key: arrival.external_id ? `${key}:${arrival.external_id}` : null,
     owner_sub: defaultOwner || null,
     // The name is written with the sub, so a desk row says "Neha" and not a
     // uuid, and so the row still reads correctly after that account is archived.
     owner_name: defaultOwner ? (defaultOwnerName || defaultOwner) : null,
   };
-  const saved = await saveLead(c.env.DB, input, defaultOwner || 'intake');
-  if (!saved) {
+  const old = previous ? (all.find((l: any) => String(l.id) === previous) as any) : null;
+  const saved = await createLead(c.env.DB, input, defaultOwner || 'intake', {
+    kind: 'created', stage: 'new',
+    note: `Arrived from ${ch.label}${old ? `. Earlier enquiry ${old.no}: ${leadStageLabel(old.stage)}` : ''}`,
+    bySub: null, byName: ch.label,
+  });
+  if (!saved.ok) {
     await recordIntake(c.env.DB, { channel: key, outcome: 'refused', note: 'No name to save', payload: body });
     return c.json({ ok: false, error: 'bad_request' }, 400);
   }
-  await addLeadTouch(c.env.DB, {
-    leadId: saved.id, kind: 'created', stage: 'new',
-    note: `Arrived from ${ch.label}`, bySub: null, byName: ch.label, at: nowIso,
-  });
   await recordIntake(c.env.DB, {
     channel: key, externalId: arrival.external_id, leadId: saved.id,
     outcome: 'created', note: arrival.prospect, payload: body,
   });
   await markConnection(c.env.DB, key, true, `New enquiry: ${arrival.prospect}`);
-  return c.json({ ok: true, action: 'created', id: saved.id, no: saved.no });
+  return c.json({ ok: true, action: saved.created ? 'created' : 'updated', id: saved.id, no: saved.no });
 });
 
 app.get('/api/sales/team', async (c) => {
@@ -5839,7 +5848,7 @@ app.post('/api/leads/parse', async (c) => {
     'site (delivery or site address), project (project name), kwp (number; 1 MW = 1000), mt (steel weight in tonnes as a number; 1000 kg = 1), ' +
     'rate_kg (rupees per kg, number), rate_kw (rupees per kW, number; Rs 1 per watt = 1000), ' +
     `structure_type (one of: ${LEAD_PARSE_STRUCTURES.join(', ')}), coating (one of: ${LEAD_PARSE_COATINGS.join(', ')}; HDG means hot-dip galvanised, GI means pre-galvanised, Galvanised only when neither is said), segment (customer type, one of: ${LEAD_PARSE_TYPES.join(', ')}), ` +
-    'priority (Hot, Warm or Cold - only when the message shows urgency or a cold tone), ' +
+    'priority (High, Medium or Low - only when the message shows urgency or a cold tone), ' +
     'follow_up_in_days (integer, only when a call-back time is asked for: tomorrow = 1, next week = 7), ' +
     'notes (one short English line: module configuration such as 2PX4 15°, delivery date, drawing status). ' +
     'The message may be English, Hindi, Marathi or a mix, in Latin or Devanagari script, badly spelt, very long, or with words run together ' +
@@ -5883,207 +5892,252 @@ app.post('/api/leads/parse', async (c) => {
   return c.json({ error: 'ai_failed', message: status && status !== 200 ? `The assistant returned ${status}.` : 'The assistant could not read that message.' }, 502);
 });
 
+/** Digits only, without +91 or a leading 0. Never shortened: a wrong number is said, not cut. */
+const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+
+/** What the enquiry form may change. Stage, next call, quotation and order links each have their own route. */
+const LEAD_FORM_FIELDS = [
+  'prospect', 'project', 'site', 'source', 'owner_sub', 'phone', 'email', 'contact', 'kwp', 'value', 'notes',
+  'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'structure_type', 'mt', 'coating',
+  'rate_kw', 'rate_kg', 'enquiry_on',
+] as const;
+
+/** "Somebody else changed this" - with the row as it is now, so the screen can show it. */
+async function staleLead(c: any, row: any) {
+  const settings = await getSettings(c.env.DB);
+  return c.json({
+    error: 'stale',
+    message: 'Somebody else changed this enquiry while it was open. The latest version is loaded; check it and save again.',
+    lead: row ? leadView(row, todayISO(), shopRatePerKwp(settings)) : null,
+  }, 409);
+}
+
 app.post('/api/leads', async (c) => {
   const denied = salesAct(c, 'lead');
   if (denied) return denied;
   const me: User = c.get('user');
-  const body = await jsonBody(c).catch(() => ({} as any));
+  const body = await jsonBody(c).catch(() => ({} as any)) || {};
+  const before = body.id ? await getLead(c.env.DB, String(body.id)) : null;
+  if (body.id && !before) return c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404);
 
-  // A closed lead is a decision somebody already took. Moving it is the one edit
-  // that could undo that quietly - see `leadMayMove` in `sales.ts` for why the
-  // ends are one-way.
-  if (body && body.id) {
-    const before = await getLead(c.env.DB, String(body.id));
-    if (before) {
-      const move = leadMayMove(before.stage, String(body.stage || before.stage));
-      if (!move.ok) {
-        return c.json({ error: 'closed', message: move.why }, 409);
-      }
+  const input: Record<string, any> = {};
+  for (const k of LEAD_FORM_FIELDS) if (body[k] !== undefined) input[k] = body[k];
+
+  // Only what is different counts. An old landline or an owner who has left is not
+  // the business of somebody correcting the city.
+  const differs = (k: string) => input[k] !== undefined
+    && String(input[k] ?? '').trim() !== String((before as any)?.[k] ?? '').trim();
+
+  for (const [k, label] of [['phone', 'Phone'], ['whatsapp', 'WhatsApp']] as const) {
+    if (!differs(k) || !String(input[k] ?? '').trim()) continue;
+    const digits = tenDigits(input[k]);
+    if (digits.length !== 10) {
+      return c.json({ error: 'invalid', message: `${label} has ${digits.length} digits. It must be a 10-digit mobile number.` }, 400);
     }
+    input[k] = digits;
+  }
+  const mail = String(input.email ?? '').trim();
+  if (differs('email') && mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+    return c.json({ error: 'invalid', message: 'That email address looks incomplete.' }, 400);
+  }
+  if (input.enquiry_on && !isRealDay(input.enquiry_on)) {
+    return c.json({ error: 'invalid', message: 'The enquiry date is not a real date.' }, 400);
+  }
+  if (differs('owner_sub')) {
+    const owner = input.owner_sub ? await getUser(c.env.DB, String(input.owner_sub)) : null;
+    if (input.owner_sub && (!owner || !owner.active)) return c.json({ error: 'invalid', message: 'Choose an active sales owner.' }, 400);
+    input.owner_name = owner ? owner.name : null;
   }
 
-  if (!body.id && body.stage && body.stage !== 'new') {
-    const needs = body.stage === 'won' || body.stage === 'lost' ? 'lwon' : 'lfup';
-    const stageDenied = salesAct(c, needs);
+  if (before) {
+    // A form opened before this version still sends the stage it was opened with.
+    // It is not this route's to move, so it is left alone rather than obeyed.
+    const problems = leadProblems({ ...before, ...input, stage: 'new', followUpOn: null } as any);
+    if (problems.length) return c.json({ error: 'invalid', message: problems[0], problems }, 400);
+    const saved = await updateLead(c.env.DB, before.id, me.sub, (now) => {
+      const names = LEAD_FORM_FIELDS.filter((k) => input[k] !== undefined && String(input[k] ?? '') !== String((now as any)[k] ?? ''));
+      return {
+        set: input,
+        touch: names.length ? { kind: 'edit', stage: now.stage, note: null, nextOn: null, bySub: me.sub, byName: me.name } : null,
+      };
+    }, { rev: Number(body.rev) || null });
+    if (!saved.ok) {
+      if (saved.why === 'stale') return staleLead(c, saved.lead);
+      return c.json({ error: saved.why === 'missing' ? 'not_found' : 'bad_request', message: 'The enquiry needs a name.' }, saved.why === 'missing' ? 404 : 400);
+    }
+    if (saved.changed.length) {
+      await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, 'edited',
+        `${saved.no}: ${String(input.prospect || before.prospect)} - ${leadStageLabel(before.stage)}`);
+    }
+    return c.json({ ok: true, id: saved.id, no: saved.no, created: false, ...await receipt(c) });
+  }
+
+  // New.
+  const stage = leadStageOf(body.stage) || 'new';
+  if (stage !== 'new') {
+    const stageDenied = salesAct(c, leadIsOpen(stage) ? 'lfup' : 'lwon');
     if (stageDenied) return stageDenied;
   }
-  const problems = leadProblems(body || {});
-  if (problems.length) {
-    return c.json({ error: 'invalid', message: problems[0], problems }, 400);
+  if (body.follow_up_on) {
+    const dateDenied = salesAct(c, 'lfup');
+    if (dateDenied) return dateDenied;
+    if (!isRealDay(body.follow_up_on)) return c.json({ error: 'invalid', message: 'The next call date is not a real date.' }, 400);
   }
-
+  if (body.follow_up_time && (!body.follow_up_on || !CLOCK.test(String(body.follow_up_time)))) {
+    return c.json({ error: 'invalid', message: 'Choose a follow-up date and a valid time.' }, 400);
+  }
+  Object.assign(input, {
+    stage, follow_up_on: body.follow_up_on || null, follow_up_time: body.follow_up_time || null,
+    lost_reason: body.lost_reason, lost_note: body.lost_note,
+    enquiry_on: input.enquiry_on || todayISO(),
+    client_key: str(body.client_key, 80) || null,
+  });
+  const problems = leadProblems(input as any);
+  if (problems.length) return c.json({ error: 'invalid', message: problems[0], problems }, 400);
   // A fresh lead is owned by whoever is entering it unless somebody else is named:
   // "whose enquiry is this" is the question the scoreboard is built on, and a
   // lead with no owner shows up under "(nobody)" forever.
-  const input = { ...(body || {}) };
-  if (!input.id && !input.owner_sub) {
-    // The account, not the name: `owner_sub` is joined against accounts, so a
-    // name in that column credits nobody and cannot be repaired by reading it.
-    input.owner_sub = me.sub;
-    input.owner_name = me.name;
-  }
-  if (input.owner_sub) {
-    const owner = await getUser(c.env.DB, String(input.owner_sub));
-    if (!owner || !owner.active) return c.json({ error: 'invalid', message: 'Choose an active sales owner.' }, 400);
-    input.owner_name = owner.name;
-  }
-  if (input.monthly_bill !== undefined && input.monthly_bill !== null && input.monthly_bill !== '' &&
-      (!Number.isFinite(Number(input.monthly_bill)) || Number(input.monthly_bill) < 0)) {
-    return c.json({ error: 'invalid', message: 'Monthly bill must be zero or more.' }, 400);
-  }
-  if (input.mt !== undefined && input.mt !== null && input.mt !== '' && (!Number.isFinite(Number(input.mt)) || Number(input.mt) < 0)) {
-    return c.json({ error: 'invalid', message: 'Steel tonnage must be a number, zero or more.' }, 400);
-  }
-  // The sheet checks these as the rep types; the route is the one place that cannot be
-  // skipped. New leads only: an old record with a landline or a foreign number must
-  // still be editable without being re-typed.
-  if (!input.id) {
-    const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
-    for (const [k, label] of [['phone', 'Phone'], ['whatsapp', 'WhatsApp']] as const) {
-      const raw = (input as any)[k];
-      if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
-        const normalized = tenDigits(raw);
-        if (normalized.length !== 10) return c.json({ error: 'invalid', message: `${label} must be a 10-digit mobile number.` }, 400);
-        (input as any)[k] = normalized;
-      }
-    }
-    const mail = String((input as any).email ?? '').trim();
-    if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
-      return c.json({ error: 'invalid', message: 'That email address looks incomplete.' }, 400);
-    }
-  }
-  if (input.follow_up_time && (!input.follow_up_on || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.follow_up_time)))) {
-    return c.json({ error: 'invalid', message: 'Choose a follow-up date and a valid time.' }, 400);
-  }
+  if (!input.owner_sub) { input.owner_sub = me.sub; input.owner_name = me.name; }
 
-  const saved = await saveLead(c.env.DB, input, me.sub);
-  if (!saved) return c.json({ error: 'bad_request', message: 'A lead needs a name' }, 400);
+  // The same customer back after an earlier enquiry ended: a new one, pointing at the old.
+  const old = body.prev_lead_id ? await getLead(c.env.DB, String(body.prev_lead_id)) : null;
+  if (old) input.prev_lead_id = old.id;
 
-  // The stage a lead is in and the story of how it got there are written in one
-  // act, because two acts is two chances for them to disagree.
-  const stage = String(input.stage || 'new');
+  const saved = await createLead(c.env.DB, input, me.sub, {
+    kind: 'created', stage,
+    note: `Enquiry recorded${input.source ? ` (${input.source === 'other' && input.campaign ? String(input.campaign) : leadSourceLabel(String(input.source))})` : ''}${old ? `. Earlier enquiry ${old.no}: ${leadStageLabel(old.stage)}` : ''}`,
+    nextOn: input.follow_up_on, bySub: me.sub, byName: me.name,
+  });
+  if (!saved.ok) return c.json({ error: 'bad_request', message: 'The enquiry needs a name.' }, 400);
   if (saved.created) {
-    await addLeadTouch(c.env.DB, {
-      leadId: saved.id, kind: 'created', stage,
-      note: `Enquiry recorded${input.source ? ` (${leadSourceLabel(String(input.source))})` : ''}`,
-      nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
-    });
-  } else {
-    await addLeadTouch(c.env.DB, {
-      leadId: saved.id, kind: 'edit', stage,
-      note: null, nextOn: input.follow_up_on || null, bySub: me.sub, byName: me.name,
-    });
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, 'created',
+      `${saved.no}: ${String(input.prospect || '')} - ${leadStageLabel(stage)}`);
   }
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, saved.created ? 'created' : 'edited',
-    `${saved.no}: ${String(input.prospect || '')} - ${leadStageLabel(stage)}`);
   return c.json({ ok: true, id: saved.id, no: saved.no, created: saved.created, ...await receipt(c) });
 });
 
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** 2026-13-45 matches a pattern and is not a day. */
+const isRealDay = (v: unknown) => {
+  const d = String(v || '').slice(0, 10);
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + 'T00:00:00Z') : null;
+  return !!t && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+};
+
+type FollowKind = 'follow' | 'call' | 'stage';
+
 /**
- * Move a lead, and say why in a line.
+ * What happened, and what is next: a stage, a call, a date, a note - in one act.
  *
- * A stage change is its own route rather than a field on the edit form because
- * it is the event the whole desk is about: it is what write-ups report, what the
- * funnel counts, and what a rep does four times before lunch. Burying it inside
- * a general save makes "how long did this sit at quoted" unanswerable.
+ * "I rang them, they want a quotation, call back Thursday" is one thought. It is
+ * one card on the screen, so it is one write and one line of history: the record
+ * and its story cannot end up saying different things.
+ *
+ * An empty date means "not mentioned", never "remove it". Removing it is
+ * `clear_next`, because a note that quietly wiped the next call was how customers
+ * dropped off the call list.
  */
-app.post('/api/leads/:id/stage', async (c) => {
-  const id0 = c.req.param('id');
-  // Which tick this needs depends on where it is going, so the body is read
-  // first and the act is chosen from it: moving a deal along is Follow-up work,
-  // and ending it - won, or lost with a reason - is the tick that moves the
-  // numbers a review is held on.
-  const peek = await jsonBody(c).catch(() => ({} as any));
-  const targetStage = String((peek && peek.stage) || '');
-  const needs = targetStage === 'won' || targetStage === 'lost' ? 'lwon' : 'lfup';
-  const denied = salesAct(c, needs);
-  if (denied) return denied;
+async function followLead(c: any, id: string, body: any, kind: FollowKind) {
   const me: User = c.get('user');
-  const id = id0;
-  const body = peek;
-  const to = String((body && body.stage) || '');
+  const caps: Record<string, boolean> = c.get('caps') || {};
   const before = await getLead(c.env.DB, id);
-  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
+  if (!before) return c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404);
 
-  const move = leadMayMove(before.stage, to);
+  const to = body.stage === undefined || body.stage === null || body.stage === '' ? before.stage : leadStageOf(body.stage);
+  const moving = to !== before.stage;
+  const ending = !leadIsOpen(to);
+  const nextOn = String(body.next_on || '').slice(0, 10);
+  const nextTime = body.next_time === undefined ? undefined : String(body.next_time || '');
+  const clears = !!body.clear_next && !nextOn;
+  const note = str(body.note, 2000) || null;
+  const dates = clears || (!!nextOn && nextOn !== before.follow_up_on)
+    || (nextTime !== undefined && nextTime !== String(before.follow_up_time || ''));
+
+  if (moving || dates) {
+    // Leaving an end is undoing a close, so it needs the same power as closing.
+    const denied = salesAct(c, moving && (ending || !leadIsOpen(before.stage)) ? 'lwon' : 'lfup');
+    if (denied) return denied;
+  } else if (!caps.lead && !caps.lfup && !caps.lwon) {
+    return salesAct(c, 'lead');
+  }
+  if (nextOn && !isRealDay(nextOn)) return c.json({ error: 'invalid', message: 'The next call date is not a real date.' }, 400);
+  if (nextTime && (!CLOCK.test(nextTime) || (clears || !(nextOn || before.follow_up_on)))) {
+    return c.json({ error: 'invalid', message: 'Choose a date with the time.' }, 400);
+  }
+  const correct = !!body.correct && moving && !leadIsOpen(before.stage);
+  const move = leadMayMove(before.stage, to, { correct, orderId: before.order_id });
   if (!move.ok) return c.json({ error: 'closed', message: move.why }, 409);
+  if (correct && !note) return c.json({ error: 'invalid', message: 'Write why this is being corrected.' }, 400);
 
-  if (to === 'lost') {
-    const why = leadLostProblem(body && body.lost_reason, body && body.lost_note);
+  const reason = str(body.reason ?? body.lost_reason, 40);
+  const reasonNote = str(body.lost_note, 1000) || note || '';
+  const needsWhy = to === 'lost' || to === 'closed';
+  if (moving && needsWhy) {
+    const why = leadLostProblem(reason, reasonNote, to as 'lost' | 'closed');
     if (why) return c.json({ error: 'invalid', message: why }, 400);
   }
-
-  const saved = await saveLead(c.env.DB, {
-    ...before,
-    stage: to,
-    follow_up_on: body && body.follow_up_on !== undefined ? body.follow_up_on : before.follow_up_on,
-    follow_up_time: body && body.follow_up_on !== undefined && body.follow_up_on !== before.follow_up_on ? null : (before as any).follow_up_time,
-    lost_reason: to === 'lost' ? body && body.lost_reason : null,
-    lost_note: to === 'lost' ? body && body.lost_note : null,
-    closed_at: to === 'won' || to === 'lost' ? todayISO() : null,
-  }, me.sub);
-  if (!saved) return c.json({ error: 'bad_request' }, 400);
-
-  await addLeadTouch(c.env.DB, {
-    leadId: id, kind: 'stage', stage: to,
-    note: (body && body.note) || null,
-    nextOn: body && body.follow_up_on ? String(body.follow_up_on) : null,
-    bySub: me.sub, byName: me.name,
-  });
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'stage',
-    `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}`);
-  return c.json({ ok: true, stage: to, note: move.why || null, ...await receipt(c) });
-});
-
-/**
- * A call happened, or a note was written against a lead.
- *
- * The follow-up date is set in the same act as the note, because "I rang them
- * and they said call back Thursday" is one thought and typing it into two boxes
- * is how the Thursday gets lost. An empty date clears it, which is how somebody
- * says "do not chase this again".
- */
-app.post('/api/leads/:id/touch', async (c) => {
-  const denied = salesAct(c, 'lead');
-  if (denied) return denied;
-  const me: User = c.get('user');
-  const id = c.req.param('id');
-  const body = await jsonBody(c).catch(() => ({} as any));
-  // Logging the call is one act; promising the next one is another.
-  const setsDate = body && body.next_on !== undefined && String(body.next_on || '') !== '';
-  if (setsDate && !(c.get('caps') || {}).lfup) {
-    return c.json({
-      error: 'forbidden',
-      message: 'Logging the call is fine. Setting the next date needs Follow-up - an admin can give it in Access control.',
-    }, 403);
-  }
-  const before = await getLead(c.env.DB, id);
-  if (!before) return c.json({ error: 'not_found', message: 'No such lead' }, 404);
-  if (!leadIsOpen(before.stage)) {
+  if (!moving && !leadIsOpen(before.stage) && (dates || kind === 'call')) {
     return c.json({
       error: 'closed',
       message: `${before.no} is ${leadStageLabel(before.stage).toLowerCase()} and does not take follow-ups.`,
     }, 409);
   }
-  const nextOn = body && body.next_on !== undefined ? String(body.next_on || '').slice(0, 10) : undefined;
-  await addLeadTouch(c.env.DB, {
-    leadId: id, kind: String((body && body.kind) || 'call'),
-    stage: before.stage,
-    note: body && body.note ? String(body.note) : null,
-    nextOn: nextOn || null,
-    bySub: me.sub, byName: me.name,
+  if (!moving && !dates && !note && kind !== 'call') return c.json({ ok: true, stage: to, note: null, ...await receipt(c) });
+
+  const saved = await updateLead(c.env.DB, id, me.sub, (now) => {
+    const set: Record<string, any> = {};
+    if (moving) {
+      set.stage = to;
+      set.lost_reason = needsWhy ? reason : null;
+      set.lost_note = needsWhy ? reasonNote : null;
+      // The day it ended is the day it first ended: correcting Lost to Won next
+      // month must not move the win into next month.
+      set.closed_at = ending ? now.closed_at || todayISO() : null;
+    }
+    if (clears) { set.follow_up_on = null; set.follow_up_time = null; }
+    else if (nextOn && nextOn !== now.follow_up_on) { set.follow_up_on = nextOn; set.follow_up_time = nextTime || null; }
+    else if (nextTime !== undefined && dates) set.follow_up_time = nextTime || null;
+    if (kind !== 'stage') set.last_touch_at = todayISO();
+    return {
+      set,
+      touch: {
+        kind: correct ? 'correct' : moving ? 'stage' : 'call',
+        stage: moving ? to : now.stage, note,
+        nextOn: clears || (moving && ending) ? null : nextOn || null, bySub: me.sub, byName: me.name,
+      },
+    };
+  }, {
+    // A note is added to whatever is there. A stage or a date was chosen by
+    // somebody looking at a screen, so it is held to the version they saw.
+    rev: moving || dates ? Number(body.rev) || null : null,
   });
-  // `last_touch_at` and `follow_up_on` move with it, so the board's ordering is
-  // one column read rather than a join against the history on every draw.
-  await saveLead(c.env.DB, {
-    ...before,
-    last_touch_at: todayISO(),
-    follow_up_on: nextOn !== undefined ? nextOn : before.follow_up_on,
-    follow_up_time: nextOn !== undefined && nextOn !== before.follow_up_on ? null : (before as any).follow_up_time,
-  }, me.sub);
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, 'touch',
-    `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
-  return c.json({ ok: true, ...await receipt(c) });
+  if (!saved.ok) return saved.why === 'missing'
+    ? c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404) : staleLead(c, saved.lead);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, moving ? 'stage' : 'touch', moving
+    ? `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}${correct ? ' (corrected)' : ''}`
+    : `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
+  return c.json({ ok: true, stage: to, note: moving ? move.why || null : null, ...await receipt(c) });
+}
+
+app.post('/api/leads/:id/follow', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  return followLead(c, c.req.param('id'), await jsonBody(c).catch(() => ({})) || {}, 'follow');
+});
+
+/** The same two acts on their own, for a page that was opened before the card existed. */
+app.post('/api/leads/:id/stage', async (c) => {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const body: any = await jsonBody(c).catch(() => ({})) || {};
+  return followLead(c, c.req.param('id'), { ...body, stage: body.stage || 'none', next_on: body.follow_up_on || '' }, 'stage');
+});
+
+app.post('/api/leads/:id/touch', async (c) => {
+  const denied = salesAct(c, 'lead');
+  if (denied) return denied;
+  const body: any = await jsonBody(c).catch(() => ({})) || {};
+  return followLead(c, c.req.param('id'), { ...body, stage: '' }, 'call');
 });
 
 app.delete('/api/leads/:id', async (c) => {
@@ -6148,11 +6202,30 @@ app.post('/api/leads/:id/convert', async (c) => {
       message: `${before.no} already points at ${before.order_id}.`,
     }, 409);
   }
-  await saveLead(c.env.DB, { ...before, order_id: orderId, customer_id: before.customer_id }, me.sub);
-  await addLeadTouch(c.env.DB, {
-    leadId: id, kind: 'converted', stage: before.stage,
-    note: `Became order ${orderId}`, bySub: me.sub, byName: me.name,
-  });
+  // One word in common is enough: "Sunrise EPC" and "Sunrise EPC Pvt Ltd" are one
+  // customer. None at all is nearly always the wrong order number, so it asks.
+  const words = (v: unknown) => new Set(String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ')
+    .filter((w) => w.length > 2 && !/^(pvt|ltd|limited|private|llp|the|and|solar|energy|company|enterprises?)$/.test(w)));
+  const mine = words(before.prospect);
+  const theirs = words(order.customer);
+  if (mine.size && theirs.size && ![...mine].some((w) => theirs.has(w)) && !(body && body.confirm)) {
+    return c.json({
+      error: 'other_customer',
+      message: `${orderId} belongs to ${order.customer}, not ${before.prospect}. Link it anyway?`,
+    }, 409);
+  }
+  const linked = await updateLead(c.env.DB, id, me.sub, (now) => ({
+    set: { order_id: now.order_id || orderId },
+    touch: {
+      kind: 'converted', stage: now.stage, note: `Became order ${now.order_id || orderId}`, bySub: me.sub, byName: me.name,
+    },
+  }));
+  if (!linked.ok) {
+    return c.json({
+      error: 'converted',
+      message: linked.why === 'order_taken' ? `${orderId} is already linked to another enquiry.` : 'Somebody else changed this enquiry. Open it again.',
+    }, 409);
+  }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'lead',
     `${before.no}: ${before.prospect} became this order`);
   return c.json({ ok: true, order_id: orderId, ...await receipt(c) });
@@ -9857,7 +9930,7 @@ const BACKUP_TABLES = [
   // The sales desk: the enquiries themselves, the story of how each one moved,
   // and the numbers the shop is held to. Lose these and the win rate, the
   // funnel and the reason last quarter was bad all go with them.
-  'leads', 'lead_touches', 'sales_targets',
+  'leads', 'lead_touches', 'sales_targets', 'lead_numbers',
   // Where those enquiries come from. The table carries the channels' keys, and a
   // restore without it leaves six switched-off channels whose senders are still
   // posting into an endpoint that now refuses them - so it travels with the rest.

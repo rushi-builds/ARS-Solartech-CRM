@@ -11,6 +11,7 @@ import {
   ACCESS_ACTIONS,
 } from './plan';
 import { quoteNo, nextQuoteSeq, quoteTotals } from './quote';
+import { leadPriorityOf, leadStageOf } from './sales';
 import { outsideNo, nextOutsideSeq } from './outside';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -3809,6 +3810,13 @@ export type LeadRow = {
   created_by: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  rev: number;
+  follow_up_time: string | null;
+  rate_kw: number | null;
+  rate_kg: number | null;
+  enquiry_on: string | null;
+  prev_lead_id: string | null;
+  client_key: string | null;
 };
 
 const LEAD_COLS = [
@@ -3825,17 +3833,13 @@ const LEAD_COLS = [
   'channel', 'external_id', 'last_inbound_at',
   'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'follow_up_time',
   'structure_type', 'mt', 'coating',
+  'rate_kw', 'rate_kg', 'enquiry_on', 'prev_lead_id', 'client_key',
 ];
 
-/** Lead numbers are sequential and read as LD-001. */
-export function nextLeadNo(rows: Array<{ no?: string | null }>): string {
-  let max = 0;
-  for (const r of rows) {
-    const m = /^LD-(\d+)$/.exec(String(r.no || ''));
-    if (m) max = Math.max(max, Number(m[1]));
-  }
-  return `LD-${String(max + 1).padStart(3, '0')}`;
-}
+/** Old words read as today's: a retired stage, and Hot / Warm / Cold. */
+const readLead = (row: LeadRow): LeadRow => ({
+  ...row, stage: leadStageOf(row.stage) || 'new', priority: leadPriorityOf((row as any).priority),
+} as LeadRow);
 
 /**
  * Every lead, newest enquiry first.
@@ -3850,18 +3854,22 @@ export async function listLeads(db: D1Database, opts?: { stage?: string; owner?:
   let sql = 'SELECT * FROM leads';
   const binds: any[] = [];
   const where: string[] = [];
-  if (opts && opts.stage) { where.push('stage = ?'); binds.push(opts.stage); }
+  if (opts && opts.stage) {
+    // Rows still carrying the retired stage belong to the one that replaced it.
+    where.push(opts.stage === 'contacted' ? "stage IN (?, 'measured')" : 'stage = ?');
+    binds.push(opts.stage);
+  }
   if (opts && opts.owner) { where.push('owner_sub = ?'); binds.push(opts.owner); }
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
   sql += ' ORDER BY created_at DESC';
   const stmt = binds.length ? db.prepare(sql).bind(...binds) : db.prepare(sql);
   const res = await stmt.all<LeadRow>();
-  return (res.results || []) as LeadRow[];
+  return ((res.results || []) as LeadRow[]).map(readLead);
 }
 
 export async function getLead(db: D1Database, id: string): Promise<LeadRow | null> {
   const row = await db.prepare('SELECT * FROM leads WHERE id = ?').bind(id).first<LeadRow>();
-  return row || null;
+  return row ? readLead(row) : null;
 }
 
 /** One row per time somebody touched the lead, oldest first - it is read as a story. */
@@ -3875,126 +3883,146 @@ export async function listLeadTouches(db: D1Database, leadId: string): Promise<A
   return (res.results || []) as any[];
 }
 
-export async function addLeadTouch(
-  db: D1Database,
-  input: {
-    leadId: string; kind: string; stage?: string | null;
-    note?: string | null; nextOn?: string | null;
-    bySub?: string | null; byName?: string | null; at?: string;
-  },
-): Promise<string> {
-  const id = `LT-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  await db.prepare(
-    `INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    id, input.leadId, input.at || nowISO(), input.kind,
-    input.stage || null,
-    input.note ? String(input.note).slice(0, 2000) : null,
-    input.bySub || null, input.byName || null,
-    input.nextOn ? String(input.nextOn).slice(0, 10) : null,
-  ).run();
-  return id;
-}
+/** One line of history, written in the same act as the change it describes. */
+export type LeadTouchInput = {
+  kind: string; stage?: string | null; note?: string | null; nextOn?: string | null;
+  bySub?: string | null; byName?: string | null;
+};
 
-/**
- * Save a lead, whether it is new or one being edited.
- *
- * `keepNo` is the important argument. A lead already saved keeps its number
- * forever: the number is what a person says on the phone, and the only thing
- * worse than a duplicate number is a number that changes under somebody who has
- * already written it on a pad.
- */
-export async function saveLead(
-  db: D1Database,
-  input: Record<string, any>,
-  by: string,
-): Promise<{ id: string; no: string; created: boolean } | null> {
-  const prospect = String(input.prospect || '').trim();
-  if (!prospect) return null;
+export type LeadSave =
+  | { ok: true; id: string; no: string; created: boolean; changed: string[] }
+  | { ok: false; why: 'no_name' | 'missing' | 'stale' | 'order_taken'; lead?: LeadRow | null };
 
-  const num = (v: any, min = 0) => {
+/** Values as they are stored: trimmed, bounded, and null instead of an empty string. */
+function leadValues(input: Record<string, any>): Record<string, any> {
+  const text = (max: number) => (v: any) => {
+    const t = v === null || v === undefined ? '' : String(v).trim();
+    return t ? t.slice(0, max) : null;
+  };
+  const num = (v: any) => {
     if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
-    if (!Number.isFinite(n)) return null;
-    return Math.max(min, Math.round(n * 100) / 100);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : null;
   };
   const date = (v: any) => {
     const d = String(v || '').slice(0, 10);
     return validDate(d) ? d : null;
   };
-  const text = (v: any, max = 200) => {
-    const t = v === null || v === undefined ? '' : String(v).trim();
-    return t ? t.slice(0, max) : null;
+  const SHAPE: Record<string, (v: any) => any> = {
+    prospect: text(160), customer_id: text(80), project: text(200), site: text(240),
+    stage: text(20), source: text(40), owner_sub: text(80), owner_name: text(120), from_sub: text(80),
+    phone: text(40), email: text(160), contact: text(120), kwp: num, value: num,
+    quote_id: text(80), order_id: text(80), follow_up_on: date, last_touch_at: date,
+    lost_reason: text(40), lost_note: text(1000), notes: text(4000), response_days: num, closed_at: date,
+    channel: text(24), external_id: text(160), last_inbound_at: text(30),
+    whatsapp: text(40), city: text(160), campaign: text(160), segment: text(80),
+    priority: (v) => leadPriorityOf(text(40)(v)), monthly_bill: num, follow_up_time: text(5),
+    structure_type: text(80), mt: num, coating: text(40),
+    rate_kw: num, rate_kg: num, enquiry_on: date, prev_lead_id: text(80), client_key: text(200),
   };
+  const out: Record<string, any> = {};
+  for (const k of LEAD_COLS) if (input[k] !== undefined) out[k] = SHAPE[k](input[k]);
+  return out;
+}
 
-  const id = input.id ? String(input.id) : `L-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const existing = await getLead(db, id);
-  // Update forms and integrations send only fields they own. Preserve everything
-  // else, including source attribution, rather than erasing it on every edit.
-  if (existing) input = { ...existing, ...input };
-  const no = existing ? existing.no : nextLeadNo(await listLeads(db));
+const newLeadId = (head: string) => `${head}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+function touchBinds(leadId: string, t: LeadTouchInput, at: string) {
+  return [newLeadId('LT'), leadId, at, t.kind, t.stage || null,
+    t.note ? String(t.note).slice(0, 2000) : null, t.bySub || null, t.byName || null,
+    t.nextOn ? String(t.nextOn).slice(0, 10) : null];
+}
+const TOUCH_INTO = 'INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)';
+
+/**
+ * Add an enquiry.
+ *
+ * The number, the row and its first line of history are one batch, which D1 runs
+ * as one transaction. The number comes from a counter that only goes up, taken
+ * inside that transaction, so two people saving together cannot be given the same
+ * one and a deleted enquiry's number is never given to somebody else.
+ */
+export async function createLead(
+  db: D1Database, input: Record<string, any>, by: string, touch?: LeadTouchInput,
+): Promise<LeadSave> {
+  const cols = leadValues(input);
+  if (!cols.prospect) return { ok: false, why: 'no_name' };
+  if (!cols.stage) cols.stage = 'new';
   const at = nowISO();
+  if (cols.stage === 'won' || cols.stage === 'lost' || cols.stage === 'closed') cols.closed_at = cols.closed_at || at.slice(0, 10);
+  const id = newLeadId('L');
+  const key = cols.client_key || null;
+  const free = '(?1 IS NULL OR NOT EXISTS (SELECT 1 FROM leads WHERE client_key = ?1))';
+  const keys = Object.keys(cols);
+  await db.batch([
+    db.prepare(
+      `INSERT INTO lead_numbers (id, n)
+       SELECT 1, 1 + COALESCE((SELECT MAX(CAST(substr(no, 4) AS INTEGER)) FROM leads WHERE no LIKE 'LD-%'), 0) WHERE ${free}
+       ON CONFLICT(id) DO UPDATE SET n = MAX(lead_numbers.n + 1, excluded.n)`,
+    ).bind(key),
+    db.prepare(
+      `INSERT INTO leads (id, no, ${keys.join(', ')}, created_at, created_by)
+       SELECT ?2, (SELECT printf('LD-%03d', n) FROM lead_numbers WHERE id = 1), ${keys.map((_, i) => `?${i + 5}`).join(', ')}, ?3, ?4 WHERE ${free}`,
+    ).bind(key, id, at, by, ...keys.map((k) => cols[k])),
+    ...(touch ? [db.prepare(
+      `${TOUCH_INTO} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leads WHERE id = ?)`,
+    ).bind(...touchBinds(id, touch, at), id)] : []),
+  ]);
+  const made = await db.prepare('SELECT id, no FROM leads WHERE id = ?').bind(id).first<{ id: string; no: string }>();
+  if (made) return { ok: true, id: made.id, no: made.no, created: true, changed: keys };
+  const first = await db.prepare('SELECT id, no FROM leads WHERE client_key = ?').bind(key).first<{ id: string; no: string }>();
+  return first ? { ok: true, id: first.id, no: first.no, created: false, changed: [] } : { ok: false, why: 'missing' };
+}
 
-  const stage = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'].includes(String(input.stage))
-    ? String(input.stage)
-    : (existing ? existing.stage : 'new');
-
-  const cols: Record<string, any> = {
-    prospect: prospect.slice(0, 160),
-    customer_id: text(input.customer_id, 80),
-    project: text(input.project, 200),
-    site: text(input.site, 240),
-    stage,
-    source: text(input.source, 40),
-    owner_sub: text(input.owner_sub, 80),
-    owner_name: text(input.owner_name, 120),
-    from_sub: text(input.from_sub, 80),
-    phone: text(input.phone, 40),
-    email: text(input.email, 160),
-    contact: text(input.contact, 120),
-    kwp: num(input.kwp),
-    value: num(input.value),
-    quote_id: text(input.quote_id, 80),
-    order_id: text(input.order_id, 80),
-    follow_up_on: date(input.follow_up_on),
-    last_touch_at: date(input.last_touch_at),
-    // A reason and its note only mean anything on a lost lead. Writing them on a
-    // live one and leaving them there is how a won deal carries "rate too high"
-    // into next month's report.
-    lost_reason: stage === 'lost' ? text(input.lost_reason, 40) : null,
-    lost_note: stage === 'lost' ? text(input.lost_note, 1000) : null,
-    notes: text(input.notes, 4000),
-    response_days: num(input.response_days),
-    channel: text(input.channel, 24),
-    external_id: text(input.external_id, 160),
-    last_inbound_at: text(input.last_inbound_at, 30),
-    // Partial updates (including stage moves and incoming messages) must not
-    // erase details they did not send. An explicit empty value clears them.
-    whatsapp: text(input.whatsapp === undefined ? (existing as any)?.whatsapp : input.whatsapp, 40),
-    city: text(input.city === undefined ? (existing as any)?.city : input.city, 160),
-    campaign: text(input.campaign === undefined ? (existing as any)?.campaign : input.campaign, 160),
-    segment: text(input.segment === undefined ? (existing as any)?.segment : input.segment, 80),
-    priority: text(input.priority === undefined ? (existing as any)?.priority : input.priority, 40),
-    monthly_bill: num(input.monthly_bill === undefined ? (existing as any)?.monthly_bill : input.monthly_bill),
-    structure_type: text(input.structure_type === undefined ? (existing as any)?.structure_type : input.structure_type, 80),
-    mt: num(input.mt === undefined ? (existing as any)?.mt : input.mt),
-    coating: text(input.coating === undefined ? (existing as any)?.coating : input.coating, 40),
-    follow_up_time: text(input.follow_up_time === undefined ? (existing as any)?.follow_up_time : input.follow_up_time, 5),
-    closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
-  };
-
-  if (existing) {
-    await db.prepare(
-      `UPDATE leads SET ${LEAD_COLS.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
-    ).bind(...LEAD_COLS.map((k) => cols[k]), at, by, id).run();
-  } else {
-    await db.prepare(
-      `INSERT INTO leads (id, no, ${LEAD_COLS.join(', ')}, created_at, created_by)
-       VALUES (?, ?, ${LEAD_COLS.map(() => '?').join(', ')}, ?, ?)`,
-    ).bind(id, no, ...LEAD_COLS.map((k) => cols[k]), at, by).run();
+/**
+ * Change an enquiry: only the fields that differ, only if nobody else got there first.
+ *
+ * `patch` is handed the row as it is now and says what should change. `rev` is the
+ * version the person was looking at; when it is given and the row has moved on the
+ * answer is `stale` and nothing is written. Without it the change is applied to
+ * whatever is there now, and tried again if somebody writes in between.
+ *
+ * The history line goes in the same batch and is guarded by the same version, and
+ * it is written first: both statements then see the same row, so there is never a
+ * line for a change that did not happen, or a change without its line.
+ */
+export async function updateLead(
+  db: D1Database, id: string, by: string,
+  patch: (now: LeadRow) => { set: Record<string, any>; touch?: LeadTouchInput | null },
+  opts: { rev?: number | null } = {},
+): Promise<LeadSave> {
+  for (let tries = 0; tries < 6; tries += 1) {
+    const now = await getLead(db, id);
+    if (!now) return { ok: false, why: 'missing' };
+    if (opts.rev && Number(opts.rev) !== Number(now.rev)) return { ok: false, why: 'stale', lead: now };
+    const { set, touch } = patch(now);
+    const cols = leadValues(set);
+    if (cols.prospect === null) return { ok: false, why: 'no_name' };
+    const changed = Object.keys(cols).filter((k) => (cols[k] ?? null) !== ((now as any)[k] ?? null));
+    if (!changed.length && !touch) return { ok: true, id, no: now.no, created: false, changed };
+    const at = nowISO();
+    // A logged call is not a change anybody can overwrite, so it does not make an
+    // open form stale.
+    const bump = changed.some((k) => k !== 'last_touch_at' && k !== 'last_inbound_at') ? 1 : 0;
+    const order = changed.includes('order_id') && cols.order_id ? cols.order_id : null;
+    const guard = `id = ? AND rev = ?${order ? ' AND NOT EXISTS (SELECT 1 FROM leads AS o WHERE o.order_id = ? AND o.id <> ?)' : ''}`;
+    const guardBinds = [id, now.rev, ...(order ? [order, id] : [])];
+    const write = db.prepare(
+      `UPDATE leads SET ${[...changed.map((k) => `${k} = ?`), `rev = rev + ${bump}`, 'updated_at = ?', 'updated_by = ?'].join(', ')} WHERE ${guard}`,
+    ).bind(...changed.map((k) => cols[k]), at, by, ...guardBinds);
+    const res = await db.batch([
+      ...(touch ? [db.prepare(`${TOUCH_INTO} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leads WHERE ${guard})`)
+        .bind(...touchBinds(id, touch, at), ...guardBinds)] : []),
+      write,
+    ]);
+    if (Number(res[res.length - 1]?.meta?.changes) > 0) return { ok: true, id, no: now.no, created: false, changed };
+    if (order) {
+      const taken = await db.prepare('SELECT 1 AS x FROM leads WHERE order_id = ? AND id <> ?').bind(order, id).first();
+      if (taken) return { ok: false, why: 'order_taken' };
+    }
+    if (opts.rev) return { ok: false, why: 'stale', lead: await getLead(db, id) };
   }
-  return { id, no, created: !existing };
+  return { ok: false, why: 'stale', lead: await getLead(db, id) };
 }
 
 // ------------------------------------------------------------------ connections
@@ -4108,9 +4136,10 @@ export async function listIntake(db: D1Database, limit = 40): Promise<IntakeRow[
 }
 
 export async function deleteLead(db: D1Database, id: string): Promise<boolean> {
-  await db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM leads WHERE id = ?').bind(id).run();
-  return true;
+  await db.batch([
+    db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id),
+    db.prepare('DELETE FROM leads WHERE id = ?').bind(id),
+  ]);
 }
 
 /** Every month's target for everybody, so the screen can show a person and the shop. */

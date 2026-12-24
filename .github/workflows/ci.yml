@@ -44,6 +44,8 @@ jobs:
         run: npm run smoke:enquiry-button
       - name: Auto-fill reads English, Hindi and Marathi, and hides contacts from the assistant
         run: npm run smoke:enquiry-reader
+      - name: Enquiries are saved once, never overwritten, and closed with a reason
+        run: npm run smoke:enquiry-safety
       - name: The assistant's questions fit the provider's limit and still carry the answer
         run: npm run smoke:ai-size
       # The gate and the shell both start hidden, so a boot that never finished
