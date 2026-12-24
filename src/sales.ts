@@ -761,3 +761,28 @@ export function groundLeadNumbers(fields: Record<string, string>, text: string):
   }
   return out;
 }
+
+
+/**
+ * The paper moves the enquiry, so the pipeline is never behind it.
+ *  - A quotation made for a lead still in New / Contacted / Measured moves it to Quoted.
+ *  - A quotation that becomes an order wins the lead and links it to that order.
+ * Only ever forwards, and never out of an end: a lost lead is a decision somebody
+ * already made and a side effect does not reverse it; a lead already linked to an
+ * order keeps that order.
+ */
+export function leadAfterQuote(stage: string, event: 'made' | 'ordered', hasOrder: boolean): { stage: string | null; link: boolean } {
+  if (event === 'made') return { stage: ['new', 'contacted', 'measured'].includes(stage) ? 'quoted' : null, link: false };
+  if (stage === 'lost' || hasOrder) return { stage: null, link: false };
+  return { stage: stage === 'won' ? null : 'won', link: true };
+}
+
+/** Moving an enquiry has its own ticks (Access control, under Sales & CRM): Follow-up for Quoted,
+ * Close deals for Won. The paper moves an enquiry only for someone who holds the tick the same move needs by hand. */
+export const quoteMoveTick = (event: 'made' | 'ordered'): 'lfup' | 'lwon' => (event === 'made' ? 'lfup' : 'lwon');
+
+/** Entering a quotation as an order: one statement claims it, so of two simultaneous requests only one can win
+ * (and only one order is ever made); a claim whose order never appeared is taken over from that exact stale id. */
+export const QUOTE_CLAIM_SQL = "UPDATE quotes SET order_id = ? WHERE id = ? AND (order_id IS NULL OR order_id = '')";
+export const QUOTE_RECLAIM_SQL = 'UPDATE quotes SET order_id = ? WHERE id = ? AND order_id = ?';
+export const QUOTE_RELEASE_SQL = 'UPDATE quotes SET order_id = NULL WHERE id = ? AND order_id = ?';

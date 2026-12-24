@@ -207,6 +207,12 @@ finishOld(jsonOk({ fields: { contact: 'Stale contact' }, source: 'ai' })); await
 ok(field('contact').value !== 'Stale contact', 'a late assistant response cannot fill a newer message');
 window.confirm = () => true; click(d.querySelector('.lead-back')); await wait(60);
 
+// ── enquiry -> quotation draft ──
+const qd = window.eval("leadToQuote({ id: 'L9', no: 'LD-9', prospect: 'Sunrise EPC', project: 'Solapur park', structure_type: 'Ground mount', coating: 'HDG', kwp: 2000, mt: 85, contact: 'Ravi', phone: '9820011111', city: 'Solapur' })");
+ok(qd.quote.lead_id === 'L9' && qd.quote.customer === 'Sunrise EPC' && qd.quote.structure_type === 'Ground mount' && qd.quote.mt === 85, 'a quotation draft carries the enquiry, its customer, structure and tonnage');
+ok(qd.lines[0].qty === 85 && qd.lines[0].unit === 'MT' && /HDG Ground mount solar mounting structure for 2000 kWp/.test(qd.lines[0].description), 'its first line is the structure, in MT');
+ok(qd.lines[0].rate === '', 'and the price is left for a person to set');
+
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 dom.window.close();
 process.exit(fails ? 1 : 0);
