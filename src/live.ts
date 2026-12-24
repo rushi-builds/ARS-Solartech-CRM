@@ -17,7 +17,7 @@
  *
  * The protocol is deliberately tiny, because every message is billed:
  *
- *   client → {t:'ping', sub, orderId, stage, view, doc}   presence heartbeat (rare)
+ *   client → {t:'ping', orderId, stage, view, doc, away}   presence: on a change, else every 30s
  *   client → {t:'typing', doc}                 a key landed on an open sheet
  *   server → {t:'hello', sub}                  who this socket belongs to
  *   server → {t:'sync', rev, seq, sub}         something changed, go fetch it
@@ -59,6 +59,10 @@ interface Attachment {
    * quiet tab is doing, and an unknown value is shown as typed.
    */
   view?: string;
+  /** The sheet open in the pencil, as `kind:id`. */
+  doc?: string;
+  /** The tab is open but nobody is looking at it: another tab, or minimised. */
+  away?: boolean;
   /** Epoch ms, refreshed by each heartbeat. */
   at: number;
 }
@@ -69,6 +73,8 @@ interface PresenceEntry {
   orderId?: string;
   stage?: string;
   view?: string;
+  doc?: string;
+  away?: boolean;
   at: number;
 }
 
@@ -180,15 +186,20 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
     }
 
     if (msg?.t === 'ping') {
+      // Each message is the whole truth about its tab. A field it leaves out is a
+      // thing that was closed; keeping the old value said "Ravi is on this order"
+      // long after he had left it.
       const next: Attachment = {
-        ...current,
+        sub: current.sub,
+        name: current.name,
         at: Date.now(),
-        orderId: typeof msg.orderId === 'string' ? msg.orderId.slice(0, 60) : current.orderId,
-        stage: typeof msg.stage === 'string' ? msg.stage.slice(0, 20) : current.stage,
-        view: typeof msg.view === 'string' ? msg.view.slice(0, 20) : current.view,
+        away: msg.away === true || undefined,
+        orderId: typeof msg.orderId === 'string' ? msg.orderId.slice(0, 60) : undefined,
+        stage: typeof msg.stage === 'string' ? msg.stage.slice(0, 20) : undefined,
+        view: typeof msg.view === 'string' ? msg.view.slice(0, 20) : undefined,
         // The sheet this tab has open in the pencil. A kind and an id, nothing
         // of what is written on it - enough for "Ravi is on this challan too".
-        doc: typeof msg.doc === 'string' ? msg.doc.slice(0, 80) : current.doc,
+        doc: typeof msg.doc === 'string' ? msg.doc.slice(0, 80) : undefined,
       };
       // Persisted with the socket, so presence survives hibernation without a
       // table and without a read on wake.
@@ -205,11 +216,11 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
     } else {
       try { ws.close(); } catch { /* already closing */ }
     }
-    this.broadcastPresence();
+    this.broadcastPresence(ws);
   }
 
-  async webSocketError(): Promise<void> {
-    this.broadcastPresence();
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.broadcastPresence(ws);
   }
 
   /** Sends one frame to every live socket. */
@@ -228,21 +239,27 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
    * Who is where, deduped per person.
    *
    * Two tabs of the same account collapse to one entry - showing "Ravi, Ravi"
-   * would be noise, and Ravi is one person looking at one thing.
+   * would be noise, and Ravi is one person looking at one thing. The tab in front
+   * speaks for him; one in the background only when there is no other.
+   *
+   * `leaving` is the socket being closed right now. The runtime still lists it
+   * while its close handler runs, so counting it told everybody that the person
+   * who had just left was here.
    */
-  private presence(): PresenceEntry[] {
+  private presence(leaving?: WebSocket): PresenceEntry[] {
     const now = Date.now();
     const bySub = new Map<string, PresenceEntry>();
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === leaving) continue;
       const a = readAttachment(ws);
       if (!a || !a.sub) continue;
       if (now - Number(a.at || 0) > PRESENCE_TTL_MS) continue;
       const prev = bySub.get(a.sub);
-      // Keep the newest heartbeat for each person.
-      if (!prev || Number(a.at) > prev.at) {
+      // A tab in front beats one in the background; between equals, the newest.
+      if (!prev || (!!a.away === !!prev.away ? Number(a.at) > prev.at : !a.away)) {
         bySub.set(a.sub, {
           sub: a.sub, name: a.name || '', orderId: a.orderId, stage: a.stage,
-          view: a.view, doc: a.doc, at: Number(a.at),
+          view: a.view, doc: a.doc, away: a.away, at: Number(a.at),
         });
       }
     }
@@ -253,7 +270,7 @@ export class LiveDurableObject extends DurableObject<LiveEnv> {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  private broadcastPresence(): void {
-    this.broadcast({ t: 'presence', here: this.presence() });
+  private broadcastPresence(leaving?: WebSocket): void {
+    this.broadcast({ t: 'presence', here: this.presence(leaving) });
   }
 }
