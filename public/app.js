@@ -741,6 +741,8 @@ function liveStart() {
     LIVE.state = 'open';
     LIVE.retry = 0;
     LIVE.lastFrame = Date.now();
+    LIVE.said = '';
+    sayPresence();
     // A heartbeat only every 30s, and only while the tab is visible: presence
     // should not cost anything for a tab nobody is looking at.
     clearInterval(LIVE.beat);
@@ -819,7 +821,18 @@ function presencePayload() {
     // The sheet this tab is editing. Only a kind and an id, and only while the
     // pencil is open - the other person needs a warning, not the contents.
     doc: S.docEdit && S.docEdit.kind && S.docEdit.id ? `${S.docEdit.kind}:${S.docEdit.id}` : undefined,
+    // Another tab is in front, or the window is minimised.
+    away: document.hidden || undefined,
   };
+}
+
+/** Tells the room the moment something about this tab changes, and only then. */
+function sayPresence() {
+  if (!LIVE.ws || LIVE.ws.readyState !== 1) return;
+  const text = JSON.stringify({ t: 'ping', ...presencePayload() });
+  if (text === LIVE.said) return;
+  LIVE.said = text;
+  try { LIVE.ws.send(text); } catch { /* closing: the reconnect says it again */ }
 }
 
 /** Who else has this same sheet open in the pencil right now. */
@@ -834,7 +847,7 @@ function docAlsoEditing(kind, id) {
 function peopleHere() {
   const me = S.d && S.d.me ? S.d.me.sub : null;
   const orderId = typeof S.open === 'string' ? S.open : null;
-  return (LIVE.here || []).filter((p) => p.sub !== me && (!orderId || p.orderId === orderId));
+  return (LIVE.here || []).filter((p) => !p.away && p.sub !== me && (!orderId || p.orderId === orderId));
 }
 
 /** The dots in the top bar, and the list of names behind them. */
@@ -2981,6 +2994,7 @@ function render() {
   renderNotifs();
   // Presence is per record, so it is repainted whenever the open order changes.
   paintPresence();
+  sayPresence();
 
   renderNav();
 
@@ -5449,6 +5463,7 @@ function openDrawer(id, silent) {
   if (!o) return;
   const sameRecord = S.open === id;
   S.open = id;
+  if (!sameRecord) { paintPresence(); sayPresence(); }
   // A silent repaint of the record already on screen must not tear the panel
   // down - that is what dropped the text being typed and reset the slide-in.
   // It still has to show new data, though: a colleague moving a stage must be
@@ -6638,6 +6653,8 @@ document.addEventListener('pointerdown', healOverlays, true);
 function closeDrawer() {
   S.open = null;
   S.openStage = null;
+  paintPresence();
+  sayPresence();
   const host = $('#drawer');
   host.classList.remove('open');
   host.innerHTML = '';
@@ -7156,7 +7173,7 @@ function liveNow() {
   const out = [];
   for (const p of list) {
     const sub = String((p && p.sub) || '');
-    if (!sub || seen.has(sub)) continue;
+    if (!sub || p.away || seen.has(sub)) continue;
     seen.add(sub);
     out.push({ ...p, sub, user: bySub.get(sub) || null });
   }
@@ -28262,7 +28279,8 @@ window.addEventListener('offline', () => { syncPaint(); });
 // Tab woken up. A browser freezes timers in a hidden tab, so the socket is
 // often dead on return even though the page looks alive.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && S.d) syncRecover('visible');
+  if (document.hidden) sayPresence();     // off everybody's list now, not at a timeout
+  else if (S.d) syncRecover('visible');
 });
 
 function routeFromHash() {

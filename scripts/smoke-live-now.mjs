@@ -183,6 +183,8 @@ console.log('\nthe dots in the top bar name everybody, "+1" included');
   ok(names().length === 4 && names().includes('Sunil Unde') && names().includes('<b>Seema</b> Chavan'), 'with all four full names, written as text', names().join(', '));
   ok(!names().includes('Amol Sonar'), 'and not my own');
   ok(!/Orders|Sales|QC|Dashboard|ARS-2627/.test(panel.textContent), 'and nothing about which page or order they are on', panel.textContent.replace(/\s+/g, ' '));
+  FakeSocket.last.deliver({ t: 'presence', here: [{ sub: 'u2', name: 'Ravi Kumar', at: Date.now(), away: true }, { sub: 'u3', name: 'Ketan Patil', at: Date.now() }] }); await wait(60);
+  ok(names().join() === 'Ketan Patil' && !/Ravi Kumar/.test([...d.querySelectorAll('.live-row')].map((n) => n.textContent).join()), 'somebody whose tab went to the background leaves both lists');
   frame(five.slice(0, 3)); await wait(60);
   ok(!panel.hidden && names().length === 2 && !/\+1/.test(btn.textContent), 'somebody leaving updates the open list');
   window.eval("S.open = 'ARS-2627-001'; paintPresence();");
