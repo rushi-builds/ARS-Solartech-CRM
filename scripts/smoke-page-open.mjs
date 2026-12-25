@@ -65,11 +65,18 @@ window.confirm = () => true;
 /* `/api/customers` is deliberately left hanging: the page must not need it. */
 let customerCalls = 0;
 let bootstrapCalls = 0;
+let derivedCalls = 0;
 window.fetch = async (url) => {
   const u = String(url);
   if (u.includes('/api/bootstrap')) {
     bootstrapCalls += 1;
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(boot)) };
+  }
+  if (u.includes('/api/derived')) {
+    derivedCalls += 1;
+    return { ok: true, status: 200, json: async () => ({
+      today: boot.today, dashboard: boot.dashboard, workload: boot.workload, escalations: [],
+    }) };
   }
   if (u.includes('/api/customers')) { customerCalls += 1; return new Promise(() => {}); }
   if (u.includes('/api/delta')) return { ok: true, status: 200, json: async () => ({ revision: '7', seq: 7, changes: {} }) };
@@ -297,14 +304,14 @@ console.log('\nthe dashboard follows the order book');
   // The bug: delete every order and the "Active orders" tile keeps its number
   // until the tab is reloaded, because a delta patches rows and the tile is a
   // summation only the server does.
-  const before = bootstrapCalls;
+  const before = derivedCalls;
   window.eval(`applyDelta({ revision: '9', expanded: { orders: [] }, deleted: ['ARS-2627-001'] })`);
   await wait(1200);
-  ok(bootstrapCalls > before, 'a delta that moves the book asks for one fresh snapshot', `${before} then ${bootstrapCalls}`);
-  const again = bootstrapCalls;
+  ok(derivedCalls > before, 'a delta that moves the book asks only for fresh derived panels', `${before} then ${derivedCalls}`);
+  const again = derivedCalls;
   window.eval(`applyDelta({ revision: '10', expanded: { orders: [] }, deleted: ['ARS-2627-002'] })`);
   await wait(1200);
-  ok(bootstrapCalls > again, 'and the next one asks again, once', `${again} then ${bootstrapCalls}`);
+  ok(derivedCalls > again, 'and the next one refreshes them again, once', `${again} then ${derivedCalls}`);
   ok(window.eval('typeof refreshDerived') === 'function', 'the refresh has one owner');
 }
 

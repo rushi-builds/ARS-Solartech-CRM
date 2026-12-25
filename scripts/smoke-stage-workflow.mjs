@@ -104,6 +104,7 @@ try {
   check(setup.status === 200, 'owner account created', `HTTP ${setup.status}`);
 
   const people = [
+    ['sales', 'Sales', 'Sales Rep'],
     ['design1', 'Design', 'Neha'],
     ['design2', 'Design', 'Ravi'],
     ['purchase', 'Purchase', 'Sagar'],
@@ -129,6 +130,7 @@ try {
   const editorList = new Set(access.editor || []);
   editorList.add('apr');
   editorList.add('das');
+  editorList.add('order');
   access.editor = [...editorList];
   const putSettings = await owner('PUT', '/api/settings', {
     ...settings, access, accessVersion: settings.accessVersion,
@@ -140,13 +142,18 @@ try {
     JSON.stringify(putSettings.json.settings?.stageSla?.des));
   check(putSettings.json.settings?.stageSla?.des?.mailEvery === 6, 'with its own reminder window');
 
-  for (const who of ['design1', 'design2', 'purchase', 'production', 'qc', 'tl']) {
+  for (const who of ['sales', 'design1', 'design2', 'purchase', 'production', 'qc', 'tl']) {
     await signIn(who, `${who}@test.local`, 'TestPass123!');
   }
 
   const order = await owner('POST', '/api/orders', { customer: 'Workflow Co', conf_date: '2026-11-05', mt: 4 });
   const orderId = (order.json.orders || [])[0]?.id || order.json.id;
   check(Boolean(orderId), 'an order to walk through', orderId || 'none');
+  const colleagueEdit = await api('sales')('PATCH', `/api/orders/${encodeURIComponent(orderId)}`, { project: 'Changed by a colleague' });
+  check(colleagueEdit.status === 403 && colleagueEdit.json.error === 'creator_only',
+    'an order-capable Sales colleague cannot edit somebody else’s order', `HTTP ${colleagueEdit.status} ${colleagueEdit.json.error || ''}`);
+  const creatorEdit = await owner('PATCH', `/api/orders/${encodeURIComponent(orderId)}`, { remarks: 'Creator edit authorization check' });
+  check(creatorEdit.status === 200, 'the order creator can edit it', `HTTP ${creatorEdit.status}`);
 
   const tick = (who, stage) => api(who)('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}`, { date: '2026-11-20' });
   const clear = (who, stage) => api(who)('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/${stage}`, { date: null });
@@ -185,6 +192,11 @@ try {
 
   console.log('Design -> approval is a loop, not a one-way tick');
   {
+    // The routed rework is personal, but assigning it must not rewrite the
+    // order's shared Design team. Leave only design1 on the step so design2 can
+    // prove that being an active designer alone is not enough.
+    const assigned = await assign('des', [design1]);
+    check(assigned.status === 200, 'the drawing has one named Design owner before approval', `HTTP ${assigned.status}`);
     const done = await tick('design1', 'des');
     check(done.status === 200, 'Design & BOM is marked done', `HTTP ${done.status}`);
     const o = await orderNow();
@@ -192,11 +204,25 @@ try {
 
     const empty = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: '' });
     check(empty.status === 400, 'a change ask with no words is refused', `HTTP ${empty.status}`);
+    const noRecipient = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, {
+      note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote',
+    });
+    check(noRecipient.status === 400 && noRecipient.json.error === 'recipient_required',
+      'the change request requires one responsible designer', `HTTP ${noRecipient.status} ${noRecipient.json.error || ''}`);
+    const unassigned = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, {
+      note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote', to_sub: design2,
+    });
+    check(unassigned.status === 400 && unassigned.json.error === 'recipient_not_assigned',
+      'an active but unassigned designer cannot be selected', `HTTP ${unassigned.status} ${unassigned.json.error || ''}`);
 
-    const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote' });
-    check(back.status === 200, 'the TL sends it back with a note', `HTTP ${back.status}`);
+    const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, {
+      note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote', to_sub: design1,
+    });
+    check(back.status === 200, 'the TL sends it back with a note to the selected designer', `HTTP ${back.status}`);
     const o2 = await orderNow();
     check(o2.apr?.apr?.state === 'changes', 'the row says changes were asked for', JSON.stringify(o2.apr));
+    check(o2.apr?.apr?.to === design1, 'the selected recipient is stored on the approval record', o2.apr?.apr?.to || 'missing');
+    check(teamOn(o2, 'des').join(',') === design1, 'the shared Design assignment list remains unchanged', teamOn(o2, 'des').join(','));
     check(/purlins/.test(o2.apr?.apr?.note || ''), 'and the note is kept', o2.apr?.apr?.note || '');
     check(!o2.a?.des, 'Design is open again', JSON.stringify(o2.a || {}));
 

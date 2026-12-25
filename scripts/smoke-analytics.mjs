@@ -516,7 +516,10 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
   ok(/function stampDesign\(rows, answer, people\)/.test(app),
     'and the answer is written on every row before the batch is posted');
-  ok(/askFieldsHtml\(guess, missing, 'table'\) \+ importQuantitiesHtml/.test(app) && /param.key === 'sales_owner'.*importDesignCard/.test(app), 'the design question sits just after sales owner in the review');
+  ok(/askFieldsHtml\(guess, missing, 'table'\) \+ missingPrices \+ importedValuesHtml/.test(app)
+    && /const after = param.key === 'sales_owner' \? \(designPlaced = true, importDesignCard\(\)\) : ''/.test(app)
+    && /\$\{body\}\s*<\/div>\$\{after\}/.test(app),
+  'the design question sits just after sales owner in the review');
   ok(/\.imp-design \{[^}]*border-radius/.test(readFileSync('public/styles.css', 'utf8')),
     'the card is drawn, not a bare select in a row of fields');
 
@@ -678,8 +681,10 @@ console.log('\nthe wiring: schema, save path, routes');
   // how long has it been quiet. All four are already in the snapshot - the plan
   // says which step is current, `asg` says whose it is, and the audit trail says
   // when anybody last touched it - so the card can answer them without a click.
-  ok(/lastActivityByOrder/.test(db) && /GROUP BY entity_id/.test(db),
-    'the audit trail says when each order last had anything happen to it');
+  ok(/lastActivityByOrder/.test(db) && /SELECT order_id AS entity_id, at FROM order_activity/.test(db),
+    'the append-maintained order activity row says when each order last had anything happen to it');
+  ok(/events_order_activity_ins/.test(schema) && /INSERT INTO order_activity/.test(schema),
+    'new audit events maintain the per-order activity row without a recurring GROUP BY');
   ok(/lastActivityByOrder\(db\)/.test(worker),
     'and the board reads it once for the whole book, not once per order');
   ok(/step: step\.label/.test(db) && /stepNo: step\.no/.test(db),

@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS order_stages (
   assigned_list TEXT,                            -- JSON array of {sub, name}: the whole team on the step
   done_sub     TEXT,
   done_name    TEXT,
+  approval_state TEXT,
+  changes_note TEXT,
+  changes_by TEXT,
+  changes_at TEXT,
+  changes_to TEXT,
+  hold_at TEXT,
+  hold_by TEXT,
+  hold_note TEXT,
   updated_by   TEXT,
   updated_at   TEXT,
   PRIMARY KEY (order_id, stage)
@@ -204,6 +212,75 @@ CREATE INDEX IF NOT EXISTS idx_orders_due      ON orders(due_date);
 CREATE INDEX IF NOT EXISTS idx_stage_order     ON order_stages(order_id);
 CREATE INDEX IF NOT EXISTS idx_disp_order      ON dispatches(order_id);
 CREATE INDEX IF NOT EXISTS idx_events_at       ON events(at DESC);
+CREATE INDEX IF NOT EXISTS idx_ev_entity       ON events(entity, id DESC);
+CREATE INDEX IF NOT EXISTS idx_ev_actor        ON events(actor_sub, id DESC);
+CREATE INDEX IF NOT EXISTS idx_ev_ent_id_at    ON events(entity, entity_id, at);
+CREATE INDEX IF NOT EXISTS idx_ev_ent_act_at   ON events(entity, action, at);
+
+-- Small append-maintained summaries replace full audit-trail GROUP BY/DISTINCT reads.
+CREATE TABLE IF NOT EXISTS event_facets (
+  kind  TEXT NOT NULL,
+  value TEXT NOT NULL,
+  name  TEXT,
+  PRIMARY KEY (kind, value)
+);
+CREATE TABLE IF NOT EXISTS order_activity (
+  order_id TEXT PRIMARY KEY,
+  at       TEXT NOT NULL
+);
+
+-- D1 supports FTS5 trigram. Keep this virtual table out of BACKUP_TABLES:
+-- D1 export does not support virtual tables, and it can be rebuilt from events.
+CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+  detail, entity_id, actor_name,
+  content='events', content_rowid='id', tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS events_facets_ins AFTER INSERT ON events BEGIN
+  INSERT INTO event_facets (kind, value, name) VALUES ('entity', NEW.entity, NULL)
+    ON CONFLICT(kind, value) DO NOTHING;
+  INSERT INTO event_facets (kind, value, name) SELECT 'actor', NEW.actor_sub, NEW.actor_name
+    WHERE NEW.actor_sub IS NOT NULL
+    ON CONFLICT(kind, value) DO UPDATE SET name =
+      CASE WHEN excluded.name IS NULL THEN event_facets.name
+           WHEN event_facets.name IS NULL OR excluded.name > event_facets.name THEN excluded.name
+           ELSE event_facets.name END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS events_order_activity_ins AFTER INSERT ON events
+  WHEN NEW.entity = 'order' AND NEW.entity_id IS NOT NULL AND NEW.at IS NOT NULL BEGIN
+  INSERT INTO order_activity (order_id, at) VALUES (NEW.entity_id, NEW.at)
+    ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at);
+END;
+
+CREATE TRIGGER IF NOT EXISTS events_fts_ins AFTER INSERT ON events BEGIN
+  INSERT INTO events_fts (rowid, detail, entity_id, actor_name)
+  VALUES (NEW.id, NEW.detail, NEW.entity_id, NEW.actor_name);
+END;
+CREATE TRIGGER IF NOT EXISTS events_fts_upd AFTER UPDATE ON events BEGIN
+  INSERT INTO events_fts (events_fts, rowid, detail, entity_id, actor_name)
+  VALUES ('delete', OLD.id, OLD.detail, OLD.entity_id, OLD.actor_name);
+  INSERT INTO events_fts (rowid, detail, entity_id, actor_name)
+  VALUES (NEW.id, NEW.detail, NEW.entity_id, NEW.actor_name);
+END;
+CREATE TRIGGER IF NOT EXISTS events_fts_del AFTER DELETE ON events BEGIN
+  INSERT INTO events_fts (events_fts, rowid, detail, entity_id, actor_name)
+  VALUES ('delete', OLD.id, OLD.detail, OLD.entity_id, OLD.actor_name);
+END;
+
+INSERT INTO event_facets (kind, value, name)
+  SELECT 'entity', entity, NULL FROM events GROUP BY entity
+  ON CONFLICT(kind, value) DO NOTHING;
+INSERT INTO event_facets (kind, value, name)
+  SELECT 'actor', actor_sub, MAX(actor_name) FROM events
+  WHERE actor_sub IS NOT NULL GROUP BY actor_sub
+  ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name;
+INSERT INTO order_activity (order_id, at)
+  SELECT entity_id, MAX(at) FROM events
+  WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
+  GROUP BY entity_id
+  ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at);
+INSERT INTO events_fts (events_fts) VALUES ('rebuild');
 
 -- A like on a person's profile card. One row per (viewer, profile) pair.
 -- The QC inspection: one row per checklist line per order. A line is either

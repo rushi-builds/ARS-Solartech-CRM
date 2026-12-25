@@ -119,7 +119,8 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
   | 'send'
-  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
+  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp'
+  | 'assign_purchase' | 'assign_production' | 'assign_qc' | 'assign_dispatch';
 
 /** The department whose members open the advanced backend Settings. */
 export const SUPER_ADMIN_DEPT = 'Super Admin';
@@ -624,6 +625,26 @@ export async function getSettings(db: D1Database): Promise<Settings> {
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
+      // Persist the one-time migration. Previously every read reloaded all users
+      // to repeat this branch because only an explicit Settings save stamped the
+      // version. Test doubles intentionally expose read methods only, so stamp
+      // only when the adapter really supports a bound write.
+      try {
+        const statement: any = (db as any).prepare(
+          `UPDATE settings SET json = ?, updated_at = ?, updated_by = ? WHERE id = 1`,
+        );
+        if (statement && typeof statement.bind === 'function') {
+          const bound: any = statement.bind(
+            JSON.stringify({ ...upgraded, accessVersion: ACCESS_VERSION }), nowISO(), 'system',
+          );
+          if (bound && typeof bound.run === 'function') await bound.run();
+        }
+      } catch (error) {
+        // A read-only test/mock adapter is not a migration target. A real write
+        // failure still propagates: silently returning an unpersisted migration
+        // would restore the repeated full-user scan on every request.
+        if (typeof (db as any).prepare === 'function') throw error;
+      }
     }
     return upgraded;
   } catch (error) {
@@ -1357,17 +1378,20 @@ export async function setStageApproval(
   state: 'pending' | 'changes' | 'approved' | null,
   note: string | null,
   by: string | null,
+  to?: string | null,
 ) {
   const at = nowISO();
   await db
     .prepare(
-      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_to, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
          changes_note = excluded.changes_note, changes_by = excluded.changes_by,
-         changes_at = excluded.changes_at, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+         changes_at = excluded.changes_at, changes_to = excluded.changes_to,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null, by || 'system', at)
+    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null,
+      state === 'changes' ? (to || null) : null, by || 'system', at)
     .run();
 }
 
@@ -1394,6 +1418,7 @@ export type StageRow = {
   changes_note?: string | null;
   changes_by?: string | null;
   changes_at?: string | null;
+  changes_to?: string | null;
   /** Set while the step is on hold; the note says why. */
   hold_at?: string | null;
   hold_by?: string | null;
@@ -1406,6 +1431,8 @@ export type StageApproval = {
   note: string | null;
   by: string | null;
   at: string | null;
+  /** A single responsible designer selected for a Design change request. */
+  to?: string | null;
 };
 
 /**
@@ -1451,7 +1478,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note FROM order_stages')
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_to, hold_at, hold_by, hold_note FROM order_stages')
     .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
@@ -1479,7 +1506,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at, hold_at, hold_by, hold_note
+              approval_state, changes_note, changes_by, changes_at, changes_to, hold_at, hold_by, hold_note
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1579,6 +1606,7 @@ export function enrich(
         note: r.changes_note || null,
         by: r.changes_by || null,
         at: r.changes_at || null,
+        to: r.changes_to || null,
       };
     }
     // A hold is read before the date check: the step is still open, and this is
@@ -1811,7 +1839,11 @@ export async function createStageRequests(
 ): Promise<{ created: string[]; skipped: string[] }> {
   const created: string[] = [];
   const skipped: string[] = [];
-  const lead = from[0] || null;
+  // One source means one person is handing the step over. Null means an
+  // unassigned step or (for a group transfer) the whole existing team moves.
+  // `accept` uses that distinction to preserve a shared step instead of
+  // silently removing somebody else because they happened to be first in the list.
+  const lead = from.length === 1 ? from[0] : null;
   for (const t of targets || []) {
     if (!t || !t.sub) continue;
     const waiting = await db
@@ -1888,6 +1920,10 @@ export async function deleteOrder(db: D1Database, id: string) {
   await db.batch([
     db.prepare('DELETE FROM order_stages WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM stage_requests WHERE order_id = ?').bind(id),
+    // Dispatch lines are keyed by dispatch id, so delete them while the parent
+    // dispatch ids are still queryable; the inverse ordering silently orphaned
+    // every manifest on order deletion.
+    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM dispatches WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM notifications WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM order_notes WHERE order_id = ?').bind(id),
@@ -1897,9 +1933,8 @@ export async function deleteOrder(db: D1Database, id: string) {
     // Money received against this order. Left behind it would count towards
     // nothing - an orphan row that a later order with the same id would inherit.
     db.prepare('DELETE FROM payments WHERE order_id = ?').bind(id),
-    // The sheet and the manifests hang off the order by id for the same reason.
+    // The sheet hangs off the order by id for the same reason.
     db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(id),
-    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM orders WHERE id = ?').bind(id),
   ]);
 }
@@ -2354,26 +2389,35 @@ export interface QcSummary {
   by: string | null;
 }
 
+// D1 caps the bound SQL variables in one statement. Leave headroom below that
+// ceiling so a scoped summary stays safe if another predicate is added later.
+export const QC_SUMMARY_CHUNK_SIZE = 80;
+
 export async function qcSummary(db: D1Database, ids?: string[]): Promise<Record<string, QcSummary>> {
   // A delta about two orders needs the checks on those two, not the whole shop:
-  // the same `GROUP BY order_id` aggregate scoped by the ids it was given.
+  // the same `GROUP BY order_id` aggregate scoped by the ids it was given. D1's
+  // bind-variable limit means larger books are split into bounded indexed reads.
   let rows: any[];
-  if (ids && ids.length) {
-    const wanted = [...new Set(ids.map(String).filter(Boolean))].slice(0, 200);
+  if (ids !== undefined) {
+    const wanted = [...new Set(ids.map(String).filter(Boolean))];
     if (!wanted.length) return {};
-    const { results } = await db
-      .prepare(
-        `SELECT order_id,
-                COUNT(*) AS n,
-                SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
-                GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
-                MAX(checked_at) AS at,
-                MAX(checked_name) AS by_name
-           FROM qc_checks WHERE result <> 'pending' AND order_id IN (${inList(wanted)}) GROUP BY order_id`,
-      )
-      .bind(...wanted)
-      .all<any>();
-    rows = results || [];
+    rows = [];
+    for (let start = 0; start < wanted.length; start += QC_SUMMARY_CHUNK_SIZE) {
+      const chunk = wanted.slice(start, start + QC_SUMMARY_CHUNK_SIZE);
+      const { results } = await db
+        .prepare(
+          `SELECT order_id,
+                  COUNT(*) AS n,
+                  SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+                  GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+                  MAX(checked_at) AS at,
+                  MAX(checked_name) AS by_name
+             FROM qc_checks WHERE result <> 'pending' AND order_id IN (${inList(chunk)}) GROUP BY order_id`,
+        )
+        .bind(...chunk)
+        .all<any>();
+      rows.push(...(results || []));
+    }
   } else {
     const { results } = await db
       .prepare(
@@ -2516,12 +2560,28 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
   // A day range, not a timestamp range: "what happened on the 14th" is how a
   // person asks the question, and the stored `at` is an ISO string, so the first
   // ten characters are the day the event happened on.
-  if (f.from) { where.push('substr(at, 1, 10) >= ?'); args.push(f.from); }
-  if (f.to) { where.push('substr(at, 1, 10) <= ?'); args.push(f.to); }
+  // ISO timestamps sort after their date prefix, including older rows written
+  // by SQLite as `YYYY-MM-DD HH:MM:SS` without the T or milliseconds.
+  if (f.from) { where.push('at >= ?'); args.push(f.from); }
+  if (f.to) {
+    const end = new Date(`${f.to}T00:00:00.000Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    where.push('at < ?'); args.push(end.toISOString().slice(0, 10));
+  }
   if (f.q) {
-    where.push('(detail LIKE ? OR entity_id LIKE ? OR actor_name LIKE ?)');
-    const like = `%${String(f.q).slice(0, 80)}%`;
-    args.push(like, like, like);
+    const query = String(f.q).slice(0, 80);
+    if (query.length >= 3) {
+      // Quoting makes user text a literal FTS5 phrase, not FTS syntax. The
+      // trigram index preserves the old substring search for strings >=3 chars.
+      where.push('id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH ?)');
+      args.push(`"${query.replace(/"/g, '""')}"`);
+    } else {
+      // Trigram has no token for a 1-2 character needle. Preserve substring
+      // matching through the FTS virtual table rather than scanning events.
+      where.push('id IN (SELECT rowid FROM events_fts WHERE detail LIKE ? OR entity_id LIKE ? OR actor_name LIKE ?)');
+      const like = `%${query}%`;
+      args.push(like, like, like);
+    }
   }
   const sql =
     `SELECT id, at, actor_sub, actor_name, entity, entity_id, action, detail FROM events
@@ -2538,18 +2598,16 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
  */
 export async function listEventActors(db: D1Database): Promise<{ sub: string; name: string }[]> {
   const { results } = await db
-    .prepare(
-      `SELECT actor_sub AS sub, MAX(actor_name) AS name
-         FROM events WHERE actor_sub IS NOT NULL
-        GROUP BY actor_sub ORDER BY name`,
-    )
+    .prepare(`SELECT value AS sub, name FROM event_facets WHERE kind = 'actor' ORDER BY name`)
     .all<{ sub: string; name: string }>();
   return results || [];
 }
 
-/** The entity types actually present, so the filter only offers real ones. */
+/** The entity types actually present, maintained beside each new event. */
 export async function listEventEntities(db: D1Database): Promise<string[]> {
-  const { results } = await db.prepare('SELECT DISTINCT entity FROM events ORDER BY entity').all<{ entity: string }>();
+  const { results } = await db
+    .prepare(`SELECT value AS entity FROM event_facets WHERE kind = 'entity' ORDER BY value`)
+    .all<{ entity: string }>();
   return (results || []).map((r) => r.entity);
 }
 
@@ -2982,11 +3040,7 @@ export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
  */
 export async function lastActivityByOrder(db: D1Database): Promise<Map<string, string>> {
   const { results } = await db
-    .prepare(
-      `SELECT entity_id, MAX(at) AS at FROM events
-       WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
-       GROUP BY entity_id`,
-    )
+    .prepare('SELECT order_id AS entity_id, at FROM order_activity')
     .all<{ entity_id: string; at: string }>();
   const out = new Map<string, string>();
   for (const r of results || []) {
@@ -3223,6 +3277,16 @@ export async function listOrderBom(db: D1Database): Promise<Record<string, BomLi
     (out[order_id] = out[order_id] || []).push(line as BomLineRow);
   }
   return out;
+}
+
+/** One order's sheet, for order drawers and balance checks. */
+export async function orderBomOf(db: D1Database, orderId: string): Promise<BomLineRow[]> {
+  const { results } = await db
+    .prepare(`SELECT item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort
+              FROM order_bom WHERE order_id = ? ORDER BY sort, item_no`)
+    .bind(orderId)
+    .all<BomLineRow>();
+  return results || [];
 }
 
 /**
@@ -3602,8 +3666,12 @@ export async function saveDispatchLines(db: D1Database, dispatchId: string, line
 
 /** One dispatch's lines, for the challan that is about to be built. */
 export async function dispatchLinesOf(db: D1Database, dispatchId: string): Promise<ShipLineRow[]> {
-  const all = await listDispatchLines(db);
-  return all[dispatchId] || [];
+  const { results } = await db
+    .prepare(`SELECT line_no, part_code, component, section, finish, length_m, qty, unit, remark
+              FROM dispatch_lines WHERE dispatch_id = ? ORDER BY line_no`)
+    .bind(dispatchId)
+    .all<ShipLineRow>();
+  return results || [];
 }
 
 /** Proof of delivery: who signed, when, and what they said. */

@@ -34,7 +34,7 @@ const fingerprint = createHash('sha256').update(shape).digest('hex').slice(0, 16
 
 /* The recorded pair. When the schema changes on purpose: raise SCHEMA_VERSION,
  * then paste the new fingerprint the failure printed. */
-const RECORDED = { version: 44, fingerprint: '338ad2505d7aaf26' };
+const RECORDED = { version: 46, fingerprint: '413c2cec5be948f6' };
 
 console.log('\nthe schema shape and its version move together');
 ok(Number(SCHEMA_VERSION) === RECORDED.version,
@@ -51,6 +51,8 @@ ok(schemaIsCurrent(null) === false, 'a missing row runs the repair');
 
 // The column that started it: it is in the schema, so an order can carry it.
 ok(ALTERS.some((s) => /orders\s+ADD\s+COLUMN\s+ref\b/i.test(s)), 'orders.ref is declared in ALTERS');
+ok(ALTERS.some((s) => /order_stages\s+ADD\s+COLUMN\s+changes_to\b/i.test(s)),
+  'Design change requests persist their responsible recipient');
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);

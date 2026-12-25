@@ -1035,6 +1035,7 @@ const S = {
   // The QC sheet for the order in the drawer: its lines, its photos, and whether
   // this person may tick them (the server's answer, not a guess).
   qc: { orderId: null, items: [], note: '', photos: [], canCheck: false, loading: false, writing: false, dirty: false, seq: 0 },
+  qcDeskOrderId: null,
   /**
    * The bill of material, per order, for the panel that shows it.
    *
@@ -1581,14 +1582,12 @@ function applyDelta(payload) {
 }
 
 /**
- * One fresh snapshot after the order book moved.
+ * Refresh the few server-derived panels after the order book moved.
  *
- * `enrich`, `dashboard` and `workload` are pure functions of the stored rows, but
- * only the server runs them - the delta carries rows, not summations. Rather than
- * copy the arithmetic into the browser and let the two drift, the tab asks for
- * the snapshot once, in the background, and the numbers on the dashboard become
- * the numbers a reload would show. Debounced, and one at a time: a burst of
- * stage marks is one refresh, not ten.
+ * The delta already patched the order row. Re-reading `/api/bootstrap` here used
+ * to reload every ancillary table merely to recalculate dashboard, workload and
+ * escalations; the derived endpoint reads only their source rows and returns no
+ * duplicate order book. Debounced and one at a time: a burst is one refresh.
  */
 function refreshDerived() {
   if (S.derivedBusy) return;
@@ -1597,11 +1596,19 @@ function refreshDerived() {
     if (S.derivedBusy) return;
     S.derivedBusy = true;
     try {
-      const fresh = await api('/api/bootstrap');
-      if (fresh && fresh.me) {
-        S.d = fresh;
+      const fresh = await api('/api/derived');
+      if (fresh && S.d) {
+        const dayChanged = !!fresh.today && S.d.today !== fresh.today;
+        if (fresh.dashboard) S.d.dashboard = fresh.dashboard;
+        if (fresh.workload) S.d.workload = fresh.workload;
+        if (Array.isArray(fresh.escalations)) S.d.escalations = fresh.escalations;
+        if (fresh.today) S.d.today = fresh.today;
+        if (dayChanged && S.sales) {
+          S.sales.today = fresh.today;
+          S.sales.fresh = false;
+          S.sales.failed = false;
+        }
         saveCache();
-        if (S.d.revision) syncMark(S.d.revision, S.d.seq);
         renderSoon();
       }
     } catch {
@@ -1688,8 +1695,8 @@ function previewOrderHold(orderId, on, note) {
 }
 
 /**
- * The Hold control, at the top of the stages card - and nothing at all for an
- * account the Access screen has not given the tick.
+ * The whole-order Hold control lives with the Design approval decision, never
+ * in read-only Project Progress. Accounts without the Access tick see no control.
  */
 function orderHoldBar(o) {
   const held = !!(o && (o.hold_at || (o.live && o.live.held)));
@@ -1842,6 +1849,7 @@ function previewStage(orderId, stage, patch) {
       // sentence under the title is the note itself.
       next.apr[stage] = {
         state: 'changes', note: patch.note, at: patch.at || S.d.today, by: who.sub,
+        ...(patch.to ? { to: patch.to } : {}),
       };
     }
     if ('subs' in patch) {
@@ -4436,7 +4444,7 @@ function lookRender() {
   const foot = decide
     ? `<div class="look-foot">
         <span class="look-foot-txt">${icon('clock')}This drawing is waiting on you.</span>
-        <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Changes</button>
+        <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Need Changes</button>
         <button type="button" class="btn small primary" data-act="look-approve" data-id="${esc(o.id)}">${icon('check')} Approve</button>
       </div>`
     : '';
@@ -4811,8 +4819,8 @@ function qcVerdictHtml(orderId) {
 }
 
 function qcHtml(orderId) {
-  if (S.qc.orderId !== orderId) {
-    if (!S.qc.loading) loadQc(orderId);
+  if (S.qc.orderId !== orderId || S.qc.loading) {
+    if (S.qc.orderId !== orderId || !S.qc.loading) loadQc(orderId);
     return '<div class="empty" style="padding:16px">Loading the inspection…</div>';
   }
   const byItem = new Map((S.qc.items || []).map((r) => [r.item, r]));
@@ -4907,38 +4915,30 @@ function qcHtml(orderId) {
 }
 
 async function loadQc(orderId) {
-  if (S.qc.loading) return;
-  S.qc.loading = true;
+  const current = S.qc || {};
+  if (current.loading && current.orderId === orderId) return;
+  const seq = Math.max(0, Number(current.seq) || 0) + 1;
+  S.qc = { ...current, orderId, loading: true, seq };
   try {
     const res = await api('/api/orders/' + encodeURIComponent(orderId) + '/qc');
-    S.qc.orderId = orderId;
-    S.qc.items = res.items || [];
-    S.qc.note = res.note || '';
-    S.qc.photos = res.photos || [];
-    S.qc.canCheck = !!res.can_check;
+    if (S.qc.seq !== seq || S.qc.orderId !== orderId) return;
+    S.qc = { ...S.qc, items: res.items || [], note: res.note || '', photos: res.photos || [],
+      canCheck: !!res.can_check, loading: false };
   } catch {
-    S.qc.orderId = orderId;
-    S.qc.items = [];
-    S.qc.note = '';
-    S.qc.photos = [];
-    S.qc.canCheck = false;
-  } finally {
-    S.qc.loading = false;
+    if (S.qc.seq !== seq || S.qc.orderId !== orderId) return;
+    S.qc = { ...S.qc, items: [], note: '', photos: [], canCheck: false, loading: false };
   }
-  paintQc(orderId);
+  if (S.qc.seq === seq && S.qc.orderId === orderId) paintQc(orderId);
 }
 
-/** Repaint the card without touching the drawer around it. */
+/** Repaint QC desk detail and the compact progress summary. */
 function paintQc(orderId) {
-  const host = document.querySelector(`[data-qc-body="${orderId}"]`);
-  if (host) host.innerHTML = qcHtml(orderId);
-  const card = document.querySelector(`[data-qc="${orderId}"]`);
-  const count = card && card.querySelector('.drawer-sec-head .hint');
-  if (count) {
-    const n = (S.qc.items || []).length;
-    if (n) count.textContent = `${n} of ${QC_ITEMS.length} lines`;
-    else count.remove();
-  }
+  document.querySelectorAll('[data-qc-body]').forEach((host) => {
+    if (host.dataset.qcBody === orderId) host.innerHTML = qcHtml(orderId);
+  });
+  document.querySelectorAll('[data-qc-summary]').forEach((el) => {
+    if (el.dataset.qcSummary === orderId) el.textContent = qcProgressText(orderId);
+  });
 }
 
 const QC_RESULTS_UI = ['pass', 'fail', 'review'];
@@ -5168,6 +5168,97 @@ function refreshBlocks(html) {
   });
 }
 
+function canEditOrder(o) {
+  const me = S.d && S.d.me;
+  return !!(o && me && cap('order') && o.created_by && String(o.created_by) === String(me.sub));
+}
+
+function orderSummaryHtml(o) {
+  const priority = String(o.priority || 'Normal');
+  const priorityTone = /urgent|high/i.test(priority) ? 'amber' : 'grey';
+  const value = orderValue(o);
+  const dispatchValue = value.rate === null ? 'Not priced' : inr(value.total);
+  const meta = [
+    ['Customer', o.customer || '-'],
+    ['Project / site', o.project || '-'],
+    ['Structure', o.structure_type || '-'],
+    ['PO number', o.ref || '-'],
+    ['PO date', fmt(o.po_date)],
+    ['Confirmed', fmt(o.conf_date)],
+    ['Forecast dispatch', fmt(o.live && o.live.forecastDispatch)],
+    ['Dispatched', `${n1(o.live && o.live.dispatchedMt)} / ${orderMt(o.mt)} MT`],
+    ['Tables', Number(o.tables) > 0 ? n1(o.tables) : '-'],
+    ['Sales owner', o.sales_owner || '-'],
+    ['Order value', dispatchValue],
+  ];
+  return `<section class="card tight order-summary-card" aria-label="Order summary">
+    <div class="order-summary-head">
+      <div class="order-summary-title">
+        <p class="h-eyebrow">Order summary</p>
+        <h3>${esc(o.project || o.customer || 'Solar project')}</h3>
+        <div class="order-summary-ids"><span class="mono">${esc(orderNo(o))}</span><span>Internal ID <b class="mono">${esc(o.id)}</b></span></div>
+      </div>
+      <div class="order-summary-actions">
+        <span class="badge ${priorityTone}">Priority · ${esc(priority)}</span>
+        ${canEditOrder(o) ? `<button type="button" class="btn primary small" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
+      </div>
+    </div>
+    <div class="order-summary-metrics">
+      <div><span>Capacity</span><b>${n1(o.kwp)} <small>kWp</small></b></div>
+      <div><span>Quantity</span><b>${orderMt(o.mt)} <small>MT</small></b></div>
+      <div><span>Customer due date</span><b>${fmt(o.due_date)}</b></div>
+    </div>
+    <div class="order-summary-grid">${meta.map(([label, text]) => `<div><span>${esc(label)}</span><b>${esc(text)}</b></div>`).join('')}</div>
+    ${o.remarks ? `<p class="order-summary-remarks"><b>Remarks</b><span>${esc(o.remarks)}</span></p>` : ''}
+  </section>`;
+}
+
+function progressInsightText(o, stages) {
+  const pipeline = Array.isArray(stages) ? stages : [];
+  const total = pipeline.length || 8;
+  const done = pipeline.filter((m) => (o.a || {})[m.key]).length;
+  const current = pipeline.find((m) => !(o.a || {})[m.key]);
+  if (!current) return `${done}/${total} steps done · Complete`;
+
+  const label = current.key === 'apr' ? 'Design Approval'
+    : current.dept === 'Purchase' ? 'Purchase'
+      : current.dept || current.label || 'Next step';
+  const approval = ((o.apr || {})[current.key]) || {};
+  const held = !!((o.hold || {})[current.key] || o.hold_at || (o.live && o.live.held));
+  if (held) return `On hold · ${done}/${total} steps done`;
+  if (approval.state === 'changes') return `${done}/${total} steps done · ${label} changes required`;
+  if (current.key === 'apr' && approval.state === 'pending') {
+    const since = String((o.a || {}).des || '').slice(0, 10);
+    const today = String((S.d && S.d.today) || '').slice(0, 10);
+    const startMs = /^\d{4}-\d{2}-\d{2}$/.test(since) ? Date.parse(`${since}T00:00:00Z`) : NaN;
+    const endMs = /^\d{4}-\d{2}-\d{2}$/.test(today) ? Date.parse(`${today}T00:00:00Z`) : NaN;
+    const days = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, Math.floor((endMs - startMs) / 86400000)) : null;
+    const wait = days === null ? 'awaiting approval' : days === 0 ? 'waiting since today'
+      : `waiting for ${days} day${days === 1 ? '' : 's'}`;
+    return `${done}/${total} steps done · Design Approval ${wait}`;
+  }
+  const countdown = Number((o.live && o.live.countdown || {})[current.key]);
+  if (Number.isFinite(countdown) && countdown < 0) {
+    return `${done}/${total} steps done · ${label} overdue by ${Math.abs(countdown)} day${Math.abs(countdown) === 1 ? '' : 's'}`;
+  }
+  if (o.live && o.live.rag === 'GREEN') return `On schedule · Next: ${label}`;
+  if (o.live && o.live.rag === 'AMBER') return `At risk · Next: ${label}`;
+  if (o.live && o.live.rag === 'RED') return `Behind schedule · Next: ${label}`;
+  return `${done}/${total} steps done · Next: ${label}`;
+}
+
+function qcProgressText(orderId) {
+  if (!S.qc || S.qc.orderId !== orderId || S.qc.loading) return 'Loading QC status';
+  const { checked, total, fails, review } = qcStats(orderId);
+  const status = fails || review ? 'Needs review' : checked >= total && total ? 'Complete' : 'In Progress';
+  return `${checked}/${total} checks · ${status}`;
+}
+
+function progressQcSummaryHtml(orderId) {
+  if (!S.qc || S.qc.orderId !== orderId) void loadQc(orderId);
+  return `<span class="progress-qc-status" data-qc-summary="${esc(orderId)}">${esc(qcProgressText(orderId))}</span>`;
+}
+
 function openDrawer(id, silent) {
   const o = S.d.orders.find((x) => x.id === id);
   if (!o) return;
@@ -5201,12 +5292,12 @@ function openDrawer(id, silent) {
     <div class="drawer-head">
       <div>
         <h3>${esc(o.customer || o.id)}</h3>
-        <p class="sub"><span class="mono">${esc(orderNo(o))}</span>${o.ref ? ` · ${esc(o.id)}` : ''} · ${esc(o.project || 'No project')} ${S.d.meta ? '' : ''}</p>
+        <p class="sub"><span class="mono">${esc(orderNo(o))}</span> · Internal ID <span class="mono">${esc(o.id)}</span>${o.project ? ` · ${esc(o.project)}` : ''}</p>
       </div>
       <button class="icon-btn" data-act="close-drawer" title="Close">×</button>
     </div>
 
-    <div class="inline" style="margin-bottom:16px">
+    <div class="inline order-tag-row" style="margin-bottom:14px">
       ${ragBadge(o.live.rag)}
       <span class="badge grey">${esc(o.live.stage)}</span>
       ${o.live.sopFlag ? `<span class="badge amber">${esc(o.live.sopFlag)}</span>` : ''}
@@ -5217,7 +5308,9 @@ function openDrawer(id, silent) {
       ${writable ? `<button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>` : ''}
     </div>
 
-    <div class="card tight note-card" style="margin-bottom:14px">
+    ${orderSummaryHtml(o)}
+
+    <div class="card tight note-card" style="margin:14px 0">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey note-head-ico">${icon('note')}</span>
           <div><p class="h-eyebrow">Conversation</p><h3>Notes &amp; updates</h3></div></div>
@@ -5225,7 +5318,7 @@ function openDrawer(id, silent) {
       </div>
       ${writable ? `<div class="note-compose">
         <textarea data-note-input="${esc(o.id)}" rows="2"
-          placeholder="Add a public note - a call, a delay reason, or an update for the team..."></textarea>
+          placeholder="Add a shared note, call summary or update for the team..."></textarea>
         <div class="note-tools">
           <button type="button" class="note-tool" data-act="tag-order" data-id="${esc(o.id)}" title="Tag this order">${icon('tag')}<span>Tag</span></button>
           <button type="button" class="note-tool" data-act="note-attach" data-id="${esc(o.id)}" title="Attach a file to this order">${icon('paperclip')}</button>
@@ -5252,22 +5345,6 @@ function openDrawer(id, silent) {
       <div data-notes="${esc(o.id)}">${notesHtml(o.id)}</div>
     </div>
 
-    <div class="card tight" style="margin-bottom:14px">
-      <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('file')}</span>
-          <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
-            <small class="sub-line">Drawings, PDFs, photos or sheets - attach and it is on the order; the next team verifies it</small></div></div>
-        ${writable ? `<div class="inline">
-        <label class="btn ghost small" style="cursor:pointer" title="Drawings, PDFs, photos, sheets or a zip">
-          + Attach
-          <input type="file" data-file-input="${esc(o.id)}" hidden
-            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
-        </label>
-        </div>` : ''}
-      </div>
-      <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
-    </div>
-
     ${o.live.rag === 'CLOSED'
       ? (o.approval === 'approved'
         ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
@@ -5285,61 +5362,44 @@ function openDrawer(id, silent) {
            </div>`)
       : ''}
 
-    <div class="card tight" style="margin-bottom:14px">
-      <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('box')}</span>
-          <div><p class="h-eyebrow">Order</p><h3>Details</h3></div></div>
-        <span class="hint">${esc(o.live.stage || '')}</span>
-      </div>
-      <div class="kv">
-        <div><div class="k">Quantity</div><div class="v">${orderMt(o.mt)} MT</div></div>
-        <div><div class="k">Capacity</div><div class="v">${n1(o.kwp)} kWp</div></div>
-        <div><div class="k">Structure</div><div class="v">${esc(o.structure_type || '-')}</div></div>
-        <div><div class="k">PO date</div><div class="v">${fmt(o.po_date)}</div></div>
-        <div><div class="k">Confirmed</div><div class="v">${fmt(o.conf_date)}</div></div>
-        <div><div class="k">Customer due</div><div class="v">${fmt(o.due_date)}</div></div>
-        <div><div class="k">Forecast dispatch</div><div class="v">${fmt(o.live.forecastDispatch)}</div></div>
-        <div><div class="k">Dispatched</div><div class="v">${n1(o.live.dispatchedMt)} / ${orderMt(o.mt)} MT</div></div>
-        <div><div class="k">Priority</div><div class="v">${esc(o.priority || '-')}</div></div>
-        ${(() => {
-          const v = orderValue(o);
-          return v.rate === null
-            ? '<div><div class="k">Value</div><div class="v">not priced</div></div>'
-            : `<div><div class="k">Rate</div><div class="v">${inr(v.rate)} / MT</div></div>
-               <div><div class="k">Order value</div><div class="v">${inr(v.basic)}${v.gst === null ? '' : ` + ${v.gst}% GST`}</div></div>
-               <div><div class="k">Invoiced</div><div class="v">${inr(v.sentValue)}</div></div>`;
-        })()}
-      </div>
-    </div>
-
-    <div class="card tight" style="margin-bottom:14px;padding-bottom:6px">
+    <section class="card tight progress-card" aria-label="Project Progress">
       <div class="drawer-sec-head">
         <div class="lead"><span class="head-ico grey">${icon('check')}</span>
           <div><p class="h-eyebrow">Project Progress</p><h3>Stages</h3></div></div>
-        ${o.live.held
-          ? `<span class="stage-badge hold">${icon('pause')}Paused - nothing is counting</span>`
-          : o.live.daysOverdue > 0
-            ? `<span class="stage-badge late">${icon('clock')}${o.live.daysOverdue} day(s) overdue at ${esc(o.live.stage)}</span>`
-            : `<span class="stage-badge ok">${icon('check')}On schedule</span>`}
       </div>
-      ${orderHoldBar(o)}
+      <div class="progress-insight">
+        <div class="progress-insight-main"><span class="progress-insight-mark">${icon(o.live && o.live.held ? 'pause' : 'check')}</span>
+          <span>${esc(progressInsightText(o, stages))}</span></div>
+        <div class="progress-qc"><span class="progress-qc-label">QC</span>${progressQcSummaryHtml(o.id)}</div>
+      </div>
       <div class="stage-wrap">
         ${stageHeadHtml()}
         <div class="stage-list">
           ${stages.map((m) => stageRowHtml(o, m, plan)).join('')}
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="card tight" data-qc="${esc(o.id)}" style="margin-bottom:14px">
+    <details class="card tight drawer-details" style="margin-bottom:14px">
+      <summary class="drawer-details-summary">
+        <span class="drawer-details-title"><span class="head-ico grey">${icon('box')}</span>
+          <span><small>Additional records</small><b>Files, materials and operations</b></span></span>
+        <span class="drawer-details-meta">Open when needed</span>
+        <span class="drawer-details-chevron">${icon('chevron')}</span>
+      </summary>
+      <div class="drawer-details-content">
+    <div class="card tight drawer-record-card" style="margin-bottom:14px">
       <div class="drawer-sec-head">
-        <div class="lead"><span class="head-ico grey">${icon('shield')}</span>
-          <div><p class="h-eyebrow">Quality</p><h3>QC inspection</h3></div></div>
-        ${S.qc.orderId === o.id && (S.qc.items || []).length
-          ? `<span class="hint">${(S.qc.items || []).length} of ${QC_ITEMS.length} lines</span>`
-          : ''}
+        <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+          <div><p class="h-eyebrow">Documents</p><h3>Files</h3>
+            <small class="sub-line">Drawings, PDFs, photos and sheets attached to this order</small></div></div>
+        ${writable ? `<label class="btn ghost small" style="cursor:pointer" title="Attach a drawing, PDF, photo or sheet">
+          + Attach
+          <input type="file" data-file-input="${esc(o.id)}" hidden
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.heic,.dwg,.dxf,.stp,.step,.igs,.iges,.xlsx,.xls,.csv,.ods,.docx,.doc,.odt,.txt,.rtf,.zip,.rar,.7z" />
+        </label>` : ''}
       </div>
-      <div data-qc-body="${esc(o.id)}">${qcHtml(o.id)}</div>
+      <div data-files="${esc(o.id)}">${attachmentsHtml(o.id)}</div>
     </div>
 
     <div class="card tight" style="margin-bottom:14px">
@@ -5405,12 +5465,12 @@ function openDrawer(id, silent) {
            </div>`}
     </div>
 
-    ${o.remarks ? `<div class="card tight" style="margin-top:14px"><div class="k" style="font-size:10.5px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);font-weight:700">Remarks</div><p style="margin-top:6px;font-size:13px;color:#c9d2e4;line-height:1.55">${esc(o.remarks)}</p></div>` : ''}
+      </div>
+    </details>
 
     <div class="drawer-foot">
       <a class="btn" href="#/report/order/${encodeURIComponent(o.id)}"
         title="This order's report, invoice and dispatch note - pick what you need">${icon('file')}<span>Report</span></a>
-      ${cap('order') ? `<button class="btn primary" data-act="edit-order" data-id="${esc(o.id)}">${icon('pencil')}<span>Edit order</span></button>` : ''}
       ${cap('delete') ? `<button class="btn danger" data-act="delete-order" data-id="${esc(o.id)}">Delete order</button>` : ''}
     </div>
   </div>`;
@@ -5608,12 +5668,14 @@ function paintNoteCount(orderId) {
  */
 function stageTeam(m) {
   const seen = new Set();
-  return (S.d.deptPeople || []).filter((p) => {
-    if (!p.sub || p.account === false) return false;
-    const role = String(p.role || '').toLowerCase();
+  return (((S.d || {}).deptPeople) || []).filter((p) => {
+    if (!p.sub || p.account !== true || p.active !== true) return false;
+    const role = String(p.role || '').toLowerCase().replace(/[\s_-]+/g, '');
     if (role === 'admin' || role === 'superadmin' || role === 'owner') return false;
-    const works = (p.depts || []).some((d) => foldDeptUi(d) === foldDeptUi(m.dept))
-      || foldDeptUi(p.dept) === foldDeptUi(m.dept);
+    // Primary and additional departments are one membership list. The step's
+    // own floor is the eligibility rule, not the manager's floor or a broad
+    // stage permission granted to somebody elsewhere.
+    const works = deptListOf(p).some((d) => foldDeptUi(d) === foldDeptUi(m.dept));
     if (!works || seen.has(p.sub)) return false;
     seen.add(p.sub);
     return true;
@@ -5627,7 +5689,7 @@ function stageTeam(m) {
 function stageHeadHtml() {
   return `<div class="stage-head">
     <span>#</span><span>Stage / Task</span><span>Status</span><span>Planned Date</span>
-    <span>Assigned To</span><span>Done Date</span><span>Action</span>
+    <span>Assigned To</span><span>Done Date</span>
   </div>`;
 }
 
@@ -5663,24 +5725,31 @@ function whoLines(list) {
  * Three ways in, and no more: a manager, somebody already working the step (a
  * team is a list, so a colleague on it may add one more), and the TL - the
  * `das` tick, "Design reassign" - who moves drawings between designers without
- * having to draw them. That last one is scoped to the step's own floor, because
- * a tick is a permission, not a passport: Purchase holding it must not be able
- * to write a designer's name onto a drawing. Everybody else asks.
+ * having to draw them. Assignment ticks are already scoped in Access Control,
+ * so a manager may sit in another department; the picker still offers only the
+ * active members who belong to this step's department. Everybody else asks.
  */
 function stageAssignRight(m, onIt) {
-  // Match the Worker's assignment guard. Being a manager or already assigned
-  // does not restore an action an admin deliberately unticked.
+  // Assignment ticks are already floor-scoped in Access Control. They authorize
+  // the manager from any department; the picker itself remains limited to the
+  // active members in this step's own department (stageTeam).
   const full = FULL_ROLES.includes(S.d.me.role);
   if (m.key === 'des') {
     if (full && (cap('des') || cap('das'))) return true;
     if (onIt && cap('des')) return true;
-    return cap('das') && deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
+    return cap('das');
   }
   if (cap(m.key) && (full || onIt)) return true;
   const assignKey = { mat: 'assign_purchase', ps: 'assign_production',
     pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' }[m.key];
-  if (!assignKey || !cap(assignKey)) return false;
-  return deptListOf(S.d.me).some((d) => same(foldDeptUi(d), foldDeptUi(m.dept)));
+  return !!assignKey && cap(assignKey);
+}
+
+/** A floor member may take work; a cross-floor assignment tick never implies it. */
+function stageClaimRight(m, team = stageTeam(m)) {
+  const me = (S.d && S.d.me) || {};
+  const worksHere = (team || []).some((p) => p && p.sub === me.sub);
+  return worksHere && (cap(m.key) || (m.key === 'des' && cap('das')));
 }
 
 /**
@@ -5756,7 +5825,7 @@ function designReadyField(v) {
 
 /** The Design team, ticked at intake: the step opens already knowing whose it is. */
 function designersField(o) {
-  const team = (S.d.deptPeople || []).filter((p) => p.dept === 'Design' && p.sub);
+  const team = stageTeam(stageMetaFor('des'));
   if (!team.length) return '';
   const chosen = ((o.asg && o.asg.des && Array.isArray(o.asg.des.all)) ? o.asg.des.all : [])
     .map((p) => p.sub)
@@ -5812,158 +5881,47 @@ async function answerWork(el, yes) {
 /**
  * One step, one row of the stage table.
  *
- *   #   STAGE / TASK        PLANNED   ASSIGNED TO   DONE      PROGRESS  ACTION
- *   2   Design & BOM        03 Dec    Om, Rushi     05 Dec    100%      Reopen v
- *       (Designer) DONE
+ *   #   STAGE / TASK      STATUS       PLANNED     ASSIGNED TO      DONE
+ *   2   Design & BOM      Done         03 Dec      Om, Rushi        05 Dec
+ *       (Designer)
  *
- * Every row is the same height, whatever is inside it: one line of title, one
- * line of sub-name and state, one row of names. The heights used to follow the
- * content, and a row with two names stood taller than the row above it - a
- * table that changes step as you read it is not a table.
+ * Every row is the same shape and Project Progress only reports what happened:
+ * state, planned/completed dates and assignees. The desk that owns the work
+ * carries the controls, so this row never changes a stage.
  */
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
-  // The hand-over is due the moment the order is confirmed; every other stage
-  // has a planned date from the planner.
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
-  const allowed = cap(m.key);
-  // Department-wise, and only that department: the Design step offers designers,
-  // Purchase offers purchase, Production offers production. Access control
-  // decides *what* a person may do, not who appears in somebody else's list -
-  // an admin or the owner is never a candidate for a step's work.
-  const team = stageTeam(m);
   const asg = (o.asg || {})[m.key] || {};
-  // A step the shop has paused, with the sentence that says why.
   const hold = (o.hold || {})[m.key] || null;
-  const by = (o.verif || {})[m.key] || {};
   const onStage = Array.isArray(asg.all) ? asg.all : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
-  const mine = onStage.some((p) => p.sub === S.d.me.sub);
-  const full = FULL_ROLES.includes(S.d.me.role);
-  // Steps are numbered by where they sit in the pipeline, 1..8, so a number
-  // never repeats - the plan model gave two steps the same one.
   const seq = (S.d.meta.stages.findIndex((s) => s.key === m.key) + 1) || m.no;
-
-  // A step above this one that is still open is what this row is waiting for.
-  // Reading the pipeline in order is the only way a later step cannot look
-  // further along than an earlier one.
   const idx = S.d.meta.stages.findIndex((s) => s.key === m.key);
   const earlierOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).some((st) => !(o.a || {})[st.key]);
   const isCurrent = !actual && !earlierOpen;
+  const orderHeld = !!((o.live && o.live.held) || o.hold_at);
 
-  // The date alone. How long is left belongs with the state, not under the date,
-  // because "3d late" is a fact about the step and not about the calendar.
   const planCell = `<span class="date-chip">${icon('calendar')}<span class="date-txt">${esc(planned ? fmt(planned) : '-')}</span></span>`;
-  // The date and the person are one fact: this was signed on that day by them.
-  const signer = actual ? by.name || asg.name || '' : '';
   const doneCell = actual
-    ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>
-       ${signer ? `<span class="done-by" title="Done by ${esc(signer)}">by ${esc(signer)}</span>` : ''}`
+    ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
     : '<span class="date-none">-</span>';
-
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
-  // Everybody the step is on, one per line, the same structure on every row -
-  // the picker when it may still be changed, the names when it may not.
-  // Every name is written, so nothing is hidden from the markup; the row shows
-  // two and says how many more there are, because a row that grows with the
-  // third name makes the table change height as you read it.
-  const asgCell = allowed && !actual
-    ? stagePickHtml(o, m, team, asg)
-    : teamNames.length
-      ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
-      : `<span class="who-line muted">${esc(actual ? '-' : m.dept + ' team')}</span>`;
+  const asgCell = teamNames.length
+    ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
+    : '<span class="stage-assignee-empty">-</span>';
 
-  // Production completion before the start is refused by the pipeline order like
-  // every other step: the row says Mark Done and the click names what it waits
-  // for, instead of swapping its label for a second, different action.
   const verdict = (o.apr || {})[m.key] || null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });
-  // On hold outranks whatever the pipeline would have said: the step is open,
-  // somebody is on it, and the reason it is not moving is written down.
-  const held = !actual && !!hold;
-  const shown = held ? { label: 'On Hold', tone: 'hold', title: hold.note || '' } : state;
-  // An icon beside the word, because a status is read before it is read: a tick,
-  // a clock, a warning triangle, or two bars for a paused step.
-  const stateIcon = shown.tone === 'done' ? 'check' : shown.tone === 'bad' ? 'warn' : shown.tone === 'hold' ? 'pause' : 'clock';
+  const held = !actual && (!!hold || (isCurrent && orderHeld));
+  const holdNote = (hold && hold.note) || (orderHeld && o.live && o.live.holdNote) || o.hold_note || '';
+  const shown = held ? { label: 'On Hold', tone: 'hold', title: holdNote } : state;
+  const stateIcon = shown.tone === 'done' ? 'check' : shown.tone === 'bad' ? 'warn'
+    : shown.tone === 'hold' ? 'pause' : shown.label === 'Unclaimed' ? 'user' : 'clock';
   const stateChip = `<span class="stage-chip ${esc(shown.tone)}" title="${esc(shown.title || '')}">${icon(stateIcon)}<span>${esc(shown.label)}</span></span>`;
-  // How long is left sits under the state, in words: a second box beside the
-  // date made the row look like a form.
-  // An order on hold stops its open steps too: the countdown is not zero, it is
-  // not running, and a row that said "-" would read as "no date".
-  const orderHeld = !!(o.live && o.live.held);
-  const stateCell = `${stateChip}${held
-    ? '<span class="cd hold">on hold</span>'
-    : orderHeld && !actual
-      ? '<span class="cd hold">paused</span>'
-      : stageCountdown(o, m.key)}`;
+  const stateCell = `${stateChip}${held ? '' : stageCountdown(o, m.key)}`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
-    ? `<span class="stage-note" title="${esc(verdict.note)}">"${esc(verdict.note)}"</span>`
+    ? `<span class="stage-note" title="${esc(verdict.note)}">${esc(verdict.note)}</span>`
     : '';
-
-  // There is no progress bar on a step. The percentage it used to show was not
-  // measured - it was derived from the state (0, 10, 25, 55, 100) - so it said
-  // the same thing as the chip beside it, in a second language, and cost the
-  // row a whole column. The state chip is the truth; the order's own progress
-  // is in the drawer header.
-
-  // ── the action, as one control with a menu
-  //
-  // A row used to grow a second and third button beside the first, and the
-  // buttons said different things on different rows. One control, one label for
-  // the thing this row is asking for, and the rest of the steps behind a caret.
-  const act = [];
-  // Every open row carries the same three choices, in the same order - Mark
-  // Done, On Hold, Need Changes - because a shop reads one column the same way
-  // eight times. A row further down the line used to show nothing at all; now
-  // it offers the button and says what it is waiting for.
-  const mayMark = allowed && (onStage.length ? (mine || full) : true);
-  // The step in front of this one that is still open, if there is one. Until it
-  // is done this row cannot be signed off: a drawing cannot be approved before
-  // it is drawn, and a batch cannot be inspected before it is made.
-  const firstOpenAbove = S.d.meta.stages.slice(0, Math.max(0, idx))
-    .find((st) => !(o.a || {})[st.key]);
-  const waitLabel = firstOpenAbove ? (firstOpenAbove.label || firstOpenAbove.actual || 'the step above') : '';
-  const blockedExtra = `data-wait="${esc(waitLabel)}"`;
-  const doneOpt = (label, tone) => (firstOpenAbove
-    ? { label, act: 'stage-blocked', icon: 'check', tone: `${tone} blocked`, extra: `${blockedExtra} data-name="${esc(m.label)}"` }
-    : { label, act: 'stage-set', icon: 'check', tone, extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
-  const holdOpt = held
-    ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` }
-    : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` };
-  const changesOpt = {
-    label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
-    extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"`,
-  };
-  if (!actual && mayMark) {
-    act.push(m.key === 'apr' ? doneOpt('Approve', 'ok') : doneOpt('Mark Done', 'ok'));
-    // The pause, or the release from it: a step that has said why it is not
-    // moving has to be able to say it is moving again. These two are always the
-    // second and third line, whatever else the row has to offer.
-    act.push(holdOpt, changesOpt);
-    if (!onStage.length) {
-      act.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
-    }
-  }
-  if (actual) {
-    const mayWithdraw = m.key === 'des' && (!verdict || verdict.state !== 'approved') && mine;
-    const mayReopen = full;
-    if (mayReopen) act.push({ label: 'Reopen', act: 'stage-reopen', icon: 'reopen', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}" data-name="${esc(m.label)}"` });
-    act.push(changesOpt);
-    if (mayWithdraw) act.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '', extra: `data-id="${esc(o.id)}" data-stage="${esc(m.key)}"` });
-  }
-  // Always a menu, and the menu repeats the button's own choice first: the three
-  // lines the shop asked for are the same three lines on every row.
-  const actCell = act.length
-    ? `<div class="act-menu">
-        <button type="button" class="act-btn ${esc(act[0].tone)}" data-act="act-menu-open"
-          aria-haspopup="menu" aria-expanded="false" title="${esc(act.map((a) => a.label).join(' / '))}">
-          ${icon(act[0].icon)}<span>${esc(act[0].label)}</span>${icon('chevron')}
-        </button>
-        <div class="act-list" role="menu" hidden>${act.map((a) => `
-          <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
-            ${icon(a.icon)}<span>${esc(a.label)}</span>
-          </button>`).join('')}</div>
-      </div>`
-    : '<span class="date-none">-</span>';
 
   return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
@@ -5973,10 +5931,88 @@ function stageRowHtml(o, m, plan) {
       ${changesNote}
     </div>
     <div class="stage-state" data-lbl="Status">${stateCell}</div>
-    <div class="stage-plan" data-lbl="Planned">${planCell}</div>
-    <div class="stage-who" data-lbl="Assigned to">${asgCell}</div>
-    <div class="stage-done-cell" data-lbl="Done">${doneCell}</div>
-    <div class="stage-act">${actCell}</div>
+    <div class="stage-plan" data-lbl="Planned Date">${planCell}</div>
+    <div class="stage-who" data-lbl="Assigned To">${asgCell}</div>
+    <div class="stage-done-cell" data-lbl="Done Date">${doneCell}</div>
+  </div>`;
+}
+
+/**
+ * The work actions live on their department's desk, not on Project Progress.
+ * Keep the same endpoint and authorization vocabulary in one renderer so Design
+ * and the four shared floor desks cannot quietly offer different actions.
+ */
+function stageDeskActionMenuHtml(o, m, options = {}) {
+  const stage = m.key;
+  const actual = (o.a || {})[stage];
+  const hold = ((o.hold || {})[stage]) || null;
+  const asg = ((o.asg || {})[stage]) || {};
+  const onStage = Array.isArray(asg.all) ? asg.all.filter((p) => p && p.sub)
+    : asg.sub ? [{ sub: asg.sub, name: asg.name }] : [];
+  const me = (S.d && S.d.me) || {};
+  const onIt = onStage.some((p) => p.sub === me.sub);
+  const full = FULL_ROLES.includes(me.role);
+  const mayWork = !onStage.length || onIt || full;
+  const approval = ((o.apr || {})[stage]) || {};
+  const nextStage = NEXT_STAGE_OF[stage];
+  const mayRequestChanges = stage === 'apr'
+    ? cap('apr')
+    : cap(stage) || (nextStage && cap(nextStage)) || ['admin', 'manager'].includes(String(me.role || ''));
+  const actions = [];
+
+  if (actual) {
+    if (full && cap(stage)) {
+      actions.push({ label: 'Undo', act: 'stage-reopen', icon: 'reopen', tone: '',
+        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+    }
+    const mayWithdraw = stage === 'des' && approval.state !== 'approved' && onIt && cap('des');
+    if (mayWithdraw) {
+      actions.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '',
+        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+    }
+    if (!options.reopenOnly && mayRequestChanges) {
+      actions.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+    }
+  } else {
+    const mayMark = cap(stage) && mayWork;
+    if (mayMark) {
+      const idx = S.d.meta.stages.findIndex((s) => s.key === stage);
+      const firstOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).find((s) => !(o.a || {})[s.key]);
+      const wait = firstOpen ? firstOpen.label || firstOpen.actual || 'the step above' : '';
+      actions.push(firstOpen
+        ? { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-blocked', icon: 'check', tone: 'ok blocked',
+          extra: `data-wait="${esc(wait)}" data-name="${esc(m.label)}"` }
+        : { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+      actions.push(hold
+        ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` }
+        : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+    }
+    if (mayRequestChanges) {
+      actions.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+    }
+    const team = stageTeam(m);
+    if (!onStage.length && stageClaimRight(m, team)) {
+      actions.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take',
+        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+    }
+  }
+
+  if (!actions.length) return '';
+  return `<div class="act-menu desk-act-menu">
+    <button type="button" class="act-btn ${esc(actions[0].tone)}" data-act="act-menu-open"
+      aria-haspopup="menu" aria-expanded="false" title="${esc(actions.map((a) => a.label).join(' / '))}">
+      ${icon(actions[0].icon)}<span>${esc(actions[0].label)}</span>${icon('chevron')}
+    </button>
+    <div class="act-list" role="menu" hidden>${actions.map((a) => `
+      <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
+        ${icon(a.icon)}<span>${esc(a.label)}</span>
+      </button>`).join('')}
+    </div>
   </div>`;
 }
 
@@ -5991,24 +6027,15 @@ function stageRowHtml(o, m, plan) {
  * designer's hands.
  */
 function stageChip(o, m, actual, onStage, view) {
-  // Any step can be sent back with a note, not only the approval: QC finds a
-  // crack, Dispatch finds a bent frame. The note is the reason and it outranks
-  // whatever the pipeline would otherwise have said.
   const verdict = (o.apr || {})[m.key] || null;
   const state = verdict && verdict.state;
-  if (state === 'changes') {
-    return { label: m.key === 'apr' ? 'Changes Requested' : 'Changes Needed', tone: 'bad', title: verdict.note || '' };
-  }
-  if (actual) {
-    const words = { sal: 'Done', des: 'Done', apr: 'Approved', mat: 'Done', ps: 'Started', pf: 'Done', qc: 'Cleared', dsp: 'Dispatched' };
-    return { label: words[m.key] || 'Done', tone: 'done' };
-  }
-  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting', tone: 'wait' };
-  // Reading the pipeline in order: a step above this one still open means this
-  // one has not started, whatever names happen to be sitting on it.
+  if (state === 'changes') return { label: 'Changes Required', tone: 'bad', title: verdict.note || '' };
+  if (actual) return { label: m.key === 'apr' ? 'Approved' : 'Marked Done', tone: 'done' };
+  if (m.key === 'apr' && state === 'pending') return { label: 'Awaiting Approval', tone: 'wait' };
   if (view && view.earlierOpen) return { label: 'Not Started', tone: 'idle' };
-  if ((onStage || []).length) return { label: m.key === 'ps' ? 'In Production' : 'In Progress', tone: 'on' };
-  return { label: 'Waiting', tone: 'wait' };
+  if ((onStage || []).length) return { label: 'In Progress', tone: 'on' };
+  if (view && view.isCurrent) return { label: 'Unclaimed', tone: 'idle' };
+  return { label: 'Not Started', tone: 'idle' };
 }
 
 /**
@@ -7077,6 +7104,12 @@ function designChangeRequest(o) {
   return null;
 }
 
+function designWorkAssignedTo(o, sub) {
+  const request = designChangeRequest(o);
+  if (request && request.to) return request.to === sub;
+  return designPeople(o).some((p) => p.sub === sub);
+}
+
 /** Where this drawing has got to, in the words the desk uses. */
 function designState(o) {
   if (designChangeRequest(o)) return { label: 'Changes needed', tone: 'bad', icon: 'warn' };
@@ -7121,7 +7154,7 @@ function designBadge() {
   const orders = S.d.orders.filter((o) => o && o.status === 'open');
   if (cap('apr')) return orders.filter((o) => done(o).des && !done(o).apr).length;
   const me = (S.d.me || {}).sub;
-  return orders.filter((o) => !done(o).des && designPeople(o).some((p) => p.sub === me)).length;
+  return orders.filter((o) => !done(o).des && designWorkAssignedTo(o, me)).length;
 }
 
 /**
@@ -7141,15 +7174,23 @@ function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
       deskPeople(o, assignedStage).some((person) => person.sub === sub))));
 }
 
-function recordedCompletionRows(orders, stages) {
+function recordedCompletionRows(orders, stages, assignedStage = stages[0], showActions = true) {
   return orders.map((o) => {
-    const stage = stages.find((key) => (o.a || {})[key]);
+    const finished = stages.filter((key) => (o.a || {})[key]);
+    const stage = finished[finished.length - 1] || stages[0];
     const date = (o.a || {})[stage];
+    const actions = showActions
+      ? finished.map((key) => stageDeskActionMenuHtml(o, stageMetaFor(key))).join('')
+      : '';
+    const people = deskPeople(o, assignedStage);
     return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
       <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
-      <span class="dsg-cust">${esc(o.customer || 'Customer')}</span></div>
+      <span class="dsg-cust">${esc(o.customer || 'Customer')}</span>
+      ${stage ? `<span class="stage-chip done">${icon('check')}<span>${esc(stageMetaFor(stage).label)}</span></span>` : ''}</div>
       <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
-      <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span></div></div></div>`;
+      <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>
+      ${people.length ? `<span class="dot">·</span><span>${esc(people.map((p) => p.name || p.sub).join(', '))}</span>` : ''}</div></div>
+      ${actions ? `<div class="dsg-side desk-completion-actions">${actions}</div>` : ''}</div>`;
   }).join('');
 }
 
@@ -7170,11 +7211,17 @@ function viewDesign() {
   // A closed order has nothing left to draw, so it is not on this screen.
   const orders = (S.d.orders || []).filter((o) => o.status === 'open');
   const open = orders.filter((o) => !o.a.des);
-  const mine = open.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const mine = open.filter((o) => designWorkAssignedTo(o, me));
   const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
   const withTl = orders.filter((o) => o.a.des && !o.a.apr);
-  const changes = orders.filter((o) => !!designChangeRequest(o));
+  const submittedMine = withTl.filter((o) => designPeople(o).some((p) => p.sub === me));
+  const completed = full ? orders.filter((o) => o.a.des && o.a.apr) : [];
+  const changes = orders.filter((o) => {
+    const request = designChangeRequest(o);
+    if (!request) return false;
+    return mayApprove || (request.to ? request.to === me : designPeople(o).some((p) => p.sub === me));
+  });
   const drawing = open.filter((o) => designPeople(o).length);
 
   // The tabs, in the order the work arrives: the pool first (work nobody has
@@ -7183,11 +7230,13 @@ function viewDesign() {
   const tabs = [
     { id: 'pool', label: 'Open orders', count: pool.length, show: true },
     { id: 'mine', label: 'My work', count: mine.length, show: true },
+    { id: 'submitted', label: 'Awaiting approval', count: submittedMine.length, show: submittedMine.length > 0 },
     { id: 'approve', label: 'Approvals', count: withTl.length, show: mayApprove },
     // Sent back with points is its own list, not the approval queue with a
     // different card above it: these are drawings that need work doing, and a
     // figure that names a list has to open that list.
     { id: 'changes', label: 'Changes needed', count: changes.length, show: true },
+    { id: 'done', label: 'Completed', count: completed.length, show: full && completed.length > 0 },
     { id: 'all', label: 'All design', count: open.length, show: mayAssign || mayApprove },
   ].filter((t) => t.show);
   // It opens on the pool, every time: the first question of a design floor is
@@ -7196,10 +7245,13 @@ function viewDesign() {
   const wanted = S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
+  const isSubmitted = tab === 'submitted';
+  const isCompleted = tab === 'done';
   const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
-    : tab === 'approve' ? withTl : tab === 'changes' ? changes : open;
+    : tab === 'approve' ? withTl : tab === 'submitted' ? submittedMine
+      : tab === 'changes' ? changes : tab === 'done' ? completed : open;
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
     return d === null || d === undefined ? 9999 : d;
@@ -7232,8 +7284,10 @@ function viewDesign() {
     recorded: ['No recorded completions', 'Completed drawings recorded under your account appear here.'],
     mine: ['Nothing on your desk', 'A drawing you accept lands here, with its planned date.'],
     pool: ['No order is waiting for a designer', 'New orders arrive here the moment Sales takes them.'],
+    submitted: ['Nothing is awaiting approval', 'A drawing you submitted appears here until the Design TL responds.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
     changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
+    done: ['Nothing completed yet', 'Approved drawings and their stage records appear here.'],
     all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
   }[isRecorded ? 'recorded' : tab];
 
@@ -7244,14 +7298,13 @@ function viewDesign() {
     const people = designPeople(o);
     const onIt = people.some((p) => p.sub === me);
     const assignRight = stageAssignRight(m, onIt);
-    // A TL may draw too. Accepting is the same act for him as for anybody else -
-    // his name on the row - so the button is there whenever he can work the
-    // drawing, or move it on his own floor. The floor check is the same one the
-    // picker uses, so a `das` tick held by another department opens nothing.
-    const canTake = !o.a.des && !people.length && (cap('des') || stageAssignRight(m, false));
+    // Action controls stay on the Design desk. Submitted drawings retain only
+    // the designer's safe withdraw/reopen actions; approval decisions are below.
+    const workActions = stageDeskActionMenuHtml(o, m, { reopenOnly: isSubmitted || isApproval });
+    const approvalHold = isApproval ? orderHoldBar(o) : '';
     // Who made it, named on the queue rows: those rows carry the decision
     // instead of the picker, so the name has to live in the line above.
-    const byLine = people.length
+    const byLine = (isApproval || isSubmitted) && people.length
       ? `<span class="dsg-by" title="Drawn by ${esc(people.map((p) => p.name || p.sub).join(', '))}">${icon('user')}${esc(people.map((p) => (p.name || p.sub || '').split(' ')[0]).filter(Boolean).join(', '))}</span>`
       : '';
     // A TL handing out a morning's drawings should not click ten times. The box
@@ -7264,11 +7317,11 @@ function viewDesign() {
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
             <b title="${esc(apr.note)}">${esc(apr.note)}</b>
-            <small>${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <small>${apr.to ? `Assigned to ${esc(nameOfSub(apr.to) || 'the selected designer')} · ` : ''}${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
           </div>
         </div>`
       : '';
-    const pickable = assignRight && !isApproval;
+    const pickable = assignRight && !isApproval && !isSubmitted && !isCompleted && !o.a.des;
     const isPicked = (S.dsgPicked || new Set()).has(o.id);
     return `<div class="dsg-row${pickable ? ' pickable' : ''}">
       ${pickable ? `<label class="dsg-check" title="Select ${esc(o.id)}">
@@ -7285,7 +7338,7 @@ function viewDesign() {
           <span>${esc(orderMt(o.mt))} MT</span><span class="dot">·</span>
           <span class="dsg-date">${icon('calendar')}${esc(plan ? fmt(plan) : '-')}</span>
           ${due.text ? `<span class="dsg-when ${esc(due.tone)}">${esc(due.text)}</span>` : ''}
-          ${isApproval ? byLine : ''}
+          ${byLine}
           ${o.files ? `<button type="button" class="dsg-files" data-act="look" data-id="${esc(o.id)}"
             title="Look at the ${o.files === 1 ? 'file' : o.files + ' files'} on ${esc(o.id)}">${icon('paperclip')}${o.files}</button>` : ''}
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
@@ -7294,19 +7347,24 @@ function viewDesign() {
       </div>
       <div class="dsg-side">
         ${isApproval
-          // The TL's queue is a decision, not a list of names: approve it, or
-          // send it back with the points that are wrong. The picker stays on
-          // the other tabs, where the question is who does this.
-          ? `<div class="dsg-acts">
-              <button type="button" class="btn small primary" data-act="stage-set" data-id="${esc(o.id)}" data-stage="apr">${icon('check')} Approve</button>
-              <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Changes</button>
+          // The TL's queue is a decision: approve the drawing or route requested
+          // changes to one named designer. Order-level Hold lives on this desk.
+          ? `<div class="dsg-approval-tools">
+              <div class="dsg-acts">
+                <button type="button" class="btn small primary" data-act="stage-set" data-id="${esc(o.id)}" data-stage="apr">${icon('check')} Approve</button>
+                <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Need Changes</button>
+                ${workActions}
+              </div>
+              ${approvalHold}
             </div>`
-          : `${people.length || assignRight
-              ? `<div class="dsg-who stage-who">${assignRight
-                  ? stagePickHtml(o, m, team, (o.asg || {}).des || {}, 'Assign to')
-                  : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
-              : '<span class="dsg-none">Nobody yet</span>'}
-            ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="des">${icon('user')} Accept</button>` : ''}`}
+          : isSubmitted
+            ? `<div class="dsg-acts">${workActions}</div>`
+            : `${people.length || assignRight
+                ? `<div class="dsg-who stage-who">${assignRight
+                    ? stagePickHtml(o, m, team, (o.asg || {}).des || {}, 'Assign to')
+                    : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
+                : '<span class="dsg-none">Nobody yet</span>'}
+              ${workActions}`}
       </div>
     </div>`;
   };
@@ -7367,7 +7425,10 @@ function viewDesign() {
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
     ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${shown.length
-      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(shown, ['des']) : shown.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded
+          ? recordedCompletionRows(shown, ['des'], 'des')
+          : isCompleted ? recordedCompletionRows(shown, ['des', 'apr'], 'des')
+            : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
 }
@@ -7433,8 +7494,9 @@ const DESK_PROFILES = {
       mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
       late: ['Nothing is overdue', 'Every order on this desk is inside its date.'],
       all: ['No material is pending', 'Every order on the book has its material in.'],
+      done: ['No completed purchase work', 'Completed material steps appear here when they need review or correction.'],
     },
-    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All purchase' },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All purchase', done: 'Completed' },
     defaultTab: 'pool',
   },
   production: {
@@ -7454,8 +7516,9 @@ const DESK_PROFILES = {
       mine: ['Nothing on the floor', 'A batch you start lands here until it is finished.'],
       late: ['Nothing is overdue', 'Every batch on the floor is inside its date.'],
       all: ['No batch is open', 'Every order on the book has been produced.'],
+      done: ['No completed production work', 'Finished production steps appear here when they need review or correction.'],
     },
-    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All production' },
+    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All production', done: 'Completed' },
     defaultTab: 'pool',
   },
   qc: {
@@ -7474,8 +7537,9 @@ const DESK_PROFILES = {
       mine: ['Nothing on your desk', 'Assigned inspections appear here.'],
       late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
       all: ['No inspection is pending', 'Every order on the book has been cleared.'],
+      done: ['No completed inspections', 'Completed QC steps appear here when they need review or correction.']
     },
-    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All inspections' },
+    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All inspections', done: 'Completed' },
     defaultTab: 'pool',
   },
   dispatch: {
@@ -7493,8 +7557,9 @@ const DESK_PROFILES = {
       mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
       late: ['Nothing is overdue', 'Every load on this desk is inside its date.'],
       all: ['Nothing is waiting to go', 'Every order on the book has left the yard.'],
+      done: ['No completed dispatch steps', 'Completed dispatch steps appear here when there is something to reopen or review.'],
     },
-    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All dispatch' },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All dispatch', done: 'Completed' },
     defaultTab: 'pool',
   },
 };
@@ -7545,8 +7610,9 @@ function viewDesk(view) {
   const stage = P.stage;
   const team = stageTeam(m);
   const me = (S.d.me || {}).sub;
-  const mayAct = cap(stage);
+  const full = FULL_ROLES.includes((S.d.me || {}).role);
   const all = (S.d.orders || []).filter((o) => o && o.status === 'open');
+  const focusStage = (o) => view === 'production' && (o.a || {}).ps ? 'pf' : stage;
 
   // What this floor actually has in front of it: the order has reached the
   // floor, and the floor has not finished with it. A closed order is on no
@@ -7554,27 +7620,32 @@ function viewDesk(view) {
   const live = all.filter((o) => P.arrived(o) && P.open(o));
   const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
   const mine = live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
-  // "Overdue" is its own list, drawn from the same rows, so the tab and the card
-  // above it can never disagree about how many are late.
-  const lateAll = live.filter((o) => deskDue(o, stage).days < 0);
-  const changes = live.filter((o) => (((o.apr || {})[stage]) || {}).state === 'changes');
+  // Production is one floor with two steps: the running job is on its completion
+  // step, while a batch that has not started is on Production start.
+  const lateAll = live.filter((o) => deskDue(o, focusStage(o)).days < 0);
+  const changeStages = view === 'production' ? ['ps', 'pf'] : [stage];
+  const changes = live.filter((o) => changeStages.some((key) => (((o.apr || {})[key]) || {}).state === 'changes'));
 
   const completionStages = view === 'production' ? ['pf'] : [stage];
+  const completed = all.filter((o) => P.arrived(o) && completionStages.some((key) => (o.a || {})[key]));
   const recorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
   const wanted = (S.deskTab || {})[view];
-  const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
+  const tabIds = ['pool', 'mine', 'late', 'changes', 'done', 'all']
     .filter((id) => P.labels[id]
-      && !(id === 'changes' && !changes.length));
+      && !(id === 'changes' && !changes.length)
+      && !(id === 'done' && (!full || !completed.length)));
   const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
-    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : live.length);
+    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length
+      : id === 'done' ? completed.length : live.length);
   const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
 
   const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
   const isRecorded = tab === 'mine' && (S.workFilter || {})[view] === 'completed';
+  const isCompleted = tab === 'done';
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
-    : tab === 'late' ? lateAll : tab === 'changes' ? changes : live;
+    : tab === 'late' ? lateAll : tab === 'changes' ? changes : isCompleted ? completed : live;
   const ordered = list.slice().sort((a, b) =>
-    deskDue(a, stage).days - deskDue(b, stage).days || String(a.id).localeCompare(String(b.id)));
+    deskDue(a, focusStage(a)).days - deskDue(b, focusStage(b)).days || String(a.id).localeCompare(String(b.id)));
 
   const empty = isRecorded ? ['No recorded completions', 'Completed work recorded under your account appears here.'] : (P.empty[tab] || P.empty.all);
   const load = new Map();
@@ -7588,14 +7659,16 @@ function viewDesk(view) {
     .map(([name, n]) => `<span class="dsg-load">${esc(name)} <b>${n}</b></span>`).join('');
 
   const rowHtml = (o) => {
-    const st = deskState(o, stage);
-    const due = deskDue(o, stage);
-    const plan = ((o.live || {}).plan || {})[stage];
+    const activeStage = focusStage(o);
+    const st = deskState(o, activeStage);
+    const due = deskDue(o, activeStage);
+    const plan = ((o.live || {}).plan || {})[activeStage];
+    // Production assigns at start; the completed step remains on the same floor
+    // and gets its own controls once the batch is running.
     const people = deskPeople(o, stage);
     const onIt = people.some((p) => p.sub === me);
     const assignRight = stageAssignRight(m, onIt);
-    const canTake = !(o.a || {})[stage] && !people.length && mayAct;
-    const appr = ((o.apr || {})[stage]) || {};
+    const appr = ((o.apr || {})[activeStage]) || {};
     const why = appr.note
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
@@ -7604,7 +7677,21 @@ function viewDesk(view) {
           </div>
         </div>`
       : '';
-    const attr = `data-order="${esc(o.id)}" data-stage="${esc(stage)}"`;
+    const actionStages = view === 'production' ? ((o.a || {}).ps ? ['ps', 'pf'] : ['ps']) : [stage];
+    const workActions = actionStages
+      .map((key) => stageDeskActionMenuHtml(o, stageMetaFor(key)))
+      .filter(Boolean).join('');
+    const qcSelected = view === 'qc' && S.qcDeskOrderId === o.id;
+    const qcInspector = view === 'qc'
+      ? `<button type="button" class="btn small ghost qc-desk-open" data-act="qc-desk-open" data-id="${esc(o.id)}">${icon('shield')}<span>${qcSelected ? 'Close checklist' : 'Open checklist'}</span></button>`
+      : '';
+    const qcPanel = qcSelected
+      ? `<section class="qc-desk-panel" aria-label="QC inspection for ${esc(o.id)}">
+          <div class="qc-desk-panel-head"><div><p class="h-eyebrow">Quality inspection</p><b>${esc(o.customer || o.id)}</b></div>
+            <button type="button" class="btn ghost small" data-act="qc-desk-open" data-id="${esc(o.id)}">Close</button></div>
+          <div data-qc-body="${esc(o.id)}">${qcHtml(o.id)}</div>
+        </section>`
+      : '';
     return `<div class="dsg-row">
       <div class="dsg-main">
         <div class="dsg-line">
@@ -7629,9 +7716,11 @@ function viewDesk(view) {
               ? stagePickHtml(o, m, team, (o.asg || {})[stage] || {}, 'Assign to')
               : `<span class="who-stack">${whoLines(people.map((p) => p.name || p.sub))}</span>`}</div>`
           : '<span class="dsg-none">Nobody yet</span>'}
-        ${canTake ? `<button type="button" class="btn small primary" data-act="stage-claim" data-id="${esc(o.id)}" data-stage="${esc(stage)}">${icon('user')} Accept</button>` : ''}
+        ${workActions ? `<div class="desk-stage-actions">${workActions}</div>` : ''}
+        ${qcInspector}
       </div>
-    </div>`;
+    </div>
+    ${qcPanel}`;
   };
 
   const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
@@ -7661,7 +7750,11 @@ function viewDesk(view) {
     ${tab === 'mine' ? `<div class="dsg-bar">${myWorkFilter(view, isRecorded, mine.length, recorded.length)}</div>` : ''}
     ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${ordered.length
-      ? `<div class="dsg-list">${isRecorded ? recordedCompletionRows(ordered, completionStages) : ordered.map(rowHtml).join('')}</div>`
+      ? `<div class="dsg-list">${isRecorded
+          ? recordedCompletionRows(ordered, completionStages, P.poolKey)
+          : isCompleted
+            ? recordedCompletionRows(ordered, view === 'production' ? ['ps', 'pf'] : [stage], P.poolKey)
+            : ordered.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
   </div>`;
 }
@@ -8468,11 +8561,12 @@ function payHtml(orderId) {
   const o = (S.d.orders || []).find((x) => x.id === orderId) || {};
   const p = payState(o);
   const can = cap('order');
+  const canPrice = canEditOrder(o);
 
   if (p.state === 'unpriced') {
     return `<div class="pay-empty">
       <span>This order has no rate yet, so there is nothing to invoice against it.</span>
-      ${can ? `<button class="btn small ghost" data-act="edit-order" data-id="${esc(orderId)}" style="margin-top:10px">${icon('pencil')} Price the order</button>` : ''}
+      ${canPrice ? `<button class="btn small ghost" data-act="edit-order" data-id="${esc(orderId)}" style="margin-top:10px">${icon('pencil')} Price the order</button>` : ''}
     </div>`;
   }
 
@@ -15911,6 +16005,10 @@ function selectField(label, name, value, options) {
 
 function orderModal(existing) {
   const o = existing || {};
+  if (existing && !canEditOrder(existing)) {
+    toast('Only the person who created this order can edit it.', 'warn', 'View only');
+    return;
+  }
   const s = S.d.settings;
   const body = `<div class="form-grid">
     ${field('Customer *', 'customer', o.customer)}
@@ -16540,7 +16638,7 @@ async function aiRunStep(step) {
   AI.busy = true;
   renderAi();
   try {
-    const res = await api('/api/ai/act', 'POST', step, { timeout: 60000 });
+    const res = await apiWithDelta('/api/ai/act', 'POST', step, { timeout: 60000 });
     apply(res);
     render();
     AI.log.push({ role: 'assistant', content: `✅ ${step.desc || step.act}${res && res.id ? ' · ' + res.id : ''}` });
@@ -19271,7 +19369,7 @@ function fmtCell(v) {
 function importDesignCard() {
   // The board may not have loaded when the review is drawn; a missing list is
   // an empty one, never a thrown error that costs the whole import.
-  const team = (((S.d || {}).deptPeople) || []).filter((p) => p.dept === 'Design' && p.sub);
+  const team = stageTeam(stageMetaFor('des'));
   return `<div class="imp-design" id="ordImpDesign">
     <div class="imp-design-head">
       <span class="imp-design-ico">${icon('pen')}</span>
@@ -23647,15 +23745,15 @@ const ACTIONS = {
       toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
-  // Reopening a finished step is an admin act, and it is written down: the
-  // reason goes into the Activity log beside the date that came off.
+  // Undoing an accidental completion is an admin act, and it is written down:
+  // the reason goes into Activity beside the date that came off.
   'stage-reopen': (el) => {
     const { id, stage, name } = el.dataset;
     modal({
-      title: `Reopen ${name || 'this step'}?`,
-      sub: 'The done date comes off and the step goes back to whoever is on it. The reason stays in Activity.',
-      submit: 'Reopen it',
-      body: `<label class="field"><span>Why is it being reopened?</span>
+      title: `Undo the completion of ${name || 'this step'}?`,
+      sub: 'The completion date is cleared and the step returns to its department. The reason stays in Activity.',
+      submit: 'Undo completion',
+      body: `<label class="field"><span>Why should this completion be undone?</span>
         <textarea name="reason" rows="3" maxlength="400" required autofocus
           placeholder="e.g. wrong drawing uploaded - the customer changed the panel layout"></textarea></label>`,
       onSubmit: async (data) => {
@@ -23670,7 +23768,7 @@ const ACTIONS = {
           preview.commit();
           apply(res); render();
           if (S.open === id) openDrawer(id, true);
-          toast('Reopened - the reason is in Activity', 'ok');
+          toast('Completion undone - the reason is in Activity', 'ok');
         } catch (e) {
           preview.rollback();
           render();
@@ -24398,29 +24496,46 @@ const ACTIONS = {
   'stage-changes': (el) => {
     const { id, stage, name } = el.dataset;
     const onApr = !stage || stage === 'apr';
+    const order = (S.d.orders || []).find((o) => o.id === id) || {};
+    const eligible = new Map(stageTeam(designStage()).map((p) => [p.sub, p]));
+    const recipients = onApr ? designPeople(order).map((p) => eligible.get(p.sub)).filter(Boolean) : [];
+    const recipientField = onApr
+      ? recipients.length
+        ? `<label class="field"><span>Responsible designer *</span>
+            <select name="to_sub" required>
+              <option value="">Choose one designer</option>
+              ${recipients.map((p) => `<option value="${esc(p.sub)}">${esc(p.name || p.email || p.sub)}</option>`).join('')}
+            </select>
+            <small class="sub-line">Only this assigned designer receives the request. The shared assignment list stays unchanged.</small>
+          </label>`
+        : '<p class="stage-change-no-recipient">No active Design assignee is available. Assign a designer on the Design desk before sending this request.</p>'
+      : '';
     modal({
       title: onApr ? 'What needs to change?' : `What needs to change in ${name || 'this step'}?`,
       sub: onApr
-        ? 'The designer sees this note on the Design & BOM row, and the order goes back to them.'
-        : 'The note goes to whoever is on this step, and the step says Changes Needed until it is redone.',
+        ? 'Choose one responsible designer and explain what needs to be corrected.'
+        : 'The note goes to the people responsible for this step, and the status changes until it is completed again.',
       submit: 'Send it back',
       submitClass: 'primary',
-      body: `<label class="field"><span>Points to fix</span>
+      body: `${recipientField}<label class="field"><span>Points to fix</span>
         <textarea name="note" rows="4" maxlength="1200" required autofocus
           placeholder="e.g. BOM row 3 - MS angle 50x50 is missing; drawing shows 6 purlins, quote says 7"></textarea>
-        <small class="sub-line">At least a few words - an empty "need changes" leaves them guessing.</small></label>`,
+        <small class="sub-line">Write a few words so the next step is clear.</small></label>`,
       onSubmit: async (data) => {
         const note = String(data.note || '').trim();
         if (note.length < 3) { toast('Write what needs to change', 'err'); return; }
+        const toSub = onApr ? String(data.to_sub || '').trim() : '';
+        if (onApr && !toSub) { toast('Choose the responsible designer', 'err'); return; }
         const url = onApr
           ? `/api/orders/${encodeURIComponent(id)}/stages/apr/changes`
           : `/api/orders/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/rework`;
         // The note and the red chip land on the row before the request leaves.
-        // The person who wrote it is the last one who should sit waiting for it.
-        const preview = optimistic(() => { previewStage(id, stage || 'apr', { note }); });
+        // The assignee is stored separately from the existing shared assignment.
+        const preview = optimistic(() => { previewStage(id, stage || 'apr', { note, to: toSub }); });
         closeModal();
         try {
-          const res = await apiWithDelta(url, 'POST', { note });
+          const payload = onApr ? { note, to_sub: toSub } : { note };
+          const res = await apiWithDelta(url, 'POST', payload);
           preview.commit();
           apply(res); render();
           if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
@@ -25741,6 +25856,11 @@ const ACTIONS = {
   'edit-person': (el) => {
     const u = (S.d.users || []).find((x) => String(x.sub) === String(el.dataset.sub));
     if (u) editPersonModal(u);
+  },
+  'qc-desk-open': (el) => {
+    const id = el.dataset.id || '';
+    S.qcDeskOrderId = S.qcDeskOrderId === id ? null : id;
+    render();
   },
   // Ticking a QC line. The verdict lands on the screen first - an inspector with
   // a part in one hand should never watch a spinner after tapping Pass - and the

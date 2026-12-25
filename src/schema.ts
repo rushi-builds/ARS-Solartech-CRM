@@ -60,6 +60,25 @@ export const DDL: string[] = [
     actor_name TEXT, entity TEXT NOT NULL, entity_id TEXT,
     action TEXT NOT NULL, detail TEXT
   )`,
+  // Narrow event lookups to the rows they ask for. The id suffix preserves the
+  // activity feed's newest-first order without a full scan and sort.
+  `CREATE INDEX IF NOT EXISTS idx_ev_entity ON events(entity, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ev_actor ON events(actor_sub, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ev_ent_id_at ON events(entity, entity_id, at)`,
+  `CREATE INDEX IF NOT EXISTS idx_ev_ent_act_at ON events(entity, action, at)`,
+  // Small append-maintained summaries replace recurring GROUP BY / DISTINCT
+  // walks over the audit trail. They are rebuilt once on a schema repair.
+  `CREATE TABLE IF NOT EXISTS event_facets (
+    kind TEXT NOT NULL, value TEXT NOT NULL, name TEXT,
+    PRIMARY KEY (kind, value)
+  )`,
+  `CREATE TABLE IF NOT EXISTS order_activity (
+    order_id TEXT PRIMARY KEY, at TEXT NOT NULL
+  )`,
+  `CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+    detail, entity_id, actor_name,
+    content='events', content_rowid='id', tokenize='trigram'
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_due ON orders(due_date)`,
   `CREATE INDEX IF NOT EXISTS idx_stage_order ON order_stages(order_id)`,
@@ -134,6 +153,9 @@ export const ALTERS: string[] = [
   `ALTER TABLE order_stages ADD COLUMN changes_note TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_by TEXT`,
   `ALTER TABLE order_stages ADD COLUMN changes_at TEXT`,
+  // The Design TL chooses one responsible designer for a change request. This
+  // routes the rework without rewriting the existing shared assignment list.
+  `ALTER TABLE order_stages ADD COLUMN changes_to TEXT`,
   // On hold: a step the shop cannot work right now - the customer is waiting on
   // a payment, the site is not ready, the drawing is with somebody outside. The
   // step keeps its place in the pipeline and its planned date; what stops is the
@@ -1158,7 +1180,10 @@ const REVISION_TABLES = [
 // per-person chart grouped by it turns "Neha", "neha" and "Neha Shetty" into
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
-export const SCHEMA_VERSION = 44;
+//
+// 46: the Design TL's change request can be routed to one responsible designer
+// without overwriting the order's shared assignment list.
+export const SCHEMA_VERSION = 46;
 
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
@@ -1194,27 +1219,64 @@ export function schemaIsCurrent(
  * Dropping a trigger that does not exist is a no-op, so this is safe on a fresh
  * database too. It only ever runs on the repair path, which is once per deploy.
  */
-const POST_DDL_DROP: string[] = REVISION_TABLES.flatMap((table) =>
-  ['ins', 'upd', 'del'].map((kind) => `DROP TRIGGER IF EXISTS rev_${table}_${kind}`),
-);
+const POST_DDL_DROP: string[] = [
+  ...REVISION_TABLES.flatMap((table) =>
+    ['ins', 'upd', 'del'].map((kind) => `DROP TRIGGER IF EXISTS rev_${table}_${kind}`)),
+  'DROP TRIGGER IF EXISTS events_facets_ins',
+  'DROP TRIGGER IF EXISTS events_order_activity_ins',
+  'DROP TRIGGER IF EXISTS events_fts_ins',
+  'DROP TRIGGER IF EXISTS events_fts_upd',
+  'DROP TRIGGER IF EXISTS events_fts_del',
+];
 
 // Runs after ALTERS because some of these tables are created there, and a
 // trigger cannot be attached to a table that does not exist yet. The counter
 // table lives in DDL; only the triggers are here.
-const POST_DDL: string[] = REVISION_TABLES.flatMap((table) => [
-  // An audit row also carries its own id into the counter row, so the newest
-  // event id is known without asking the events table. NEW.id costs nothing to
-  // read - a subquery for MAX(id) here would cost a row on every single write.
-  `CREATE TRIGGER IF NOT EXISTS rev_${table}_ins AFTER INSERT ON ${table} BEGIN
-    UPDATE revision SET n = n + 1, updated_at = datetime('now')${table === 'events' ? ', events_seq = NEW.id' : ''} WHERE id = 1;
+const POST_DDL: string[] = [
+  ...REVISION_TABLES.flatMap((table) => [
+    // An audit row also carries its own id into the counter row, so the newest
+    // event id is known without asking the events table. NEW.id costs nothing to
+    // read - a subquery for MAX(id) here would cost a row on every single write.
+    `CREATE TRIGGER IF NOT EXISTS rev_${table}_ins AFTER INSERT ON ${table} BEGIN
+      UPDATE revision SET n = n + 1, updated_at = datetime('now')${table === 'events' ? ', events_seq = NEW.id' : ''} WHERE id = 1;
+    END`,
+    `CREATE TRIGGER IF NOT EXISTS rev_${table}_upd AFTER UPDATE ON ${table} BEGIN
+      UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+    END`,
+    `CREATE TRIGGER IF NOT EXISTS rev_${table}_del AFTER DELETE ON ${table} BEGIN
+      UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+    END`,
+  ]),
+  `CREATE TRIGGER IF NOT EXISTS events_facets_ins AFTER INSERT ON events BEGIN
+    INSERT INTO event_facets (kind, value, name) VALUES ('entity', NEW.entity, NULL)
+      ON CONFLICT(kind, value) DO NOTHING;
+    INSERT INTO event_facets (kind, value, name) SELECT 'actor', NEW.actor_sub, NEW.actor_name
+      WHERE NEW.actor_sub IS NOT NULL
+      ON CONFLICT(kind, value) DO UPDATE SET name =
+        CASE WHEN excluded.name IS NULL THEN event_facets.name
+             WHEN event_facets.name IS NULL OR excluded.name > event_facets.name THEN excluded.name
+             ELSE event_facets.name END;
   END`,
-  `CREATE TRIGGER IF NOT EXISTS rev_${table}_upd AFTER UPDATE ON ${table} BEGIN
-    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+  `CREATE TRIGGER IF NOT EXISTS events_order_activity_ins AFTER INSERT ON events
+    WHEN NEW.entity = 'order' AND NEW.entity_id IS NOT NULL AND NEW.at IS NOT NULL BEGIN
+    INSERT INTO order_activity (order_id, at) VALUES (NEW.entity_id, NEW.at)
+      ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at);
   END`,
-  `CREATE TRIGGER IF NOT EXISTS rev_${table}_del AFTER DELETE ON ${table} BEGIN
-    UPDATE revision SET n = n + 1, updated_at = datetime('now') WHERE id = 1;
+  `CREATE TRIGGER IF NOT EXISTS events_fts_ins AFTER INSERT ON events BEGIN
+    INSERT INTO events_fts (rowid, detail, entity_id, actor_name)
+    VALUES (NEW.id, NEW.detail, NEW.entity_id, NEW.actor_name);
   END`,
-]);
+  `CREATE TRIGGER IF NOT EXISTS events_fts_upd AFTER UPDATE ON events BEGIN
+    INSERT INTO events_fts (events_fts, rowid, detail, entity_id, actor_name)
+    VALUES ('delete', OLD.id, OLD.detail, OLD.entity_id, OLD.actor_name);
+    INSERT INTO events_fts (rowid, detail, entity_id, actor_name)
+    VALUES (NEW.id, NEW.detail, NEW.entity_id, NEW.actor_name);
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS events_fts_del AFTER DELETE ON events BEGIN
+    INSERT INTO events_fts (events_fts, rowid, detail, entity_id, actor_name)
+    VALUES ('delete', OLD.id, OLD.detail, OLD.entity_id, OLD.actor_name);
+  END`,
+];
 
 /**
  * Schema setup. Idempotent, and cheap to call repeatedly, but it used to be
@@ -1420,6 +1482,25 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     // batches so it costs two round trips rather than ninety.
     await db.batch(POST_DDL_DROP.map((sql) => db.prepare(sql)));
     await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
+    // Rebuild the append-maintained event summaries once per schema version.
+    // This is intentionally outside the everyday request path: the first deploy
+    // pays the one-time scan, then new audit rows maintain these tables in their
+    // insert triggers.
+    await db.batch([
+      db.prepare(`INSERT INTO event_facets (kind, value, name)
+        SELECT 'entity', entity, NULL FROM events GROUP BY entity
+        ON CONFLICT(kind, value) DO NOTHING`),
+      db.prepare(`INSERT INTO event_facets (kind, value, name)
+        SELECT 'actor', actor_sub, MAX(actor_name) FROM events
+        WHERE actor_sub IS NOT NULL GROUP BY actor_sub
+        ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name`),
+      db.prepare(`INSERT INTO order_activity (order_id, at)
+        SELECT entity_id, MAX(at) FROM events
+        WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
+        GROUP BY entity_id
+        ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at)`),
+      db.prepare(`INSERT INTO events_fts (events_fts) VALUES ('rebuild')`),
+    ]);
     // Only once the shape is really there. A write that failed above leaves the
     // version behind, so the next request tries again instead of pretending.
     //

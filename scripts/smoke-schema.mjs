@@ -218,7 +218,7 @@ console.log('\nthe repair only alters what is missing (the free plan allows 50 q
   await ensureSchema(f.db);
   const alters = f.ran.filter((r) => /ALTER TABLE/i.test(r.sql)).length;
   ok(alters === 0, 'a database whose columns are all there issues no ALTER at all', `${alters} alters`);
-  ok(f.calls() <= 12, 'so the whole repair is a handful of queries, well under the free-plan 50', `${f.calls()} queries`);
+  ok(f.calls() <= 16, 'so the whole repair stays well under the free-plan 50-query ceiling', `${f.calls()} queries`);
   ok(f.getVersion() === SCHEMA_VERSION, 'and the version still moves');
 }
 
@@ -234,7 +234,7 @@ console.log('\nonly the two new columns are added to a live database');
   ok(alters.length === 2, 'two statements, not thirty-six', String(alters.length));
   ok(alters.some((x) => /revision ADD COLUMN schema_version/.test(x)), 'one of them the version column');
   ok(alters.some((x) => /revision ADD COLUMN events_seq/.test(x)), 'the other the audit head');
-  ok(f.calls() <= 14, 'the first request after a deploy stays far from the query ceiling', `${f.calls()} queries`);
+  ok(f.calls() <= 18, 'the first request after a deploy stays far from the query ceiling', `${f.calls()} queries`);
 }
 
 console.log('\na runtime without the table-valued pragma still repairs');

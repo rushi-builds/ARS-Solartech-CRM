@@ -53,9 +53,9 @@ const result = window.eval(`(() => {
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-28' } } },
   ];
   const people = [
-    { dept: 'Design', sub: 'om', name: 'Om Tale' },
-    { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta' },
-    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
+    { dept: 'Design', sub: 'om', name: 'Om Tale', account: true, active: true, role: 'editor' },
+    { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta', account: true, active: true, role: 'editor' },
+    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil', account: true, active: true, role: 'editor' },
   ];
   const boot = (me, caps) => {
     S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
@@ -82,7 +82,8 @@ const result = window.eval(`(() => {
   S.designTab = 'changes';
   const tlChanges = viewDesign();
 
-  // A Purchase editor holding Design reassign: the tick is not a passport.
+  // A Purchase manager with the scoped Design reassign tick can delegate Design
+  // work from that department, but cannot accept the work as a Design member.
   // What the sidebar counts: the queue for a TL, his own drawings for a
   // designer. A badge on a page you cannot act on is a red dot that never goes.
   boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
@@ -124,7 +125,14 @@ const result = window.eval(`(() => {
   S.designTab = 'all';
   const designerAll = designTabOrPool();
   function designTabOrPool() { S.designTab = 'pool'; return viewDesign(); }
-  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, foreign, gates, badge, tlLate, tlBulk, designerAll };
+
+  // A manager whose primary floor is Management keeps the TL's desk controls
+  // when Access Control gives them only the Design-reassign capability.
+  boot({ sub: 'office-tl', role: 'manager', dept: 'Management' }, ['page_design', 'das']);
+  S.designTab = 'all';
+  const crossDeptTl = viewDesign();
+  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, foreign, gates, badge,
+    tlLate, tlBulk, designerAll, crossDeptTl };
 })()`);
 
 const problems = [];
@@ -188,7 +196,7 @@ if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab')
 if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
 if (!/All design/.test(tlText)) problems.push('the TL has no view of every drawing');
 const tabs = Array.from(tl.querySelectorAll('.set-tab[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
-if (tabs.join(',') !== 'pool,mine,approve,changes,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
+if (tabs.join(',') !== 'pool,mine,submitted,approve,changes,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
 // Open orders first, and the desk opens there - the pool is what a TL looks at
 // before he starts handing work out.
 if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
@@ -199,9 +207,17 @@ if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true
 if (!/assign-toggle/.test(result.tl)) problems.push('the TL cannot assign from Open orders');
 if (!/Assign to/.test(result.tl)) problems.push('the pool picker does not say Assign to');
 if (!/stage-claim[^>]*data-id="ARS-2627-009"/.test(result.tl)) problems.push('the TL cannot accept a drawing himself');
-// A tick belongs to a floor: another department holding Design reassign cannot
-// accept Design work either.
-if (/stage-claim/.test(result.foreign)) problems.push('another department holding Design reassign can accept a drawing');
+// The scoped tick authorizes delegation cross-department, but does not make the
+// manager eligible to accept a Design job themselves.
+if (!/assign-toggle/.test(result.foreign)) problems.push('a cross-department Design delegate cannot assign a Design member');
+if (/stage-claim/.test(result.foreign)) problems.push('a cross-department Design delegate can accept work as a Design member');
+if (/data-sub="vp"/.test(result.foreign)) problems.push('the Purchase manager appears in Design assignee choices');
+const crossDeptTl = parse(result.crossDeptTl);
+if (!crossDeptTl.querySelector('.dsg-check')) problems.push('a Management Design TL cannot select drawings on the Design desk');
+if (!/assign-toggle/.test(result.crossDeptTl)) problems.push('a Management Design TL cannot assign from the Design desk');
+if (!crossDeptTl.querySelector('.pick-opt[data-sub="om"]')) problems.push('the Management Design TL cannot choose an active Design member');
+if (crossDeptTl.querySelector('.pick-opt[data-sub="vp"]')) problems.push('the cross-department Design TL is offered a Purchase member');
+if (/stage-claim/.test(result.crossDeptTl)) problems.push('a cross-department Design TL can accept work despite lacking Design membership');
 const tlAll = parse(result.tlAll);
 if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the all-design view does not show the load');
 if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
@@ -251,9 +267,79 @@ if (!styles.includes('.dsg-why')) problems.push('the note on a sent-back row has
   if (!/Nothing needs changes/.test(none)) problems.push('an empty changes list does not say nothing needs changes');
 }
 
-/* ── a tick belongs to a floor ───────────────────────────────── */
-if (/assign-toggle/.test(result.foreign)) {
-  problems.push('another department holding Design reassign can move Design names');
+/* ── approval changes route to one already-assigned designer ───── */
+{
+  const flow = await window.eval(`(async () => {
+    const saved = { modal, apiWithDelta, apply, render, closeModal, toast, cap };
+    let dialog = null;
+    let request = null;
+    let previewAtSend = null;
+    modal = (spec) => { dialog = spec; };
+    apiWithDelta = async (url, method, body) => {
+      request = { url, method, body };
+      previewAtSend = S.d.orders[0].apr?.apr;
+      return { ok: true };
+    };
+    apply = () => {};
+    render = () => {};
+    closeModal = () => {};
+    toast = () => {};
+    cap = () => true;
+    const assignedOrder = {
+      id: 'ARS-2627-020', customer: 'Recipient Fixture', status: 'open',
+      a: { des: '2026-12-01' },
+      asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      apr: { apr: { state: 'pending' } },
+      live: { plan: {}, countdown: {} },
+    };
+    const designPeople = [
+      { dept: 'Design', sub: 'om', name: 'Om Tale', account: true, active: true, role: 'editor' },
+      { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta', account: true, active: true, role: 'editor' },
+    ];
+    const designStage = { key: 'des', no: 1, actual: 'Designer', label: 'Design & BOM', dept: 'Design' };
+    S.d = { me: { sub: 'reviewer', role: 'editor', dept: 'Design' }, today: '2026-12-03',
+      deptPeople: designPeople, orders: [assignedOrder], stageRequests: [], meta: { stages: [designStage] } };
+    S.open = null;
+    ACTIONS['stage-changes']({ dataset: { id: assignedOrder.id, stage: 'apr', name: 'Design approval' } });
+    const body = dialog?.body || '';
+    await dialog?.onSubmit({ note: 'Correct panel layout', to_sub: 'pratham' });
+    const result = {
+      body, request, preview: previewAtSend,
+      assignments: (S.d.orders[0].asg?.des?.all || []).map((p) => p.sub),
+    };
+    modal = saved.modal;
+    apiWithDelta = saved.apiWithDelta;
+    apply = saved.apply;
+    render = saved.render;
+    closeModal = saved.closeModal;
+    toast = saved.toast;
+    cap = saved.cap;
+    return result;
+  })()`);
+  const fields = parse(flow.body);
+  const recipient = fields.querySelector('select[name="to_sub"]');
+  if (!recipient) problems.push('the approval Need Changes dialog has no responsible-designer field');
+  else {
+    const values = [...recipient.options].map((option) => option.value);
+    if (values.join(',') !== ',pratham') problems.push('the recipient picker offers people outside the shared Design assignment (' + values.join(',') + ')');
+  }
+  if (flow.request?.url !== '/api/orders/ARS-2627-020/stages/apr/changes'
+    || flow.request?.method !== 'POST' || flow.request?.body?.to_sub !== 'pratham') {
+    problems.push('the approval change request does not POST the selected to_sub');
+  }
+  if (flow.preview?.state !== 'changes' || flow.preview?.to !== 'pratham'
+    || !/Correct panel layout/.test(flow.preview?.note || '')) {
+    problems.push('the optimistic approval state does not keep the note and selected recipient');
+  }
+  if (flow.assignments.join(',') !== 'pratham') problems.push('the change request altered the shared Design assignments');
+}
+
+/* ── scoped delegation crosses floors, while eligibility does not ── */
+if (!/assign-toggle/.test(result.foreign)) {
+  problems.push('a scoped Design delegate in another department cannot move Design names');
+}
+if (/data-sub="vp"/.test(result.foreign)) {
+  problems.push('the delegating manager is offered as a Design assignee');
 }
 
 /* ── the wiring a new page needs ─────────────────────────────── */

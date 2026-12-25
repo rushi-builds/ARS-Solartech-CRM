@@ -24,7 +24,7 @@ const appJs = readFileSync('public/app.js', 'utf8');
 const me = { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Super Admin', email: 'o@ars.test', active: 1 };
 const order = {
   id: 'KTM-1', customer: 'ACME', mt: 12, status: 'open', conf_date: '2026-11-20',
-  a: { sal: '2026-11-20' },
+  a: { sal: '2026-11-20', des: '2026-11-24' },
   live: { stageNo: 4, rag: 'OPEN', countdown: { mat: 9 }, plan: { mat: '2026-12-03' } },
   asg: {}, verif: {}, tags: [],
 };
@@ -52,7 +52,8 @@ const bootstrap = {
     ],
     depts: ['Purchase', 'Sales / Coordination'], roles: ['owner'], channels: {},
   },
-  capabilities: { order: true, mat: true, sal: true, settings: true, users: true, delete: true, approve: true },
+  capabilities: { order: true, mat: true, sal: true, settings: true, users: true, delete: true, approve: true,
+    page_orders: true, page_purchase: true },
 };
 
 const dom = new JSDOM(readFileSync('public/index.html', 'utf8'), {
@@ -127,9 +128,11 @@ ok(qa('.stage-plan input').length === 0, 'the planned day is not editable');
 ok(qa('.stage-plan label, .stage-plan button').length === 0, 'the planned day is not clickable');
 
 /* ── 3. mark done writes today, never an empty date ─────────── */
-console.log('mark done writes today, never an empty date');
-const markBtn = qa('[data-act="stage-set"]').find((b) => b.getAttribute('data-stage') === 'mat');
-ok(!!markBtn, 'the mark-done button is there');
+console.log('the Purchase desk marks done today, never with an empty date');
+window.location.hash = '#/purchase';
+await sleep(100);
+const markBtn = qa('.desk-stage-actions [data-act="stage-set"]').find((b) => b.getAttribute('data-stage') === 'mat');
+ok(!!markBtn, 'the Purchase desk has the mark-done button');
 if (markBtn) {
   markBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await sleep(400);

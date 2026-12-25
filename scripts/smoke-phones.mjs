@@ -87,11 +87,10 @@ console.log('the phone layouts that already existed are still there');
     'and the tables that stay tables scroll inside their own box');
   ok(/\.stage-head \{ display: none; \}/.test(css), 'the stage header gives way to the card layout');
   // The number rail runs down the left of the card, the step on top, then its
-  // state, the dates, and the names with the one button beside them. There is
-  // no progress row: the table dropped that column, and the phone card never
-  // invents a field the table does not have.
-  ok(/"rail cell cell"\s+"rail state state"\s+"rail plan done"\s+"rail who act"/.test(css),
-    'a step stacks: rail, then title, state, dates, names and the button');
+  // state, dates and names. Project Progress is read-only: no action cell is
+  // invented on a phone, because its controls live on the department desks.
+  ok(/"rail cell cell"\s+"rail state state"\s+"rail plan done"\s+"rail who who"/.test(css),
+    'a read-only progress step stacks: rail, title, state, dates and names without an action cell');
   ok(!/stage-progress/.test(css), 'the phone card carries no progress row the table dropped');
   ok(/\.stage-wrap \.stage-list \{ min-width: 0; \}/.test(css), 'and nothing keeps a desktop width');
   ok(/\.gate \{[^}]*url\(gate-bg\.jpg\) center \/ cover/.test(block('(max-width: 640px)')),
