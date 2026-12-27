@@ -42,6 +42,11 @@ ok((ctx('assign to Person5', 20000).match(/\[8f14e45f/g) || []).length === 2, 'a
 const twins = { ...facts, people: [...people, { ...people[3], sub: 'second-id' }] };
 ok(/Person3 Kale \[second-id\]/.test(chatContext(twins, 'assign to Person3', 7000)), 'two people of one name are told apart by id');
 
+const lf = { total: 2, open: 2, won: 0, lost: 0, winRate: null, stages: [{ label: 'New', n: 2 }], overdue: 1, dueToday: 0, noDate: 0, hot: 1, newThisMonth: 2, wonThisMonth: 0, lostThisMonth: 0, pipeline: { value: 12500000, mt: 20, kwp: 500 }, wonValue: 0, rows: [{ no: 'LD-1', prospect: 'Sunrise EPC', stage: 'New', open: true, priority: 'High', kwp: 500, mt: 20, value: 12500000, next: '2020-01-01', overdue: true }] };
+ok(/enquiries: not visible to this account/.test(chatContext({ ...facts, leads: null }, 'how many enquiries', 7000)), 'an account without Sales access is told so, not left to guess');
+ok(!/enquiries/.test(chatContext(facts, 'how many enquiries', 7000)), 'and a caller that sends no enquiry data adds no enquiry text');
+ok(/open pipeline=Rs 1\.25 Cr \(20 MT, 500 kWp\)/.test(chatContext({ ...facts, leads: lf }, 'pipeline', 7000)), 'the pipeline is stated in lakh and crore, in plain letters');
+
 // ---- the route, with a provider that enforces the limit
 let sent = []; let force = [];
 const provider = createServer((req, res) => { let b = ''; req.on('data', (x) => b += x); req.on('end', () => {
@@ -82,6 +87,22 @@ try {
   ok(r.status === 502 && !/org_|413|500|\{/.test(r.body.message), 'the provider\'s raw error never reaches the chat box', r.body.message);
   force = [{ status: 200, text: '' }]; r = await chat('kitne orders late hai');
   ok(r.status === 502 && /Ask once more/.test(r.body.message), 'an empty answer is not shown as silence');
+
+  // ---- enquiries: the assistant is told about them, counted the way the Sales page counts them
+  const lead = async (b) => (await fetch(base + '/api/leads', { method: 'POST', headers, body: JSON.stringify(b) })).json();
+  await lead({ prospect: 'Sunrise EPC Pvt Ltd', phone: '9820011111', kwp: 500, mt: 20, priority: 'High', structure_type: 'Ground mount', follow_up_on: '2020-01-01' });
+  await lead({ prospect: 'Meera Dealers', phone: '9820022222', kwp: 50, follow_up_on: '2099-01-01' });
+  await lead({ prospect: 'Quiet Co' });
+  const told = async (q) => { await chat(q); return sent[0].messages.map((m) => m.content).join('\n'); };
+  let seen = await told('how many enquiries are there?');
+  ok(/enquiries \(whole book\): total=3, open=3, won=0, lost=0/.test(seen), 'the assistant is told how many enquiries there are', (seen.match(/enquiries \(whole book\): total[^\n]*/) || ["none"])[0]);
+  ok(/follow-ups overdue=1/.test(seen) && /no date=1/.test(seen) && /high priority open=1/.test(seen), 'with the overdue, the undated and the high-priority ones counted', (seen.match(/enquiries \(whole book\): total[^\n]*/) || ["none"])[0]);
+  ok(/\nenquiries \(3 of 3\)/.test(seen), 'and the rows, because the question is about them');
+  seen = await told('sunrise ka enquiry kya hai');
+  ok(/\nenquiries \(\d+ of 3\)[^\n]*\n[^\n]*Sunrise EPC/.test(seen), 'an enquiry asked for by its company comes first');
+  ok(!/9820011111|9820022222/.test(seen), 'no phone number is handed to the model');
+  seen = await told('kitne orders late hai');
+  ok(/enquiries \(whole book\): total=3/.test(seen) && !/\nenquiries \(\d+ of/.test(seen), 'the totals ride along on any question, the rows only when asked');
 } catch (e) { console.error('  FAIL', e.stack || e); bad++; }
 console.log(bad ? `\n${bad} failed` : '\nall checks passed');
 cleanup(); process.exit(bad ? 1 : 0);
