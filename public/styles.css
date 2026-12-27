@@ -3083,6 +3083,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .ai-fab:hover { transform: translateY(-1px); box-shadow: 0 18px 40px rgba(0, 0, 0, .42); }
 .ai-fab svg { width: 18px; height: 18px; }
+/* A button that is always on screen should not sit on the content: a small round button, the word on hover or focus. */
+.ai-fab { width: 46px; height: 46px; padding: 0; gap: 0; justify-content: center; }
+.ai-fab span { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .22s ease, opacity .15s ease; }
+.ai-fab:hover, .ai-fab:focus-visible { width: auto; padding: 0 16px; gap: 8px; }
+.ai-fab:hover span, .ai-fab:focus-visible span { max-width: 80px; opacity: 1; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
+.ai-chip {
+  min-height: 40px; padding: 0 14px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft);
+  color: var(--accent-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color .15s, transform .1s;
+}
+.ai-chip:hover { border-color: var(--accent); }
+.ai-chip:active { transform: scale(.97); }
+@media (prefers-reduced-motion: reduce) { .ai-fab span, .ai-chip { transition: none; } }
 .ai-panel {
   /* 100vh on a phone is the height the page would have with the browser's own
      bars hidden, so a panel sized from it runs under them. dvh is the height

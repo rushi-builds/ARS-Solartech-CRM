@@ -11,7 +11,7 @@ import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
 // flag is gone; every call awaits its own work inside its own request, and the
 // DDL is a single batch of IF NOT EXISTS statements.
 const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);
-import { chatContext, roughTokens, type ChatFacts } from './ai-context';
+import { chatContext, roughTokens, type ChatFacts, type LeadFacts } from './ai-context';
 import {
   clearSessionCookie,
   describeAgent,
@@ -11334,6 +11334,51 @@ function aiActionOf(raw: string): { act: string; desc: string; params: any } | {
 // ---------------------------------------------------------------- AI assistant
 // Floating assistant. Data goes to an OpenAI-compatible endpoint with the
 // owner's own key (server-side only); the browser never sees the key.
+/**
+ * The Sales & CRM book as the assistant sees it. Totals come from the same `leadFunnel` the Sales page
+ * uses, so "how many enquiries" gets the number the page shows. No phone numbers or emails are handed
+ * over - a question about the pipeline does not need them. `null` when this account may not open Sales.
+ */
+async function aiLeadFacts(c: any, today: string): Promise<LeadFacts | null> {
+  if (salesDenied(c)) return null;
+  const settings = await getSettings(c.env.DB);
+  const rate = shopRatePerKwp(settings);
+  const rows = await listLeads(c.env.DB);
+  const quotes = await listQuotes(c.env.DB);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const view = rows.map((r: any) => ({ ...r, quoted: r.quote_id ? (quotedById.get(String(r.quote_id)) || 0) : 0 }));
+  const funnel = leadFunnel(view as any, today, rate);
+  const month = today.slice(0, 7);
+  const isId = (t: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(t || ''));
+  let hot = 0, newMonth = 0, wonMonth = 0, lostMonth = 0, mt = 0, kwp = 0;
+  const out = view.map((r: any) => {
+    const open = leadIsOpen(r.stage);
+    if (open) {
+      if (['high', 'hot'].includes(String(r.priority || '').toLowerCase())) hot++;   // High; old rows say Hot
+      mt += Number(r.mt) || 0;
+      kwp += Number(r.kwp) || 0;
+    }
+    if (String(r.created_at || '').slice(0, 7) === month) newMonth++;
+    if (String(r.closed_at || '').slice(0, 7) === month) { if (r.stage === 'won') wonMonth++; if (r.stage === 'lost') lostMonth++; }
+    const late = leadOverdue(r, today);
+    return {
+      no: String(r.no || r.id), prospect: String(r.prospect || ''), stage: leadStageLabel(r.stage), open,
+      priority: r.priority || null, kwp: Number(r.kwp) || null, mt: Number(r.mt) || null, value: leadValue(r, rate).amount || null,
+      next: String(r.follow_up_on || '').slice(0, 10) || null, overdue: late !== null && late > 0,
+      owner: isId(r.owner_name) ? null : (r.owner_name || null), city: r.city || null, structure: r.structure_type || null,
+    };
+  });
+  out.sort((a: any, b: any) => Number(b.open) - Number(a.open));   // open work first; the cap below drops old history, not live enquiries
+  return {
+    total: rows.length, open: funnel.inPlay, won: funnel.won, lost: funnel.lost, winRate: funnel.winRate,
+    stages: LEAD_STAGES.filter((s: any) => s.open).map((s: any) => ({ label: s.label, n: funnel.by[s.key]?.count || 0 })).filter((s: any) => s.n),
+    overdue: funnel.overdue, dueToday: funnel.dueToday, noDate: funnel.undated, hot,
+    newThisMonth: newMonth, wonThisMonth: wonMonth, lostThisMonth: lostMonth,
+    pipeline: { value: funnel.inPlayAmount, mt: Math.round(mt * 10) / 10, kwp: Math.round(kwp) },
+    wonValue: funnel.wonAmount, rows: out.slice(0, 400),
+  };
+}
+
 app.post('/api/ai/chat', async (c) => {
   const key = c.env.OPENAI_API_KEY;
   if (!key) {
@@ -11383,20 +11428,26 @@ app.post('/api/ai/chat', async (c) => {
   let today = todayISO();
   let snap: any = null;
   if (!quick) {
-    const data = await derivedData(c.env.DB);
-    today = data.today;
-    snap = {
-      today: data.today, settings: data.settings, deptPeople: data.people,
-      dashboard: data.dashboard, orders: data.orders.map(forClient),
-      workload: data.workload, escalations: data.escalations,
-    };
+    try {
+      const data = await derivedData(c.env.DB);
+      today = data.today;
+      snap = {
+        today: data.today, settings: data.settings, deptPeople: data.people,
+        dashboard: data.dashboard, orders: data.orders.map(forClient),
+        workload: data.workload, escalations: data.escalations,
+      };
+    } catch (e) {
+      // Answer in a sentence the screen can show, not with a bare 5xx it cannot explain.
+      console.error('assistant snapshot failed', e);
+      return c.json({ error: 'ai_unavailable', message: 'The assistant could not read the book just now. Try again in a moment.' }, 503);
+    }
   }
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const weekday = dayNames[new Date(today + 'T00:00:00Z').getUTCDay()] || '';
   const clock = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(11, 16);
   const myCaps = (c.get('caps') || {}) as Record<string, boolean>;
   let facts: ChatFacts | null = null;
-  if (snap) {
+  if (snap) try {
     // Who did what, and on which day, is the answer to "kis bande ne kya kiya".
     // Without the Activity screen a person gets their own actions and no more.
     const fullTrail = canSeeActivity(me, snap.settings.access, snap.settings.accessPeople, snap.settings.accessDept);
@@ -11416,7 +11467,11 @@ app.post('/api/ai/chat', async (c) => {
         what: e.detail,
         on: e.entity_id || e.entity,
       })),
+      leads: await aiLeadFacts(c, today),
     };
+  } catch (e) {
+    console.error('assistant facts failed', e);
+    return c.json({ error: 'ai_unavailable', message: 'The assistant could not read the book just now. Try again in a moment.' }, 503);
   }
 
   // Any OpenAI-compatible endpoint works; the default is OpenAI itself, so no
@@ -11465,7 +11520,10 @@ app.post('/api/ai/chat', async (c) => {
     'with GSTIN); Dispatch (batches, lorry, invoice); Planning (working days, capacity, holidays, ' +
     'overrides); Reports (A4 registers, per-order sheet and PDF); Activity (the audit trail: who changed ' +
     'what and when, searchable by person, day and phrase); Users & roles (accounts, roles, departments, ' +
-    'access requests); Settings (mail, AI, the access matrix by department). ' +
+    'access requests); Settings (mail, AI, the access matrix by department); Sales & CRM (every enquiry, today\'s call list, ' +
+    'the pipeline and win rate; an enquiry can become a quotation, and a quotation an order); Quotations (each offer, and the order it became). ' +
+    'ENQUIRIES: the line "enquiries (whole book)" in the snapshot holds the live totals - use it for how many, how much and what is overdue; ' +
+    'the enquiries list shows the rows for the company asked about. Never say the book has no enquiry data unless the snapshot says this account cannot see it. ' +
     'HOW WORK FLOWS: Sales handover (sal) -> Design (des) -> Drawing approval (apr) -> Materials (mat) -> ' +
     'Production start (ps) -> Production done (pf) -> QC (qc) -> Dispatch ready (dsp) -> Dispatch log (disp). ' +
     'A stage can hold two or three people (ticked in "Assigned to"); whoever is on it may mark it done. ' +
@@ -11485,7 +11543,7 @@ app.post('/api/ai/chat', async (c) => {
     'record a dispatch - reply with ONLY one JSON object and no prose and no code fences: ' +
     '{"act":"<action>","desc":"<one short human line saying what you are doing>","params":{...}} ' +
     'or {"actions":[{...},{...}]} when it genuinely takes more than one step. ' +
-    'ACTIONS: open->{order_id}; goto->{page} (dashboard|orders|customers|dispatch|reports|users|settings|activity|planning|mail); ' +
+    'ACTIONS: open->{order_id}; goto->{page} (dashboard|orders|customers|dispatch|reports|users|settings|activity|planning|mail|sales|quotes); ' +
     'create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks,design_ready,designers:[sub]}; ' +
     'update_order->{id plus the fields to change}; delete_order->{id}; ' +
     'set_stage->{id,stage,date} (date null reopens the stage); assign_stage->{id,stage,subs:[sub]}; ' +

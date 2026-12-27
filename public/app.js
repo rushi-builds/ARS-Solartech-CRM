@@ -18058,7 +18058,8 @@ function renderAi() {
           <button type="button" class="btn ghost small" data-act="ai-cancel">Cancel</button>
         </div>
       </div>` : '')
-    + (AI.busy ? '<div class="ai-msg assistant typing">Working…</div>' : '');
+    + (AI.busy ? `<div class="ai-msg assistant typing">${esc(AI.note || 'Thinking\u2026')}</div>` : '')
+    + (AI.log.length === 1 && !AI.busy && !AI.pending ? `<div class="ai-chips">${aiStarters().map((q) => `<button type="button" class="ai-chip" data-act="ai-ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : '');
   log.scrollTop = log.scrollHeight;
 }
 
@@ -18109,6 +18110,27 @@ async function aiRunActions(list) {
   renderAi();
 }
 
+/** A bare 502/503/504 (no message of ours) or a dropped connection is a hiccup, not an answer. */
+function aiTransient(e) {
+  if (!e) return false;
+  const s = Number(e.status);
+  return (!e.code && (s === 502 || s === 503 || s === 504)) || e.name === 'TypeError';
+}
+/** What to say when the assistant could not answer: our own messages as they are, a sentence for anything else. */
+function aiErrorText(e) {
+  const s = Number(e && e.status);
+  if (e && e.code) return e.message || 'The assistant is unavailable.';
+  if (e && e.name === 'TypeError') return 'No connection to the server. Check the network and send it again.';
+  if (s >= 500) return `The assistant is not reachable just now (${s}). Your question is back in the box - send it again in a minute.`;
+  return (e && e.message) || 'The assistant is unavailable.';
+}
+/** A few questions worth asking, so an empty chat shows what it can do. Enquiry ones only for people who work in Sales. */
+function aiStarters() {
+  const q = ['Which orders are late?', 'Who did what today?'];
+  if (cap('lead')) q.push('How many enquiries are open?', 'Which follow-ups are overdue?', 'What is the open pipeline worth?');
+  return q.slice(0, 4);
+}
+
 async function sendAi(text) {
   const msg = String(text || '').trim();
   if (!msg || AI.busy) return;
@@ -18123,12 +18145,26 @@ async function sendAi(text) {
     // The Worker caps itself at two short attempts, so the client's deadline only
     // has to be longer than the worst case - not long enough to sit on a spinner
     // for two minutes if the network itself stalls.
-    const res = await apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 45000 });
+    const ask = () => apiWithDelta('/api/ai/chat', 'POST', { message: msg, history: AI.log.slice(-9, -1) }, { timeout: 45000 });
+    let res;
+    try {
+      res = await ask();
+    } catch (e) {
+      if (!aiTransient(e)) throw e;
+      // Nothing was done on the first try (the Worker only answers, the browser acts), so asking again is safe.
+      AI.note = 'The server hiccuped - trying once more\u2026';
+      renderAi();
+      await new Promise((r) => setTimeout(r, 1600));
+      AI.note = '';
+      res = await ask();
+    }
     reply = String((res && res.reply) || '');
     action = (res && res.action) || null;
   } catch (e) {
-    AI.log.push({ role: 'assistant', content: e.message || 'The assistant is unavailable.', error: true });
+    AI.log.push({ role: 'assistant', content: aiErrorText(e), error: true });
+    if (input && !input.value) input.value = msg;   // the question is not lost
   } finally {
+    AI.note = '';
     AI.busy = false;
   }
   if (!action) {
@@ -27734,6 +27770,7 @@ const ACTIONS = {
       if (input) input.focus();
     }
   },
+  'ai-ask': (el) => sendAi(el.dataset.q),
   'ai-confirm': async () => {
     if (!AI.pending) return;
     const step = AI.pending;
