@@ -149,11 +149,14 @@ const result = window.eval(`(() => {
   boot({ sub: 'office-tl', role: 'manager', dept: 'Management' }, ['page_design', 'das']);
   S.designTab = 'all';
   const crossDeptTl = viewDesign();
+  boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'hold']);
+  S.designTab = 'approve';
+  const fullQueue = viewDesign();
   boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'das']);
   S.designTab = 'all';
   const fullAll = viewDesign();
   return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, omChanges, foreign, gates, badge,
-    tlLate, tlBulk, designerAll, crossDeptTl, fullAll };
+    tlLate, tlBulk, designerAll, crossDeptTl, fullQueue, fullAll };
 })()`);
 
 const problems = [];
@@ -258,6 +261,22 @@ else {
   // right-hand side of a queue row is the decision.
   if (!/Pratham/.test(queue.textContent || '')) problems.push('the queue does not say who drew it');
   if (/data-act="pick-open"/.test(parse(result.tlQueue).innerHTML)) problems.push('a queue row still carries a picker next to its decision');
+}
+const fullQueue = parse(result.fullQueue);
+const approvalStack = fullQueue.querySelector('.dsg-list .dsg-row .dsg-approval-tools');
+if (!approvalStack) problems.push('the approval row has no shared action stack');
+else {
+  const actionOrder = [...approvalStack.querySelectorAll(
+    '.dsg-acts > .btn, .dsg-acts > .act-menu > .act-btn, .order-hold > .btn',
+  )].map((button) => (button.textContent || '').trim());
+  if (actionOrder.join('|') !== 'Approve|Need Changes|Undo|Hold order') {
+    problems.push('approval actions are not stacked Approve, Need Changes, Undo, Hold: ' + actionOrder.join('|'));
+  }
+}
+if (!styles.includes('.dsg-approval-tools {')
+  || !styles.includes('.dsg-approval-tools .dsg-acts {')
+  || !styles.includes('width: 208px; max-width: 100%;')) {
+  problems.push('approval actions are not styled as a vertical stack');
 }
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
 if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');
