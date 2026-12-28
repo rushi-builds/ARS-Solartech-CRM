@@ -6299,7 +6299,7 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
 
   if (actual) {
     if (full && cap(stage)) {
-      actions.push({ label: 'Undo', act: 'stage-reopen', icon: 'reopen', tone: '',
+      actions.push({ label: 'Undo', act: 'stage-reopen', icon: 'reopen', tone: options.undoTone || '',
         separatorBefore: !!options.undoSeparator,
         extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
     }
@@ -6387,30 +6387,25 @@ function designApprovalActionMenuHtml(o, m) {
     icon: held ? 'play' : 'pause',
     tone: 'hold',
     separatorBefore: true,
-    description: held ? 'Resume counts and reminders for this order.' : 'Pauses all day counts and reminders.',
     extra: `data-id="${id}"`,
   } : null;
   const prefixActions = [
     { label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok',
-      description: 'Everything looks good; move to next stage.',
       extra: `data-id="${id}" data-stage="apr"` },
     { label: 'Need changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
-      description: 'Request revisions before proceeding.',
       extra: `data-id="${id}" data-stage="apr" data-name="Design approval"` },
   ];
   if (holdAction) prefixActions.push(holdAction);
   return stageDeskActionMenuHtml(o, m, {
     reopenOnly: true,
     undoSeparator: true,
+    undoTone: 'info',
     splitTrigger: true,
     triggerLabel: 'Choose action',
     triggerIcon: 'list',
-    triggerTone: 'ok',
+    triggerTone: 'neutral',
     menuClass: 'dsg-approval-menu',
-    menuFooter: mayHold
-      ? held ? 'Releasing resumes this order and moves the plan by held days.'
-        : 'Selecting Hold stops every day count and reminder.'
-      : '',
+    menuFooter: mayHold ? 'Selecting Hold stops every day count and reminder.' : '',
     prefixActions,
   });
 }
@@ -8187,7 +8182,7 @@ function viewDesk(view) {
   };
 
   const card = (tabId, html) => (tabs.some((t) => t.id === tabId)
-    ? `<button type="button" class="dsg-kpi" data-act="desk-tab" data-tab="${tabId}"
+    ? `<button type="button" class="dsg-kpi" data-act="desk-tab" data-view="${esc(view)}" data-tab="${tabId}"
         title="Show ${esc(P.labels[tabId] || tabId)}">${html}</button>`
     : `<div class="dsg-kpi flat">${html}</div>`);
 
@@ -8206,7 +8201,7 @@ function viewDesk(view) {
       <div class="set-tabs" role="tablist" aria-label="${esc(P.title)}">
         ${tabs.map((t) => `<button type="button" class="set-tab${t.id === tab ? ' on' : ''}"
           role="tab" aria-selected="${t.id === tab ? 'true' : 'false'}"
-          data-act="desk-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
+          data-act="desk-tab" data-view="${esc(view)}" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
       </div>
     </div>
     ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
@@ -25178,7 +25173,8 @@ const ACTIONS = {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
       apply(res); render();
-      toast(stage === 'apr' ? 'Approved' : `Stage marked done on ${fmt(date)}`, 'ok');
+      if (stage === 'apr') toast('Drawing approved', 'ok', 'Approved');
+      else toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   // Undoing an accidental completion is an admin act, and it is written down:
@@ -25204,7 +25200,7 @@ const ACTIONS = {
           preview.commit();
           apply(res); render();
           if (S.open === id) openDrawer(id, true);
-          toast('Completion undone - the reason is in Activity', 'ok');
+          toast('Completion undone - the reason is in Activity', 'info', 'Undo');
         } catch (e) {
           preview.rollback();
           render();
@@ -25226,7 +25222,12 @@ const ACTIONS = {
   // One handler for every floor's desk, so choosing a list behaves the same
   // whichever department is looking. The choice is remembered per page.
   'desk-tab': (el) => {
-    const view = S.view;
+    // Dispatch renders at #/dispatchdesk, but its shared desk profile is named
+    // `dispatch`. Prefer the view printed on the control, with a route fallback
+    // for older markup, so its selector always writes the profile it reads.
+    const routeView = S.view === 'dispatchdesk' ? 'dispatch' : S.view;
+    const view = el.dataset.view || routeView;
+    if (!DESK_PROFILES[view]) return;
     if (!S.deskTab) S.deskTab = {};
     S.deskTab[view] = el.dataset.tab || 'pool';
     render();
@@ -25970,7 +25971,11 @@ const ACTIONS = {
           preview.commit();
           apply(res); render();
           if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
-          toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
+          toast(
+            onApr ? 'Sent back to Design with your note' : 'Sent back with your note',
+            onApr ? 'bad' : 'ok',
+            onApr ? 'Need changes' : '',
+          );
         } catch (e) {
           preview.rollback();
           toast(e.message, 'err');
@@ -26180,7 +26185,7 @@ const ACTIONS = {
           preview.commit();
           apply(res); render();
           if (S.open === id) openDrawer(id, true);
-          toast('Order on hold - nothing on it is counting', 'ok');
+          toast('Order on hold - nothing on it is counting', 'warn', 'Hold');
         } catch (e) {
           preview.rollback();
           toast(e.message, 'err');

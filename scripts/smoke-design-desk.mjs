@@ -282,13 +282,15 @@ else {
   if (actionOrder.join('|') !== 'Approve|Need changes|Hold order|Undo') {
     problems.push('the approval dropdown options are not Approve, Need changes, Hold order, Undo: ' + actionOrder.join('|'));
   }
-  const descriptionText = menu?.querySelector('.act-list')?.textContent || '';
-  if (!/Everything looks good; move to next stage/.test(descriptionText)
-    || !/Request revisions before proceeding/.test(descriptionText)
-    || !/Pauses all day counts and reminders/.test(descriptionText)
-    || !/Selecting Hold stops every day count and reminder/.test(descriptionText)
-    || menuItems[0]?.getAttribute('aria-label') !== 'Approve. Everything looks good; move to next stage.') {
-    problems.push('the approval menu is missing its brief descriptions or Hold information note');
+  const menuText = menu?.querySelector('.act-list')?.textContent || '';
+  const optionTones = menuItems.map((button) => ['ok', 'bad', 'hold', 'info']
+    .find((tone) => button.classList.contains(tone)) || '');
+  if (/Everything looks good; move to next stage|Request revisions before proceeding|Pauses all day counts and reminders|Resume counts and reminders/.test(menuText)
+    || !menuText.includes('Selecting Hold stops every day count and reminder.')
+    || menuItems.some((button) => button.querySelector('small, .dsg-approval-option-copy'))
+    || menuItems.map((button) => button.getAttribute('aria-label')).join('|') !== 'Approve|Need changes|Hold order|Undo'
+    || optionTones.join('|') !== 'ok|bad|hold|info') {
+    problems.push('the menu should have clean, color-coded action labels and only the final Hold note');
   }
   if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
     problems.push('approval and order-level actions are still rendered as separate visible buttons');
@@ -322,21 +324,27 @@ else {
   }
 }
 const approvalMenuWidthRule = styles.match(/\.dsg-approval-menu \.act-list\s*\{([^}]*)\}/)?.[1] || '';
-const approvalHoverRule = styles.match(/\.dsg-approval-menu \.act-btn\.ok:hover,[\s\n]*\.dsg-approval-menu \.act-btn\.ok:active\s*\{([^}]*)\}/)?.[1] || '';
+const approvalTriggerRule = styles.match(/\.dsg-approval-menu \.act-btn\s*\{([^}]*)\}/)?.[1] || '';
+const approvalTriggerHoverRule = styles.match(/\.dsg-approval-menu \.act-btn:hover,[\s\n]*\.dsg-approval-menu\.open \.act-btn,[\s\n]*\.dsg-approval-menu \.act-btn:active\s*\{([^}]*)\}/)?.[1] || '';
+const approvalOutcomeRule = (tone) => styles.match(new RegExp(`\\.dsg-approval-menu \\.act-opt\\.${tone}\\s*\\{([^}]*)\\}`))?.[1] || '';
 if (!styles.includes('width: 150px; max-width: 100%;')
   || !styles.includes('width: min(150px, 100%);')
-  || !styles.includes('min-height: 30px; padding: 0;')
+  || !/min-height:\s*30px/.test(approvalTriggerRule)
+  || !/background:\s*#fff/.test(approvalTriggerRule)
+  || !/color:\s*#111827/.test(approvalTriggerRule)
+  || !/background:\s*#fff/.test(approvalTriggerHoverRule)
+  || !/color:\s*#111827/.test(approvalTriggerHoverRule)
   || !/width:\s*100%;/.test(approvalMenuWidthRule)
   || !/min-width:\s*100%;/.test(approvalMenuWidthRule)
   || !/max-width:\s*100%;/.test(approvalMenuWidthRule)
-  || !styles.includes('background: linear-gradient(115deg, #10b981, #047857);')
-  || !/background:\s*linear-gradient\(115deg, #0b9a70, #065e45\)/.test(approvalHoverRule)
-  || !/color:\s*#fff/.test(approvalHoverRule)
-  || !/filter:\s*none/.test(approvalHoverRule)
   || !styles.includes('.dsg-approval-menu.open .act-btn')
   || !styles.includes('.dsg-approval-trigger-caret')
-  || !styles.includes('.dsg-approval-option-copy small')) {
-  problems.push('the compact same-width green approval dropdown or persistent hover color is missing');
+  || !/background:\s*var\(--ok-soft\)/.test(approvalOutcomeRule('ok'))
+  || !/background:\s*var\(--bad-soft\)/.test(approvalOutcomeRule('bad'))
+  || !/background:\s*var\(--warn-soft\)/.test(approvalOutcomeRule('hold'))
+  || !/background:\s*var\(--info-soft\)/.test(approvalOutcomeRule('info'))
+  || !styles.includes('.toast.bad') || !styles.includes('.toast.info')) {
+  problems.push('the compact white chooser, same-width menu, or requested action outcome colors are missing');
 }
 const approvedRow = [...tlAll.querySelectorAll('.dsg-row')].find((row) => (
   row.querySelector('.dsg-id')?.textContent || ''
@@ -345,8 +353,11 @@ const approvedChip = approvedRow?.querySelector('.dsg-line .stage-chip.done');
 if (!approvedChip || (approvedChip.textContent || '').trim() !== 'Approved') {
   problems.push('an approved drawing does not show the green Approved state');
 }
-if (!/toast\(stage === 'apr' \? 'Approved'/.test(source)) {
-  problems.push('approving does not give an explicit Approved confirmation');
+if (!/toast\('Drawing approved', 'ok', 'Approved'\)/.test(source)
+  || !/onApr \? 'bad' : 'ok'/.test(source)
+  || !/toast\('Order on hold - nothing on it is counting', 'warn', 'Hold'\)/.test(source)
+  || !/toast\('Completion undone - the reason is in Activity', 'info', 'Undo'\)/.test(source)) {
+  problems.push('Approve, Need changes, Hold, and Undo do not confirm in their matching outcome colors');
 }
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
 if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');

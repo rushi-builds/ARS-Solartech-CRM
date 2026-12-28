@@ -85,8 +85,8 @@ const result = window.eval(`(() => {
     { dept: 'QA / QC', sub: 'qa', name: 'Sneha Rao', account: true, active: true, role: 'editor' },
     { dept: 'Dispatch', sub: 'dp', name: 'Amit Jadhav', account: true, active: true, role: 'editor' },
   ];
-  const boot = (me, caps) => {
-    S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
+  const boot = (me, caps, orderList = orders) => {
+    S.d = { me, today: '2026-12-03', deptPeople: people, orders: orderList, stageRequests: [],
       meta: { stages, depts: ['Purchase', 'Production', 'QA / QC', 'Dispatch'] } };
     S.deskTab = {};
     cap = (k) => caps.includes(k);
@@ -119,6 +119,63 @@ const result = window.eval(`(() => {
   boot({ sub: 'dp', role: 'editor', dept: 'Dispatch' }, ['dsp']);
   S.deskTab.dispatch = 'all';
   out.dispatch = view('dispatch');
+
+  // Exercise every visible Dispatch selector through the document click path.
+  // The live route is dispatchdesk, while the shared desk profile is dispatch.
+  const ready = orders.find((o) => o.id === 'ARS-2627-105');
+  const selectorOrders = [
+    { ...ready, live: { ...ready.live, countdown: { dsp: 1 } } },
+    { ...ready, id: 'ARS-2627-107', customer: 'Loading Co',
+      asg: { dsp: { sub: 'dp', name: 'Amit Jadhav', all: [{ sub: 'dp', name: 'Amit Jadhav' }] } },
+      live: { ...ready.live, countdown: { dsp: 2 }, plan: { dsp: '2026-12-05' } } },
+    { ...ready, id: 'ARS-2627-108', customer: 'Overdue Co', asg: {},
+      live: { ...ready.live, countdown: { dsp: -3 }, plan: { dsp: '2026-11-30' } } },
+    { ...ready, id: 'ARS-2627-109', customer: 'Completed Co',
+      a: { ...ready.a, dsp: '2026-12-02' }, asg: {},
+      live: { ...ready.live, countdown: { dsp: null }, plan: { dsp: '2026-12-02' } } },
+  ];
+  boot({ sub: 'dp', role: 'owner', dept: 'Dispatch' }, ['dsp'], selectorOrders);
+  S.view = 'dispatchdesk';
+  const selectorHost = document.createElement('div');
+  selectorHost.innerHTML = viewDesk('dispatch');
+  document.body.appendChild(selectorHost);
+  const savedRender = render;
+  render = () => { selectorHost.innerHTML = viewDesk('dispatch'); };
+  out.dispatchClicks = [];
+  for (const tab of ['pool', 'mine', 'late', 'done', 'all']) {
+    const selector = '.dsg-head .set-tabs [data-act="desk-tab"][data-tab="' + tab + '"]';
+    const button = selectorHost.querySelector(selector);
+    if (button) button.click();
+    const selected = selectorHost.querySelector(selector);
+    out.dispatchClicks.push({
+      tab,
+      route: S.view,
+      controlView: button && button.dataset.view,
+      storedTab: S.deskTab.dispatch,
+      wrongRouteTab: S.deskTab.dispatchdesk || '',
+      selected: selected && selected.getAttribute('aria-selected') === 'true',
+      orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+        .map((el) => (el.textContent || '').trim()).sort(),
+    });
+  }
+  out.dispatchCardClicks = [];
+  for (const tab of ['pool', 'mine', 'late', 'all']) {
+    const selector = '.dsg-kpi[data-act="desk-tab"][data-tab="' + tab + '"]';
+    const button = selectorHost.querySelector(selector);
+    if (button) button.click();
+    out.dispatchCardClicks.push({
+      tab,
+      route: S.view,
+      controlView: button && button.dataset.view,
+      title: button && button.title,
+      storedTab: S.deskTab.dispatch,
+      wrongRouteTab: S.deskTab.dispatchdesk || '',
+      orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+        .map((el) => (el.textContent || '').trim()).sort(),
+    });
+  }
+  render = savedRender;
+  selectorHost.remove();
 
   // The desks with a number on them, and the two hand-built lists.
   boot({ sub: 'rk', role: 'editor', dept: 'Production' }, ['ps', 'pf']);
@@ -214,6 +271,46 @@ ok(/due today/.test(qcText), 'a QC row due today does not say so');
 const dsp = parse(result.dispatch).textContent || '';
 ok(/ARS-2627-105/.test(dsp), 'a cleared order waiting for the lorry is not on the Dispatch desk');
 ok(!/ARS-2627-104/.test(dsp), 'an order still in QC is on the Dispatch desk');
+
+/* ── Dispatch selector clicks open the matching list on its route ── */
+const dispatchExpected = {
+  pool: ['ARS-2627-105', 'ARS-2627-108'],
+  mine: ['ARS-2627-107'],
+  late: ['ARS-2627-108'],
+  done: ['ARS-2627-109'],
+  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108'],
+};
+for (const click of result.dispatchClicks) {
+  const expected = dispatchExpected[click.tab] || [];
+  ok(click.route === 'dispatchdesk', `${click.tab} selector test left the Dispatch route`);
+  ok(click.controlView === 'dispatch', `${click.tab} control does not identify the shared Dispatch profile`);
+  ok(click.storedTab === click.tab && !click.wrongRouteTab,
+    `${click.tab} click was not saved under S.deskTab.dispatch`);
+  ok(click.selected, `${click.tab} click did not select its tab`);
+  ok(click.orderIds.join(',') === expected.join(','),
+    `${click.tab} shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
+}
+ok(result.dispatchClicks.length === 5, 'not all five Dispatch selectors were clicked');
+const dispatchCardExpected = {
+  pool: ['ARS-2627-105', 'ARS-2627-108'],
+  mine: ['ARS-2627-107'],
+  late: ['ARS-2627-108'],
+  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108'],
+};
+const dispatchCardLabels = {
+  pool: 'Show Ready to load', mine: 'Show Loading', late: 'Show Overdue', all: 'Show All dispatch',
+};
+for (const click of result.dispatchCardClicks) {
+  const expected = dispatchCardExpected[click.tab] || [];
+  ok(click.route === 'dispatchdesk' && click.controlView === 'dispatch',
+    `${click.tab} Dispatch card is not wired to the dispatch route/profile`);
+  ok(click.storedTab === click.tab && !click.wrongRouteTab,
+    `${click.tab} Dispatch card did not update S.deskTab.dispatch`);
+  ok(click.title === dispatchCardLabels[click.tab],
+    `${click.tab} Dispatch card label is not ${dispatchCardLabels[click.tab]}`);
+  ok(click.orderIds.join(',') === expected.join(','),
+    `${click.tab} card shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
+}
 
 /* ── the two hand-built lists behind the lorry ──────────────── */
 ok(result.queue.join(',') === 'ARS-2627-105',
