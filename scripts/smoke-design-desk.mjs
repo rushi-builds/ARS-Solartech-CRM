@@ -323,8 +323,9 @@ else {
 }
 const approvalMenuWidthRule = styles.match(/\.dsg-approval-menu \.act-list\s*\{([^}]*)\}/)?.[1] || '';
 const approvalHoverRule = styles.match(/\.dsg-approval-menu \.act-btn\.ok:hover,[\s\n]*\.dsg-approval-menu \.act-btn\.ok:active\s*\{([^}]*)\}/)?.[1] || '';
-if (!styles.includes('width: 180px; max-width: 100%;')
-  || !styles.includes('width: min(180px, 100%);')
+if (!styles.includes('width: 150px; max-width: 100%;')
+  || !styles.includes('width: min(150px, 100%);')
+  || !styles.includes('min-height: 30px; padding: 0;')
   || !/width:\s*100%;/.test(approvalMenuWidthRule)
   || !/min-width:\s*100%;/.test(approvalMenuWidthRule)
   || !/max-width:\s*100%;/.test(approvalMenuWidthRule)

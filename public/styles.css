@@ -6421,16 +6421,16 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dsg-kpi.flat { cursor: default; }
 
-/* A compact green split dropdown for approval; the completed row turns green too. */
+/* A compact green action chooser; the completed row turns green too. */
 .dsg-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dsg-acts .btn { margin: 0; }
 .dsg-approval-tools {
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  width: 180px; max-width: 100%;
+  width: 150px; max-width: 100%;
 }
 .dsg-approval-tools .dsg-approval-menu { width: 100%; }
 .dsg-approval-menu .act-btn {
-  justify-content: space-between; gap: 0; min-height: 32px; padding: 0;
+  justify-content: space-between; gap: 0; min-height: 30px; padding: 0;
   border: 1px solid #047857; border-radius: 8px;
   background: linear-gradient(115deg, #10b981, #047857);
   color: #fff; font-size: 12px; font-weight: 700;
@@ -6454,9 +6454,9 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-approval-trigger-main {
   flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
-.dsg-approval-trigger-main svg { width: 15px; height: 15px; }
+.dsg-approval-trigger-main svg { width: 14px; height: 14px; }
 .dsg-approval-trigger-caret {
-  align-self: stretch; display: grid; place-items: center; width: 30px; flex: none;
+  align-self: stretch; display: grid; place-items: center; width: 26px; flex: none;
   border-left: 1px solid rgba(255, 255, 255, .38);
 }
 .dsg-approval-trigger-caret svg { width: 13px; height: 13px; }
@@ -6499,7 +6499,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   min-height: 30px; width: 100%; margin-left: 0; justify-content: center;
 }
 @media (max-width: 720px) {
-  .dsg-approval-tools { width: min(180px, 100%); }
+  .dsg-approval-tools { width: min(150px, 100%); }
 }
 .qc-desk-panel {
   margin: 0 0 12px; padding: 15px; border: 1px solid var(--line-2); border-radius: 13px;
