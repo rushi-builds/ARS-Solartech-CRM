@@ -7748,7 +7748,7 @@ function viewDesign() {
         ${isApproval
           // The TL's queue is a decision: approve the drawing or route requested
           // changes to one named designer. Order-level Hold lives on this desk.
-          ? `<div class="dsg-approval-tools">
+          ? `<div class="dsg-approval-tools" role="group" aria-label="Approval and order hold actions">
               <div class="dsg-acts">
                 <button type="button" class="btn small primary" data-act="stage-set" data-id="${esc(o.id)}" data-stage="apr">${icon('check')} Approve</button>
                 <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Need Changes</button>
