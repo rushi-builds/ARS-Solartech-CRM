@@ -89,26 +89,30 @@ ok(/const all: string\[\] = \[\.\.\.ACCESS_ACTIONS\];/.test(readFileSync('src/db
   'and every tick in the list is one the capability map answers');
 
 /* ── the UI: the control on the Design approval desk ─────────── */
-ok(/function orderHoldBar\(o\)/.test(appSrc), 'there is one control for it');
-const barStart = appSrc.indexOf('function orderHoldBar(o)');
+ok(/function orderHoldBar\(o, options = \{\}\)/.test(appSrc), 'there is one control for it');
+const barStart = appSrc.indexOf('function orderHoldBar(o, options = {})');
 const barFn = appSrc.slice(barStart, appSrc.indexOf('function optimistic(mutator)'));
 ok(/cap\('hold'\)/.test(barFn), 'shown only to an account with the tick');
 ok(/if \(!held && !may\) return '';/.test(barFn), 'and hidden entirely from everybody else');
 ok(/Order on hold/.test(barFn) && /data-act="order-hold-release"/.test(barFn), 'a held order says so and offers Release');
 ok(/data-act="order-hold"/.test(barFn) && /Hold order/.test(barFn), 'any other order offers Hold order');
+ok(/if \(actionInMenu\) return '';/.test(barFn)
+  && /may && !actionInMenu/.test(barFn), 'the menu owns the action while the order banner keeps its status');
 const approvalMenuStart = appSrc.indexOf('function designApprovalActionMenuHtml');
 const approvalMenu = appSrc.slice(approvalMenuStart, appSrc.indexOf('/**', approvalMenuStart));
-ok(/label: 'Approve'/.test(approvalMenu) && /label: 'Need Changes'/.test(approvalMenu)
-  && !/order-hold/.test(approvalMenu),
-  'approval decisions share one dropdown while Hold remains order-level');
+ok(/label: held \? 'Release order' : 'Hold order'/.test(approvalMenu)
+  && /act: held \? 'order-hold-release' : 'order-hold'/.test(approvalMenu)
+  && /description: held \?/.test(approvalMenu)
+  && /Selecting Hold stops every day count and reminder/.test(approvalMenu),
+  'Hold and Release are descriptive choices in the approval dropdown');
 
-// The order-level control remains beside the approval decision, not in Project Progress.
+// The order-level action is in the approval menu; Project Progress remains read-only.
 const designAt = appSrc.indexOf('function viewDesign()');
 const designEnd = appSrc.indexOf('const waiting = cap', designAt);
 const approvalDesk = appSrc.slice(designAt, designEnd > designAt ? designEnd : designAt + 18000);
-ok(/const approvalHold = isApproval \? orderHoldBar\(o\) : ''/.test(approvalDesk)
+ok(/const approvalHold = isApproval \? orderHoldBar\(o, \{ actionInMenu: true \}\) : ''/.test(approvalDesk)
   && /class="dsg-approval-tools"[\s\S]*?\$\{approvalActions\}[\s\S]*?\$\{approvalHold\}/.test(approvalDesk),
-  'the whole-order Hold control appears beside Design approval decisions');
+  'the order hold status appears beside the approval dropdown');
 const progress = appSrc.slice(appSrc.indexOf('<section class="card tight progress-card"'), appSrc.indexOf('<details class="card tight drawer-details"'));
 ok(progress.length > 0 && !/orderHoldBar|data-act="order-hold/.test(progress),
   'read-only Project Progress has no whole-order Hold action');

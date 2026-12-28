@@ -6421,21 +6421,63 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dsg-kpi.flat { cursor: default; }
 
-/* Approval decisions share one dropdown; whole-order Hold stays separate. */
+/* A compact green split dropdown for approval; the completed row turns green too. */
 .dsg-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dsg-acts .btn { margin: 0; }
 .dsg-approval-tools {
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  width: 260px; max-width: 100%;
+  width: 225px; max-width: 100%;
 }
 .dsg-approval-tools .dsg-approval-menu { width: 100%; }
 .dsg-approval-menu .act-btn {
-  background: linear-gradient(180deg, var(--accent-2), var(--accent));
-  color: var(--accent-ink); border-color: rgba(0, 0, 0, .08); font-weight: 650;
-  box-shadow: 0 12px 26px -14px rgba(245, 165, 36, .7), inset 0 1px 0 rgba(255, 255, 255, .4);
+  justify-content: space-between; gap: 0; min-height: 36px; padding: 0;
+  border: 1px solid #047857; border-radius: 9px;
+  background: linear-gradient(115deg, #10b981, #047857);
+  color: #fff; font-size: 13px; font-weight: 700;
+  box-shadow: 0 7px 16px -11px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
 }
-.dsg-approval-menu .act-btn:hover { filter: brightness(1.03); }
-.dsg-approval-menu .act-list { width: 100%; min-width: 100%; max-width: 100%; }
+.dsg-approval-menu .act-btn:hover { filter: brightness(1.05); }
+.dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }
+.dsg-approval-menu .act-btn svg { color: #fff; }
+.dsg-approval-trigger-main {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+}
+.dsg-approval-trigger-main svg { width: 16px; height: 16px; }
+.dsg-approval-trigger-caret {
+  align-self: stretch; display: grid; place-items: center; width: 35px; flex: none;
+  border-left: 1px solid rgba(255, 255, 255, .38);
+}
+.dsg-approval-trigger-caret svg { width: 14px; height: 14px; }
+.dsg-approval-menu .act-list {
+  width: min(290px, calc(100vw - 28px)); min-width: min(270px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px); margin-top: 5px; padding: 6px; gap: 2px;
+}
+.dsg-approval-options { display: grid; gap: 2px; }
+.dsg-approval-menu .act-opt.dsg-approval-detailed {
+  display: flex; align-items: center; gap: 9px; min-height: 48px; width: 100%;
+  padding: 6px 7px; border-radius: 9px; white-space: normal; text-align: left;
+}
+.dsg-approval-option-icon {
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center;
+  border-radius: 9px; background: var(--surface-2); color: var(--text-2);
+}
+.dsg-approval-option-icon svg { width: 18px; height: 18px; }
+.dsg-approval-option-copy { min-width: 0; display: grid; gap: 2px; }
+.dsg-approval-option-copy b { color: inherit; font-size: 12px; font-weight: 700; line-height: 1.2; }
+.dsg-approval-option-copy small { color: var(--text-2); font-size: 10.5px; font-weight: 450; line-height: 1.3; }
+.dsg-approval-menu .act-opt.dsg-approval-detailed.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.ok .dsg-approval-option-icon { background: var(--ok-soft); color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.dsg-approval-detailed.bad { background: var(--warn-soft); color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.bad .dsg-approval-option-icon { background: var(--warn-soft); color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.dsg-approval-detailed.hold { background: var(--surface-2); color: var(--text); }
+.dsg-approval-menu .act-opt.hold .dsg-approval-option-icon { background: var(--surface-3); color: var(--text-2); }
+.dsg-approval-menu .act-opt.dsg-approval-detailed:hover { filter: brightness(.985); }
+.dsg-approval-menu .act-opt-separator { height: 1px; margin: 3px 5px; background: var(--line-2); }
+.dsg-approval-note {
+  display: flex; align-items: flex-start; gap: 7px; margin-top: 4px; padding: 7px 8px;
+  border-radius: 8px; background: var(--info-soft); color: var(--info-ink); font-size: 10.5px; line-height: 1.35;
+}
+.dsg-approval-note svg { width: 14px; height: 14px; flex: none; color: var(--info); }
 .dsg-approval-tools .order-hold {
   display: flex; flex-direction: column; align-items: stretch; gap: 7px;
   width: 100%; max-width: none; margin: 0; padding: 7px 9px; font-size: 11.5px;
@@ -6447,6 +6489,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 }
 @media (max-width: 720px) {
   .dsg-approval-tools { width: 100%; }
+  .dsg-approval-menu .act-list { width: min(290px, calc(100vw - 28px)); }
 }
 .qc-desk-panel {
   margin: 0 0 12px; padding: 15px; border: 1px solid var(--line-2); border-radius: 13px;

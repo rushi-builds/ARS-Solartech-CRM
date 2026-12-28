@@ -268,22 +268,44 @@ if (!approvalStack) problems.push('the approval row has no shared action dropdow
 else {
   const menu = approvalStack.querySelector('.dsg-approval-menu');
   const trigger = menu?.querySelector('.act-btn[data-act="act-menu-open"]');
-  if (!trigger || !/Approve/.test(trigger.textContent || '')) problems.push('the single approval dropdown is not labeled Approve');
-  const actionOrder = [...(menu?.querySelectorAll('.act-list [role="menuitem"]') || [])]
-    .map((button) => (button.textContent || '').trim());
-  if (actionOrder.join('|') !== 'Approve|Need Changes|Undo') {
-    problems.push('the approval dropdown options are not Approve, Need Changes, Undo: ' + actionOrder.join('|'));
+  if (!trigger || !/Approve/.test(trigger.textContent || '')
+    || !trigger.querySelector('.dsg-approval-trigger-caret')) {
+    problems.push('the compact split approval dropdown is not labeled Approve');
   }
-  const holdButton = approvalStack.querySelector('.order-hold [data-act="order-hold"]');
-  if (approvalStack.querySelectorAll('.act-menu').length !== 1 || !holdButton
-    || (holdButton.textContent || '').trim() !== 'Hold order') {
-    problems.push('the order-level Hold control is missing or was folded into approval actions');
+  const menuItems = [...(menu?.querySelectorAll('.act-list [role="menuitem"]') || [])];
+  const actionOrder = menuItems.map((button) => (
+    button.querySelector('.dsg-approval-option-copy b')?.textContent || button.textContent || ''
+  ).trim());
+  if (actionOrder.join('|') !== 'Approve|Need changes|Hold order|Undo') {
+    problems.push('the approval dropdown options are not Approve, Need changes, Hold order, Undo: ' + actionOrder.join('|'));
+  }
+  const descriptionText = menu?.querySelector('.act-list')?.textContent || '';
+  if (!/Everything looks good; move to next stage/.test(descriptionText)
+    || !/Request revisions before proceeding/.test(descriptionText)
+    || !/Pauses all day counts and reminders/.test(descriptionText)
+    || !/Selecting Hold stops every day count and reminder/.test(descriptionText)
+    || menuItems[0]?.getAttribute('aria-label') !== 'Approve. Everything looks good; move to next stage.') {
+    problems.push('the approval menu is missing its brief descriptions or Hold information note');
+  }
+  if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
+    problems.push('approval and order-level actions are still rendered as separate visible buttons');
   }
 }
-if (!styles.includes('.dsg-approval-tools .dsg-approval-menu { width: 100%; }')
-  || !styles.includes('.dsg-approval-menu .act-list { width: 100%; min-width: 100%; max-width: 100%; }')
-  || !styles.includes('width: 260px; max-width: 100%;')) {
-  problems.push('the single approval dropdown is not styled as one full-width control');
+if (!styles.includes('width: 225px; max-width: 100%;')
+  || !styles.includes('background: linear-gradient(115deg, #10b981, #047857);')
+  || !styles.includes('.dsg-approval-trigger-caret')
+  || !styles.includes('.dsg-approval-option-copy small')) {
+  problems.push('the compact green approval dropdown styling is missing');
+}
+const approvedRow = [...tlAll.querySelectorAll('.dsg-row')].find((row) => (
+  row.querySelector('.dsg-id')?.textContent || ''
+).trim() === 'ARS-2627-015');
+const approvedChip = approvedRow?.querySelector('.dsg-line .stage-chip.done');
+if (!approvedChip || (approvedChip.textContent || '').trim() !== 'Approved') {
+  problems.push('an approved drawing does not show the green Approved state');
+}
+if (!/toast\(stage === 'apr' \? 'Approved'/.test(source)) {
+  problems.push('approving does not give an explicit Approved confirmation');
 }
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
 if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');
