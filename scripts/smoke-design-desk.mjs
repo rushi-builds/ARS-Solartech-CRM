@@ -271,11 +271,13 @@ else {
   if (!trigger || !/Approve/.test(trigger.textContent || '')) problems.push('the single approval dropdown is not labeled Approve');
   const actionOrder = [...(menu?.querySelectorAll('.act-list [role="menuitem"]') || [])]
     .map((button) => (button.textContent || '').trim());
-  if (actionOrder.join('|') !== 'Approve|Need Changes|Undo|Hold order') {
-    problems.push('the approval dropdown options are not Approve, Need Changes, Undo, Hold: ' + actionOrder.join('|'));
+  if (actionOrder.join('|') !== 'Approve|Need Changes|Undo') {
+    problems.push('the approval dropdown options are not Approve, Need Changes, Undo: ' + actionOrder.join('|'));
   }
-  if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
-    problems.push('the approval row still has separate action buttons outside its dropdown');
+  const holdButton = approvalStack.querySelector('.order-hold [data-act="order-hold"]');
+  if (approvalStack.querySelectorAll('.act-menu').length !== 1 || !holdButton
+    || (holdButton.textContent || '').trim() !== 'Hold order') {
+    problems.push('the order-level Hold control is missing or was folded into approval actions');
   }
 }
 if (!styles.includes('.dsg-approval-tools .dsg-approval-menu { width: 100%; }')
