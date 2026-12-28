@@ -4169,7 +4169,18 @@ function compareOrderList(a, b, sort) {
 function filteredOrders() {
   const q = S.q.trim().toLowerCase();
   return S.d.orders.filter((o) => {
-    if (S.status !== 'all' && (o.status || 'open') !== S.status) return false;
+    // A finished order keeps `status = 'open'`: the column is only changed by a
+    // person, while the last stage is what actually closes the order. Every other
+    // screen reads the two together, so this filter does too - otherwise an
+    // order the dashboard counts as Closed sat in the Open list and the Closed
+    // list was empty.
+    if (S.status !== 'all') {
+      const status = o.status || 'open';
+      const isClosed = status === 'closed' || (o.live && o.live.rag === 'CLOSED');
+      if (S.status === 'closed') { if (!isClosed) return false; }
+      else if (S.status === 'open') { if (status !== 'open' || isClosed) return false; }
+      else if (status !== S.status) return false;
+    }
     if (S.rag !== 'all' && o.live.rag !== S.rag) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
     // A step that is past its planned date. Not the rag colour - that is the

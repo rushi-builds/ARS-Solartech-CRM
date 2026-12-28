@@ -208,6 +208,14 @@ console.log('\nsorting uses CRM creation time and respects existing filters');
   ok(ids() === 'A-3,A-2,A-1,A-4', 'customer sorting ignores case and leaves empty names last', ids());
   window.eval("S.q = 'power'; S.status = 'closed'; S.orderListSort = 'newest'");
   ok(ids() === 'A-2', 'search and status filters still work with sorting', ids());
+  // A finished order keeps `status = 'open'`, because the last stage closes it
+  // and nobody edits the column. The Closed filter has to read the same rule as
+  // the dashboard, or the order is counted as Closed and listed as Open.
+  window.eval("S.q = ''; S.d.orders.push(" + JSON.stringify(order({ id: 'A-6', status: 'open', live: { rag: 'CLOSED', stage: 'Closed', stageNo: 7, progress: 100, plan: {} } })) + "); S.status = 'closed'");
+  ok(ids() === 'A-6,A-2', 'a finished order is listed under Closed, not Open', ids());
+  window.eval("S.status = 'open'");
+  ok(ids() === 'A-3,A-1,A-4', 'and it is gone from Open', ids());
+  window.eval("S.d.orders = S.d.orders.filter((o) => o.id !== 'A-6'); S.status = 'all'");
   window.eval("S.q = ''; S.status = 'all'; S.orderListSort = 'newest'; S.d.orders.push(" + JSON.stringify(order({ id: 'A-5', created_at: '2026-03-01T00:00:00Z' })) + ")");
   ok(ids().startsWith('A-5,'), 'a newly added order rises to the top');
   window.eval("S.d.orders.find((o) => o.id === 'A-1').updated_at = '2028-01-01T00:00:00Z'");
