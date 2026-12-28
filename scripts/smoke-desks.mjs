@@ -80,10 +80,10 @@ const result = window.eval(`(() => {
       apr: {}, asg: {}, live: { stageNo: 7, countdown: {}, plan: {}, dispatchedMt: 1, balanceMt: 0 } },
   ];
   const people = [
-    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
-    { dept: 'Production', sub: 'rk', name: 'Rahul Kale' },
-    { dept: 'QA / QC', sub: 'qa', name: 'Sneha Rao' },
-    { dept: 'Dispatch', sub: 'dp', name: 'Amit Jadhav' },
+    { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil', account: true, active: true, role: 'editor' },
+    { dept: 'Production', sub: 'rk', name: 'Rahul Kale', account: true, active: true, role: 'editor' },
+    { dept: 'QA / QC', sub: 'qa', name: 'Sneha Rao', account: true, active: true, role: 'editor' },
+    { dept: 'Dispatch', sub: 'dp', name: 'Amit Jadhav', account: true, active: true, role: 'editor' },
   ];
   const boot = (me, caps) => {
     S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
@@ -146,13 +146,13 @@ const rowDefs = (source.match(/class="dsg-row/g) || []).length;
 ok(rowDefs === 3, 'expected both desks and the shared completion row (' + rowDefs + ')');
 
 /* ── every tab a floor has is a question it asks ─────────────── */
-ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
-  'the Purchase tabs are not To raise / My work / Late / All: ' + result.tabs.purchase.join(','));
-ok(result.tabs.production.join(',') === 'pool,mine,late,all',
+ok(result.tabs.purchase.join(',') === 'pool,mine,late,all,done',
+  'the Purchase tabs are not To raise / My work / Late / All / Completed: ' + result.tabs.purchase.join(','));
+ok(result.tabs.production.join(',') === 'pool,mine,late,all,done',
   'the Production tabs are wrong: ' + result.tabs.production.join(','));
-ok(result.tabs.qc.join(',') === 'pool,mine,late,all',
-  'QC is a pool, not a desk: it must not have a "mine" list (' + result.tabs.qc.join(',') + ')');
-ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all',
+ok(result.tabs.qc.join(',') === 'pool,mine,late,all,done',
+  'the QC tabs are wrong: ' + result.tabs.qc.join(','));
+ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all,done',
   'the Dispatch tabs are wrong: ' + result.tabs.dispatch.join(','));
 
 /* ── the pool, the desk, and what is late ───────────────────── */

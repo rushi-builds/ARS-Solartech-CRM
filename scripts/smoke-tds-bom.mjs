@@ -294,7 +294,7 @@ try {
 
     // The TL sends the approved drawing back - after the shed has started.
     const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(tdsId)}/stages/apr/changes`, {
-      note: 'customer wants a cable gutter added after production started',
+      note: 'customer wants a cable gutter added after production started', to_sub: design1,
     });
     check(back.status === 200, 'the TL sends Design back with a note', `HTTP ${back.status}`);
     const o = await orderNow(tdsId);

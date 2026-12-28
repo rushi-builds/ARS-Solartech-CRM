@@ -170,11 +170,11 @@ try {
 
   console.log('change requests keep their full notes in the order conversation');
   const longNote = 'first revision ' + 'A'.repeat(200) + ' END';
-  const change1 = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: longNote });
+  const change1 = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: longNote, to_sub: nehaSub });
   check(change1.status === 200, 'first change requested', `HTTP ${change1.status}`);
   const again1 = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, { date: '2026-12-04' });
   check(again1.status === 200, 'designer resubmits', `HTTP ${again1.status}`);
-  const change2 = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: 'second revision note' });
+  const change2 = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, { note: 'second revision note', to_sub: nehaSub });
   check(change2.status === 200, 'second change requested', `HTTP ${change2.status}`);
   const again2 = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des`, { date: '2026-12-05' });
   check(again2.status === 200, 'designer resubmits again', `HTTP ${again2.status}`);
@@ -255,23 +255,29 @@ try {
   const closure = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr`, { date: '2026-12-04' });
   check(closure.status === 200, 'Neha closes it', `HTTP ${closure.status}`);
 
-  console.log('a second designer can be added to the same step later');
-  const added = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: omSub });
-  check(added.status === 200, 'Om is added to Material received', `HTTP ${added.status}`);
-  const second = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: nehaSub });
+  console.log('a second Purchase member can be added to the same step later');
+  const purchaseOneMade = await mk('purchase-one@test.local', 'Purchase One', 'Purchase');
+  const purchaseTwoMade = await mk('purchase-two@test.local', 'Purchase Two', 'Purchase');
+  const purchaseOneSub = purchaseOneMade.json.user && purchaseOneMade.json.user.sub;
+  const purchaseTwoSub = purchaseTwoMade.json.user && purchaseTwoMade.json.user.sub;
+  check(purchaseOneMade.status === 200 && purchaseTwoMade.status === 200 && !!purchaseOneSub && !!purchaseTwoSub,
+    'two Purchase members exist', `${purchaseOneMade.status}/${purchaseTwoMade.status}`);
+  const added = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: purchaseOneSub });
+  check(added.status === 200, 'Purchase One is added to Material received', `HTTP ${added.status}`);
+  const second = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: purchaseTwoSub });
   const seen = orderFrom(await state(), orderId);
   const matTeam = teamOn(seen, 'mat');
   check(matTeam.length === 2, 'two people share the step',
     `${matTeam.join(', ')} (HTTP ${second.status}, asg ${seen.asg && seen.asg.mat ? 'set' : 'missing'})`);
-  await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: omSub });
+  await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: purchaseOneSub });
   const matAfter = teamOn(orderFrom(await state(), orderId), 'mat');
-  check(matAfter.length === 1 && matAfter[0] === 'Neha', 'and one can be taken off it again', matAfter.join(', '));
+  check(matAfter.length === 1 && matAfter[0] === 'Purchase Two', 'and one can be taken off it again', matAfter.join(', '));
   const materialDone = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date: '2026-12-06' });
   check(materialDone.status === 200, 'material completion succeeds', `HTTP ${materialDone.status}`);
-  const nehaFinal = await owner('GET', `/api/users/${encodeURIComponent(nehaSub)}/profile-work-history`);
-  const omFinal = await owner('GET', `/api/users/${encodeURIComponent(omSub)}/profile-work-history`);
-  check((nehaFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat' && x.doneOn === '2026-12-06'), 'material completion keeps its team snapshot');
-  check(!(omFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat'), 'someone removed before completion is not credited');
+  const purchaseTwoFinal = await owner('GET', `/api/users/${encodeURIComponent(purchaseTwoSub)}/profile-work-history`);
+  const purchaseOneFinal = await owner('GET', `/api/users/${encodeURIComponent(purchaseOneSub)}/profile-work-history`);
+  check((purchaseTwoFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat' && x.doneOn === '2026-12-06'), 'material completion keeps its team snapshot');
+  check(!(purchaseOneFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat'), 'someone removed before completion is not credited');
   const activity = await owner('GET', '/api/activity?limit=100');
   check(activity.status === 200 && Array.isArray(activity.json.activity) && !activity.json.activity.some((e) => /^(work_team_history|work_stage_history|design_stage_history)$/.test(e.action)), 'internal snapshots do not duplicate the public Activity feed');
 

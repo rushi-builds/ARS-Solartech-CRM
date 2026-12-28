@@ -69,7 +69,8 @@ const result = window.eval(`(() => {
   const done = {
     wroteDateMap: S.d.orders[0].a.des === '2026-11-25',
     sawDateInRow: /25 Nov 26/.test(doneRow) && /date-chip ok/.test(doneRow),
-    signedBy: /by Me/.test(doneRow),
+    signerRetained: S.d.orders[0].verif.des?.sub === 'me',
+    signerNotDrawn: !/Done by|Completed by|by Me/i.test(doneRow),
   };
 
   // 2. Reopen: the date comes off the row, not off a list nobody reads.
@@ -84,7 +85,7 @@ const result = window.eval(`(() => {
   const changesRow = rowOf('apr');
   const changes = {
     inRow: /BOM row 3 missing/.test(changesRow),
-    chip: /Changes (Needed|Requested)/.test(changesRow),
+    chip: /Changes (Required|Needed|Requested)/.test(changesRow),
     inRecord: (S.d.orders[0].apr.apr || {}).state === 'changes',
   };
 
@@ -126,7 +127,8 @@ const check = (ok, msg) => { if (!ok) problems.push(msg); };
 /* ── mark done ──────────────────────────────────────────────── */
 check(result.done.wroteDateMap, 'marking a step done does not write the done date the row reads');
 check(result.done.sawDateInRow, 'the done date is not on the row in the same frame as the click');
-check(result.done.signedBy, 'the row does not say who signed it until the server answers');
+check(result.done.signerRetained, 'the completion signer remains in workflow data');
+check(result.done.signerNotDrawn, 'Project Progress does not draw the completion signer');
 
 /* ── reopen ─────────────────────────────────────────────────── */
 check(result.reopened.noDate, 'reopening does not take the date off the record');
@@ -166,7 +168,7 @@ for (const name of actBlocks) {
 // The two dialogs close before they await, so the click is never held open.
 for (const name of ['stage-changes', 'stage-hold']) {
   const at = source.indexOf(`'${name}':`);
-  const block = source.slice(at, at + 2600);
+  const block = source.slice(at, at + 3600);
   const close = block.indexOf('closeModal()');
   const wait = block.indexOf('await apiWithDelta');
   if (!block.includes('optimistic(')) problems.push(name + ' never previews its own note');

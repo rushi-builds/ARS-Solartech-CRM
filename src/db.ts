@@ -119,7 +119,8 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
   | 'send'
-  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp';
+  | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp'
+  | 'assign_purchase' | 'assign_production' | 'assign_qc' | 'assign_dispatch';
 
 /** The department whose members open the advanced backend Settings. */
 export const SUPER_ADMIN_DEPT = 'Super Admin';
@@ -315,6 +316,28 @@ export function can(
   deptAccess?: Record<string, string[]>,
 ): boolean {
   if (!u || !u.active) return false;
+  return canWithDepts(u, action, access, people, deptAccess, departmentsOf(u));
+}
+
+/**
+ * `can()` with the person's departments already read.
+ *
+ * `capabilities()` asks `can()` once per action - forty-odd questions about the
+ * same account in one breath - and each answer used to re-parse `users.depts`
+ * and re-walk the department rules. The rule itself is identical; the caller
+ * just hands in what it already knows. Read-only: nothing is cached between
+ * calls or requests.
+ */
+function canWithDepts(
+  u: User,
+  action: Action | string,
+  access: AccessMap | undefined,
+  people: PeopleAccess | undefined,
+  deptAccess: Record<string, string[]> | undefined,
+  mineDepts: string[],
+  foldedRules?: Map<string, string[]>,
+): boolean {
+  if (!u.active) return false;
   // A screen is not an action. Which pages a person may open is answered by the
   // matrix for everybody - the owner included, because "the owner runs the shop"
   // is not the same sentence as "the owner may read the admin's activity trail".
@@ -342,7 +365,6 @@ export function can(
   // Then the department's own rule, which is what the Access screen edits when
   // "All" is selected. It is a real answer - an empty list means "nobody in this
   // department" - so it must be checked by presence, not by truthiness.
-  const mineDepts = departmentsOf(u);
   /**
    * The rule written for one floor, or null when nobody has written one.
    *
@@ -352,14 +374,21 @@ export function can(
    * of multi-department access that neither widens nor narrows a rule an admin
    * wrote for a different floor.
    */
-  const ruleFor = (deptKey: string): string[] | null => {
-    if (!deptAccess) return null;
-    for (const [name, list] of Object.entries(deptAccess)) {
-      if (sameDept(name, deptKey) && Array.isArray(list)) return list;
-    }
-    return null;
-  };
-  if (mineDepts.length && deptAccess) {
+  // `foldedRules` is the same table folded once by a caller asking about many
+  // actions for one person. Built per call when absent - never cached.
+  const folded: Map<string, string[]> | null = deptAccess
+    ? (foldedRules || (() => {
+        const m = new Map<string, string[]>();
+        for (const [name, list] of Object.entries(deptAccess)) {
+          if (!Array.isArray(list)) continue;
+          const key = foldDept(name);
+          if (key && !m.has(key)) m.set(key, list);
+        }
+        return m;
+      })())
+    : null;
+  const ruleFor = (deptKey: string): string[] | null => (folded ? folded.get(deptKey) || null : null);
+  if (mineDepts.length && folded) {
     const rules = mineDepts.map(ruleFor);
     if (rules.some((list) => !!list && list.includes(action))) return true;
     // Every floor they work has a rule and none of them hands this out.
@@ -450,6 +479,18 @@ export function capabilities(
   // everybody. Everything else - the union across the departments he works - is
   // the same rule the multi-department screens already follow.
   const deptRules = grantsFor(u, deptAccess, grants);
+  // Read the account's departments once for the whole map: the questions below
+  // all concern the same person, and re-parsing `users.depts` forty times per
+  // capability map was a measurable slice of every snapshot.
+  const mineDepts = u ? departmentsOf(u) : [];
+  // The floor rules folded once, for the same reason: every `can()` answer used
+  // to walk the whole `deptAccess` object with `sameDept`.
+  const foldedRules = new Map<string, string[]>();
+  for (const [name, list] of Object.entries(deptRules || {})) {
+    if (!Array.isArray(list)) continue;
+    const key = foldDept(name);
+    if (key && !foldedRules.has(key)) foldedRules.set(key, list);
+  }
   // `das` taught this lesson once: a tick nobody can read is a tick that does
   // nothing. It shipped in the action list and in the Access screen, but not in
   // this map, so "Design reassign" was granted, stored, drawn, and then answered
@@ -458,10 +499,11 @@ export function capabilities(
   // the action list itself now, and a new tick cannot be born unreadable.
   const all: string[] = [...ACCESS_ACTIONS];
   const out: Record<string, boolean> = {};
-  for (const a of all) out[a] = can(u, a, access, people, deptRules);
+  const ask = (a: Action | string) => (u ? canWithDepts(u, a, access, people, deptRules, mineDepts, foldedRules) : false);
+  for (const a of all) out[a] = ask(a);
   // The screens travel with the powers, so the browser never has to work out a
   // rule for itself: the nav is drawn from these the same way the buttons are.
-  for (const a of PAGE_ACTIONS) out[a] = can(u, a, access, people, deptRules);
+  for (const a of PAGE_ACTIONS) out[a] = ask(a);
   // Before the split a quotation required both Orders-page access and the Order
   // action. Migrated page/read ticks can come from different departments; the
   // read tick also makes a newly granted read-only quotation page explicit.
@@ -469,7 +511,7 @@ export function capabilities(
   // Access controls an admin invented behave like the built-in ones: the answer
   // for this account comes from their own list, else their department's, else
   // their role's.
-  for (const a of custom || []) if (!(a in out)) out[a] = can(u, a, access, people, deptRules);
+  for (const a of custom || []) if (!(a in out)) out[a] = ask(a);
   return out;
 }
 
@@ -568,6 +610,26 @@ export async function getSettings(db: D1Database): Promise<Settings> {
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
+      // Persist the one-time migration. Previously every read reloaded all users
+      // to repeat this branch because only an explicit Settings save stamped the
+      // version. Test doubles intentionally expose read methods only, so stamp
+      // only when the adapter really supports a bound write.
+      try {
+        const statement: any = (db as any).prepare(
+          `UPDATE settings SET json = ?, updated_at = ?, updated_by = ? WHERE id = 1`,
+        );
+        if (statement && typeof statement.bind === 'function') {
+          const bound: any = statement.bind(
+            JSON.stringify({ ...upgraded, accessVersion: ACCESS_VERSION }), nowISO(), 'system',
+          );
+          if (bound && typeof bound.run === 'function') await bound.run();
+        }
+      } catch (error) {
+        // A read-only test/mock adapter is not a migration target. A real write
+        // failure still propagates: silently returning an unpersisted migration
+        // would restore the repeated full-user scan on every request.
+        if (typeof (db as any).prepare === 'function') throw error;
+      }
     }
     return upgraded;
   } catch (error) {
@@ -1319,6 +1381,7 @@ export async function setStageApproval(
   state: 'pending' | 'changes' | 'approved' | null,
   note: string | null,
   by: string | null,
+  to?: string | null,
 ) {
   const at = nowISO();
   // The round number of a send-back: 1, 2, 3... It moves only when the verdict
@@ -1333,15 +1396,16 @@ export async function setStageApproval(
   }
   await db
     .prepare(
-      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_rev, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
          changes_note = excluded.changes_note, changes_by = excluded.changes_by,
-         changes_at = excluded.changes_at,
+         changes_at = excluded.changes_at, changes_to = excluded.changes_to,
          changes_rev = COALESCE(excluded.changes_rev, order_stages.changes_rev),
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
-    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null, rev, by || 'system', at)
+    .bind(orderId, stage, state, note, by, state === 'changes' ? at : null,
+      state === 'changes' ? (to || null) : null, rev, by || 'system', at)
     .run();
 }
 
@@ -1368,6 +1432,7 @@ export type StageRow = {
   changes_note?: string | null;
   changes_by?: string | null;
   changes_at?: string | null;
+  changes_to?: string | null;
   /** Which round of send-back this verdict is: 1, 2, 3... */
   changes_rev?: number | null;
   /** Set while the step is on hold; the note says why. */
@@ -1382,6 +1447,8 @@ export type StageApproval = {
   note: string | null;
   by: string | null;
   at: string | null;
+  /** A single responsible designer selected for a Design change request. */
+  to?: string | null;
   /** The round this send-back is: 1, 2, 3... Named on every screen. */
   rev?: number | null;
 };
@@ -1429,8 +1496,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_rev, hold_at, hold_by, hold_note FROM order_stages')
-    .all<StageRow>();
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, hold_at, hold_by, hold_note FROM order_stages')    .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
     if (r.actual_date && !validDate(r.actual_date)) r.actual_date = null;
@@ -1457,7 +1523,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at, changes_rev, hold_at, hold_by, hold_note
+              approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, hold_at, hold_by, hold_note
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1557,8 +1623,8 @@ export function enrich(
         note: r.changes_note || null,
         by: r.changes_by || null,
         at: r.changes_at || null,
-        rev: r.changes_rev || null,
-      };
+        to: r.changes_to || null,
+        rev: r.changes_rev || null,      };
     }
     // A hold is read before the date check: the step is still open, and this is
     // the reason it is not moving.
@@ -1835,7 +1901,11 @@ export async function createStageRequests(
 ): Promise<{ created: string[]; skipped: string[] }> {
   const created: string[] = [];
   const skipped: string[] = [];
-  const lead = from[0] || null;
+  // One source means one person is handing the step over. Null means an
+  // unassigned step or (for a group transfer) the whole existing team moves.
+  // `accept` uses that distinction to preserve a shared step instead of
+  // silently removing somebody else because they happened to be first in the list.
+  const lead = from.length === 1 ? from[0] : null;
   for (const t of targets || []) {
     if (!t || !t.sub) continue;
     const waiting = await db
@@ -1912,6 +1982,10 @@ export async function deleteOrder(db: D1Database, id: string) {
   await db.batch([
     db.prepare('DELETE FROM order_stages WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM stage_requests WHERE order_id = ?').bind(id),
+    // Dispatch lines are keyed by dispatch id, so delete them while the parent
+    // dispatch ids are still queryable; the inverse ordering silently orphaned
+    // every manifest on order deletion.
+    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM dispatches WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM notifications WHERE order_id = ?').bind(id),
     db.prepare('DELETE FROM order_notes WHERE order_id = ?').bind(id),
@@ -1921,9 +1995,8 @@ export async function deleteOrder(db: D1Database, id: string) {
     // Money received against this order. Left behind it would count towards
     // nothing - an orphan row that a later order with the same id would inherit.
     db.prepare('DELETE FROM payments WHERE order_id = ?').bind(id),
-    // The sheet and the manifests hang off the order by id for the same reason.
+    // The sheet hangs off the order by id for the same reason.
     db.prepare('DELETE FROM order_bom WHERE order_id = ?').bind(id),
-    db.prepare('DELETE FROM dispatch_lines WHERE dispatch_id IN (SELECT id FROM dispatches WHERE order_id = ?)').bind(id),
     db.prepare('DELETE FROM orders WHERE id = ?').bind(id),
   ]);
 }
@@ -2378,20 +2451,51 @@ export interface QcSummary {
   by: string | null;
 }
 
-export async function qcSummary(db: D1Database): Promise<Record<string, QcSummary>> {
-  const { results } = await db
-    .prepare(
-      `SELECT order_id,
-              COUNT(*) AS n,
-              SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
-              GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
-              MAX(checked_at) AS at,
-              MAX(checked_name) AS by_name
-         FROM qc_checks WHERE result <> 'pending' GROUP BY order_id`,
-    )
-    .all<any>();
+// D1 caps the bound SQL variables in one statement. Leave headroom below that
+// ceiling so a scoped summary stays safe if another predicate is added later.
+export const QC_SUMMARY_CHUNK_SIZE = 80;
+
+export async function qcSummary(db: D1Database, ids?: string[]): Promise<Record<string, QcSummary>> {
+  // A delta about two orders needs the checks on those two, not the whole shop:
+  // the same `GROUP BY order_id` aggregate scoped by the ids it was given. D1's
+  // bind-variable limit means larger books are split into bounded indexed reads.
+  let rows: any[];
+  if (ids !== undefined) {
+    const wanted = [...new Set(ids.map(String).filter(Boolean))];
+    if (!wanted.length) return {};
+    rows = [];
+    for (let start = 0; start < wanted.length; start += QC_SUMMARY_CHUNK_SIZE) {
+      const chunk = wanted.slice(start, start + QC_SUMMARY_CHUNK_SIZE);
+      const { results } = await db
+        .prepare(
+          `SELECT order_id,
+                  COUNT(*) AS n,
+                  SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+                  GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+                  MAX(checked_at) AS at,
+                  MAX(checked_name) AS by_name
+             FROM qc_checks WHERE result <> 'pending' AND order_id IN (${inList(chunk)}) GROUP BY order_id`,
+        )
+        .bind(...chunk)
+        .all<any>();
+      rows.push(...(results || []));
+    }
+  } else {
+    const { results } = await db
+      .prepare(
+        `SELECT order_id,
+                COUNT(*) AS n,
+                SUM(CASE WHEN result = 'fail' THEN 1 ELSE 0 END) AS fails,
+                GROUP_CONCAT(CASE WHEN result = 'fail' THEN item END, ',') AS failed,
+                MAX(checked_at) AS at,
+                MAX(checked_name) AS by_name
+           FROM qc_checks WHERE result <> 'pending' GROUP BY order_id`,
+      )
+      .all<any>();
+    rows = results || [];
+  }
   const out: Record<string, QcSummary> = {};
-  for (const r of results || []) {
+  for (const r of rows) {
     if (!r || !r.order_id || !r.n) continue;
     out[r.order_id] = {
       n: Number(r.n) || 0,
@@ -2519,12 +2623,28 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
   // A day range, not a timestamp range: "what happened on the 14th" is how a
   // person asks the question, and the stored `at` is an ISO string, so the first
   // ten characters are the day the event happened on.
-  if (f.from) { where.push('substr(at, 1, 10) >= ?'); args.push(f.from); }
-  if (f.to) { where.push('substr(at, 1, 10) <= ?'); args.push(f.to); }
+  // ISO timestamps sort after their date prefix, including older rows written
+  // by SQLite as `YYYY-MM-DD HH:MM:SS` without the T or milliseconds.
+  if (f.from) { where.push('at >= ?'); args.push(f.from); }
+  if (f.to) {
+    const end = new Date(`${f.to}T00:00:00.000Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    where.push('at < ?'); args.push(end.toISOString().slice(0, 10));
+  }
   if (f.q) {
-    where.push('(detail LIKE ? OR entity_id LIKE ? OR actor_name LIKE ?)');
-    const like = `%${String(f.q).slice(0, 80)}%`;
-    args.push(like, like, like);
+    const query = String(f.q).slice(0, 80);
+    if (query.length >= 3) {
+      // Quoting makes user text a literal FTS5 phrase, not FTS syntax. The
+      // trigram index preserves the old substring search for strings >=3 chars.
+      where.push('id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH ?)');
+      args.push(`"${query.replace(/"/g, '""')}"`);
+    } else {
+      // Trigram has no token for a 1-2 character needle. Preserve substring
+      // matching through the FTS virtual table rather than scanning events.
+      where.push('id IN (SELECT rowid FROM events_fts WHERE detail LIKE ? OR entity_id LIKE ? OR actor_name LIKE ?)');
+      const like = `%${query}%`;
+      args.push(like, like, like);
+    }
   }
   const sql =
     `SELECT id, at, actor_sub, actor_name, entity, entity_id, action, detail FROM events
@@ -2541,18 +2661,16 @@ export async function listEvents(db: D1Database, limitOrFilter: number | EventFi
  */
 export async function listEventActors(db: D1Database): Promise<{ sub: string; name: string }[]> {
   const { results } = await db
-    .prepare(
-      `SELECT actor_sub AS sub, MAX(actor_name) AS name
-         FROM events WHERE actor_sub IS NOT NULL
-        GROUP BY actor_sub ORDER BY name`,
-    )
+    .prepare(`SELECT value AS sub, name FROM event_facets WHERE kind = 'actor' ORDER BY name`)
     .all<{ sub: string; name: string }>();
   return results || [];
 }
 
-/** The entity types actually present, so the filter only offers real ones. */
+/** The entity types actually present, maintained beside each new event. */
 export async function listEventEntities(db: D1Database): Promise<string[]> {
-  const { results } = await db.prepare('SELECT DISTINCT entity FROM events ORDER BY entity').all<{ entity: string }>();
+  const { results } = await db
+    .prepare(`SELECT value AS entity FROM event_facets WHERE kind = 'entity' ORDER BY value`)
+    .all<{ entity: string }>();
   return (results || []).map((r) => r.entity);
 }
 
@@ -2981,20 +3099,13 @@ export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
  * Read from the audit trail, which is already written on every act - a stage
  * done, a note added, an assignment changed. That makes "nothing has happened
  * for six days" a fact the shop already has, rather than a number somebody has
- * to remember to update. One grouped query, not one per order.
+ * to remember to update. One small summary read for the whole book.
  */
 export async function lastActivityByOrder(db: D1Database): Promise<Map<string, string>> {
-  // One index seek per order, not a GROUP BY over the whole audit trail. The
-  // old query read every event row on every snapshot (1,000+ rows at 17 orders),
-  // so a burst of snapshots could spend the whole daily D1 row budget in an
-  // afternoon. (entity, entity_id, at) makes each order's newest event a seek.
+  // One append-maintained summary row per order replaces a scan, sort or
+  // correlated read of the full audit trail on each snapshot.
   const { results } = await db
-    .prepare(
-      `SELECT o.id AS entity_id,
-              (SELECT MAX(e.at) FROM events e
-                WHERE e.entity = 'order' AND e.entity_id = o.id AND e.at IS NOT NULL) AS at
-         FROM orders o`,
-    )
+    .prepare('SELECT order_id AS entity_id, at FROM order_activity')
     .all<{ entity_id: string; at: string }>();
   const out = new Map<string, string>();
   for (const r of results || []) {
@@ -3231,6 +3342,16 @@ export async function listOrderBom(db: D1Database): Promise<Record<string, BomLi
     (out[order_id] = out[order_id] || []).push(line as BomLineRow);
   }
   return out;
+}
+
+/** One order's sheet, for order drawers and balance checks. */
+export async function orderBomOf(db: D1Database, orderId: string): Promise<BomLineRow[]> {
+  const { results } = await db
+    .prepare(`SELECT item_no, part_code, component, section, finish, length_m, unit_wt, qty, sort
+              FROM order_bom WHERE order_id = ? ORDER BY sort, item_no`)
+    .bind(orderId)
+    .all<BomLineRow>();
+  return results || [];
 }
 
 /**
@@ -3610,8 +3731,12 @@ export async function saveDispatchLines(db: D1Database, dispatchId: string, line
 
 /** One dispatch's lines, for the challan that is about to be built. */
 export async function dispatchLinesOf(db: D1Database, dispatchId: string): Promise<ShipLineRow[]> {
-  const all = await listDispatchLines(db);
-  return all[dispatchId] || [];
+  const { results } = await db
+    .prepare(`SELECT line_no, part_code, component, section, finish, length_m, qty, unit, remark
+              FROM dispatch_lines WHERE dispatch_id = ? ORDER BY line_no`)
+    .bind(dispatchId)
+    .all<ShipLineRow>();
+  return results || [];
 }
 
 /** Proof of delivery: who signed, when, and what they said. */

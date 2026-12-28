@@ -31,16 +31,18 @@ window.document.body.appendChild(script);
 
 const result = window.eval(`(() => {
   const original = cap;
-  cap = () => true;
+  // A Design worker can work the stage; this account does not hold the separate
+  // Design-reassign delegation tick.
+  cap = (key) => key === 'des' || key === 'order';
   S.d = {
     me: { sub: 'om', role: 'editor', dept: 'Design' },
     today: '2026-12-03',
     deptPeople: [
-      { dept: 'Design', sub: 'om', name: 'Om Tale' },
-      { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta' },
-      { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil' },
+      { dept: 'Design', sub: 'om', name: 'Om Tale', account: true, active: true, role: 'editor' },
+      { dept: 'Design', sub: 'pratham', name: 'Pratham Tauta', account: true, active: true, role: 'editor' },
+      { dept: 'Purchase', sub: 'vp', name: 'Vishal Patil', account: true, active: true, role: 'editor' },
     ],
-    meta: { stages: [{ key: 'des', no: 1, label: 'Design done' }] },
+    meta: { stages: [{ key: 'des', no: 1, label: 'Design & BOM', actual: 'Designer', dept: 'Design' }] },
     stageRequests: [],
   };
   const stage = { key: 'des', no: 1, actual: 'Design done', label: 'Design & BOM', dept: 'Design' };
@@ -53,15 +55,15 @@ const result = window.eval(`(() => {
     verif: {},
     live: { stageNo: 1, rag: 'GREEN' },
   };
-  const mine = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+  const mine = stagePickHtml(order, stage, stageTeam(stage), order.asg.des);
 
   // Same step, now with a second name on it.
   order.asg.des.all.push({ sub: 'pratham', name: 'Pratham Tauta' });
-  const shared = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+  const shared = stagePickHtml(order, stage, stageTeam(stage), order.asg.des);
 
   // An offer of work waiting on an answer.
   S.d.stageRequests = [{ id: 'r1', order_id: 'ARS-2627-009', stage: 'des', to_sub: 'pratham', to_name: 'Pratham Tauta', kind: 'transfer', status: 'pending' }];
-  const waiting = stagePickHtml(order, stage, S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub), order.asg.des);
+  const waiting = stagePickHtml(order, stage, stageTeam(stage), order.asg.des);
   S.d.stageRequests = [];
 
   // Somebody from another department, on a step that is not theirs.
@@ -69,7 +71,7 @@ const result = window.eval(`(() => {
   const foreign = stagePickHtml(
     { ...order, asg: {} },
     stage,
-    S.d.deptPeople.filter((p) => p.dept === 'Design' && p.sub),
+    stageTeam(stage),
     {},
   );
 

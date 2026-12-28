@@ -275,6 +275,72 @@ export function greetingAt(at?: string | null): string {
  * A step I finished is not on my list - chasing finished work is how people
  * learn to ignore email.
  */
+/**
+ * The pending step of each live order, worked out once for a run of briefings.
+ *
+ * A digest is written per person and every one of them walks the whole live
+ * order book to find `STAGE_META.find(...)` for each order - so thirty people
+ * cost thirty walks of the same rows, and each walk ran a linear `find` over
+ * the stage list. The run hands the folded map in and each briefing reads its
+ * own rows from it in one pass.
+ */
+export type DigestIndex = {
+  rows: {
+    order: EnrichedOrder;
+    stepKey: string;
+    stepLabel: string;
+    stepDept: string;
+    asg: { sub?: string | null; name?: string | null };
+    days: number | null;
+    due: string | null;
+  }[];
+  live: EnrichedOrder[];
+};
+
+export function digestIndex(enriched: EnrichedOrder[]): DigestIndex {
+  const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
+  const rows: DigestIndex['rows'] = [];
+  for (const o of live) {
+    // The step the order is sitting on right now. `ps` is a start marker, never
+    // a pending step, so it is skipped exactly like the planner skips it.
+    const pending = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
+    if (!pending) continue;
+    const stepLabel = pending.key === 'sal' ? 'Order handed over' : pending.label;
+    const asg = (o.asg || {})[pending.key] || {};
+    const days = (o.live.countdown || {})[pending.key] ?? null;
+    const due = pending.key === 'sal' ? o.conf_date : (o.live.plan as any)?.[pending.key] || null;
+    rows.push({ order: o, stepKey: pending.key, stepLabel, stepDept: pending.dept, asg, days, due });
+  }
+  return { rows, live };
+}
+
+/**
+ * The rows a user's own list and board come from, in one pass over the index.
+ * Pure and cheap: it only filters rows already prepared by `digestIndex`.
+ */
+function digestRowsFor(index: DigestIndex, user: User, deptKey: string, companyBoard: boolean): {
+  mine: DigestWork[];
+  deptRows: DigestDeptRow[];
+} {
+  const mine: DigestWork[] = [];
+  const deptRows: DigestDeptRow[] = [];
+  for (const r of index.rows) {
+    const o = r.order;
+    if (r.asg.sub && r.asg.sub === user.sub) {
+      mine.push({ orderId: o.id, customer: o.customer || o.id, step: r.stepLabel, dept: r.stepDept, due: r.due, days: r.days, rag: o.live.rag });
+    }
+    // The department board: everything my department is holding, whoever has it.
+    // Leadership sees every department, which is the point of leadership.
+    // Spelled either way - an old order keeps the department name it was raised
+    // with, and "Sales / Coordination" is the same place as "Sales".
+    const inMyDept = !!deptKey && sameDept(r.stepDept, deptKey);
+    if (companyBoard || inMyDept) {
+      deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: r.stepLabel, assignee: r.asg.name || '', days: r.days, due: r.due });
+    }
+  }
+  return { mine, deptRows };
+}
+
 export function buildDigest(
   user: User,
   enriched: EnrichedOrder[],
@@ -304,6 +370,8 @@ export function buildDigest(
      * that asks you to open the CRM yourself.
      */
     origin?: string;
+    /** Pre-folded pending steps for a run of briefings; see `digestIndex`. */
+    index?: DigestIndex;
   } = {},
 ): DigestPayload | null {
   if (!user.email) return null;
@@ -359,33 +427,9 @@ export function buildDigest(
    */
   const companyBoard = seesWholeCompany || isPlanner || !deptKey || (!!dept && !deptOnBoard);
 
-  const live = enriched.filter((o) => o.status === 'open' && o.live.rag !== 'CLOSED');
-  const mine: DigestWork[] = [];
-  const deptRows: DigestDeptRow[] = [];
-
-  for (const o of live) {
-    // The step the order is sitting on right now. `ps` is a start marker, never
-    // a pending step, so it is skipped exactly like the planner skips it.
-    const pending = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
-    if (!pending) continue;
-    const stepLabel = pending.key === 'sal' ? 'Order handed over' : pending.label;
-    const asg = (o.asg || {})[pending.key] || {};
-    const days = (o.live.countdown || {})[pending.key] ?? null;
-    const due = pending.key === 'sal' ? o.conf_date : (o.live.plan as any)?.[pending.key] || null;
-
-    if (asg.sub && asg.sub === user.sub) {
-      mine.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, dept: pending.dept, due, days, rag: o.live.rag });
-    }
-
-    // The department board: everything my department is holding, whoever has it.
-    // Leadership sees every department, which is the point of leadership.
-    // Spelled either way - an old order keeps the department name it was raised
-    // with, and "Sales / Coordination" is the same place as "Sales".
-    const inMyDept = !!deptKey && sameDept(pending.dept, deptKey);
-    if (companyBoard || inMyDept) {
-      deptRows.push({ orderId: o.id, customer: o.customer || o.id, step: stepLabel, assignee: asg.name || '', days, due });
-    }
-  }
+  const index = opts.index || digestIndex(enriched);
+  const live = index.live;
+  const { mine, deptRows } = digestRowsFor(index, user, deptKey, companyBoard);
 
   // Most urgent first - that is the order people actually work in.
   const byUrgency = (a: { days: number | null }, b: { days: number | null }) =>
@@ -449,11 +493,14 @@ export function buildDigest(
 
   // Every live order, one line: where it is and what is left on it. This is the
   // "poora order kahan tak hai" part, deliberately compressed.
+  const stepLabelById = new Map<string, string>();
+  for (const r of index.rows) stepLabelById.set(String(r.order.id), r.stepLabel);
   const allHtml = live
     .slice(0, 30)
     .map((o) => {
-      const pend = STAGE_META.find((m) => m.key !== 'ps' && !(o.a as any)[m.key]);
-      const step = pend ? (pend.key === 'sal' ? 'Order handed over' : pend.label) : 'Dispatch done';
+      // Same lookup `digestIndex` already made for this order; only an order
+      // with every step done (absent from the index) reads "Dispatch done".
+      const step = stepLabelById.get(String(o.id)) || 'Dispatch done';
       return row([
         `<b>${esc(o.customer || o.id)}</b><br><span style="font-size:11px;color:#6b7280">${esc(o.id)}</span>`,
         esc(step),

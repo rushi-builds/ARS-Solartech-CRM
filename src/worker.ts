@@ -43,6 +43,7 @@ import {
 import {
   buildAdminReport,
   buildDigest,
+  digestIndex,
   buildEventMail,
   buildUrgentMail,
   buildWelcomeMail,
@@ -134,7 +135,6 @@ import {
   enableTotp,
   spendRecovery,
   disableTotp,
-  listDeptAdmins,
   dashboard,
   lastActivityByOrder,
   decideAccessRequest,
@@ -174,6 +174,7 @@ import {
   scrubOrderDates,
   listOrderTags,
   qcSummary,
+  QC_SUMMARY_CHUNK_SIZE,
   setOrderTags,
   listAllTags,
   listStagesForOrders,
@@ -187,6 +188,7 @@ import {
   listBomLines,
   saveBomConfig,
   listOrderBom,
+  orderBomOf,
   applyBomConfig,
   clearOrderBom,
   listDispatchLines,
@@ -1448,17 +1450,68 @@ function guard(c: any, action: Action) {
   return null;
 }
 
-/** A dedicated floor delegation only applies to the floor the actor works on. */
-function floorAssignmentGrant(user: User, stage: StageKey, caps: Record<string, boolean>): boolean {
+/**
+ * The Access Control tick is already scoped to one floor. It authorizes the
+ * manager to delegate that floor's work even when the manager works elsewhere;
+ * the separate assignee check below still keeps every name on the right floor.
+ */
+function floorAssignmentGrant(_user: User, stage: StageKey, caps: Record<string, boolean>): boolean {
   const keys: Record<string, string> = { mat: 'assign_purchase', ps: 'assign_production',
     pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' };
-  const floor = STAGE_META.find((item) => item.key === stage)?.dept;
-  return !!keys[stage] && !!caps[keys[stage]] && !!floor &&
-    departmentsOf(user).some((d) => sameDept(d, floor));
+  return !!keys[stage] && !!caps[keys[stage]];
 }
 
-function designDelegationGrant(user: User, caps: Record<string, boolean>): boolean {
-  return !!caps.das && departmentsOf(user).some((dept) => sameDept(dept, 'Design'));
+/** The Design reassign tick delegates Design only, regardless of the actor's floor. */
+function designDelegationGrant(_user: User, caps: Record<string, boolean>): boolean {
+  return !!caps.das;
+}
+
+/**
+ * One assignment rule for the drawer, bulk tools, and AI actions.
+ *
+ * A scoped floor tick delegates that floor; otherwise a role with the stage
+ * capability may move a step only if it is already theirs or they are taking
+ * an unassigned step for themselves. Design's separate `das` tick delegates
+ * Design without also granting stage completion.
+ */
+function mayAssignStage(
+  user: User,
+  stage: StageKey,
+  caps: Record<string, boolean>,
+  current: readonly StageAssignee[],
+  wanted: readonly string[],
+): boolean {
+  const full = user.role === 'owner' || user.role === 'admin' || user.role === 'manager';
+  const onTeam = current.some((person) => person.sub === user.sub);
+  const selfClaim = current.length === 0 && wanted.length === 1 && wanted[0] === user.sub;
+  if (stage === 'des') {
+    return (full && (caps.des || caps.das))
+      || designDelegationGrant(user, caps)
+      || (!!caps.des && (onTeam || selfClaim));
+  }
+  return floorAssignmentGrant(user, stage, caps)
+    || (!!caps[stage] && (full || onTeam || selfClaim));
+}
+
+/** The source removed on acceptance, shared by the direct and AI request paths. */
+function stageRequestFrom(
+  kind: StageRequestKind,
+  current: readonly StageAssignee[],
+  requester: User,
+): StageAssignee[] {
+  if (kind !== 'transfer') return [];
+  return current.some((person) => person.sub === requester.sub)
+    ? current.filter((person) => person.sub === requester.sub)
+    : [...current];
+}
+
+/** Only an active, ordinary account on the step's own floor may hold the work. */
+function isEligibleStageAssignee(user: User | null | undefined, stage: StageKey): boolean {
+  if (!user || !user.active || !user.sub) return false;
+  const role = String(user.role || '').toLowerCase().replace(/[\s_-]+/g, '');
+  if (role === 'owner' || role === 'admin' || role === 'superadmin') return false;
+  const floor = STAGE_META.find((item) => item.key === stage)?.dept;
+  return !!floor && departmentsOf(user).some((dept) => sameDept(dept, floor));
 }
 
 /**
@@ -1624,6 +1677,10 @@ export type RosterPerson = {
   phone: string | null;
   sub: string | null;
   account: boolean;
+  /** The account role keeps administrative accounts out of assignee pickers. */
+  role?: string;
+  /** Explicit for the browser's assignee lists; manual names are never active accounts. */
+  active?: boolean;
   /** The stages this account may work, from Access control. */
   can?: string[];
 };
@@ -1642,7 +1699,8 @@ function rosterWithCaps(roster: RosterPerson[], users: User[], settings: any): R
   return roster.map((p) => {
     const u = p.sub ? bySub.get(String(p.sub)) : undefined;
     if (!u) return { ...p, can: [] as string[] };
-    const caps = capabilities(u, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept);
+    const caps = capabilities(u, settings.access, settings.accessPeople,
+      (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept, settings.accessGrants);
     return { ...p, can: stages.filter((k) => !!caps[k]) };
   });
 }
@@ -1670,16 +1728,8 @@ async function resolveUserRef(db: D1Database, ref: unknown): Promise<User | null
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** May this account work this step, by department or by a grant in Access control? */
-function hasStageAccess(u: User | null | undefined, stage: StageKey, settings: any): boolean {
-  if (!u) return false;
-  const caps = capabilities(u, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d: any) => d.key), settings.accessDept);
-  return !!caps[stage as Action];
-}
-
 /** Everyone in every department: accounts first, then names added by hand. */
-async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
-  const [people, users] = await Promise.all([listDeptPeople(db), listUsers(db)]);
+function rosterFrom(people: Awaited<ReturnType<typeof listDeptPeople>>, users: User[]): RosterPerson[] {
   const out: RosterPerson[] = [];
   for (const u of users) {
     if (!u.dept || !u.active) continue;
@@ -1689,10 +1739,11 @@ async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
       // and repeating it on every row of every snapshot is weight for nothing.
       id: 'acct-' + u.sub, dept: u.dept, ...(list.length > 1 ? { depts: list } : {}),
       name: u.name, email: u.email, phone: u.phone || null, sub: u.sub, account: true,
+      role: u.role, active: !!u.active,
     });
   }
   for (const p of people) {
-    out.push({ id: p.id, dept: p.dept, name: p.name, email: p.email, phone: p.phone, sub: p.sub, account: false });
+    out.push({ id: p.id, dept: p.dept, name: p.name, email: p.email, phone: p.phone, sub: p.sub, account: false, active: false });
   }
   // One account is one row. An account with several departments already carries
   // them in `depts`; a second row for the same sub drew the same name twice in
@@ -1704,6 +1755,11 @@ async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
     seen.add(p.sub);
     return true;
   });
+}
+
+async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
+  const [people, users] = await Promise.all([listDeptPeople(db), listUsers(db)]);
+  return rosterFrom(people, users);
 }
 
 /** First couple of names per department, for the pipeline labels. */
@@ -2099,12 +2155,46 @@ function managementAccessLists(users: User[], settings: Settings): Record<string
   }));
 }
 
+/** QC summaries for live orders, in bounded indexed chunks. */
+async function qcForOrders(db: D1Database, orders: Array<{ id: string }>) {
+  const ids = [...new Set(orders.map((o) => String(o.id || '')).filter(Boolean))];
+  const out: Record<string, any> = {};
+  for (let start = 0; start < ids.length; start += QC_SUMMARY_CHUNK_SIZE) {
+    Object.assign(out, await qcSummary(db, ids.slice(start, start + QC_SUMMARY_CHUNK_SIZE)));
+  }
+  return out;
+}
+
+/** The order-derived panels without loading the rest of the workspace snapshot. */
+async function derivedData(db: D1Database) {
+  const [settings, orders, stages, dispatches, peopleRows, users, lastActivity] = await Promise.all([
+    getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db),
+    listDeptPeople(db), listUsers(db), lastActivityByOrder(db),
+  ]);
+  const today = todayISO();
+  const roster = rosterFrom(peopleRows, users);
+  const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
+  return {
+    today,
+    settings,
+    users,
+    people: rosterWithCaps(roster, users, settings),
+    orders: enriched,
+    dashboard: dashboard(enriched, 16, settings, lastActivity),
+    workload: workload(enriched, users, today),
+    escalations: escalations(enriched, settings, today),
+  };
+}
+
 async function snapshot(c: any) {
   const env = c.env as Env;
   // Load the caller fresh: a PATCH may have just changed this account's own
   // department or role, and the middleware copy is from before that write.
   const user: User = (await getUser(env.DB, c.get('user').sub)) || c.get('user');
   const db = env.DB;
+  // Every table the snapshot is built from is independent of the others, so
+  // they are read in one batch: waiting for them one after another was a dozen
+  // sequential round trips in front of the first byte of the dashboard.
   const [settings, orders, stages, dispatches, stakeholders, users, fileCounts] = await Promise.all([
     getSettings(db),
     listOrderRows(db),
@@ -2114,16 +2204,19 @@ async function snapshot(c: any) {
     listUsers(db),
     attachmentCounts(db),
   ]);
-  const roster = await deptRoster(db);
-  const heads = headsFrom(roster);
-  const tags = await listOrderTags(db);
-  const qc = await qcSummary(db);
-  // The configurations and the sheets already sold. Two queries for the whole
-  // workspace, not one per configuration: a desk that lists twenty sheets must
-  // not cost twenty reads, and the sheet itself is small next to the order book.
-  const [bomConfigs, bomLines, bomOrders, shipLines, payments] = await Promise.all([
+  // The rest of the workspace rides beside the audit-trail read. `deptRoster`
+  // used to read `users` and `dept_people` on its own, so the roster is built
+  // from the rows already in memory here.
+  const [peopleRows, tags, qc, lastActivity, bomConfigs, bomLines, bomOrders, shipLines, payments, allTags] = await Promise.all([
+    listDeptPeople(db),
+    listOrderTags(db),
+    qcForOrders(db, orders),
+    lastActivityByOrder(db),
     listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
+    listAllTags(db),
   ]);
+  const roster = rosterFrom(peopleRows, users);
+  const heads = headsFrom(roster);
   // Said out loud rather than left to chance: the BOM and the manifests are two
   // dead weights on every poll when the shop has not started using them, and a
   // snapshot is parsed by every open tab every twenty seconds. One boolean each,
@@ -2161,21 +2254,28 @@ async function snapshot(c: any) {
   // does not get a second opinion about which day it is.
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, heads, today);
+  // The per-person tables are read beside the dashboard's own arithmetic, and
+  // the two-step flag comes from the account row already in memory, not a
+  // second query for a column `listUsers` has already selected.
+  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+  const [accessRequests, outbox, myAlerts, myReads, stageRequests, twoStepEnabled] = await Promise.all([
+    listAccessRequests(db, 60, caps.users ? undefined : user.sub),
+    listNotifications(db, 40, caps.users ? undefined : user.sub),
+    listAlerts(db, user.sub, 40),
+    readNotificationIds(db, user.sub),
+    // Offers of work waiting on an answer. A few rows at most, and the whole
+    // team needs to see who is being asked, not only the person asked.
+    listStageRequests(db, null, 200),
+    // Read beside the rest instead of after it: it is one indexed row and it
+    // used to be a sequential round trip in front of the dashboard.
+    twoStepOn(db, user.sub),
+  ]);
   // The audit trail, read once for the whole book: the attention list needs to
   // say how long each late order has sat untouched, and asking per order would
   // be twelve queries to draw one card.
-  const dash = dashboard(enriched, 16, settings, await lastActivityByOrder(db));
-  const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
-  // Admins see every request; everyone else only sees their own.
-  const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
+  const dash = dashboard(enriched, 16, settings, lastActivity);
   const loads = workload(enriched, users, today);
   const escalationList = escalations(enriched, settings, today);
-  const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
-  const myAlerts = await listAlerts(db, user.sub, 40);
-  const myReads = await readNotificationIds(db, user.sub);
-  // Offers of work waiting on an answer. A few rows at most, and the whole team
-  // needs to see who is being asked, not only the person asked.
-  const stageRequests = await listStageRequests(db, null, 200);
   // `seq` travels with the snapshot so the first poll after a load is a delta.
   // Without it the client had no cursor, asked without one, and was handed the
   // whole workspace a second time - one extra full read per page load, for
@@ -2183,6 +2283,7 @@ async function snapshot(c: any) {
   const known = c.get('revRow') as RevisionRow | undefined;
   const revision = known ? String(known.n ?? 0) : await revisionToken(db);
   const seq = known && Number.isFinite(Number(known.events_seq)) ? Number(known.events_seq) : await newestSeq(db);
+  const mayEditMatrix = canEditAccess(user, settings.accessPeople, settings.accessDept);
   return {
     revision,
     seq,
@@ -2191,7 +2292,7 @@ async function snapshot(c: any) {
     // from a rule the page works out for itself.
     me: {
       ...user,
-      accessControl: canEditAccess(user, settings.accessPeople, settings.accessDept),
+      accessControl: mayEditMatrix,
     },
     // An admin account that has not switched on two-step sign-in is told so,
     // once per snapshot. The screen holds that person at the setup card and
@@ -2202,10 +2303,10 @@ async function snapshot(c: any) {
     // phone must still be able to get in and fix it. The app is what holds the
     // person to it; the API is theirs anyway.
     security: {
-      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !(await twoStepOn(c.env.DB, user.sub)),
+      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !twoStepEnabled,
     },
     capabilities: caps,
-    ...(canEditAccess(user, settings.accessPeople, settings.accessDept)
+    ...(mayEditMatrix
       ? { accessPersonCaps: managementAccessLists(users, settings) } : {}),
     settings,
     // `files` is the count of what is attached to the order - the desk shows it
@@ -2226,7 +2327,7 @@ async function snapshot(c: any) {
       .filter((o: any) => !o.owner_sub)
       .map((o: any) => ({ id: o.id, customer: o.customer, sales_owner: o.sales_owner }))
       .slice(0, 200),
-    tags: await listAllTags(db),
+    tags: allTags,
     // The bill of material, as the design floor keeps it, plus the sheet each
     // order was actually sold on. A workspace with no configurations sends empty
     // maps, which is exactly what the screen draws for a shop that has not
@@ -2325,11 +2426,51 @@ async function snapshot(c: any) {
 
 // ---------------------------------------------------------------- session
 app.get('/api/me', async (c) => {
-  const s = await snapshot(c);
-  return c.json({ me: s.me, capabilities: s.capabilities, meta: s.meta });
+  // This endpoint returns the caller's card only; the workspace payload is served
+  // separately by `/api/bootstrap`. Avoid rebuilding and discarding that snapshot.
+  const env = c.env as Env;
+  const db = env.DB;
+  const cached: User = c.get('user');
+  const [fresh, settings, users] = await Promise.all([
+    getUser(db, cached.sub),
+    getSettings(db),
+    listUsers(db),
+  ]);
+  const user: User = fresh || cached;
+  const mayEditMatrix = canEditAccess(user, settings.accessPeople, settings.accessDept);
+  const caps = capabilities(user, settings.access, settings.accessPeople,
+    (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+  const accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
+  return c.json({
+    me: { ...user, accessControl: mayEditMatrix },
+    capabilities: caps,
+    meta: {
+      stages: STAGE_META,
+      pages: PAGES,
+      depts: deptChoicesFor(users),
+      roles: ROLES,
+      accessRoles: Object.keys(settings.access),
+      customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
+      pendingRequests: accessRequests.filter((r) => r.status === 'pending').length,
+      aiConfigured: !!env.OPENAI_API_KEY,
+      channels: {
+        email: !!env.RESEND_API_KEY,
+        whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),
+        webhook: !!settings.notify.webhook,
+      },
+    },
+  });
 });
 
 app.get('/api/bootstrap', async (c) => c.json(await snapshot(c)));
+
+// Recompute only the order-derived panels after a delta. The client already has
+// its patched rows; returning a whole bootstrap here reread every ancillary
+// table (BOM, notes, QC, alerts, payments) merely to refresh three summaries.
+app.get('/api/derived', async (c) => {
+  const data = await derivedData(c.env.DB);
+  return c.json({ today: data.today, dashboard: data.dashboard, workload: data.workload, escalations: data.escalations });
+});
 
 // A visible, active browser marks the current quarter-minute. The key is per
 // user and UTC minute, not tab or device, so concurrent tabs cannot double count.
@@ -2622,7 +2763,7 @@ async function openDesignAlreadyDone(c: any, id: string, by: User, conf: string 
  * list back because "Design is already done" is only a fact when somebody's
  * name is on it.
  */
-async function resolveStageTeam(db: D1Database, subs: any): Promise<StageAssignee[]> {
+async function resolveStageTeam(db: D1Database, stage: StageKey, subs: any): Promise<StageAssignee[]> {
   const wanted = (Array.isArray(subs) ? subs : [])
     .map((s: any) => String(s || '').trim())
     .filter(Boolean)
@@ -2630,14 +2771,14 @@ async function resolveStageTeam(db: D1Database, subs: any): Promise<StageAssigne
   const people: StageAssignee[] = [];
   for (const sub of wanted) {
     const p = await getUser(db, sub);
-    if (p && p.active) people.push({ sub: p.sub, name: p.name || p.email || null });
+    if (isEligibleStageAssignee(p, stage)) people.push({ sub: p!.sub, name: p!.name || p!.email || null });
   }
   return people;
 }
 
 /** The designers picked at intake, on the Design step before anyone is asked. */
 async function seedStageTeam(db: D1Database, id: string, stage: StageKey, subs: any, by: User) {
-  const people = await resolveStageTeam(db, subs);
+  const people = await resolveStageTeam(db, stage, subs);
   if (people.length) await assignStage(db, id, stage, people, by.sub);
 }
 
@@ -2657,7 +2798,7 @@ app.post('/api/orders', async (c) => {
   // Names given with a drawing still to be made are kept too: the order is then
   // that designer's work, not the pool's, and it appears on their desk already.
   const designDone = String(body.design_ready || '') === 'yes';
-  const designTeam = await resolveStageTeam(c.env.DB, body.designers);
+  const designTeam = await resolveStageTeam(c.env.DB, 'des', body.designers);
   if (designDone && !designTeam.length) {
     return c.json({
       error: 'designers_required',
@@ -2708,12 +2849,16 @@ app.patch('/api/orders/:id', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
   const id = c.req.param('id');
-  const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
-  if (!exists) return c.json({ error: 'not_found' }, 404);
+  const order = await c.env.DB.prepare('SELECT created_by FROM orders WHERE id = ?').bind(id).first<{ created_by: string | null }>();
+  if (!order) return c.json({ error: 'not_found' }, 404);
+  const u: User = c.get('user');
+  if (!order.created_by || order.created_by !== u.sub) {
+    return c.json({ error: 'creator_only', message: 'Only the person who created this order can edit it.' }, 403);
+  }
   const body = await jsonBody(c);
   const designDone = String(body.design_ready || '') === 'yes';
   const wanted = designDone && Array.isArray(body.designers)
-    ? await resolveStageTeam(c.env.DB, body.designers) : [];
+    ? await resolveStageTeam(c.env.DB, 'des', body.designers) : [];
   if (designDone && Array.isArray(body.designers) && !wanted.length) {
     return c.json({
       error: 'designers_required',
@@ -2728,8 +2873,7 @@ app.patch('/api/orders/:id', async (c) => {
     const typed = String(edit.sales_owner || '').trim();
     edit.owner_sub = typed ? await resolveOrderOwner(c.env.DB, { sales_owner: typed }, c.get('user')) : null;
   }
-  await saveOrder(c.env.DB, id, edit, c.get('user').sub, false);
-  const u: User = c.get('user');
+  await saveOrder(c.env.DB, id, edit, u.sub, false);
   // The intake answer is not a note: a drawing that was made before the order
   // and is only now being recorded takes its place on the pipeline here, and
   // only once - an order whose Design is already finished keeps its date.
@@ -2863,7 +3007,7 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   // Whoever closes a step was on it: marking a stage done by hand is also the
   // act of accepting it, so the name the shop reads afterwards is a real one
   // rather than "the department".
-  if (d && stage !== 'sal' && !onStage.some((p) => p.sub === u.sub)) {
+  if (d && stage !== 'sal' && !onStage.some((p) => p.sub === u.sub) && isEligibleStageAssignee(u, stage)) {
     await assignStage(c.env.DB, id, stage,
       [...onStage, { sub: u.sub, name: u.name || u.email || null }].slice(0, 12), u.sub);
   }
@@ -3093,6 +3237,9 @@ app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
   const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);
   const u: User = c.get('user');
+  if (!isEligibleStageAssignee(u, stage)) {
+    return c.json({ error: 'wrong_dept', message: 'Only an active member of this stage’s department can accept it' }, 403);
+  }
   const row = await c.env.DB
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, stage)
@@ -3110,10 +3257,9 @@ app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
 /**
  * Design approval says no, in words.
  *
- * "Need changes" is not a tick that clears a date: the designer has to know
- * what to fix. The note is required, it is mailed to the designers who
- * submitted the drawing, and it stays on the row after the fix so the history
- * keeps what was actually asked. The design stage reopens with it.
+ * "Need Changes" is not a tick that clears a date: the designer has to know
+ * what to fix. The TL selects one assigned designer; the note and recipient are
+ * stored with the approval record while the shared assignment list stays intact.
  */
 app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   const denied = guard(c, 'apr');
@@ -3126,30 +3272,37 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   if (!note || note.trim().length < 3) {
     return c.json({ error: 'note_required', message: 'Write what needs to change - the designer only sees this note.' }, 400);
   }
-  const u: User = c.get('user');
-  // The design goes back to the people who worked it; if nobody had accepted
-  // it, every designer hears, because somebody has to pick it up.
+  const toSub = str(body.to_sub, 200);
+  if (!toSub) {
+    return c.json({ error: 'recipient_required', message: 'Choose the designer responsible for this change.' }, 400);
+  }
+  const target = await getUser(c.env.DB, toSub);
+  if (!isEligibleStageAssignee(target, 'des')) {
+    return c.json({ error: 'invalid_recipient', message: 'Choose an active member of the Design team.' }, 400);
+  }
   const desRow = await c.env.DB
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, 'des')
     .first<any>();
   const designers = readAssignees(desRow);
+  if (!designers.some((person) => person.sub === toSub)) {
+    return c.json({ error: 'recipient_not_assigned', message: 'Choose an active designer already assigned to this order.' }, 400);
+  }
+  const u: User = c.get('user');
+  // Keep the existing shared assignment list intact. The selected recipient is
+  // stored with the change request and is the only designer notified and shown
+  // the rework in their personal queue.
   await setStage(c.env.DB, id, 'des', null, null, u.sub, null);
-  await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub);
+  await setStageApproval(c.env.DB, id, 'apr', 'changes', note.trim(), u.sub, toSub);
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'changes_requested',
-    `Design changes requested: ${note.trim()}`);
+    `Design changes requested for ${target?.name || target?.email || toSub}: ${note.trim()}`);
   // Production may already be cutting: after `ps` has started, a design change
   // is a late change - the shed hears, and the decision (pause or continue)
   // belongs to Production. No-op while production has not started.
   await flagLateChange(c, id, 'apr', note.trim(), u);
   const settings = await getSettings(c.env.DB);
-  const people = await listUsers(c.env.DB);
-  const targets = designers.length
-    ? people.filter((p) => designers.some((d) => d.sub === p.sub))
-    : people.filter((p) => p.active && sameDept('Design', departmentOf(p)));
-  for (const t of targets) {
-    if (t.sub === u.sub || mailSilent(settings, t)) continue;
-    await notifyUser(c, t, 'Design changes needed',
+  if (target && target.sub !== u.sub && !mailSilent(settings, target)) {
+    await notifyUser(c, target, 'Design changes needed',
       `${id} - ${note.trim().slice(0, 240)}`, id).catch(() => {});
   }
   return c.json({ ok: true, ...await receipt(c) });
@@ -3234,12 +3387,10 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
 app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   const stage = c.req.param('stage') as StageKey;
   if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
-  // A floor assignment tick delegates that floor only; it does not grant the
-  // broader cross-floor authority held by existing stage/full-role workflows.
-  let floorDelegationOnly = false;
   // On Design there are two ways in: working the drawing (`des`) and moving it
   // between designers (`das`). A TL who approves drawings does not have to be
-  // the person who ticks the design off.
+  // the person who ticks the design off. Assignment ticks are floor-scoped in
+  // Access Control and do not require the manager to belong to that floor.
   if (stage === 'des') {
     const caps: Record<string, boolean> = c.get('caps') || {};
     if (!caps.des && !caps.das) return guard(c, 'des');
@@ -3250,9 +3401,6 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     if (!tl) {
       const denied = guard(c, stage as Action);
       if (denied) return denied;
-    } else {
-      const full = ['owner', 'admin', 'manager'].includes(user.role);
-      floorDelegationOnly = !(full && caps[stage]);
     }
   }
   const id = c.req.param('id');
@@ -3261,7 +3409,6 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
 
   const me: User = c.get('user');
   const body = await jsonBody(c);
-  const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
   const row = await c.env.DB
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, stage)
@@ -3288,30 +3435,17 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   }
 
   const actorCaps: Record<string, boolean> = c.get('caps') || {};
-  const onTeam = current.some((person) => person.sub === me.sub);
-  const selfClaim = current.length === 0 && wanted.length === 1 && wanted[0] === me.sub;
-  if (stage === 'des') {
-    const fullDesign = full && (actorCaps.des || actorCaps.das);
-    if (!fullDesign && !designDelegationGrant(me, actorCaps) && !(actorCaps.des && (onTeam || selfClaim))) {
-      return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
-    }
-  } else if (!floorAssignmentGrant(me, stage, actorCaps) &&
-      !(actorCaps[stage] && (full || onTeam || selfClaim))) {
-    return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
+  if (!mayAssignStage(me, stage, actorCaps, current, wanted)) {
+    return c.json({ error: 'forbidden', message: stage === 'des'
+      ? 'You cannot assign Design work to somebody else'
+      : 'You cannot assign this work to somebody else' }, 403);
   }
   const next: StageAssignee[] = [];
-  const stageSettings = await getSettings(c.env.DB);
   for (const sub of [...new Set(wanted)].slice(0, 12)) {
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    const floor = STAGE_META.find((m) => m.key === stage)?.dept;
-    if (floorDelegationOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
-      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
-    }
-    // Any shared department, or somebody an admin has given this step to in
-    // Access control - that is the point of granting Management Design work.
-    if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, stageSettings)) {
-      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
+    if (!isEligibleStageAssignee(target, stage)) {
+      return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     next.push({ sub: target.sub, name: target.name || target.email || null });
   }
@@ -3374,8 +3508,8 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
     if (onStage.some((p) => p.sub === sub)) continue;
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!full && !sameDept(target.dept, me.dept) && !hasStageAccess(target, stage, settings)) {
-      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
+    if (!isEligibleStageAssignee(target, stage)) {
+      return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     targets.push({ sub: target.sub, name: target.name || target.email || null });
   }
@@ -3385,7 +3519,7 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
 
   // A transfer names the hand that lets go: the caller's own name when they are
   // on the step, otherwise the whole team, so accepting moves it off all of them.
-  const from = kind === 'transfer' ? (onStage.some((p) => p.sub === me.sub) ? onStage.filter((p) => p.sub === me.sub) : onStage) : [];
+  const from = stageRequestFrom(kind, onStage, me);
   const { created, skipped } = await createStageRequests(c.env.DB, id, stage, kind, from, targets, me);
   const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'stage_request',
@@ -3420,13 +3554,23 @@ async function answerStageRequest(c: any, yes: boolean) {
   const label = STAGE_META.find((m) => m.key === req.stage)?.label || req.stage;
 
   if (yes) {
+    const target = await getUser(c.env.DB, req.to_sub);
+    if (!(STAGES as readonly string[]).includes(req.stage) || !isEligibleStageAssignee(target, req.stage as StageKey)) {
+      return c.json({
+        error: 'assignee_no_longer_eligible',
+        message: 'This account is no longer active on the stage’s department team. Ask for a new assignment.',
+      }, 409);
+    }
     const row = await c.env.DB
       .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
       .bind(req.order_id, req.stage)
       .first<any>();
     let list = readAssignees(row);
-    // A transfer moves the work: the hand that let go is taken off the step.
-    if (req.kind === 'transfer' && req.from_sub) list = list.filter((p) => p.sub !== req.from_sub);
+    // A transfer moves the work: remove the named hand, or the whole team when
+    // the request was made on behalf of a shared step. Assign requests add only.
+    if (req.kind === 'transfer') {
+      list = req.from_sub ? list.filter((p) => p.sub !== req.from_sub) : [];
+    }
     if (!list.some((p) => p.sub === req.to_sub)) list.push({ sub: req.to_sub, name: req.to_name || me.name || null });
     await assignStage(c.env.DB, req.order_id, req.stage, list, me.sub, { offeredAt: req.created_at, offeredBy: req.created_by });
   }
@@ -3979,8 +4123,7 @@ app.post('/api/orders/:id/bom/paste', async (c) => {
 /** The order's sheet, with what it weighs and what it is worth. */
 app.get('/api/orders/:id/bom', async (c) => {
   const id = c.req.param('id');
-  const all = await listOrderBom(c.env.DB);
-  const lines = all[id] || [];
+  const lines = await orderBomOf(c.env.DB, id);
   const body = c.req.query();
   const totals = bomTotals(lines as BomLine[], {
     tables: Number(body.tables) || 1,
@@ -4354,8 +4497,7 @@ app.post('/api/outside', async (c) => {
   // The weight comes from the order's BOM, not from a column on the order: an
   // order is priced in MT but its steel is itemised on the sheet, and the sheet
   // is the only place the kg actually exists.
-  const bomAll = await listOrderBom(c.env.DB);
-  const orderLines = (bomAll[orderId] || []) as BomLine[];
+  const orderLines = (await orderBomOf(c.env.DB, orderId)) as BomLine[];
   const orderKg = orderLines.length
     ? bomTotals(orderLines, { tables: Number((body && body.tables) || 1) || 1 }).weightKg
     : 0;
@@ -4802,16 +4944,8 @@ app.get('/api/sales/board', async (c) => {
     return String(o.created_at || '').slice(0, 10);
   };
 
-  // The order book carries only what its own columns say. The account that
-  // brought each order is keyed on top of it here rather than read off the row,
-  // because an order written before `owner_sub` existed has none - and the
-  // backfill is allowed to decline to guess.
-  const ownerSubs = await c.env.DB
-    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
-    .all<any>().catch(() => ({ results: [] as any[] }));
-  const subOf = new Map<string, string>(
-    ((ownerSubs && (ownerSubs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
-  );
+  // The order query already carries owner_sub; avoid reading that same book a
+  // second time just to build an attribution map.
   const deals: DealRow[] = ((orderRows || []) as any[]).map((o) => {
     const lead = leadByOrder.get(String(o.id));
     const money = dealValue({
@@ -4821,7 +4955,7 @@ app.get('/api/sales/board', async (c) => {
     });
     // Attribution: the account on the order, else the account on the lead that
     // became it, else the typed name resolved through the refusing attributor.
-    const sub = String(subOf.get(String(o.id)) || (lead && lead.owner_sub) || '').trim()
+    const sub = String(o.owner_sub || (lead && lead.owner_sub) || '').trim()
       || who.subFor(String(o.sales_owner || ''));
     return {
       id: String(o.id),
@@ -5757,7 +5891,9 @@ app.get('/api/sales/team', async (c) => {
   const denied = salesDenied(c);
   if (denied) return denied;
   const [userRows, deals] = await Promise.all([
-    listUsers(c.env.DB), listOrderRows(c.env.DB),
+    listUsers(c.env.DB),
+    c.env.DB.prepare('SELECT owner_sub, sales_owner FROM orders').all<any>()
+      .then((r) => r.results || []).catch(() => [] as any[]),
   ]);
   // The same rule as the board: the sales team is the Sales department, not
   // everybody who can open the page. An admin who can read every desk is not a
@@ -5766,14 +5902,8 @@ app.get('/api/sales/team', async (c) => {
     .filter((u) => onSalesTeam(u));
   const who = attributor(people.map((u) => ({ sub: String(u.sub), name: u.name, email: u.email })));
   const dealsBy = new Map<string, number>();
-  const subs = await c.env.DB
-    .prepare('SELECT id, owner_sub FROM orders WHERE owner_sub IS NOT NULL')
-    .all<any>().catch(() => ({ results: [] as any[] }));
-  const subOf = new Map<string, string>(
-    ((subs && (subs as any).results) || []).map((r: any) => [String(r.id), String(r.owner_sub)]),
-  );
   for (const o of (deals || []) as any[]) {
-    const sub = String(subOf.get(String(o.id)) || '').trim() || who.subFor(String(o.sales_owner || ''));
+    const sub = String(o.owner_sub || '').trim() || who.subFor(String(o.sales_owner || ''));
     if (sub) dealsBy.set(sub, (dealsBy.get(sub) || 0) + 1);
   }
   return c.json({
@@ -6316,8 +6446,8 @@ function paymentView(row: any, payments: any[]) {
  */
 app.get('/api/orders/:id/pay', async (c) => {
   const id = c.req.param('id');
-  const rows = await listOrderRows(c.env.DB);
-  const row = rows.find((r: any) => String(r.id) === String(id)) as any;
+  const raw = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  const row = raw ? scrubOrderDates(raw) : null;
   if (!row) return c.json({ error: 'not_found', message: 'No such order' }, 404);
   const payments = await paymentsOf(c.env.DB, id);
   const out = paymentView(row, payments);
@@ -6410,19 +6540,20 @@ function shipLineOut(line: any) {
  * answer is simply what the lorries carried.
  */
 async function orderBalance(db: D1Database, orderId: string) {
-  const [bom, lines] = await Promise.all([listOrderBom(db), listDispatchLines(db)]);
-  const order = await db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>();
+  const [sheetRows, order, lines] = await Promise.all([
+    orderBomOf(db, orderId),
+    db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>(),
+    db.prepare(`SELECT l.line_no, l.part_code, l.component, l.section, l.finish,
+                       l.length_m, l.qty, l.unit, l.remark
+                  FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id
+                 WHERE d.order_id = ? ORDER BY d.id, l.line_no`)
+      .bind(orderId).all<ShipLine>(),
+  ]);
   const tables = Math.max(1, Number(order?.tables) || 1);
   // One table's sheet, multiplied by how many tables the order is: the sheet is
   // written for one, and an order for six is that sheet six times over.
-  const sheet = (bom[orderId] || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
-  // Only the dispatches belonging to THIS order count against it.
-  const mine = await db.prepare('SELECT id FROM dispatches WHERE order_id = ?').bind(orderId).all<{ id: string }>();
-  const ids = new Set((mine.results || []).map((r) => r.id));
-  const forOrder: ShipLine[] = Object.entries(lines)
-    .filter(([dispatchId]) => ids.has(dispatchId))
-    .flatMap(([, rows]) => rows as ShipLine[]);
-  return { balance: shipBalance(sheet as any, forOrder), sheet, tables };
+  const sheet = (sheetRows || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
+  return { balance: shipBalance(sheet as any, (lines.results || []) as ShipLine[]), sheet, tables };
 }
 
 /** Put the manifest on a dispatch, or read it back. */
@@ -8487,7 +8618,7 @@ app.post('/api/import', async (c) => {
       const team: StageAssignee[] = [];
       for (const ref of namedDesigners) {
         const target = await resolveUserRef(c.env.DB, ref);
-        if (target && target.active) team.push({ sub: target.sub, name: target.name || target.email || null });
+        if (isEligibleStageAssignee(target, 'des')) team.push({ sub: target!.sub, name: target!.name || target!.email || null });
       }
       if (team.length) await assignStage(c.env.DB, id, 'des', team, u.sub);
       // The sheet's own answer decides it here too: a batch whose drawings are
@@ -9100,6 +9231,14 @@ async function aiCachePut(db: D1Database, key: string, text: string, model?: str
     .run();
 }
 
+/** Give back a briefing claim that was taken but produced no mail. */
+async function releaseDigestClaim(db: D1Database, sub: string, day: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM mail_log WHERE sub = ? AND day = ? AND kind = 'digest' AND status = 'sending'")
+    .bind(sub, day)
+    .run();
+}
+
 async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
   const [settings, orders, stages, dispatches, users] = await Promise.all([
     getSettings(db),
@@ -9146,9 +9285,28 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
   // went to four people instead of six.
   const quiet: string[] = [];
   const out = { skipped: '', sent: 0, failed: 0, people: active.length, quiet: 0, firsts: 0, day: today, hour, results: [] as any[] };
+  const runIndex = digestIndex(enriched);
   for (const u of active) {
-    let payload = buildDigest(u, enriched, settings, users, today, { notice, origin: mailOrigin(env) });
-    if (!payload) continue;
+    // Claim first, then build. The cron ticks every five minutes and used to
+    // rebuild the whole briefing for every person on every tick just to be told
+    // the claim had already been taken - the most expensive no-op in the
+    // Worker. The claim is the lock, so taking it before the work is the same
+    // answer for less: `payload.to` is only ever `u.email`, which the active
+    // filter above has already required.
+    if (!opts.force) {
+      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'digest', to: String(u.email) });
+      if (!claimed) {
+        out.results.push({ sub: u.sub, to: u.email, status: 'already sent today' });
+        continue;
+      }
+    }
+    let payload = buildDigest(u, enriched, settings, users, today, { notice, origin: mailOrigin(env), index: runIndex });
+    if (!payload) {
+      // No address on the row (or nothing to write): release the claim so a
+      // slot is not spent on a mail that was never built.
+      if (!opts.force) await releaseDigestClaim(db, u.sub, today);
+      continue;
+    }
     // Their first briefing is written as one, and that flag has to survive the
     // rebuild below or the mail loses the sentence that explains itself.
     let isFirst = false;
@@ -9163,6 +9321,10 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // After that the rule applies as written.
       if (await mailEverSent(db, u.sub)) {
         quiet.push(payload.name);
+        // The claim taken above is released: this is not a mail, so it must not
+        // hold the one-per-day slot and stop a real briefing going out if work
+        // arrives later in the day.
+        if (!opts.force) await releaseDigestClaim(db, u.sub, today);
         // Recorded, because the card used to work this out by reading the whole
         // order book again on a five-minute timer. A separate kind, never
         // `digest`: this is not a mail, so it must not claim the one-per-day
@@ -9177,7 +9339,7 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // not read like the "nothing on you" mail the rule exists to prevent.
       out.firsts++;
       isFirst = true;
-      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice, origin: mailOrigin(env) }) || payload;
+      payload = buildDigest(u, enriched, settings, users, today, { first: true, notice, origin: mailOrigin(env), index: runIndex }) || payload;
     }
 
     // The opening line. Facts are the ones the mail already carries; the
@@ -9203,22 +9365,13 @@ async function runDigest(env: Env, db: D1Database, opts: { force?: boolean } = {
       // is the sentence the rules wrote - so switching the assistant off changes
       // the wording of one line and nothing else about the mail.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: text || payload.focus.fallback, origin: mailOrigin(env),
+        first: isFirst, notice, focus: text || payload.focus.fallback, origin: mailOrigin(env), index: runIndex,
       }) || payload;
     } else if (payload.focus) {
       // No assistant, by choice or for lack of a key: the same line, plainly.
       payload = buildDigest(u, enriched, settings, users, today, {
-        first: isFirst, notice, focus: payload.focus.fallback, origin: mailOrigin(env),
+        first: isFirst, notice, focus: payload.focus.fallback, origin: mailOrigin(env), index: runIndex,
       }) || payload;
-    }
-    if (!opts.force) {
-      // Claim first, then send. With force the operator is explicitly asking for
-      // a second copy, so the claim is skipped.
-      const claimed = await claimMail(db, { sub: u.sub, day: today, kind: 'digest', to: payload.to });
-      if (!claimed) {
-        out.results.push({ sub: u.sub, to: payload.to, status: 'already sent today', subject: payload.subject });
-        continue;
-      }
     }
     const r = await sendMail(env, settings, payload, `digest:${u.sub}:${today}`, undefined, { sub: u.sub, kind: 'digest', day: today });
     await logMail(db, {
@@ -9316,14 +9469,15 @@ async function eventSweepNeedsRun(db: D1Database, settings: Settings): Promise<b
  *     point of having the stage.
  */
 async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean; ctx?: ExecutionContext } = {}) {
-  const [settings, orders, stages, dispatches, users] = await Promise.all([
+  const [settings, orders, stages, dispatches, users, people] = await Promise.all([
     getSettings(db),
     listOrderRows(db),
     listStageRows(db),
     listDispatchRows(db),
     listUsers(db),
+    listDeptPeople(db),
   ]);
-  const roster = await deptRoster(db);
+  const roster = rosterFrom(people, users);
   const today = todayISO();
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   // Same mute list as the briefing: a person switched off in Settings should
@@ -9338,6 +9492,21 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       deptAdmins.set(key, [...(deptAdmins.get(key) || []), u]);
     }
   }
+  // A person's capabilities are the same for every order in this sweep, so they
+  // are worked out once per person rather than once per unclaimed step: with a
+  // full order book that was hundreds of capability maps per tick, each one
+  // walking the whole access matrix forty times, for one answer. Per-sweep map
+  // only - nothing survives the call. `head` is the variable name the access
+  // test pins on the loop below.
+  const capsBySub = new Map<string, Record<string, boolean>>();
+  const capsFor = (head: User) => {
+    const cached = capsBySub.get(String(head.sub));
+    if (cached) return cached;
+    const caps = capabilities(head, settings.access, settings.accessPeople,
+      (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    capsBySub.set(String(head.sub), caps);
+    return caps;
+  };
 
   const raised: { sub: string; kind: string; order: string; title: string; body: string; channel: string[] }[] = [];
   const queued: any[] = [];
@@ -9388,8 +9557,7 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
       const age = handed ? Math.floor((Date.now() - new Date(handed + 'T00:00:00Z').getTime()) / 86400000) : 0;
       if (age >= grace) {
         for (const head of active) {
-          const caps = capabilities(head, settings.access, settings.accessPeople,
-            (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+          const caps = capsFor(head);
           if (!caps[stageKey as Action]) continue;
           const fresh = await raiseAlert(db, {
             sub: head.sub, orderId: o.id, kind: 'unclaimed',
@@ -9398,8 +9566,18 @@ async function runAlertSweep(env: Env, db: D1Database, opts: { dryRun?: boolean;
             stage: stageKey,
           });
           if (fresh) {
-            await notifyUser(c, head, `${label} has nobody on it: ${o.customer || o.id}`,
-              `${o.id} - nobody has accepted ${label} in ${age} day(s).`, o.id).catch(() => {});
+            // The bell is written for the same reason the overdue branches write
+            // theirs, and the delivery below is in-app only: alert email is sent
+            // once per fact from the chase loop above, so letting the outbox
+            // mail it too would put two envelopes in one inbox for one fact.
+            await notifyUser(
+              { env, executionCtx: opts.ctx } as any,
+              head,
+              `${label} has nobody on it: ${o.customer || o.id}`,
+              `${o.id} - nobody has accepted ${label} in ${age} day(s).`,
+              o.id,
+              { ...settings, notify: { ...settings.notify, email: false } },
+            ).catch(() => {});
           }
         }
       }
@@ -9540,6 +9718,19 @@ async function setCursor(db: D1Database, key: string, value: number): Promise<vo
 }
 
 /** How many mails of one family this person has already had today. */
+/** Today's mail counts for every person with a row of this family: one read for
+ * the whole sweep instead of one per person per fact, which on a busy morning
+ * was dozens of round trips for two numbers per mailbox. */
+async function mailCountsByPrefix(db: D1Database, day: string, prefix: string): Promise<Map<string, number>> {
+  const { results } = await db
+    .prepare('SELECT sub, COUNT(*) AS n FROM mail_log WHERE day = ? AND kind LIKE ? GROUP BY sub')
+    .bind(day, prefix.replace(/[%_]/g, '') + '%')
+    .all<{ sub: string; n: number }>();
+  const out = new Map<string, number>();
+  for (const r of results || []) out.set(String(r.sub), Number(r.n) || 0);
+  return out;
+}
+
 async function mailCountByPrefix(db: D1Database, sub: string, day: string, prefix: string): Promise<number> {
   const row = await db
     .prepare('SELECT COUNT(*) AS n FROM mail_log WHERE sub = ? AND day = ? AND kind LIKE ?')
@@ -9649,6 +9840,9 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       const roundup = new Map<string, { user: User; facts: SecurityFact[] }>();
       const failedBefore = out.failed;
       let lastOk = cur.value;
+      // Read once, lazily: this tick's counts, updated as mails go out so the
+      // fourth warning is the last one sent one-by-one.
+      let secCounts: Map<string, number> | null = null;
       for (const row of rows) {
         const fact = securityFactOf(row);
         // An audit row that is not a security fact is ordinary work: skip it
@@ -9663,9 +9857,11 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           // A busy day can produce a dozen real warnings. The first four go out
           // one by one - they are the ones that matter - and the rest are
           // collected into an hourly round-up so the mailbox stays readable.
-          const highToday = fact.severity === 'high'
-            ? await mailCountByPrefix(db, r.sub, today, 'evt:sec:')
-            : 0;
+          let highToday = 0;
+          if (fact.severity === 'high') {
+            if (!secCounts) secCounts = await mailCountsByPrefix(db, today, 'evt:sec:');
+            highToday = secCounts.get(String(r.sub)) || 0;
+          }
           if (fact.severity === 'high' && highToday < 4) {
             const isSystem = fact.type === 'system_error';
             const payload = buildEventMail(user, settings, {
@@ -9691,7 +9887,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
             const status = await sendEventMail(env, settings, user, payload,
               securityMailKey(r.sub, today, fact, fact.type === 'system_error' ? bucketKey(String(fact.at), 120) : ''),
               'security', today);
-            if (status === 'sent') { out.security++; out.sent++; } 
+            if (status === 'sent') { out.security++; out.sent++; if (secCounts) secCounts.set(String(r.sub), (secCounts.get(String(r.sub)) || 0) + 1); }
             else if (status === 'failed') { out.failed++; break; }
           } else {
             const key = securityRoundupKey(r.sub, today, hour);
@@ -9768,8 +9964,9 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           batches.set(key, slot);
         }
       }
+      const salesCounts = batches.size ? await mailCountsByPrefix(env.DB, today, 'evt:sales:') : new Map<string, number>();
       for (const [key, slot] of batches) {
-        const already = await mailCountByPrefix(env.DB, String(slot.user.sub), today, 'evt:sales:');
+        const already = salesCounts.get(String(slot.user.sub)) || 0;
         if (already >= SALES_MAX_PER_DAY) { out.capped++; continue; }
         const one = slot.orders.length === 1 ? slot.orders[0] : null;
         const payload = buildEventMail(slot.user, settings, {
@@ -9788,7 +9985,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
         });
         if (!payload) continue;
         const status = await sendEventMail(env, settings, slot.user, payload, key, 'sales', today);
-        if (status === 'sent') { out.sales++; out.sent++; }
+        if (status === 'sent') { out.sales++; out.sent++; salesCounts.set(String(slot.user.sub), already + 1); }
         else if (status === 'failed') out.failed++;
         else if (status === 'ceiling') out.capped++;
       }
@@ -9817,13 +10014,25 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
       out.seeded.push('turn');
     } else {
       const failedBefore = out.failed;
+      let turnCounts: Map<string, number> | null = null;
       const ids = [...new Set(rows.map((r) => String(r.entity_id || '')).filter(Boolean))];
       if (ids.length) {
-        const [orders, stages, dispatches] = await Promise.all([
-          listOrderRows(db), listStageRows(db), listDispatchRows(db),
+        // Only the orders this stream is about, not the whole book: a single
+        // "your turn" mail used to read every order, stage and lorry the shop
+        // has. `enrich` is a pure function of an order's own rows, so these
+        // produce the same answer for those orders.
+        const orderRes = await db
+          .prepare(`SELECT * FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`)
+          .bind(...ids)
+          .all<any>();
+        const [stages, dispatches] = await Promise.all([
+          listStagesForOrders(db, ids),
+          listDispatchesForOrders(db, ids),
         ]);
-        const roster = await deptRoster(db);
-        const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today).filter((o) => ids.includes(o.id));
+        const roster = rosterFrom(await listDeptPeople(db), users);
+        const enriched = enrich(
+          (orderRes.results || []).map(scrubOrderDates), stages, dispatches, settings, headsFrom(roster), today,
+        );
         for (const o of enriched) {
           if (o.status !== 'open' || o.live.rag === 'CLOSED') continue;
           const meta = STAGE_META.find((m) => m.actual === o.live.stage) ||
@@ -9840,7 +10049,8 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           // The person who moved the step is not told about their own action...
           const actor = rows.find((r) => String(r.entity_id || '') === o.id)?.actor_sub;
           if (actor && String(actor) === String(user.sub)) continue;
-          const used = await mailCountByPrefix(env.DB, String(user.sub), today, 'evt:turn:');
+          if (!turnCounts) turnCounts = await mailCountsByPrefix(env.DB, today, 'evt:turn:');
+          const used = turnCounts.get(String(user.sub)) || 0;
           if (used >= TURN_MAX_PER_DAY) { out.capped++; continue; }
           const late = o.live.stageDue ? o.live.stageDue : '';
           const days = o.live.daysLeft as number;
@@ -9858,7 +10068,7 @@ async function runEventSweep(env: Env, db: D1Database, opts: { force?: boolean }
           });
           if (!payload) continue;
           const status = await sendEventMail(env, settings, user, payload, turnMailKey(String(user.sub), today, o.id, stageKey), 'turn', today);
-          if (status === 'sent') { out.turn++; out.sent++; }
+          if (status === 'sent') { out.turn++; out.sent++; if (turnCounts) turnCounts.set(String(user.sub), used + 1); }
           else if (status === 'failed') out.failed++;
           else if (status === 'ceiling') out.capped++;
         }
@@ -9912,6 +10122,9 @@ const BACKUP_TABLES = [
   'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
   'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
   'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
+  // Derived audit summaries are plain tables, so the exhaustive backup contract
+  // carries them too. The FTS virtual table is intentionally excluded.
+  'event_facets', 'order_activity',
   'doc_links', 'user_likes', 'notification_reads', 'profile_usage', 'profile_usage_seconds',
   // The bill of material: the configurations the design floor maintains, and the
   // sheet as it was sold on each order.
@@ -10262,16 +10475,22 @@ app.post('/api/escalations/run', async (c) => {
   const denied = guard(c, 'settings');
   if (denied) return denied;
   const me: User = c.get('user');
-  const snap = await snapshot(c);
-  const list = (snap.escalations || []) as Escalation[];
-  const users = (snap.users || []) as User[];
+  const data = await derivedData(c.env.DB);
+  const list = data.escalations as Escalation[];
+  const users = data.users as User[];
+  const fallback = users.filter((u) => u.active && ['owner', 'admin', 'manager'].includes(u.role));
+  const deptAdmins = new Map<string, User[]>();
+  for (const u of users) {
+    if (!u.active || !isDeptSuperAdmin(u)) continue;
+    for (const dept of departmentsOf(u)) {
+      const key = foldDept(dept);
+      deptAdmins.set(key, [...(deptAdmins.get(key) || []), u]);
+    }
+  }
   const seen = new Set<string>();
   let alerts = 0;
   for (const e of list) {
-    let people = await listDeptAdmins(c.env.DB, e.dept);
-    if (!people.length) {
-      people = users.filter((u) => u.active && ['owner', 'admin', 'manager'].includes(u.role));
-    }
+    const people = deptAdmins.get(foldDept(e.dept)) || fallback;
     for (const p of people) {
       const key = p.sub + '|' + e.id;
       if (seen.has(key)) continue;
@@ -10365,13 +10584,21 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   const out: Record<string, any> = {};
   if (!changes || Object.keys(changes).length === 0) return out;
 
-  const settings = await getSettings(db);
+  // One row, read once for the whole build: several branches below (orders,
+  // users, meta, the permission checks) need the same copy, and the old code
+  // read it per branch.
+  const settings: Settings = await getSettings(db);
   const today = todayISO();
   // The roster is thirty rows, and most deltas are an order or a dispatch that
   // never looks at it. Read on demand, once, and remember the promise so the
   // two branches that do want it do not each pay for it.
   let roster: Promise<User[]> | null = null;
   const users = () => (roster = roster || listUsers(db));
+  // Every branch below that needs the caller's buttons asks the same question;
+  // the answers were recomputed per branch for a matrix that cannot change
+  // mid-request.
+  let callerCaps: Record<string, boolean> | null = null;
+  const capsOf = () => (callerCaps = callerCaps || capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants));
 
   if (Array.isArray(changes.orders) && changes.orders.length) {
     const ids = changes.orders.map(String);
@@ -10391,13 +10618,25 @@ async function expandDelta(c: any, changes: Record<string, any>) {
       settings, heads, today,
     );
     const tags = await listTagsForOrders(db, ids);
-    const qc = await qcSummary(env.DB);
+    const qc = await qcSummary(db, ids);
     out.orders = enriched.map((o: any) => ({ ...o, tags: tags[o.id] || [], qc: qc[o.id] || null }));
   }
   if (Array.isArray(changes.dispatches) && changes.dispatches.length) {
     out.dispatches = await listDispatchesByIds(db, changes.dispatches.map(String));
   }
   if (changes.tags) out.tags = await listAllTags(db);
+  if (changes.bom) {
+    // A saved configuration rebuilds only the independent, compact BOM panel.
+    const [bomConfigs, bomLines, bomOrders] = await Promise.all([
+      listBomConfigs(db), listBomLines(db), listOrderBom(db),
+    ]);
+    out.bom = {
+      configs: bomConfigs.map((cfg) => ({ ...cfg, lines: (bomLines[cfg.id] || []).map(bomLineOut) })),
+      orders: Object.keys(bomOrders).length
+        ? Object.fromEntries(Object.entries(bomOrders).map(([id, lines]) => [id, lines.map(bomLineOut)]))
+        : {},
+    };
+  }
   if (changes.settings) {
     // Who may do what is the part of a settings change that reaches everybody;
     // the mail templates (1.3KB) and the access matrix (1.2KB) are drawn only on
@@ -10406,16 +10645,19 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // holidays - plus its own buttons in `capabilities`, which is what it acts
     // on. The client merges the row it is given over the one it holds, so a key
     // that is not sent is not a key that is deleted.
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     out.settings = caps.settings ? settings : settingsForNonAdmin(settings);
     // The matrix just moved, so the caller's own powers moved with it - without
     // this, an admin who ticked a box kept the old buttons until a reload.
     out.capabilities = caps;
   }
-  // Work requests are a handful of rows and they change whenever a step changes
-  // hands, so they ride along with every delta instead of needing a signal of
-  // their own. A closed tab that reconnects sees the offers it missed.
-  out.stageRequests = await listStageRequests(db, null, 200);
+  // Offers of work are read when the change is about people or a step's hands,
+  // not on every poll: a delta about a note or a tag cannot have moved one, and
+  // re-reading 200 rows to say "unchanged" was most of a small delta's cost.
+  const mayMoveOffers = !!(changes.settings || changes.deptPeople
+    || (Array.isArray(changes.users) && changes.users.length)
+    || (Array.isArray(changes.orders) && changes.orders.length));
+  if (mayMoveOffers) out.stageRequests = await listStageRequests(db, null, 200);
   if (Array.isArray(changes.users) && changes.users.length) {
     const subs = changes.users.map(String);
     const all = await users();
@@ -10423,7 +10665,8 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     // Our own row moved: recompute what we may do, so the buttons change in
     // that person's browser without a reload.
     if (subs.includes(user.sub)) {
-      out.capabilities = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+      callerCaps = null;
+      out.capabilities = capsOf();
     }
   }
   if ((changes.settings || (Array.isArray(changes.users) && changes.users.length))
@@ -10434,12 +10677,12 @@ async function expandDelta(c: any, changes: Record<string, any>) {
   if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     out.accessRequests = await listAccessRequests(db, 60, caps.users ? undefined : user.sub);
     out.meta = { ...(out.meta || {}), pendingRequests: out.accessRequests.filter((r: any) => r.status === 'pending').length };
   }
   if (changes.notifications || changes.alerts) {
-    const caps = capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants);
+    const caps = capsOf();
     const outbox = await listNotifications(db, 40, caps.users ? undefined : user.sub);
     const myAlerts = await listAlerts(db, user.sub, 40);
     const myReads = await readNotificationIds(db, user.sub);
@@ -11105,9 +11348,12 @@ app.post('/api/ai/chat', async (c) => {
   // needs no new table and resets with the day the office is on.
   // Configurable so a deployment (or a test) can tighten it without a rebuild.
   const AI_DAY_LIMIT = Math.max(1, Number((c.env as any).AI_DAY_LIMIT) || 250);
+  const aiDay = todayISO();
+  const aiDayEnd = new Date(`${aiDay}T00:00:00.000Z`);
+  aiDayEnd.setUTCDate(aiDayEnd.getUTCDate() + 1);
   const askedToday = await c.env.DB
-    .prepare("SELECT COUNT(*) AS n FROM events WHERE actor_sub = ? AND entity = 'ai' AND action = 'chat' AND substr(at, 1, 10) = ?")
-    .bind(me.sub, todayISO())
+    .prepare("SELECT COUNT(*) AS n FROM events WHERE actor_sub = ? AND entity = 'ai' AND action = 'chat' AND at >= ? AND at < ?")
+    .bind(me.sub, aiDay, aiDayEnd.toISOString().slice(0, 10))
     .first<{ n: number }>();
   if ((askedToday?.n || 0) >= AI_DAY_LIMIT) {
     return c.json({
@@ -11131,9 +11377,17 @@ app.post('/api/ai/chat', async (c) => {
   // an empty snapshot - which is how the assistant became famous for not knowing
   // what day it was.
   const quick = isGreeting;
-  // A greeting reads nothing from the book, so it does not wait for it either.
-  const snap = quick ? null : await snapshot(c);
-  const today = snap ? snap.today : todayISO();
+  let today = todayISO();
+  let snap: any = null;
+  if (!quick) {
+    const data = await derivedData(c.env.DB);
+    today = data.today;
+    snap = {
+      today: data.today, settings: data.settings, deptPeople: data.people,
+      dashboard: data.dashboard, orders: data.orders.map(forClient),
+      workload: data.workload, escalations: data.escalations,
+    };
+  }
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const weekday = dayNames[new Date(today + 'T00:00:00Z').getUTCDay()] || '';
   const clock = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(11, 16);
@@ -11422,7 +11676,7 @@ app.post('/api/ai/act', async (c) => {
         const seeded: StageAssignee[] = [];
         for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8)) {
           const target = await resolveUserRef(c.env.DB, ref);
-          if (target && target.active) seeded.push({ sub: target.sub, name: target.name || target.email || null });
+          if (isEligibleStageAssignee(target, 'des')) seeded.push({ sub: target!.sub, name: target!.name || target!.email || null });
         }
         if (seeded.length) await assignStage(c.env.DB, id, 'des', seeded, me.sub);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'create', desc || `AI created order ${id}`);
@@ -11472,39 +11726,36 @@ app.post('/api/ai/act', async (c) => {
       case 'assign_stage': {
         const stage = p.stage as StageKey;
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
-        const fullRole = ['owner', 'admin', 'manager'].includes(me.role);
-        const floorOnly = floorAssignmentGrant(me, stage, caps) && !(fullRole && caps[stage]);
-        const fullDesign = fullRole && (caps.des || caps.das);
-        if (stage === 'des' ? !(fullDesign || designDelegationGrant(me, caps)) : !(floorOnly || (fullRole && caps[stage]))) {
-          throw new Error(`You cannot assign ${stage}`);
-        }
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
         const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
         if (!order) return { ok: false, id };
+        const hadRow = await c.env.DB
+          .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+          .bind(id, stage)
+          .first<any>();
+        const current = readAssignees(hadRow);
         // One step, up to twelve people - the same team the drawer draws.
-        const wanted = (Array.isArray(p.subs) ? p.subs : (p.sub ? [p.sub] : [])).map((s: any) => String(s || '').trim()).filter(Boolean);
-        const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-        const settings = await getSettings(c.env.DB);
+        const wanted = (Array.isArray(p.subs) ? p.subs : (p.sub ? [p.sub] : []))
+          .map((s: any) => String(s || '').trim()).filter(Boolean);
+        if (!mayAssignStage(me, stage, caps, current, wanted)) {
+          throw new Error(stage === 'des'
+            ? 'You cannot assign Design work to somebody else'
+            : `You cannot assign ${stage}`);
+        }
         const people: StageAssignee[] = [];
         for (const ref of [...new Set(wanted)].slice(0, 12)) {
           // A name or an email is resolved to the account; the model need not
           // know an opaque sub to put work on somebody.
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
-          const floor = STAGE_META.find((item) => item.key === stage)?.dept;
-          if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) throw new Error('Pick somebody in this stage’s department');
-          if (!full && !sharesDept(target, me) && !hasStageAccess(target, stage, settings)) {
-            throw new Error('That person does not work this step - give them access to it first');
+          if (!isEligibleStageAssignee(target, stage)) {
+            throw new Error('Pick an active team member from this stage’s department');
           }
           people.push({ sub: target.sub, name: target.name || target.email || null });
         }
         // Who was already on it, so re-saving the same team pages nobody twice.
-        const hadRow = await c.env.DB
-          .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
-          .bind(id, stage)
-          .first<any>();
-        const had = new Set(readAssignees(hadRow).map((p) => p.sub));
+        const had = new Set(current.map((person) => person.sub));
         await assignStage(c.env.DB, id, stage, people, me.sub);
         // The same mail the drawer's picker sends. Without it the work moved in
         // the database and nobody was told - which is how a stage sits for a day.
@@ -11522,7 +11773,8 @@ app.post('/api/ai/act', async (c) => {
       case 'request_stage': {
         const stage = p.stage as StageKey;
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
-        if (!caps[stage as Action] && !caps.order) throw new Error(`You cannot ask for ${stage}`);
+        if (!caps[stage as Action] && !caps.order && !floorAssignmentGrant(me, stage, caps)
+          && !(stage === 'des' && designDelegationGrant(me, caps))) throw new Error(`You cannot ask for ${stage}`);
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
         const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
@@ -11533,21 +11785,20 @@ app.post('/api/ai/act', async (c) => {
           .first<any>();
         const onStage = readAssignees(row);
         const wanted = (Array.isArray(p.subs) ? p.subs : (p.sub ? [p.sub] : [])).map((s: any) => String(s || '').trim()).filter(Boolean);
-        const full = me.role === 'owner' || me.role === 'admin' || me.role === 'manager';
-        const settings = await getSettings(c.env.DB);
         const targets: StageAssignee[] = [];
         for (const ref of [...new Set(wanted)].slice(0, 8)) {
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
           if (onStage.some((x) => x.sub === target.sub)) continue;
-          if (!full && !sameDept(target.dept, me.dept) && !hasStageAccess(target, stage, settings)) {
-            throw new Error('That person does not work this step');
+          if (!isEligibleStageAssignee(target, stage)) {
+            throw new Error('Pick an active team member from this stage’s department');
           }
           targets.push({ sub: target.sub, name: target.name || target.email || null });
         }
         if (!targets.length) throw new Error('Pick somebody who is not already on this step');
         const kind: StageRequestKind = p.kind === 'transfer' ? 'transfer' : 'assign';
-        const made = await createStageRequests(c.env.DB, id, stage, kind, onStage, targets, { sub: me.sub, name: me.name });
+        const from = stageRequestFrom(kind, onStage, me);
+        const made = await createStageRequests(c.env.DB, id, stage, kind, from, targets, { sub: me.sub, name: me.name });
         const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
         for (const person of targets) {
           const target = await getUser(c.env.DB, person.sub);
@@ -11694,7 +11945,7 @@ app.post('/api/ai/act', async (c) => {
     }
   };
 
-  let result: { ok: boolean; id?: string; snapshot?: any };
+  let result: { ok: boolean; id?: string };
   try {
     result = await run();
   } catch (err) {
@@ -11708,7 +11959,7 @@ app.post('/api/ai/act', async (c) => {
   }
 
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '- ' + desc : ''}`);
-  return c.json({ ok: true, ...(result.id ? { id: result.id } : {}), snapshot: await snapshot(c) });
+  return c.json({ ok: true, ...(result.id ? { id: result.id } : {}), ...await receipt(c) });
 });
 // ---------------------------------------------------------------- sessions
 app.get('/api/sessions', async (c) => {
@@ -11824,18 +12075,22 @@ app.get('/api/activity', async (c) => {
 // ---------------------------------------------------------------- analytics
 app.get('/api/analytics', async (c) => {
   // Computed from the same snapshot data everyone else sees, so the numbers can
-  // never disagree with the order list on the next tab.
+  // never disagree with the order list on the next tab. Read in one batch: five
+  // independent tables, and the old sequential try/catch chain paid for five
+  // round trips in a row before the arithmetic could start.
   const db = c.env.DB;
-  let orders = [], stages = [], dispatches = [], settings = {};
-  try { orders = await listOrderRows(db); } catch { /* orders */ }
-  try { stages = await listStageRows(db); } catch { /* stages */ }
-  try { dispatches = await listDispatchRows(db); } catch { /* dispatches */ }
-  try { settings = await getSettings(db); } catch { /* settings */ }
-  let roster: any = [];
-  try { roster = await deptRoster(db); } catch { /* roster */ }
-  let enriched: any = [];
-  try { enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), todayISO()); } catch { /* enrich */ }
-  try { return c.json({ analytics: analytics(enriched, settings) }); } catch {}
+  const [orders, stages, dispatches, settings, people, users] = await Promise.all([
+    listOrderRows(db).catch(() => [] as any[]),
+    listStageRows(db).catch(() => [] as any[]),
+    listDispatchRows(db).catch(() => [] as any[]),
+    getSettings(db).catch(() => ({}) as any),
+    listDeptPeople(db).catch(() => [] as any[]),
+    listUsers(db).catch(() => [] as any[]),
+  ]);
+  try {
+    const enriched = enrich(orders, stages, dispatches, settings, headsFrom(rosterFrom(people, users)), todayISO());
+    try { return c.json({ analytics: analytics(enriched, settings) }); } catch { /* fall through */ }
+  } catch { /* enrich */ }
   return c.json({ analytics: { orders: orders.length, stages: stages.length, dispatches: dispatches.length, settings } });
 });
 
@@ -12001,10 +12256,8 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
  * admins are left out - they are not the ones being handed design or dispatch
  * work - and so is a floor's inactive accounts.
  */
-async function floorLoads(db: D1Database, people: User[], dept: string): Promise<FloorLoad[]> {
-  const team = people.filter((p) => p.active && p.sub
-    && !['owner', 'admin'].includes(String(p.role || '').toLowerCase())
-    && departmentsOf(p).some((d) => sameDept(d, dept)));
+async function floorLoads(db: D1Database, people: User[], stage: StageKey): Promise<FloorLoad[]> {
+  const team = people.filter((p) => isEligibleStageAssignee(p, stage));
   if (!team.length) return [];
   const rows = await db.prepare(
     `SELECT os.assigned_sub AS assigned_sub, os.assigned_name AS assigned_name,
@@ -12060,7 +12313,7 @@ async function assignForStage(
   // A human decision outranks a switch: somebody already accepted this step, and
   // assigning over them would quietly take work off a person's desk.
   if (readAssignees(row).length) return null;
-  const loads = await floorLoads(db, people, stage.dept);
+  const loads = await floorLoads(db, people, stage.key as StageKey);
   const best = pickForFloor(loads);
   if (!best) {
     // Every desk on that floor is at the ceiling. Say so once, and let a person
@@ -12890,30 +13143,27 @@ app.post('/api/orders/bulk', async (c) => {
     const stage = String(body.stage || 'des') as StageKey;
     if (!(STAGES as readonly string[]).includes(stage)) return c.json({ error: 'bad_stage' }, 400);
     const fullRole = ['owner', 'admin', 'manager'].includes(u.role);
-    const floorOnly = floorAssignmentGrant(u, stage, caps) && !(fullRole && caps[stage]);
-    if (stage === 'des') {
-      const fullDesign = fullRole && (caps.des || caps.das);
-      if (!fullDesign && !designDelegationGrant(u, caps)) {
-        return c.json({ error: 'forbidden', message: 'You cannot assign Design work to somebody else' }, 403);
-      }
-    } else if (!floorOnly && !(fullRole && caps[stage])) {
-      return c.json({ error: 'forbidden', message: 'You cannot assign this work to somebody else' }, 403);
+    const canDelegate = stage === 'des'
+      ? designDelegationGrant(u, caps) || (fullRole && (caps.des || caps.das))
+      : floorAssignmentGrant(u, stage, caps) || (fullRole && !!caps[stage]);
+    if (!canDelegate && !caps[stage]) {
+      return c.json({ error: 'forbidden', message: stage === 'des'
+        ? 'You cannot assign Design work to somebody else'
+        : 'You cannot assign this work to somebody else' }, 403);
     }
     const sub = str(body.sub, 60);
     const target = sub ? await getUser(c.env.DB, sub) : null;
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    const floor = STAGE_META.find((item) => item.key === stage)?.dept;
-    if (floorOnly && (!floor || !departmentsOf(target).some((d) => sameDept(d, floor)))) {
-      return c.json({ error: 'wrong_dept', message: 'Pick somebody in this stage’s department' }, 400);
-    }
-    const bulkSettings = await getSettings(c.env.DB);
-    const full = ['owner', 'admin', 'manager'].includes(String(u.role || '').toLowerCase());
-    if (!full && !sharesDept(target, u) && !hasStageAccess(target, stage, bulkSettings)) {
-      return c.json({ error: 'wrong_dept', message: 'That person does not work this step - give them access to it in Access control first' }, 400);
+    if (!isEligibleStageAssignee(target, stage)) {
+      return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
     const who = { sub: target.sub, name: target.name || target.email || null };
-    for (const id of ids) {
+    // Check every selected order before changing any of them. Ordinary stage
+    // members may bulk-move the work already on their own desk, but one foreign
+    // or unclaimed row must not turn the same request into a partial write.
+    const work: Array<{ id: string; before: StageAssignee[] }> = [];
+    for (const id of [...new Set(ids)]) {
       const exists = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
       if (!exists) continue;
       const row = await c.env.DB
@@ -12921,6 +13171,14 @@ app.post('/api/orders/bulk', async (c) => {
         .bind(id, stage)
         .first<any>();
       const before = readAssignees(row);
+      if (!mayAssignStage(u, stage, caps, before, [who.sub])) {
+        return c.json({ error: 'forbidden', message: stage === 'des'
+          ? 'You cannot assign Design work to somebody else'
+          : 'You cannot assign this work to somebody else' }, 403);
+      }
+      work.push({ id, before });
+    }
+    for (const { id, before } of work) {
       if (before.length === 1 && before[0].sub === who.sub) continue;
       await assignStage(c.env.DB, id, stage, [who], u.sub);
       await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'order', id, 'assign', `${label}: ${who.name || who.sub}`);
@@ -13610,8 +13868,14 @@ app.onError(async (err, c) => {
  * work.
  */
 async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean } = {}) {
-  const [settings, orders, stages, dispatches, users, customers] = await Promise.all([
-    getSettings(db),
+  // The master switch is checked before anything is read: a workspace with the
+  // mail channel off was reading the whole order book, every stage and every
+  // lorry to get as far as the line that says "email channel is off".
+  const settings = await getSettings(db);
+  if (!settings.notify.email && !opts.force) {
+    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
+  }
+  const [orders, stages, dispatches, users, customers] = await Promise.all([
     listOrderRows(db),
     listStageRows(db),
     listDispatchRows(db),
@@ -13698,10 +13962,6 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
     },
   };
 
-  if (!settings.notify.email && !opts.force) {
-    return { skipped: 'email channel is off', sent: 0, failed: 0, people: 0 };
-  }
-
   const payload = buildAdminReport(settings, facts, today, mailOrigin(env));
   // The admin runs the workspace; the owner runs the company. This is a report
   // about the workspace - logins, refused mail, gaps in the data - so it goes to
@@ -13745,8 +14005,9 @@ export default {
    * reach. And urgent alerts are checked on the same tick, so a stage that goes
    * late is mailed within minutes instead of up to an hour later.
    *
-   * The cost is bounded: the sweep is a query or two per run and the briefing is
-   * written once per person per day, logged in mail_log.
+   * The five-minute tick is for mail timing; the full order sweep runs there
+   * only when urgent alerts are enabled, and otherwise runs on the hourly tick.
+   * The briefing is written once per person per day, logged in mail_log.
    *
    * Everything here is idempotent for the day: alerts are keyed per person per
    * order per day, and the briefing is logged in mail_log before it is sent.

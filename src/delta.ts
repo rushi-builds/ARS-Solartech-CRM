@@ -87,23 +87,22 @@ const ENTITY_SCOPE: Record<string, Scope[]> = {
   notify: [{ whole: 'notifications' }, { whole: 'alerts' }],
   alert: [{ whole: 'notifications' }, { whole: 'alerts' }],
 
-  /* Nothing in the snapshot changes, and an unmapped entity costs everybody a
-   * full snapshot.
-   *
-   * That is what these three were doing: an upload, an AI slip and a session
-   * revoke each fell through to "the change list cannot describe this", so every
-   * open tab had to re-download the whole workspace - orders, stages,
-   * dispatches, tags, notifications - to learn that an attachment had a name.
-   * With the AI in use and the hourly sweep writing its own event, that pattern
-   * is most of why the daily D1 row quota was being reached.
-   *
-   * An attachment is loaded per order from `/api/attachments`, sessions from
-   * `/api/sessions`, and an AI slip changes no stored row the client holds. So
-   * the honest delta for them is "nothing you have has changed". */
+  // These records are loaded from their own screens, not the workspace snapshot.
+  // Sending the whole snapshot because they cannot be expanded here charges every
+  // open tab for rows that screen neither holds nor can display.
   attachment: [],
   ai: [],
   session: [],
+  lead: [],
+  workspace: [],
+  document: [],
+  system: [],
+  // The BOM belongs to the snapshot, but is rebuilt as an independent small panel.
+  bom: [{ whole: 'bom' }],
 };
+
+// Order audit rows without an id that do not rewrite an order row.
+const ORDER_NO_ID_ACTIONS = new Set(['quote', 'import_check']);
 
 /** Above this many distinct rows, a full snapshot is the cheaper payload. */
 const MAX_IDS = 120;
@@ -175,9 +174,9 @@ export async function buildDelta(
   }
 
   const { results: events } = await db
-    .prepare('SELECT entity, entity_id FROM events WHERE id > ? ORDER BY id LIMIT 2000')
+    .prepare('SELECT entity, entity_id, action FROM events WHERE id > ? ORDER BY id LIMIT 2000')
     .bind(startSeq)
-    .all<{ entity: string; entity_id: string | null }>();
+    .all<{ entity: string; entity_id: string | null; action?: string | null }>();
   const rows = events || [];
 
 
@@ -194,6 +193,14 @@ export async function buildDelta(
   const wanted: Record<string, Set<string>> = {};
   const whole: Set<string> = new Set();
   for (const r of rows) {
+    if (r.entity === 'order' && !r.entity_id && r.action) {
+      if (r.action === 'escalation') {
+        // Escalation queues per-person notifications, but changes no order row.
+        whole.add('notifications');
+        continue;
+      }
+      if (ORDER_NO_ID_ACTIONS.has(String(r.action))) continue;
+    }
     for (const scope of ENTITY_SCOPE[r.entity] || []) {
       if ('whole' in scope) { whole.add(scope.whole); continue; }
       // An id-scoped table without an id cannot be scoped at all.
@@ -239,8 +246,8 @@ export async function buildDelta(
     if (gone.length) changes.deletedUsers = gone;
   }
 
-  // Small tables: the presence of the key means "recompute this".
-  for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta']) {
+  // Small tables and panels: the presence of the key means "recompute this".
+  for (const key of ['settings', 'deptPeople', 'stakeholders', 'accessRequests', 'meta', 'bom']) {
     if (whole.has(key)) changes[key] = true;
   }
   if (whole.has('notifications') || whole.has('alerts')) {

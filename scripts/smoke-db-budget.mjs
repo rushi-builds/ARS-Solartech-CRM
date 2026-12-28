@@ -177,6 +177,7 @@ console.log('\na delta that follows a save reads only what changed');
   ok(/const users = \(\) =>/.test(body), 'and the roster is only read when the change needs it');
   ok(!/listOrderTags\(/.test(body), 'and never lists every tag');
   ok(/listStagesForOrders\(db, ids\)/.test(body), 'it asks for the ids it was given');
+  ok(/qcSummary\(db, ids\)/.test(body), 'and reads QC checks for those orders only');
 }
 
 /* ── 4. an unscopable writer still costs a snapshot, honestly ───────────── */
@@ -195,13 +196,25 @@ console.log('\nonly an unscopable change costs a full snapshot');
   });
   const at = (opts) => buildDelta(stub(opts), { rev: '6', seq: 5 }, '2026-11-25', async () => ({ snap: true }));
 
-  for (const entity of ['attachment', 'ai', 'session']) {
+  for (const entity of ['attachment', 'ai', 'session', 'lead', 'workspace', 'document', 'system']) {
     const d = await at({ events: [{ entity, entity_id: null }] });
     ok(d.note === 'delta', `an ${entity} event is a delta, not the workspace`, d.note);
     ok(!d.snapshot, 'and carries no snapshot');
     const keys = Object.keys(d.changes || {}).filter((k) => k !== 'eventIds');
     ok(keys.length === 0, 'and nothing to re-fetch', keys.join(',') || 'none');
   }
+  const bom = await at({ events: [{ entity: 'bom', entity_id: 'A1' }] });
+  ok(bom.note === 'delta' && bom.changes?.bom === true && !bom.snapshot,
+    'a BOM edit refreshes only its small snapshot panel');
+  for (const action of ['quote', 'import_check']) {
+    const d = await at({ events: [{ entity: 'order', entity_id: null, action }] });
+    ok(d.note === 'delta' && !d.snapshot, `an order/${action} event does not re-download the workspace`);
+    const keys = Object.keys(d.changes || {}).filter((k) => k !== 'eventIds');
+    ok(keys.length === 0, 'and changes no order row', keys.join(',') || 'none');
+  }
+  const escalation = await at({ events: [{ entity: 'order', entity_id: null, action: 'escalation' }] });
+  ok(escalation.note === 'delta' && escalation.changes?.notifications === true && !escalation.snapshot,
+    'an escalation refreshes the recipient panels without re-reading orders');
   const order = await at({ events: [{ entity: 'order', entity_id: 'A1' }], orders: [{ id: 'A1' }] });
   ok(order.note === 'delta' && order.changes?.orders?.[0] === 'A1', 'an order change still carries that order');
   const weird = await at({ events: [{ entity: 'something_new', entity_id: 'X1' }] });
@@ -237,9 +250,8 @@ console.log('\nthe last-activity lookup does not scan the audit trail');
   const start = db.indexOf('export async function lastActivityByOrder');
   const end = db.indexOf('export function dashboard', start);
   const body = start >= 0 && end > start ? db.slice(start, end) : '';
-  ok(/FROM orders o/.test(body), 'it walks the orders');
-  ok(/WHERE e\.entity = 'order' AND e\.entity_id = o\.id/.test(body),
-    'and asks each order for its own newest event');
+  ok(/FROM order_activity/.test(body), 'reads the append-maintained per-order summary');
+  ok(!/FROM events e/.test(body), 'does not walk the audit trail on every snapshot');
   ok(!/GROUP BY entity_id/.test(body), 'not a GROUP BY over every event row');
   const schema = fs.readFileSync('src/schema.ts', 'utf8');
   const schemaSql = fs.readFileSync('schema.sql', 'utf8');

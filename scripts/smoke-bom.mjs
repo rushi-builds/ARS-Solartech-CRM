@@ -198,7 +198,10 @@ console.log('\nthe server and the schema agree with all of it');
     'as a copy, so editing a configuration cannot rewrite a sold order');
   // The one promise that matters to a workspace that has never used a BOM: an
   // order with no sheet keeps behaving exactly as it did.
-  ok(/const lines = all\[id\] \|\| \[\];/.test(worker), 'an order with no sheet is an empty list, not an error');
+  const db = readFileSync('src/db.ts', 'utf8');
+  ok(/const lines = await orderBomOf\(c\.env\.DB, id\)/.test(worker)
+    && /WHERE order_id = \? ORDER BY sort, item_no/.test(db),
+  'an order reads only its sheet and a missing one is an empty list, not an error');
   ok(/export function bomTotals/.test(readFileSync('src/bom.ts', 'utf8')),
     'the arithmetic lives in one pure module');
 }

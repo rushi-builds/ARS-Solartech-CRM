@@ -145,8 +145,8 @@ console.log('\na department rule can carry an invented access too');
 
 console.log('\na department TL assigns work without completing stages');
 {
-  const make = async (name, email, dept) => (await (await fetch(`${BASE}/api/users`, { method:'POST', headers:{...H, cookie:ac},
-    body:JSON.stringify({name, email, password:'EditorPass123!', role:'editor', dept}) })).json()).user;
+  const make = async (name, email, dept, role = 'editor', depts) => (await (await fetch(`${BASE}/api/users`, { method:'POST', headers:{...H, cookie:ac},
+    body:JSON.stringify({name, email, password:'EditorPass123!', role, dept, ...(depts ? {depts} : {})}) })).json()).user;
   const floors = [
     ['purchase', 'Purchase', 'assign_purchase', 'mat', 'page_purchase'],
     ['production', 'Production', 'assign_production', 'ps', 'page_production'],
@@ -205,8 +205,87 @@ console.log('\na department TL assigns work without completing stages');
     ok((await workerAssign(member.sub)).status === 200, `${key} worker can claim unassigned work`);
     const workerBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST',headers:{...H,cookie:wc},
       body:JSON.stringify({action:'assign',ids:[fresh.id],stage,sub:tl.sub})});
-    ok(workerBulk.status === 403, `${key} worker cannot bulk assign without the delegation tick`);
+    ok(workerBulk.status === 200, `${key} worker can bulk-reassign work after claiming it, matching direct assignment`, String(workerBulk.status));
   }
+
+  console.log('a scoped floor assignment tick works from another department');
+  const crossTl = await make('Office assignment lead', 'office-tl@ars.test', 'Management');
+  const qc = teams.find((team) => team.key === 'qc');
+  const purchase = teams.find((team) => team.key === 'purchase');
+  const currentGrants = (await boot()).settings.accessGrants || {};
+  await save({ accessGrants: { ...currentGrants,
+    [crossTl.sub]: { 'QA / QC': ['page_qc', 'assign_qc'] },
+  } });
+  const scopedSnapshot = await boot();
+  const scopedAccount = scopedSnapshot.users.find((person) => person.sub === crossTl.sub);
+  ok((scopedAccount?.depts || []).includes('QA / QC'), 'the scoped QC grant adds that floor to the manager’s department list',
+    JSON.stringify(scopedAccount?.depts || []));
+  const scopedRoster = (scopedSnapshot.deptPeople || []).find((person) => person.sub === crossTl.sub);
+  ok(scopedRoster && !scopedRoster.can?.includes('qc'),
+    'the department-people snapshot applies the scoped grant instead of restoring the Editor role’s QC permission',
+    JSON.stringify(scopedRoster?.can || []));
+  const crossCookie = cookieOf(await fetch(`${BASE}/api/auth/login`, { method:'POST', headers:H,
+    body:JSON.stringify({email:'office-tl@ars.test',password:'EditorPass123!'}) }));
+  const crossAssign = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/qc/assign`, {
+    method:'POST', headers:{...H,cookie:crossCookie}, body:JSON.stringify({subs:[qc.member.sub]}) });
+  ok(crossAssign.status === 200, 'Management can assign QC with only the scoped QC assignment tick', String(crossAssign.status));
+  const wrongStage = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/mat/assign`, {
+    method:'POST', headers:{...H,cookie:crossCookie}, body:JSON.stringify({subs:[purchase.member.sub]}) });
+  ok(wrongStage.status === 403, 'the QC tick does not authorize Purchase assignment', String(wrongStage.status));
+  const wrongMember = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/qc/assign`, {
+    method:'POST', headers:{...H,cookie:crossCookie}, body:JSON.stringify({subs:[purchase.member.sub]}) });
+  ok(wrongMember.status === 400, 'a delegated manager still cannot place work on a different floor', String(wrongMember.status));
+  const crossBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST', headers:{...H,cookie:crossCookie},
+    body:JSON.stringify({action:'assign',ids:[created.id],stage:'qc',sub:qc.member.sub})});
+  ok(crossBulk.status === 200, 'bulk assignment uses the same scoped floor permission', String(crossBulk.status));
+  const crossAi = await fetch(`${BASE}/api/ai/act`, {method:'POST', headers:{...H,cookie:crossCookie},
+    body:JSON.stringify({act:'assign_stage',params:{id:created.id,stage:'qc',subs:[qc.member.sub]}})});
+  const crossAiJson = await crossAi.json();
+  ok(crossAi.status === 200 && crossAiJson.ok, 'AI assignment uses the same scoped floor permission', JSON.stringify(crossAiJson).slice(0, 100));
+
+  const claimOrder = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'QC claim boundary',mt:1,conf_date:'2026-12-01'})})).json();
+  const crossClaim = await fetch(`${BASE}/api/orders/${encodeURIComponent(claimOrder.id)}/stages/qc/claim`, {
+    method:'POST',headers:{...H,cookie:crossCookie},body:JSON.stringify({})});
+  ok(crossClaim.status === 403, 'an assignment-only QC tick does not let the manager claim QC work', String(crossClaim.status));
+  const requestOrder = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'QC request boundary',mt:1,conf_date:'2026-12-01'})})).json();
+  const crossRequest = await fetch(`${BASE}/api/orders/${encodeURIComponent(requestOrder.id)}/stages/qc/request`, {
+    method:'POST',headers:{...H,cookie:crossCookie},body:JSON.stringify({subs:[qc.member.sub]})});
+  ok(crossRequest.status === 200, 'the scoped QC lead may offer the work without assigning it directly', String(crossRequest.status));
+  const pendingQc = (await boot()).stageRequests.find((request) => request.order_id === requestOrder.id && request.stage === 'qc');
+  const stillPool = (await boot()).orders.find((order) => order.id === requestOrder.id)?.asg?.qc?.sub;
+  ok(pendingQc?.status === 'pending' && !stillPool,
+    'a work request stays pending and leaves QC unassigned until accepted', `${pendingQc?.status || 'missing'}/${stillPool || 'pool'}`);
+  const qcWorkerCookie = cookieOf(await fetch(`${BASE}/api/auth/login`, {method:'POST',headers:H,
+    body:JSON.stringify({email:'qcworker@ars.test',password:'EditorPass123!'})}));
+  const acceptedQc = pendingQc ? await fetch(`${BASE}/api/stage-requests/${encodeURIComponent(pendingQc.id)}/accept`, {
+    method:'POST',headers:{...H,cookie:qcWorkerCookie},body:JSON.stringify({})}) : null;
+  const acceptedOrder = (await boot()).orders.find((order) => order.id === requestOrder.id);
+  ok(acceptedQc?.status === 200 && acceptedOrder?.asg?.qc?.sub === qc.member.sub,
+    'the active QC recipient accepts and becomes the assignee', `${acceptedQc?.status || 'not attempted'}/${acceptedOrder?.asg?.qc?.sub || 'nobody'}`);
+
+  console.log('Design reassign is scoped, not tied to the manager’s primary floor');
+  const designLead = await make('Office design lead', 'office-design@ars.test', 'Management', 'manager');
+  ok(designLead?.role === 'manager' && designLead?.dept === 'Management',
+    'the Design TL is a Manager whose primary department is Management', JSON.stringify({role:designLead?.role,dept:designLead?.dept}));
+  const afterQc = (await boot()).settings.accessPeople || {};
+  await save({ accessPeople: { ...afterQc, [designLead.sub]: ['page_design', 'das'] } });
+  const designCookie = cookieOf(await fetch(`${BASE}/api/auth/login`, { method:'POST', headers:H,
+    body:JSON.stringify({email:'office-design@ars.test',password:'EditorPass123!'}) }));
+  const designAssign = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/des/assign`, {
+    method:'POST', headers:{...H,cookie:designCookie}, body:JSON.stringify({subs:[ravi.sub]}) });
+  ok(designAssign.status === 200, 'a Management Design TL can assign an active Design member', String(designAssign.status));
+  const designBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST', headers:{...H,cookie:designCookie},
+    body:JSON.stringify({action:'assign',ids:[created.id],stage:'des',sub:ravi.sub})});
+  ok(designBulk.status === 200, 'Design bulk delegation honors the scoped Design-reassign tick', String(designBulk.status));
+  const designAi = await fetch(`${BASE}/api/ai/act`, {method:'POST', headers:{...H,cookie:designCookie},
+    body:JSON.stringify({act:'assign_stage',params:{id:created.id,stage:'des',subs:[ravi.sub]}})});
+  const designAiJson = await designAi.json();
+  ok(designAi.status === 200 && designAiJson.ok, 'AI Design assignment honors the same scoped tick', JSON.stringify(designAiJson).slice(0, 100));
+  const designWrongStage = await fetch(`${BASE}/api/orders/${encodeURIComponent(created.id)}/stages/apr/assign`, {
+    method:'POST', headers:{...H,cookie:designCookie}, body:JSON.stringify({subs:[ravi.sub]}) });
+  ok(designWrongStage.status === 403, 'Design reassign does not grant Design approval', String(designWrongStage.status));
 }
 
 console.log('\nDesign reassign and self-claim match their controls');
@@ -223,6 +302,29 @@ console.log('\nDesign reassign and self-claim match their controls');
     method:'POST',headers:{...H,cookie:rc},body:JSON.stringify({subs:[sub]})});
   ok((await assign(worker.sub)).status === 403, 'a designer cannot hand an unclaimed drawing to somebody else without reassign');
   ok((await assign(ravi.sub)).status === 200, 'a designer can claim an unassigned drawing');
+
+  const memberOrder = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'Member bulk assignment',mt:1,conf_date:'2026-12-01',designers:[ravi.sub]})})).json();
+  const untouchedOrder = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'Unclaimed bulk assignment',mt:1,conf_date:'2026-12-01'})})).json();
+  const mixedBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST',headers:{...H,cookie:rc},
+    body:JSON.stringify({action:'assign',ids:[memberOrder.id,untouchedOrder.id],stage:'des',sub:worker.sub})});
+  ok(mixedBulk.status === 403, 'bulk assignment cannot mix an assigned drawing with a pool drawing', String(mixedBulk.status));
+  const afterMixed = await boot();
+  const memberAsg = afterMixed.orders.find((order) => order.id === memberOrder.id)?.asg?.des?.sub;
+  const poolAsg = afterMixed.orders.find((order) => order.id === untouchedOrder.id)?.asg?.des?.sub;
+  ok(memberAsg === ravi.sub && !poolAsg, 'a refused mixed bulk request changes neither drawing', `${memberAsg}/${poolAsg || 'pool'}`);
+  const memberBulk = await fetch(`${BASE}/api/orders/bulk`, {method:'POST',headers:{...H,cookie:rc},
+    body:JSON.stringify({action:'assign',ids:[memberOrder.id],stage:'des',sub:worker.sub})});
+  ok(memberBulk.status === 200, 'a designer may bulk-reassign work already on their desk', String(memberBulk.status));
+
+  const aiOrder = await (await fetch(`${BASE}/api/orders`, {method:'POST',headers:{...H,cookie:oc},
+    body:JSON.stringify({customer:'Member AI assignment',mt:1,conf_date:'2026-12-01',designers:[ravi.sub]})})).json();
+  const memberAi = await fetch(`${BASE}/api/ai/act`, {method:'POST',headers:{...H,cookie:rc},
+    body:JSON.stringify({act:'assign_stage',params:{id:aiOrder.id,stage:'des',subs:[worker.sub]}})});
+  const memberAiJson = await memberAi.json();
+  ok(memberAi.status === 200 && memberAiJson.ok, 'AI assignment follows the same current-team rule', JSON.stringify(memberAiJson).slice(0, 120));
+
   const latest = (await boot()).settings;
   await save({accessPeople:{...latest.accessPeople,[ravi.sub]:['page_design','das']}});
   ok((await assign(worker.sub)).status === 200, 'a Design TL can reassign without completion permission');

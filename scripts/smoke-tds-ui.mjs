@@ -1,11 +1,11 @@
 /**
- * The TDS & BOM card in the order drawer, the gate on the Design row, the
- * late-change banner, and the two dialogs that ask the questions the phase
- * exists for - who makes it, and how many days the redo takes.
+ * The read-only TDS & BOM summary in the order drawer and Project Progress,
+ * the Sales/Design desk actions and Design gate, the late-change banner, and
+ * the dialogs that ask who makes it and how many days a redo takes.
  *
  * The Worker side of all of this is proved by smoke-tds-bom against a live
- * server; this file is the screen: which card draws, which button sits on it
- * in each state, which power sees it, and that the dialogs post the fields
+ * server; this file is the screen: which card draws, which desk owns each
+ * control, which power sees it, and that the dialogs post the fields
  * the server reads.
  */
 import { readFileSync } from 'node:fs';
@@ -62,8 +62,8 @@ const render = (opts = {}) => window.eval(`(() => {
       { sub: 'u2', name: 'Amol Sonar', dept: 'Design', role: 'staff', active: 1 },
     ],
     deptPeople: [
-      { sub: 'u2', name: 'Amol Sonar', dept: 'Design', depts: ['Design'], role: 'staff', active: 1 },
-      { sub: 'u3', name: 'Neha Kulkarni', dept: 'Design', depts: ['Design'], role: 'staff', active: 1 },
+      { sub: 'u2', name: 'Amol Sonar', dept: 'Design', depts: ['Design'], role: 'staff', account: true, active: true },
+      { sub: 'u3', name: 'Neha Kulkarni', dept: 'Design', depts: ['Design'], role: 'staff', account: true, active: true },
     ],
     dispatches: [],
     orders: [{
@@ -109,8 +109,7 @@ const render = (opts = {}) => window.eval(`(() => {
       const card = cards.find((c) => (c.querySelector('h3') || {}).textContent === 'TDS & BOM');
       return card ? card.outerHTML : '';
     })(),
-    // The stage's two parts sit as siblings after the Design & BOM row:
-    // TDS & BOM first, MF & Design under it.
+    // The Design row and its two read-only parts share one stage block.
     desParts: (() => {
       const p = box.querySelector('.stage-parts');
       return p ? p.textContent : '';
@@ -129,23 +128,38 @@ const render = (opts = {}) => window.eval(`(() => {
   };
 })()`);
 
+const designDeskAction = () => window.eval(`(() => {
+  const order = S.d.orders[0];
+  const stage = S.d.meta.stages.find((item) => item.key === 'des');
+  const host = document.createElement('div');
+  host.innerHTML = stageDeskActionMenuHtml(order, stage);
+  const first = host.querySelector('.act-opt');
+  return {
+    text: host.textContent,
+    acts: [...host.querySelectorAll('[data-act]')].map((button) => button.dataset.act),
+    first: first ? { act: first.dataset.act, wait: first.dataset.wait || '' } : null,
+  };
+})()`);
+
+const designDeskHtml = () => window.eval('viewDesign()');
 const tick = () => new Promise((r) => setTimeout(r, 40));
 
-console.log('\nthe phase has a card of its own, between Details and Stages');
+console.log('\nthe phase has a read-only summary before Project Progress');
 {
   const r = render({});
   ok(r.hasTds, 'the card draws for a person who may start it', r.heads.join(' | '));
-  ok(r.heads.indexOf('Details') < r.heads.indexOf('TDS & BOM')
-    && r.heads.indexOf('TDS & BOM') < r.heads.indexOf('Stages'),
-    'and sits between Details and Stages, where it gates the drawing', r.heads.join(' | '));
+  ok(!r.heads.includes('Details') && r.heads.indexOf('TDS & BOM') < r.heads.indexOf('Stages'),
+    'the phase summary appears before Stages without a duplicate Details card', r.heads.join(' | '));
   ok(/Sales opens it when the order is confirmed/.test(r.tdsCard),
     'with the sentence that says what the phase is for');
   ok(!/Start TDS|Hand to Sales|Approve|Need changes/.test(r.tdsCard),
     'the card itself offers no buttons now - it reads');
-  ok(/Mark Done/.test(r.desParts) && r.desPartsBtns.includes('tds-start'),
-    'the part wears the one Mark Done, which opens the phase', r.desPartsBtns.join(','));
-  ok(/Not started/.test(r.desParts), 'the part wears its Not started chip', r.desParts);
+  ok(/Not started/.test(r.desParts), 'the progress part wears its Not started chip', r.desParts);
   ok(/MF Design/.test(r.desParts), 'and the MF Design part sits under it', r.desParts);
+  ok(r.desPartsBtns.length === 0 && !/Mark Done|Approve|Need changes/.test(r.desParts),
+    'Project Progress reports the two parts without workflow controls', r.desPartsBtns.join(','));
+  ok(r.queue.includes('data-act=\"tds-start\"'),
+    'Sales starts the phase from its TDS desk', r.queue.slice(0, 180));
 }
 
 console.log('\na viewer with no power at all does not see it');
@@ -162,18 +176,18 @@ console.log('\nthe card says which part of the argument the shop is on');
   });
   ok(/being made by the designer/.test(r.tdsCard), 'building reads in words', r.tdsCard.slice(0, 200));
   ok(/Amol Sonar/.test(r.tdsCard), 'with the designer who carries both parts');
-  ok(/Mark Done/.test(r.desParts) && r.desPartsBtns.includes('tds-submit'),
-    'and its Mark Done hands the finished TDS to Sales', r.desPartsBtns.join(','));
+  ok(/data-act=\"tds-submit\"/.test(designDeskHtml()),
+    'the Design desk hands the finished TDS to Sales');
   ok(!/Start TDS|Hand to Sales/.test(r.tdsCard) && !/Start TDS|Hand to Sales/.test(r.desParts),
-    'and no start or hand-off wording anywhere - Mark Done says it');
+    'and no start or hand-off wording sits in the order summary');
   ok(/Revision history/.test(r.tdsCard), 'the timeline of the argument is on the card');
 
   const s = render({ tds: 'sales' });
   ok(/with Sales to verify/.test(s.tdsCard), 'sales reads as waiting on Sales');
-  ok(/Approve/.test(s.desParts) && /Need changes/.test(s.desParts),
-    'the stage part offers approve and the changes ask');
+  ok(!/Approve|Need changes/.test(s.desParts) && s.desPartsBtns.length === 0,
+    'Project Progress stays read-only while Sales has the verdict');
   ok(/Approve/.test(s.queue) && /Need changes/.test(s.queue),
-    'and the Sales TDS Approval queue carries both', s.queue.slice(0, 200));
+    'the Sales TDS Approval queue carries both', s.queue.slice(0, 200));
   ok(!/Hand to Sales/.test(s.tdsCard) && !/Hand to Sales/.test(s.desParts),
     'and nothing to hand over while it is with Sales');
 
@@ -183,8 +197,8 @@ console.log('\nthe card says which part of the argument the shop is on');
 
   const ch = render({ tds: 'changes', rev: 2, days: 3, note: '6 purlins in the drawing, 7 in the quote' });
   ok(/being redone after changes/.test(ch.tdsCard), 'changes reads as the redo');
-  ok(/Mark Done/.test(ch.desParts) && ch.desPartsBtns.includes('tds-submit'),
-    'the designer hands the revision back with the same Mark Done');
+  ok(/data-act=\"tds-submit\"/.test(designDeskHtml()),
+    'the Design desk hands the revision back');
   ok(/Revision 2/.test(ch.desParts), 'and the part names the revision');
   ok(/6 purlins in the drawing/.test(ch.tdsCard), 'the note travels with it');
   ok(/3/.test(ch.tdsCard), 'and the days already promised');
@@ -193,27 +207,31 @@ console.log('\nthe card says which part of the argument the shop is on');
   ok(/MF & Design follows/.test(p.tdsCard), 'passed says MF & Design follows');
   ok(!/Hand to Sales|Verified - send|Customer passed it|Need changes|Start TDS/.test(p.tdsCard),
     'and offers no more buttons - the phase is finished');
-  ok(/Passed/.test(p.desParts), 'the stage part reads Passed', p.desParts);
+  ok(/Passed/.test(p.desParts), 'the progress part reads Passed', p.desParts);
   ok(!/Waiting for the TDS & BOM/.test(p.desParts),
     'and the MF part no longer waits once it passed');
 }
 
-console.log('\nthe Design row cannot be signed off while the phase is open');
+console.log('\nthe Design desk cannot sign off while TDS is open; Progress stays read-only');
 {
   const gated = render({ tds: 'building' });
-  ok(gated.desPartsBtns.includes('stage-blocked'),
-    'the Mark Done on the Design part is blocked', gated.desPartsBtns.join(','));
-  ok(gated.desFirstOpt && gated.desFirstOpt.act === 'stage-blocked'
-    && gated.desFirstOpt.wait === 'the TDS & BOM',
-    'and says what it waits for', JSON.stringify(gated.desFirstOpt));
+  ok(gated.desPartsBtns.length === 0,
+    'the Project Progress Design part has no completion control');
+  const blocked = designDeskAction();
+  ok(blocked.acts.includes('stage-blocked'),
+    'the Design desk completion action is blocked', blocked.acts.join(','));
+  ok(blocked.first && blocked.first.act === 'stage-blocked' && blocked.first.wait === 'the TDS & BOM',
+    'the Design desk says what it waits for', JSON.stringify(blocked.first));
 
-  const open = render({});
-  ok(open.desFirstOpt && open.desFirstOpt.act === 'stage-set',
-    'an order that never entered the phase is not gated', JSON.stringify(open.desFirstOpt));
+  render({});
+  const open = designDeskAction();
+  ok(open.first && open.first.act === 'stage-set',
+    'an order that never entered the phase is not gated', JSON.stringify(open.first));
 
-  const ready = render({ tds: 'building', designReady: true });
-  ok(ready.desFirstOpt && ready.desFirstOpt.act === 'stage-set',
-    'and neither is one whose design was ready-made', JSON.stringify(ready.desFirstOpt));
+  render({ tds: 'building', designReady: true });
+  const ready = designDeskAction();
+  ok(ready.first && ready.first.act === 'stage-set',
+    'a ready-made design is not gated', JSON.stringify(ready.first));
 }
 
 console.log('\na late change waits on Production, and Production answers it');

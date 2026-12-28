@@ -183,6 +183,18 @@ try {
   ok((await desOf(named.id)) === NEHA, 'an order raised with a designer on it stays that designer\'s',
     await desOf(named.id));
 
+  // A person can work Design without it being their primary floor. The automatic
+  // chooser must use the same whole-department eligibility rule as the picker.
+  const multiMade = await api('/api/users', { method: 'POST', body: JSON.stringify({
+    name: 'Zara Design TL', email: 'zara@ars.test', role: 'manager', dept: 'Management',
+    depts: ['Management', 'Design'], password: 'PersonPass123!', confirm: 'PersonPass123!',
+  }) }, owner);
+  ok(multiMade.status === 200, 'an active Management + Design member exists', String(multiMade.status));
+  const ZARA = await subOf('Zara Design TL');
+  const multiOrder = await makeOrder('Multi-floor Design', 1);
+  ok(!!ZARA && (await desOf(multiOrder.id)) === ZARA,
+    'auto-assignment includes an active Manager / Design TL whose secondary department is Design', `${await desOf(multiOrder.id)} / ${ZARA}`);
+
   /* ── the traffic is on the other floors too ────────────────────────── */
   console.log('\nthe other floors get the same answer');
   const b = await boot(owner);

@@ -137,12 +137,11 @@ try {
     ['settings', (ck) => put('/api/settings', current, ck)],
     ['delete', (ck) => api(`/api/orders/${spareId}`, { method: 'DELETE', headers: JSONH, body: '{}' }, ck)],
     ['approve', (ck) => post(`/api/orders/${orderId}/approval`, {}, ck)],
-    // Working a step is what the tick promises. Clearing a *finished* step is a
-    // narrower act on purpose - an admin with a reason, or a designer taking back
-    // their own drawing before it is approved - so the probe asks the question
-    // the tick actually answers: may this person take this step?
-    ['des', (ck) => post(`/api/orders/${orderId}/stages/des/claim`, {}, ck)],
-    ['sal', (ck) => post(`/api/orders/${orderId}/stages/sal/claim`, {}, ck)],
+    // A stage tick promises the stage action, not the separate right to join its
+    // assignee list. Claim also requires active department membership (and
+    // excludes Owner/Admin accounts), so probe the write endpoint here instead.
+    ['des', (ck) => post(`/api/orders/${orderId}/stages/des`, { date: day(1) }, ck)],
+    ['sal', (ck) => post(`/api/orders/${orderId}/stages/sal`, { date: day(1) }, ck)],
   ];
 
   console.log('\nwhat the screen offers is what the server allows - for every role');

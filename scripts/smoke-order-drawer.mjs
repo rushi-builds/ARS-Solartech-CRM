@@ -33,7 +33,9 @@ const ok = (cond, label, detail) => {
 };
 
 const render = (opts = {}) => window.eval(`(() => {
-  cap = () => ${opts.canDelete ? 'true' : 'false'};
+  const canDelete = ${opts.canDelete ? 'true' : 'false'};
+  const canOrder = ${opts.canOrder === undefined ? (opts.canDelete ? 'true' : 'false') : (opts.canOrder ? 'true' : 'false')};
+  cap = (key) => key === 'order' ? canOrder : key === 'delete' ? canDelete : (canOrder || canDelete);
   S.d = {
     me: { sub: 'u1', name: 'Ravi Sharma', role: 'owner' },
     today: '2026-11-21',
@@ -43,8 +45,8 @@ const render = (opts = {}) => window.eval(`(() => {
     users: [{ sub: 'u1', name: 'Ravi Sharma', role: 'owner', dept: 'Sales', active: 1 },
             { sub: 'u2', name: 'Amol Sonar', role: 'staff', dept: 'Design', active: 1 }],
     dispatches: ${opts.dispatches ? `[{ id: 'd1', order_id: 'A-1', batch: 'B-1', qty: 12.5, adate: '2026-11-19', invoice: 'INV-77', vehicle: 'MH12AB1234', transporter: 'VRL', eway: '3311 2210 4488', lr: 'LR-9', qc_ref: '' }]` : '[]'},
-    orders: [{ id: 'A-1', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, tags: ['LateProductionTag'],
-      a: ${opts.lateDone ? "{ pf: '2026-11-12' }" : '{}'}, asg: {}, verif: {}, remarks: '',
+    orders: [{ id: 'A-1', created_by: '${opts.creator === false ? 'u2' : 'u1'}', customer: 'Bosch', project: 'Roof 120 kWp', mt: 25, kwp: 120, rate: null, tags: ['LateProductionTag'],
+      a: ${opts.lateDone ? "{ pf: '2026-11-12' }" : '{}'}, asg: {}, verif: {}, remarks: 'Site delivery after 3 PM',
       live: { stageNo: 2, rag: 'AMBER', countdown: {}, plan: { des: '2026-11-18', pro: '2026-11-25', pf: ${opts.futureDue ? "'2026-12-20'" : "'2026-11-10'"} }, prodDays: 6 },
       o_des: 5, o_pro: null, o_prd: null }],
   };
@@ -65,16 +67,27 @@ console.log('\nthe drawer is one shape, repeated');
   const drawer = box;
 
   const heads = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
-  for (const title of ['Notes & updates', 'Files', 'Details', 'Stages', 'QC inspection', 'Dispatches']) {
+  for (const title of ['Notes & updates', 'Files', 'Bill of material', 'Job work', 'Payment', 'Dispatches', 'Stages']) {
     ok(heads.includes(title), 'a card head says "' + title + '"', heads.join(' | '));
   }
   ok([...drawer.querySelectorAll('.drawer-sec-head .h-eyebrow')].length >= 6,
-    'each head names what kind of thing it is (Conversation, Logistics, Order)');
+    'each supporting card names what kind of thing it is (Conversation, Logistics, Order)');
+  ok(!heads.includes('Details'), 'standalone Order Details is gone', heads.join(' | '));
   ok(!heads.includes('Overrides used'), 'and the planning card that repeated Settings is gone', heads.join(' | '));
+  ok(!!drawer.querySelector('.order-summary-card'), 'the key order facts live in one summary card');
+  ok(/Roof 120 kWp/.test(drawer.querySelector('.order-summary-card')?.textContent || ''), 'the project is the summary title');
+  ok(/Bosch/.test(drawer.querySelector('.order-summary-card')?.textContent || ''), 'the customer is retained in the order summary');
+  ok(/Remarks/.test(drawer.querySelector('.order-summary-remarks')?.textContent || ''), 'remarks are retained in the summary, not a standalone section');
+  const additional = drawer.querySelector('details.drawer-details');
+  ok(!!additional && !additional.open, 'supporting records start collapsed under Additional records');
+  ok(!!additional?.querySelector('[data-files="A-1"]') && !!additional?.querySelector('[data-bom-body="A-1"]')
+    && !!additional?.querySelector('[data-jw-body="A-1"]') && !!additional?.querySelector('[data-pay-body="A-1"]')
+    && !!additional?.querySelector('[data-act="new-dispatch"]'),
+    'Files, BOM, Job work, Payment and Dispatches stay inside the collapsed section');
   // One box, one button in its corner. A face per composer and four controls in
   // a row was a form, and a note is a line.
   ok(!drawer.querySelector('.note-compose .avatar'), 'the box is just a box - no face to repeat the header');
-  ok(/Add a public note/.test(drawer.querySelector('.note-compose textarea').placeholder),
+  ok(/Add a shared note/.test(drawer.querySelector('.note-compose textarea').placeholder),
     'and it says what an entry is for');
   const post = drawer.querySelector('[data-act="add-note"]');
   ok(!!post && /Add entry/.test(post.textContent), 'with a button that names what it adds', post && post.textContent.trim());
@@ -97,11 +110,16 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!/Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
     'with no separate Photo button left beside it');
 
-  // QC inspection sits between the stages and the lorries: the part is checked
-  // before it is loaded.
-  const heads2 = [...drawer.querySelectorAll('.drawer-sec-head h3')].map((h) => h.textContent.trim());
-  ok(heads2.indexOf('QC inspection') === heads2.indexOf('Stages') + 1,
-    'the QC card comes straight after the stages', heads2.join(' | '));
+  // Progress carries only the QC summary; inspection actions live on the QC
+  // department desk, not in the order drawer.
+  const progress = drawer.querySelector('.progress-card');
+  ok(![...drawer.querySelectorAll('.drawer-sec-head h3')].some((h) => /QC inspection/i.test(h.textContent)),
+    'the drawer has no separate, editable QC inspection card');
+  ok(!!progress?.querySelector('.progress-insight'), 'Project Progress starts with its read-only insight strip');
+  ok(!!progress?.querySelector('.progress-qc [data-qc-summary="A-1"]'), 'the QC summary is compactly visible above the stages');
+  ok(!progress?.querySelector('button, input, select, .pick, .act-menu, [data-act]'),
+    'Project Progress contains no workflow actions or assignment picker');
+  ok(!/Done by|Completed by/i.test(progress?.textContent || ''), 'Project Progress shows no completion signer name');
 
   // Dispatches, empty
   ok(/No dispatch recorded yet\./.test(drawer.textContent), 'an empty dispatch list says so in words');
@@ -110,18 +128,20 @@ console.log('\nthe drawer is one shape, repeated');
   ok(adders.some((b) => /\+ Add/.test(b.textContent)), 'named + Add');
   ok(!!drawer.querySelector('.empty .empty-ico'), 'the empty state has an icon, not a bare line of text');
 
-  // The bottom: two buttons, both of them meant.
+  // The footer is for navigation and the destructive action; editing belongs
+  // to the summary, where creator eligibility can be shown in context.
   ok(!drawer.querySelector('.ov-grid') && !drawer.querySelector('.ov-tile'),
     'no override tiles: the numbers live in Settings, and repeating them here made the card look editable');
   const foot = drawer.querySelector('.drawer-foot');
   ok(!!foot, 'the drawer ends in a footer');
-  ok(!!foot.querySelector('[data-act="edit-order"]'), 'with Edit order');
-  ok(!!foot.querySelector('[data-act="delete-order"]'), 'beside Delete order');
+  ok(!!drawer.querySelector('.order-summary-card [data-act="edit-order"]'), 'the creator edit control sits in the order summary');
+  ok(!foot.querySelector('[data-act="edit-order"]'), 'the footer does not repeat Edit order');
+  ok(!!foot.querySelector('[data-act="delete-order"]'), 'the footer keeps Delete order');
   ok(!foot.querySelector('[data-act="close-drawer"]'),
     'and no third button in the footer that only repeats the × in the header');
   ok(!!foot.querySelector('.btn.danger'), 'delete is the red one, so it is not pressed by muscle memory');
-  // Report opened the A4 sheet, but as a ghost it drew no border at all: between
-  // an orange button and a red one it read as a stray word rather than a control.
+  // Report opened the A4 sheet, but as a ghost it drew no border at all beside
+  // the destructive action, so it read as a stray word rather than a control.
   const reportLink = foot.querySelector('a[href^="#/report/order/"]');
   ok(!!reportLink && reportLink.classList.contains('btn') && !reportLink.classList.contains('ghost'),
     'Report is a real outlined button beside them, not a floating word',
@@ -156,6 +176,22 @@ console.log('\na person without the delete power never sees the zone');
   box.innerHTML = render({ canDelete: false }).html;
   ok(!box.querySelector('.danger-zone'), 'no danger zone for them');
   ok(!box.querySelector('[data-act="delete-order"]'), 'and no delete anywhere in the drawer');
+}
+
+console.log('\nSales order edits belong to the creator');
+{
+  const creator = window.document.createElement('div');
+  creator.innerHTML = render({ canDelete: false, canOrder: true, creator: true }).html;
+  ok(!!creator.querySelector('.order-summary-card [data-act="edit-order"]'),
+    'the creator with the order capability can edit from the summary');
+  const colleague = window.document.createElement('div');
+  colleague.innerHTML = render({ canDelete: false, canOrder: true, creator: false }).html;
+  ok(!colleague.querySelector('[data-act="edit-order"]'),
+    'another order-capable user sees no Edit order control');
+  const noCapability = window.document.createElement('div');
+  noCapability.innerHTML = render({ canDelete: false, canOrder: false, creator: true }).html;
+  ok(!noCapability.querySelector('[data-act="edit-order"]'),
+    'the creator still needs the order capability');
 }
 
 console.log('\nthe notes read as a ledger, and a finding is not buried in it');
@@ -325,6 +361,7 @@ console.log('\nand it is styled');
 for (const sel of ['.drawer-sec-head', '.count-pill', '.note-compose', '.note-row', '.note-count',
   '.note-verdict', '.note-chips', '.v-chip', '.v-badge', '.file-ring', '.note-ava', '.note-dept',
   '.note-tool', '.note-send', '.note-pill', '.note-mentions', '.note-mention',
+  '.order-summary-card', '.order-summary-metrics', '.drawer-details', '.progress-insight', '.progress-qc',
   '.disp-row', '.disp-paper', '.drawer-foot', '.empty-ico', '.late-production-tag']) {
   ok(css.includes(sel), sel + ' has a rule');
 }

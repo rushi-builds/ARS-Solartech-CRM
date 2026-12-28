@@ -196,15 +196,17 @@ try {
   ok(postState[ravi.sub] === 'sent', 'and so does the one with work');
 
   // ── a person switched off gets nothing, on either channel ────────────
-  // Suresh is given an order of his own first, so that without the mute he
-  // would certainly be mailed. Mute him and the day must pass in silence; take
-  // the mute off and the very same day must reach him. That pair is what makes
-  // this a test of the mute rather than of anything else - if the Worker
-  // ignored the list, he would be mailed in the silent half, his once-a-day
-  // claim would be spent, and the second half would prove nothing.
-  await api('/api/orders/ARS-2627-002/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
-  await api('/api/orders/ARS-2627-002/stages/des/assign', { method: 'POST', headers: JSONH,
-    body: JSON.stringify({ sub: suresh.sub }) }, cookie);
+  // This probe is created after the first 24 ticks. Reusing Suresh here would
+  // test the once-a-day claim, not the mute: his first briefing already went
+  // out earlier today, so taking the mute off correctly cannot send a second.
+  const muteEmail = 'mute-probe@arssolartech.com';
+  const muteProbe = (await api('/api/users', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ name: 'Mute Probe', role: 'editor', dept: 'Design', email: muteEmail, password: 'Passw0rd!aa' }) }, cookie).then((r) => r.json)).user;
+  ok(!!muteProbe?.sub, 'a fresh Design account is available for the mute check');
+
+  const beforeProbe = await api('/api/mail/today', {}, cookie);
+  const beforeProbeState = (beforeProbe.json?.people || []).find((p) => p.sub === muteProbe?.sub)?.status;
+  ok(beforeProbeState === 'pending', `the probe has not used today's digest slot (${beforeProbeState})`);
 
   const boot2 = await api('/api/bootstrap', {}, cookie);
   const saveNotify = async (over) => {
@@ -218,34 +220,38 @@ try {
       await (await fetch(BASE + '/__scheduled?cron=0+*+*+*+*')).text();
       await new Promise((r) => setTimeout(r, 250));
     }
-    return delivered.filter((m) => m.to === 'suresh@arssolartech.com');
+    return delivered.filter((m) => m.to === muteEmail);
   };
 
-  // A third order, late and with nobody on it, so the unmute half has a fact of
-  // its own to mail. Without it the day's mail is already spent and "the muted
-  // man heard nothing" would prove nothing about the mute.
+  // Give the fresh account its own overdue Design step. A valid department
+  // assignment makes the unmuted run a real-work digest, not an empty-room case.
   await api('/api/orders', { method: 'POST', headers: JSONH,
     body: JSON.stringify({ customer: 'Deccan Metals', mt: 5, due_date: day(20), conf_date: day(-40) }) }, cookie);
-  await api('/api/orders/ARS-2627-003/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  const handoff = await api('/api/orders/ARS-2627-003/stages/sal', { method: 'POST', headers: JSONH, body: '{}' }, cookie);
+  ok(handoff.status === 200, `the test order reaches Design (${handoff.status})`);
+  const assignment = await api('/api/orders/ARS-2627-003/stages/des/assign', { method: 'POST', headers: JSONH,
+    body: JSON.stringify({ sub: muteProbe.sub }) }, cookie);
+  ok(assignment.status === 200, `the probe is assigned its own Design step (${assignment.status})`);
 
-  const saved = await saveNotify({ mailMute: [suresh.sub] });
+  const saved = await saveNotify({ mailMute: [muteProbe.sub] });
   ok(saved.status === 200, `muting one person saves (${saved.status})`);
   const back = (await api('/api/bootstrap', {}, cookie)).json.settings.notify;
-  ok(JSON.stringify(back.mailMute) === JSON.stringify([suresh.sub]),
+  ok(JSON.stringify(back.mailMute) === JSON.stringify([muteProbe.sub]),
     `and is stored as sent (${JSON.stringify(back.mailMute)})`);
 
   const silent = await runDay();
-  ok(silent.length === 0, `a muted person with an overdue order of his own got nothing (${JSON.stringify(silent)})`);
+  ok(silent.length === 0, `a muted person with an overdue order of their own got nothing (${JSON.stringify(silent)})`);
   // The pair is the proof: the same person, the same day, the same overdue
-  // order - silent while muted, mailed the moment the mute comes off. A global
-  // outage could not produce that, and neither could a stale claim.
-  ok(delivered.every((m) => m.to !== 'suresh@arssolartech.com'),
-    `nobody else's mail went to him either (${delivered.length} mails to other people)`);
+  // order - silent while muted, mailed the moment the mute comes off. The
+  // account's daily slot was still unused before both runs, so an absent mail
+  // now cannot be explained by the once-a-day idempotency rule.
+  ok(delivered.every((m) => m.to !== muteEmail),
+    `nobody else's mail went to the probe either (${delivered.length} mails to other people)`);
 
   await saveNotify({ mailMute: [] });
   const loud = await runDay();
   ok(loud.length > 0,
-    `and taking the mute off reaches him the same day (${JSON.stringify(loud.map((m) => m.subject))})`);
+    `and taking the mute off reaches the probe the same day (${JSON.stringify(loud.map((m) => m.subject))})`);
   ok(!delivered.some((m) => /Nothing on you/.test(m.subject)),
     'and nobody got a "nothing on you" mail');
 } catch (e) {

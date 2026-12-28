@@ -62,7 +62,7 @@ window.document.body.appendChild(script);
 
 // 4.2 MT at 30,000 = 1,26,000 basic; 18% GST = 22,680; contract 1,48,680.
 // Tranches at 10/50/40: 14,868 / 74,340 / 59,472.
-const BASE = { id: 'ARS-2627-301', customer: 'Kirloskar Oil', mt: 4.2, rate: 30000, gst: 18, status: 'open' };
+const BASE = { id: 'ARS-2627-301', created_by: 'me', customer: 'Kirloskar Oil', mt: 4.2, rate: 30000, gst: 18, status: 'open' };
 
 const ctx = window.eval(`(() => {
   const out = {};

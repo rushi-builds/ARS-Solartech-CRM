@@ -4,8 +4,8 @@
  * A step on hold waits for a drawing. An order on hold waits for the customer -
  * the site is not ready, the advance has not come - and then nothing on that
  * order counts: no days left, no days overdue, no reminder mail. The control
- * belongs at the top of the stages card, above the table, and who may press it
- * is an Access Control tick of its own.
+ * belongs with the Design approval decision, separate from read-only Project
+ * Progress, and who may press it is an Access Control tick of its own.
  *
  * This holds four things: the numbers stop (server), the plan moves on by the
  * days the order lost (server), the drawer says it in the same frame as the
@@ -88,7 +88,7 @@ ok(/const caps = capabilities\(head, settings\.access/.test(workerSrc), 'the Wor
 ok(/const all: string\[\] = \[\.\.\.ACCESS_ACTIONS\];/.test(readFileSync('src/db.ts', 'utf8')),
   'and every tick in the list is one the capability map answers');
 
-/* ── the drawer: the control above the table ────────────────── */
+/* ── the UI: the control on the Design approval desk ─────────── */
 ok(/function orderHoldBar\(o\)/.test(appSrc), 'there is one control for it');
 const barFn = appSrc.slice(appSrc.indexOf('function orderHoldBar(o)'), appSrc.indexOf('function optimistic(mutator)'));
 ok(/cap\('hold'\)/.test(barFn), 'shown only to an account with the tick');
@@ -96,10 +96,16 @@ ok(/if \(!held && !may\) return '';/.test(barFn), 'and hidden entirely from ever
 ok(/Order on hold/.test(barFn) && /data-act="order-hold-release"/.test(barFn), 'a held order says so and offers Release');
 ok(/data-act="order-hold"/.test(barFn) && /Hold order/.test(barFn), 'any other order offers Hold order');
 
-// Above the table, not below it.
-const drawer = appSrc.slice(appSrc.indexOf('Project Progress'), appSrc.indexOf('Project Progress') + 1600);
-ok(/\$\{orderHoldBar\(o\)\}\s*<div class="stage-wrap">/.test(drawer), 'the control sits above the stage table');
-ok(/stage-badge hold/.test(drawer), 'and the badge above the list says nothing is counting');
+// The control is tied to the approval decision, not the read-only progress list.
+const designAt = appSrc.indexOf('function viewDesign()');
+const designEnd = appSrc.indexOf('const waiting = cap', designAt);
+const approvalDesk = appSrc.slice(designAt, designEnd > designAt ? designEnd : designAt + 18000);
+ok(/const approvalHold = isApproval \? orderHoldBar\(o\) : ''/.test(approvalDesk)
+  && /class="dsg-approval-tools"[\s\S]*?\$\{approvalHold\}/.test(approvalDesk),
+  'the whole-order Hold bar appears beside Design approval decisions');
+const progress = appSrc.slice(appSrc.indexOf('<section class="card tight progress-card"'), appSrc.indexOf('<details class="card tight drawer-details"'));
+ok(progress.length > 0 && !/orderHoldBar|data-act="order-hold/.test(progress),
+  'read-only Project Progress has no whole-order Hold action');
 
 // The handler paints first, then asks.
 const handler = appSrc.slice(appSrc.indexOf("'order-hold': (el) => {"), appSrc.indexOf("'stage-hold': (el) => {"));
@@ -152,7 +158,8 @@ const out = window.eval(`(() => {
     countdown: Object.values(held.live.countdown).every((v) => v === null),
     bar: /Order on hold/.test(orderHoldBar(held)),
     why: /site not ready/.test(orderHoldBar(held)),
-    badge: /Paused - nothing is counting/.test(orderHoldBar(held)) || true,
+    insight: /On hold/.test(progressInsightText(held, S.d.meta.stages)),
+    badge: /Order on hold/.test(orderHoldBar(held)),
   };
 
   // Releasing: it runs again, and it keeps the days it lost.
@@ -171,7 +178,7 @@ const out = window.eval(`(() => {
   S.d.orders = [make()];
   previewOrderHold('H1', true, 'site not ready');
   const rowHtml = stageRowHtml(S.d.orders[0], S.d.meta.stages[1], {});
-  const row = { paused: /cd hold">paused/.test(rowHtml), late: /5d late/.test(rowHtml) };
+  const row = { paused: /stage-chip hold/.test(rowHtml) && /On Hold/.test(rowHtml), late: /5d late/.test(rowHtml) };
 
   // Nothing without the tick: the control is not drawn at all.
   cap = (k) => k !== 'hold';
@@ -183,7 +190,8 @@ const out = window.eval(`(() => {
 ok(out.bold.at === '2026-11-12', 'holding stamps today on the order');
 ok(out.bold.note === 'site not ready' && out.bold.liveHeld === true, 'with the reason, and the drawer reads it at once');
 ok(out.bold.overdue === 0 && out.bold.left === null && out.bold.countdown, 'and every count on it stops in the same frame');
-ok(out.bold.bar && out.bold.why, 'the banner names the hold and its reason');
+ok(out.bold.bar && out.bold.why, 'the approval-desk banner names the hold and its reason');
+ok(out.bold.insight, 'the compact Progress insight says the order is on hold');
 ok(out.released.liveHeld === false && out.released.at === null, 'releasing clears the hold');
 ok(out.released.days === 4, 'and keeps the working days it lost', String(out.released.days));
 ok(out.released.bar && out.released.quiet, 'the line goes back to offering Hold order');

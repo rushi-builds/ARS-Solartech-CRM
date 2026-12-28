@@ -35,7 +35,7 @@ const bootstrap = {
   },
   users: [{ sub: 'u1', name: 'Rushi', role: 'owner', dept: 'Admin', email: 'owner@e.com', active: true }],
   orders: [{
-    id: 'o1', customer: 'Aarti Solar', project: 'Rooftop 40 kW', mt: 12, rate: 100000, status: 'open',
+    id: 'o1', created_by: 'u1', customer: 'Aarti Solar', project: 'Rooftop 40 kW', mt: 12, rate: 100000, status: 'open',
     value: 1200000, created: '2026-11-01', due: '2026-12-01', pay_advance: 10, pay_before_dispatch: 50,
     pay_after_delivery: 40, stage_state: {}, design: null,
     live: { rag: {}, late: {}, counts: {} }, asg: {}, a: {},
@@ -121,7 +121,7 @@ async function main() {
   const newOrderCall = lastCall('/api/orders');
   ok(newOrderCall && newOrderCall.body.mt === 1.2505 && !('mt_unit' in newOrderCall.body), 'kg is saved in MT only');
   window.eval('closeModal()');
-  window.orderModal({ id: 'o1', customer: 'Existing', mt: 12, design_ready: 'no' });
+  window.orderModal({ id: 'o1', created_by: 'u1', customer: 'Existing', mt: 12, design_ready: 'no' });
   ok(d.querySelector('[name="mt_unit"]').value === 'MT' && d.querySelector('[name="mt"]').value === '12', 'existing orders remain in MT');
   window.eval('closeModal()');
 

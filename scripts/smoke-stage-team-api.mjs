@@ -120,16 +120,28 @@ try {
   const setup = await owner('POST', '/api/auth/setup', { email: 'owner@test.local', password: 'TestPass123!', name: 'Amol' });
   check(setup.status === 200, 'owner account created', `HTTP ${setup.status}`);
 
-  const mk = (email, name, dept) => owner('POST', '/api/users', {
-    email, password: 'TestPass123!', name, role: 'editor', dept,
+  const mk = (email, name, dept, depts) => owner('POST', '/api/users', {
+    email, password: 'TestPass123!', name, role: 'editor', dept, ...(depts ? { depts } : {}),
   });
   const nehaMade = await mk('neha@test.local', 'Neha', 'Design');
-  const omMade = await mk('om@test.local', 'Om', 'Design');
-  check(nehaMade.status === 200 && omMade.status === 200, 'two Design editors exist', `${nehaMade.status}/${omMade.status}`);
-  const people = (await state()).users || [];
+  const omMade = await mk('om@test.local', 'Om', 'Design', ['Design', 'Purchase']);
+  const sagarMade = await mk('sagar@test.local', 'Sagar', 'Purchase');
+  const prathamMade = await mk('pratham@test.local', 'Pratham', 'Design');
+  check(nehaMade.status === 200 && omMade.status === 200 && sagarMade.status === 200 && prathamMade.status === 200,
+    'Design and Purchase editors exist, including a secondary-floor member and a third designer',
+    `${nehaMade.status}/${omMade.status}/${sagarMade.status}/${prathamMade.status}`);
+  const firstSnap = await state();
+  const people = firstSnap.users || [];
   const nehaSub = people.find((u) => u.email === 'neha@test.local')?.sub || '';
   const omSub = people.find((u) => u.email === 'om@test.local')?.sub || '';
-  check(Boolean(nehaSub && omSub), 'their ids are known', `${nehaSub.slice(0, 6)}/${omSub.slice(0, 6)}`);
+  const sagarSub = people.find((u) => u.email === 'sagar@test.local')?.sub || '';
+  const prathamSub = people.find((u) => u.email === 'pratham@test.local')?.sub || '';
+  check(Boolean(nehaSub && omSub && prathamSub), 'their ids are known', `${nehaSub.slice(0, 6)}/${omSub.slice(0, 6)}/${prathamSub.slice(0, 6)}`);
+  const omRoster = (firstSnap.deptPeople || []).find((p) => p.sub === omSub);
+  check(omRoster?.account === true && omRoster?.active === true && omRoster?.role === 'editor',
+    'the stage-team snapshot exposes account, active status, and role', JSON.stringify(omRoster || {}));
+  check((omRoster?.depts || []).includes('Purchase'),
+    'the stage-team snapshot keeps a member’s secondary department', JSON.stringify(omRoster?.depts || []));
 
   console.log('an order is taken: Sales handover is already done, and it has a team');
   const created = await owner('POST', '/api/orders', {
@@ -194,6 +206,49 @@ try {
   const movedTeam = teamOn(orderFrom(await state(), orderId), 'apr');
   check(movedTeam.length === 1 && movedTeam[0] === 'Neha', 'the step moved, it did not gain a second name', movedTeam.join(', '));
 
+  console.log('AI transfer removes the requester, not the first teammate');
+  const sharedApr = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/assign`, { add: omSub });
+  check(sharedApr.status === 200, 'Drawing approval is shared by Neha and Om', `HTTP ${sharedApr.status}`);
+  const prathamIn = await signIn('pratham', 'pratham@test.local', 'TestPass123!');
+  check(prathamIn.status === 200, 'Pratham signs in', `HTTP ${prathamIn.status}`);
+  const aiTransfer = await api('om')('POST', '/api/ai/act', {
+    act: 'request_stage', params: { id: orderId, stage: 'apr', kind: 'transfer', subs: [prathamSub] },
+  });
+  check(aiTransfer.status === 200 && aiTransfer.json.ok, 'Om asks AI to hand his part to Pratham', JSON.stringify(aiTransfer.json));
+  const prathamAsk = (await state('pratham')).stageRequests.find((r) => r.order_id === orderId && r.stage === 'apr');
+  check(prathamAsk?.kind === 'transfer' && prathamAsk?.from_sub === omSub,
+    'the request records Om as the hand letting go', `${prathamAsk?.kind || 'missing'}/${prathamAsk?.from_sub || 'none'}`);
+  const aiAccepted = prathamAsk
+    ? await api('pratham')('POST', `/api/stage-requests/${encodeURIComponent(prathamAsk.id)}/accept`, {})
+    : { status: 0 };
+  const afterAiTransfer = teamOn(orderFrom(await state(), orderId), 'apr');
+  check(aiAccepted.status === 200 && afterAiTransfer.includes('Neha') && afterAiTransfer.includes('Pratham')
+    && !afterAiTransfer.includes('Om'),
+  'AI transfer preserves Neha, removes Om, and adds Pratham', `${afterAiTransfer.join(', ')} (HTTP ${aiAccepted.status})`);
+
+  console.log('a transfer from outside a shared step moves the whole team');
+  const groupOrder = await owner('POST', '/api/orders', {
+    customer: 'Group handover Co', conf_date: '2026-12-01', mt: 2, design_ready: 'no', designers: [nehaSub, omSub],
+  });
+  const groupApr = await owner('POST', `/api/orders/${encodeURIComponent(groupOrder.json.id)}/stages/apr/assign`, {
+    subs: [nehaSub, omSub],
+  });
+  check(groupApr.status === 200, 'the second approval step is shared by Neha and Om', `HTTP ${groupApr.status}`);
+  const groupOffer = await owner('POST', `/api/orders/${encodeURIComponent(groupOrder.json.id)}/stages/apr/request`, {
+    subs: [prathamSub], kind: 'transfer',
+  });
+  check(groupOffer.status === 200 && groupOffer.json.requested === 1,
+    'the Owner offers the whole shared step to Pratham as a transfer', `HTTP ${groupOffer.status}`);
+  const groupAsk = (await state('pratham')).stageRequests.find((r) => r.order_id === groupOrder.json.id && r.stage === 'apr');
+  check(groupAsk?.kind === 'transfer' && !groupAsk?.from_sub,
+    'a group handover is not falsely attributed to the first assignee', `${groupAsk?.kind || 'missing'}/${groupAsk?.from_sub || 'whole team'}`);
+  const groupAccepted = groupAsk
+    ? await api('pratham')('POST', `/api/stage-requests/${encodeURIComponent(groupAsk.id)}/accept`, {})
+    : { status: 0 };
+  const afterGroupTransfer = teamOn(orderFrom(await state(), groupOrder.json.id), 'apr');
+  check(groupAccepted.status === 200 && afterGroupTransfer.length === 1 && afterGroupTransfer[0] === 'Pratham',
+    'accepting a group transfer replaces the previous team', `${afterGroupTransfer.join(', ')} (HTTP ${groupAccepted.status})`);
+
   console.log('and the hand that let go can no longer close it');
   const stale = await api('om')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr`, { date: '2026-12-04' });
   check(stale.status === 403, 'Om is refused', `HTTP ${stale.status}`);
@@ -201,17 +256,19 @@ try {
   const closure = await api('neha')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr`, { date: '2026-12-04' });
   check(closure.status === 200, 'Neha closes it', `HTTP ${closure.status}`);
 
-  console.log('a second designer can be added to the same step later');
+  console.log('assignment follows active department membership, including a secondary floor');
   const added = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: omSub });
-  check(added.status === 200, 'Om is added to Material received', `HTTP ${added.status}`);
-  const second = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: nehaSub });
+  check(added.status === 200, 'Om is added to Material as an active Design + Purchase member', `HTTP ${added.status}`);
+  const wrongFloor = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: nehaSub });
+  check(wrongFloor.status === 400, 'a Design-only member cannot be assigned to Material', `HTTP ${wrongFloor.status}`);
+  const second = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { add: sagarSub });
   const seen = orderFrom(await state(), orderId);
   const matTeam = teamOn(seen, 'mat');
-  check(matTeam.length === 2, 'two people share the step',
+  check(second.status === 200 && matTeam.length === 2, 'two eligible people share the Material step',
     `${matTeam.join(', ')} (HTTP ${second.status}, asg ${seen.asg && seen.asg.mat ? 'set' : 'missing'})`);
   await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: omSub });
   const matAfter = teamOn(orderFrom(await state(), orderId), 'mat');
-  check(matAfter.length === 1 && matAfter[0] === 'Neha', 'and one can be taken off it again', matAfter.join(', '));
+  check(matAfter.length === 1 && matAfter[0] === 'Sagar', 'and one can be taken off it again', matAfter.join(', '));
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 240));
 } finally {
