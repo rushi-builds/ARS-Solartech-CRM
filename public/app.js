@@ -18058,7 +18058,7 @@ function renderAi() {
           <button type="button" class="btn ghost small" data-act="ai-cancel">Cancel</button>
         </div>
       </div>` : '')
-    + (AI.busy ? `<div class="ai-msg assistant typing">${esc(AI.note || 'Thinking\u2026')}</div>` : '')
+    + (AI.busy ? `<div class="ai-msg assistant typing"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${esc(AI.note || 'Thinking')}</span></div>` : '')
     + (AI.log.length === 1 && !AI.busy && !AI.pending ? `<div class="ai-chips">${aiStarters().map((q) => `<button type="button" class="ai-chip" data-act="ai-ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : '');
   log.scrollTop = log.scrollHeight;
 }

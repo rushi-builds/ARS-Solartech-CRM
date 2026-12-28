@@ -345,15 +345,15 @@
     <section class="ai-panel" id="aiPanel" hidden>
       <div class="ai-head">
         <span class="ai-spark">✦</span>
-        <div class="ai-head-txt"><strong>ARS Solartech · Software assistant</strong><small>Answers from your live data</small></div>
+        <div class="ai-head-txt"><strong>ARS Solartech Assistant</strong><small>Answers from your live data</small></div>
         <button class="icon-btn" data-act="ai-toggle" aria-label="Close assistant">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
       <div class="ai-log" id="aiLog"></div>
       <form class="ai-form" id="aiForm" autocomplete="off">
-        <input id="aiInput" placeholder="Ask about an order, delay or approval…" />
-        <button class="btn primary small" type="submit">Send</button>
+        <input id="aiInput" placeholder="Ask about an order, enquiry or delay…" aria-label="Ask the assistant" />
+        <button class="ai-send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
     </section>
     <button class="ai-fab" data-act="ai-toggle" aria-label="Open the ARS assistant" aria-controls="aiPanel" aria-expanded="false">
