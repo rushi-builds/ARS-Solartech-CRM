@@ -1777,9 +1777,10 @@ function previewOrderHold(orderId, on, note) {
  * The whole-order Hold control lives with the Design approval decision, never
  * in read-only Project Progress. Accounts without the Access tick see no control.
  */
-function orderHoldBar(o) {
+function orderHoldBar(o, options = {}) {
   const held = !!(o && (o.hold_at || (o.live && o.live.held)));
   const may = cap('hold');
+  const actionInMenu = !!options.actionInMenu;
   if (!held && !may) return '';
   if (held) {
     const by = (o.live && o.live.heldBy) ? nameOfSub(o.live.heldBy) : '';
@@ -1789,9 +1790,10 @@ function orderHoldBar(o) {
       <span class="order-hold-chip">${icon('pause')}Order on hold</span>
       <span class="order-hold-why">${esc(why)}</span>
       <span class="order-hold-meta">${esc(fmt(o.hold_at || (o.live && o.live.heldAt)))}${by ? ' - ' + esc(by) : ''}${days ? ' - ' + days + ' working day(s) stopped' : ''}</span>
-      ${may ? `<button type="button" class="btn ghost small" data-act="order-hold-release" data-id="${esc(o.id)}">${icon('play')}<span>Release</span></button>` : ''}
+      ${may && !actionInMenu ? `<button type="button" class="btn ghost small" data-act="order-hold-release" data-id="${esc(o.id)}">${icon('play')}<span>Release</span></button>` : ''}
     </div>`;
   }
+  if (actionInMenu) return '';
   return `<div class="order-hold quiet" data-hold-off="${esc(o.id)}">
     <span class="order-hold-why">Holding an order stops every day count and every reminder on it.</span>
     <button type="button" class="btn ghost small" data-act="order-hold" data-id="${esc(o.id)}">${icon('pause')}<span>Hold order</span></button>
@@ -6298,6 +6300,7 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
   if (actual) {
     if (full && cap(stage)) {
       actions.push({ label: 'Undo', act: 'stage-reopen', icon: 'reopen', tone: '',
+        separatorBefore: !!options.undoSeparator,
         extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
     }
     const mayWithdraw = stage === 'des' && approval.state !== 'approved' && onIt && cap('des');
@@ -6340,31 +6343,75 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
 
   if (!actions.length) return '';
   const menuClass = options.menuClass ? ` ${esc(options.menuClass)}` : '';
+  const items = actions.map((a) => {
+    const separator = a.separatorBefore ? '<div class="act-opt-separator" role="separator"></div>' : '';
+    const content = a.description
+      ? `<span class="dsg-approval-option-icon">${icon(a.icon)}</span>
+        <span class="dsg-approval-option-copy"><b>${esc(a.label)}</b><small>${esc(a.description)}</small></span>`
+      : `${icon(a.icon)}<span>${esc(a.label)}</span>`;
+    const detailed = a.description ? ' dsg-approval-detailed' : '';
+    const accessibleLabel = a.description ? `${a.label}. ${a.description}` : a.label;
+    return `${separator}<button type="button" class="act-opt ${esc(a.tone)}${detailed}" role="menuitem"
+      aria-label="${esc(accessibleLabel)}" data-act="${a.act}" ${a.extra}>${content}</button>`;
+  }).join('');
+  const menuFooter = options.menuFooter
+    ? `<div class="dsg-approval-note" role="note">${icon(options.menuFooterIcon || 'info')}<span>${esc(options.menuFooter)}</span></div>`
+    : '';
+  const menuContent = options.menuFooter
+    ? `<div class="act-list dsg-approval-popover" hidden><div class="dsg-approval-options" role="menu">${items}</div>${menuFooter}</div>`
+    : `<div class="act-list" role="menu" hidden>${items}</div>`;
+  const triggerLabel = options.triggerLabel || actions[0].label;
+  const triggerIcon = options.triggerIcon || actions[0].icon;
+  const trigger = options.splitTrigger
+    ? `<span class="dsg-approval-trigger-main">${icon(triggerIcon)}<span>${esc(triggerLabel)}</span></span>
+      <span class="dsg-approval-trigger-caret" aria-hidden="true">${icon('chevron')}</span>`
+    : `${icon(triggerIcon)}<span>${esc(triggerLabel)}</span>${icon('chevron')}`;
+  const triggerAria = options.splitTrigger ? ` aria-label="${esc(triggerLabel)}; open actions"` : '';
   return `<div class="act-menu desk-act-menu${menuClass}">
-    <button type="button" class="act-btn ${esc(actions[0].tone)}" data-act="act-menu-open"
-      aria-haspopup="menu" aria-expanded="false" title="${esc(actions.map((a) => a.label).join(' / '))}">
-      ${icon(actions[0].icon)}<span>${esc(actions[0].label)}</span>${icon('chevron')}
+    <button type="button" class="act-btn ${esc(options.triggerTone || actions[0].tone)}" data-act="act-menu-open"
+      aria-haspopup="menu" aria-expanded="false" title="${esc(actions.map((a) => a.label).join(' / '))}"${triggerAria}>
+      ${trigger}
     </button>
-    <div class="act-list" role="menu" hidden>${actions.map((a) => `
-      <button type="button" class="act-opt ${esc(a.tone)}" role="menuitem" data-act="${a.act}" ${a.extra}>
-        ${icon(a.icon)}<span>${esc(a.label)}</span>
-      </button>`).join('')}
-    </div>
+    ${menuContent}
   </div>`;
 }
 
-/** One dropdown for every Design TL approval decision. */
+/** One compact split dropdown for every Design TL approval decision. */
 function designApprovalActionMenuHtml(o, m) {
   const id = esc(o.id);
+  const held = !!(o && (o.hold_at || (o.live && o.live.held)));
+  const mayHold = cap('hold');
+  const holdAction = mayHold ? {
+    label: held ? 'Release order' : 'Hold order',
+    act: held ? 'order-hold-release' : 'order-hold',
+    icon: held ? 'play' : 'pause',
+    tone: 'hold',
+    separatorBefore: true,
+    description: held ? 'Resume counts and reminders for this order.' : 'Pauses all day counts and reminders.',
+    extra: `data-id="${id}"`,
+  } : null;
+  const prefixActions = [
+    { label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok',
+      description: 'Everything looks good; move to next stage.',
+      extra: `data-id="${id}" data-stage="apr"` },
+    { label: 'Need changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+      description: 'Request revisions before proceeding.',
+      extra: `data-id="${id}" data-stage="apr" data-name="Design approval"` },
+  ];
+  if (holdAction) prefixActions.push(holdAction);
   return stageDeskActionMenuHtml(o, m, {
     reopenOnly: true,
+    undoSeparator: true,
+    splitTrigger: true,
+    triggerLabel: 'Approve',
+    triggerIcon: 'check',
+    triggerTone: 'ok',
     menuClass: 'dsg-approval-menu',
-    prefixActions: [
-      { label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok',
-        extra: `data-id="${id}" data-stage="apr"` },
-      { label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
-        extra: `data-id="${id}" data-stage="apr" data-name="Design approval"` },
-    ],
+    menuFooter: mayHold
+      ? held ? 'Releasing resumes this order and moves the plan by held days.'
+        : 'Selecting Hold stops every day count and reminder.'
+      : '',
+    prefixActions,
   });
 }
 
@@ -7541,11 +7588,12 @@ function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
       deskPeople(o, assignedStage).some((person) => person.sub === sub))));
 }
 
-function recordedCompletionRows(orders, stages, assignedStage = stages[0], showActions = true, actionLabels = null) {
+function recordedCompletionRows(orders, stages, assignedStage = stages[0], showActions = true, actionLabels = null, statusLabels = null) {
   return orders.map((o) => {
     const finished = stages.filter((key) => (o.a || {})[key]);
     const stage = finished[finished.length - 1] || stages[0];
     const date = (o.a || {})[stage];
+    const statusLabel = (statusLabels && statusLabels[stage]) || stageMetaFor(stage).label;
     const actions = showActions
       ? finished.map((key) => {
         const menu = stageDeskActionMenuHtml(o, stageMetaFor(key));
@@ -7559,7 +7607,7 @@ function recordedCompletionRows(orders, stages, assignedStage = stages[0], showA
     return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
       <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
       <span class="dsg-cust">${esc(o.customer || 'Customer')}</span>
-      ${stage ? `<span class="stage-chip done">${icon('check')}<span>${esc(stageMetaFor(stage).label)}</span></span>` : ''}</div>
+      ${stage ? `<span class="stage-chip done">${icon('check')}<span>${esc(statusLabel)}</span></span>` : ''}</div>
       <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
       <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>
       ${people.length ? `<span class="dot">·</span><span>${esc(people.map((p) => p.name || p.sub).join(', '))}</span>` : ''}</div></div>
@@ -7677,7 +7725,7 @@ function viewDesign() {
     // the designer's safe withdraw/reopen actions; approval decisions are below.
     const workActions = stageDeskActionMenuHtml(o, m, { reopenOnly: isSubmitted });
     const approvalActions = isApproval ? designApprovalActionMenuHtml(o, m) : '';
-    const approvalHold = isApproval ? orderHoldBar(o) : '';
+    const approvalHold = isApproval ? orderHoldBar(o, { actionInMenu: true }) : '';
     // Who made it, named on the queue rows: those rows carry the decision
     // instead of the picker, so the name has to live in the line above.
     const byLine = (isApproval || isSubmitted) && people.length
@@ -7840,7 +7888,8 @@ function viewDesign() {
       ? `<div class="dsg-list">${isRecorded
           ? recordedCompletionRows(shown, ['des'], 'des')
           : tab === 'all' ? shown.map((o) => designStagesComplete(o)
-            ? recordedCompletionRows([o], ['des', 'apr'], 'des', true, { des: 'TDS & BOM', apr: 'MF Drawing' })
+            ? recordedCompletionRows([o], ['des', 'apr'], 'des', true,
+              { des: 'TDS & BOM', apr: 'MF Drawing' }, { apr: 'Approved' })
             : rowHtml(o)).join('')
             : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
@@ -25129,7 +25178,7 @@ const ACTIONS = {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
       apply(res); render();
-      toast(`Stage marked done on ${fmt(date)}`, 'ok');
+      toast(stage === 'apr' ? 'Approved' : `Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
   // Undoing an accidental completion is an admin act, and it is written down:
