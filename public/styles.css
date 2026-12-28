@@ -6426,31 +6426,42 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-acts .btn { margin: 0; }
 .dsg-approval-tools {
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  width: 225px; max-width: 100%;
+  width: 200px; max-width: 100%;
 }
 .dsg-approval-tools .dsg-approval-menu { width: 100%; }
 .dsg-approval-menu .act-btn {
-  justify-content: space-between; gap: 0; min-height: 36px; padding: 0;
-  border: 1px solid #047857; border-radius: 9px;
+  justify-content: space-between; gap: 0; min-height: 32px; padding: 0;
+  border: 1px solid #047857; border-radius: 8px;
   background: linear-gradient(115deg, #10b981, #047857);
-  color: #fff; font-size: 13px; font-weight: 700;
-  box-shadow: 0 7px 16px -11px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
+  color: #fff; font-size: 12px; font-weight: 700;
+  box-shadow: 0 6px 13px -10px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
 }
-.dsg-approval-menu .act-btn:hover { filter: brightness(1.05); }
+.dsg-approval-menu .act-btn:hover { filter: brightness(1.04); }
+.dsg-approval-menu .act-btn.ok:hover,
+.dsg-approval-menu .act-btn.ok:active {
+  background: linear-gradient(115deg, #0b9a70, #065e45);
+  border-color: #065e45; color: #fff; filter: none;
+}
+.dsg-approval-menu .act-btn.ok:hover svg,
+.dsg-approval-menu .act-btn.ok:active svg { color: #fff; }
+.dsg-approval-menu.open .act-btn {
+  background: linear-gradient(115deg, #10b981, #047857);
+  border-color: #047857; color: #fff;
+  box-shadow: 0 6px 13px -10px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
 .dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }
 .dsg-approval-menu .act-btn svg { color: #fff; }
 .dsg-approval-trigger-main {
-  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
-.dsg-approval-trigger-main svg { width: 16px; height: 16px; }
+.dsg-approval-trigger-main svg { width: 15px; height: 15px; }
 .dsg-approval-trigger-caret {
-  align-self: stretch; display: grid; place-items: center; width: 35px; flex: none;
+  align-self: stretch; display: grid; place-items: center; width: 30px; flex: none;
   border-left: 1px solid rgba(255, 255, 255, .38);
 }
-.dsg-approval-trigger-caret svg { width: 14px; height: 14px; }
+.dsg-approval-trigger-caret svg { width: 13px; height: 13px; }
 .dsg-approval-menu .act-list {
-  width: min(290px, calc(100vw - 28px)); min-width: min(270px, calc(100vw - 28px));
-  max-width: calc(100vw - 28px); margin-top: 5px; padding: 6px; gap: 2px;
+  width: 100%; min-width: 100%; max-width: 100%; margin-top: 5px; padding: 6px; gap: 2px;
 }
 .dsg-approval-options { display: grid; gap: 2px; }
 .dsg-approval-menu .act-opt.dsg-approval-detailed {
@@ -6488,8 +6499,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   min-height: 30px; width: 100%; margin-left: 0; justify-content: center;
 }
 @media (max-width: 720px) {
-  .dsg-approval-tools { width: 100%; }
-  .dsg-approval-menu .act-list { width: min(290px, calc(100vw - 28px)); }
+  .dsg-approval-tools { width: min(200px, 100%); }
 }
 .qc-desk-panel {
   margin: 0 0 12px; padding: 15px; border: 1px solid var(--line-2); border-radius: 13px;
