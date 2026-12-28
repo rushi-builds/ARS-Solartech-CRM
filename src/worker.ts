@@ -459,11 +459,14 @@ app.use('*', async (c, next) => {
         "img-src 'self' data:",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
-        "script-src 'self' 'unsafe-inline'",
+        // Cloudflare's Web Analytics beacon is injected by the platform when
+        // automatic setup is on. Allowing its two hosts stops the browser from
+        // blocking it and logging a CSP error on every page load.
+        "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
         // The live channel is a WebSocket on this same origin; without `wss:`
         // a browser that enforces connect-src kills it while https pages try to
         // upgrade, and live sync silently falls back to the seven-second poll.
-        "connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*",
+        "connect-src 'self' https://cloudflareinsights.com wss: ws://localhost:* ws://127.0.0.1:*",
         // Anything this page ever loads by an http URL is fetched over https
         // instead, so one forgotten absolute URL cannot quietly split the page
         // between a secure document and an insecure subresource - which is what

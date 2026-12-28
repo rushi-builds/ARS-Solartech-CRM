@@ -164,6 +164,10 @@ ok(/upgrade-insecure-requests/.test(secureCsp), 'and a CSP that upgrades any acc
 ok(/frame-ancestors 'self'/.test(secureCsp), 'and refuses to be framed by another site');
 ok(/connect-src[^;]*wss:/.test(secureCsp), 'while the live channel may still open over wss');
 ok(/ws:\/\/localhost:\*/.test(secureCsp), 'but ws only on loopback, for the dev server');
+ok(/script-src[^;]*https:\/\/static\.cloudflareinsights\.com/.test(secureCsp),
+  'and the Cloudflare analytics beacon script is allowed');
+ok(/connect-src[^;]*https:\/\/cloudflareinsights\.com/.test(secureCsp),
+  'while its data endpoint is allowed too');
 delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
 
 /* ── 3. nothing http is written into what is served or mailed ───────────── */
