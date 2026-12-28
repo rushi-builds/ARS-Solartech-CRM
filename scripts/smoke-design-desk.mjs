@@ -268,9 +268,12 @@ if (!approvalStack) problems.push('the approval row has no shared action dropdow
 else {
   const menu = approvalStack.querySelector('.dsg-approval-menu');
   const trigger = menu?.querySelector('.act-btn[data-act="act-menu-open"]');
-  if (!trigger || !/Approve/.test(trigger.textContent || '')
+  if (!trigger || (trigger.textContent || '').trim() !== 'Choose action'
+    || trigger.getAttribute('aria-label') !== 'Choose action; open actions'
+    || trigger.dataset.act !== 'act-menu-open'
+    || trigger.hasAttribute('data-stage')
     || !trigger.querySelector('.dsg-approval-trigger-caret')) {
-    problems.push('the compact split approval dropdown is not labeled Approve');
+    problems.push('the approval row does not clearly present a Choose action menu trigger');
   }
   const menuItems = [...(menu?.querySelectorAll('.act-list [role="menuitem"]') || [])];
   const actionOrder = menuItems.map((button) => (
@@ -290,11 +293,38 @@ else {
   if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
     problems.push('approval and order-level actions are still rendered as separate visible buttons');
   }
+  const chooserMarkup = JSON.stringify(menu?.outerHTML || '');
+  const chooserClick = window.eval(`(() => {
+    const host = document.createElement('div');
+    host.innerHTML = ${chooserMarkup};
+    document.body.appendChild(host);
+    const menu = host.querySelector('.dsg-approval-menu');
+    const button = menu?.querySelector('.act-btn[data-act="act-menu-open"]');
+    const popover = menu?.querySelector('.act-list');
+    const before = JSON.stringify(S.d.orders);
+    const originalApprove = ACTIONS['stage-set'];
+    let approved = false;
+    ACTIONS['stage-set'] = () => { approved = true; };
+    button?.click();
+    const result = {
+      opened: !!menu?.classList.contains('open') && popover?.hidden === false
+        && button?.getAttribute('aria-expanded') === 'true',
+      approved,
+      ordersUnchanged: before === JSON.stringify(S.d.orders),
+    };
+    ACTIONS['stage-set'] = originalApprove;
+    host.remove();
+    closeActMenus();
+    return result;
+  })()`);
+  if (!chooserClick.opened || chooserClick.approved || !chooserClick.ordersUnchanged) {
+    problems.push('clicking Choose action must only open the dropdown, never approve the order');
+  }
 }
 const approvalMenuWidthRule = styles.match(/\.dsg-approval-menu \.act-list\s*\{([^}]*)\}/)?.[1] || '';
 const approvalHoverRule = styles.match(/\.dsg-approval-menu \.act-btn\.ok:hover,[\s\n]*\.dsg-approval-menu \.act-btn\.ok:active\s*\{([^}]*)\}/)?.[1] || '';
-if (!styles.includes('width: 200px; max-width: 100%;')
-  || !styles.includes('width: min(200px, 100%);')
+if (!styles.includes('width: 180px; max-width: 100%;')
+  || !styles.includes('width: min(180px, 100%);')
   || !/width:\s*100%;/.test(approvalMenuWidthRule)
   || !/min-width:\s*100%;/.test(approvalMenuWidthRule)
   || !/max-width:\s*100%;/.test(approvalMenuWidthRule)
