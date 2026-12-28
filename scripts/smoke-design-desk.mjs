@@ -291,11 +291,21 @@ else {
     problems.push('approval and order-level actions are still rendered as separate visible buttons');
   }
 }
-if (!styles.includes('width: 225px; max-width: 100%;')
+const approvalMenuWidthRule = styles.match(/\.dsg-approval-menu \.act-list\s*\{([^}]*)\}/)?.[1] || '';
+const approvalHoverRule = styles.match(/\.dsg-approval-menu \.act-btn\.ok:hover,[\s\n]*\.dsg-approval-menu \.act-btn\.ok:active\s*\{([^}]*)\}/)?.[1] || '';
+if (!styles.includes('width: 200px; max-width: 100%;')
+  || !styles.includes('width: min(200px, 100%);')
+  || !/width:\s*100%;/.test(approvalMenuWidthRule)
+  || !/min-width:\s*100%;/.test(approvalMenuWidthRule)
+  || !/max-width:\s*100%;/.test(approvalMenuWidthRule)
   || !styles.includes('background: linear-gradient(115deg, #10b981, #047857);')
+  || !/background:\s*linear-gradient\(115deg, #0b9a70, #065e45\)/.test(approvalHoverRule)
+  || !/color:\s*#fff/.test(approvalHoverRule)
+  || !/filter:\s*none/.test(approvalHoverRule)
+  || !styles.includes('.dsg-approval-menu.open .act-btn')
   || !styles.includes('.dsg-approval-trigger-caret')
   || !styles.includes('.dsg-approval-option-copy small')) {
-  problems.push('the compact green approval dropdown styling is missing');
+  problems.push('the compact same-width green approval dropdown or persistent hover color is missing');
 }
 const approvedRow = [...tlAll.querySelectorAll('.dsg-row')].find((row) => (
   row.querySelector('.dsg-id')?.textContent || ''
