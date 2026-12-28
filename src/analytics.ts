@@ -228,9 +228,16 @@ export function dealValue(input: {
   mt?: number | null;
   quoteTotal?: number | null;
   leadValue?: number | null;
+  grandTotal?: number | null;
+  taxableTotal?: number | null;
 }): Money {
   const rate = Number(input && input.rate);
   const mt = Number(input && input.mt);
+  // If the order has its own total (from the OC or invoice), use that.
+  const grand = Number(input && input.grandTotal);
+  if (Number.isFinite(grand) && grand > 0) return { value: round2(grand), source: 'order' };
+  const taxable = Number(input && input.taxableTotal);
+  if (Number.isFinite(taxable) && taxable > 0) return { value: round2(taxable), source: 'order' };
   if (Number.isFinite(rate) && rate > 0 && Number.isFinite(mt) && mt > 0) {
     return { value: round2(rate * mt), source: 'order' };
   }
@@ -239,6 +246,7 @@ export function dealValue(input: {
   const lead = Number(input && input.leadValue);
   if (Number.isFinite(lead) && lead > 0) return { value: round2(lead), source: 'lead' };
   return { value: 0, source: 'none' };
+
 }
 
 // ---------------------------------------------------------------- attribution

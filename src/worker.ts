@@ -4974,10 +4974,13 @@ app.get('/api/sales/board', async (c) => {
     .filter((o) => String(o.status || 'open') !== 'cancelled')
     .map((o) => {
     const lead = leadByOrder.get(String(o.id));
+    const docVals = (() => { try { return o.document_values ? JSON.parse(o.document_values) : null; } catch { return null; } })();
     const money = dealValue({
       rate: o.rate, mt: o.mt,
       quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
       leadValue: lead ? leadValue({ ...lead, quoted: 0 }, ratePerKwp).amount : 0,
+      grandTotal: o.grand_total,
+      taxableTotal: docVals && docVals.taxable,
     });
     // An order with no rate but a size is still worth something: value it at the
     // shop's own rate, the same way an enquiry is valued, so the money totals
