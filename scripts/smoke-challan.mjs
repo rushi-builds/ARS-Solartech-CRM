@@ -42,7 +42,7 @@ const live = readFileSync('src/live.ts', 'utf8');
 console.log('\nthe webhook');
 ok(/'@type': 'MessageCard'/.test(worker), 'a Teams webhook gets a MessageCard');
 ok(/const isTeams = /.test(worker) && /webhook\\.office\\.com/.test(worker), 'and is recognised by its host');
-ok(/channel: n\.channel,\n\s+to: n\.target,/.test(worker), 'every other gateway keeps the plain contract');
+ok(/channel: n\.channel,\r?\n\s+to: n\.target,/.test(worker), 'every other gateway keeps the plain contract');
 ok(/if \(!webhookUrl\) throw new Error\('Webhook URL is not set'\)/.test(worker), 'with no URL the send fails loudly');
 
 /* ── the challan's own words, once each ─────────────────────────────────── */

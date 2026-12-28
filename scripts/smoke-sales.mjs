@@ -32,13 +32,14 @@ import { buildSync } from 'esbuild';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 const outDir = mkdtempSync(join(tmpdir(), 'sales-smoke-'));
 buildSync({
   entryPoints: ['src/sales.ts'],
   outfile: join(outDir, 'sales.mjs'),
   format: 'esm', target: 'node20', logLevel: 'silent',
 });
-const S = await import(join(outDir, 'sales.mjs'));
+const S = await import(pathToFileURL(join(outDir, 'sales.mjs')).href);
 
 // ---------------------------------------------------------------------------
 console.log('\na row from the database, read the way the database spells it');

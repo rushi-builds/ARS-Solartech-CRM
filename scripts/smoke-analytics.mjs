@@ -441,7 +441,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/@keyframes eq-blink/.test(sheetCss) && /eq-blink \.7s ease-in-out 4/.test(sheetCss), 'an empty box blinks four times and stops');
   ok(/prefers-reduced-motion: reduce\) \{\s*\.enquiry-overlay, \.eq-f\.miss\.blink/.test(sheetCss), 'and not at all for somebody who asked for no motion');
   ok(/An open enquiry is a panel over this page/.test(app)
-      && /S\.lead = eqNone\(\);\s*render\(\);\n    \/\/ Enquiries is a request/.test(app),
+      && /S\.lead = eqNone\(\);\s*render\(\);\r?\n    \/\/ Enquiries is a request/.test(app),
     'and a tab press puts the panel away, so the tab visibly does something');
   ok(/if \(S\.view !== 'sales'\) S\.lead = eqNone\(\)/.test(app),
     'and walking off to another screen in the sidebar closes it too');
