@@ -418,54 +418,32 @@ console.log('\nthe wiring: schema, save path, routes');
   // and never what the rep failed to do - "nobody is going to ring them" was a
   // reproach dressed as a caption, and untrue: the customer may have been rung
   // that morning.
-  for (const label of ['Open enquiries', 'Converted', 'Follow-ups due', 'Win rate']) {
+  for (const label of ['Open enquiries', 'Won', 'Follow-ups due', 'Win rate']) {
     ok(app.includes(`kpiTile('${label}'`), `the desk has a "${label}" tile`);
   }
   ok(/!fn\.inPlay \? 'no open enquiries at present'/.test(app)
-    && /fn\.inPlayAmount \? `\$\{inrShort\(fn\.inPlayAmount\)\} in open value` : 'value not quoted yet'/.test(app),
+    && /\$\{inrShort\(fn\.inPlayAmount\)\} in open value\$\{fn\.guessed/.test(app) && /: 'value not quoted yet'/.test(app),
     'the open tile says what the value is, or says there is nothing open, or says nobody has priced it');
-  ok(/no enquiries converted yet/.test(app), 'and a quiet month is described, not counted at zero again');
+  ok(/no enquiries won yet/.test(app), 'and a quiet month is described, not counted at zero again');
   ok(/nothing due today/.test(app), 'and the follow-up tile says what is true when nothing is due');
   ok(!/nobody is going to ring them/.test(app), 'the caption that told the rep off is gone');
   ok(!/'In play', fn\.inPlay/.test(app), 'and the poker table is not deciding names any more');
-  ok(/\{ key: 'open', label: 'Open'/.test(app) && /label: 'All enquiries'/.test(app),
-    'and the list says Open and All enquiries, the same words as the tiles');
-  ok(!/'No date'/.test(app), 'and nothing is left asking "date of what"');
-  ok(/fn\.decided \? `from \$\{fn\.decided\} closed enquir/.test(app),
-    'the win rate says how many closed enquiries it was counted from');
+  ok(/key: 'open', label: 'All open'/.test(app) && /label: 'All enquiries'/.test(app),
+    'and the list says All open and All enquiries, the same words as the tiles');
+  ok(/key: 'undated', label: 'No date'/.test(app), 'and an open enquiry with no next call has a tab of its own');
+  ok(/fn\.decided \? `from \$\{fn\.decided\} won or lost/.test(app),
+    'the win rate says how many won and lost enquiries it was counted from');
 
-  // The new-enquiry sheet: two rows of four, and the alignment is the layout's
-  // job rather than the window's. It used to be one `auto-fit` grid, so the row
-  // breaks fell wherever the viewport was wide and the second row sat lower than
-  // the first - the boxes looked like they were drifting.
-  ok(/function leadRow\(fields\)/.test(app), 'the sheet is laid out in rows');
+  // The form and the card are driven for real in smoke-enquiry-button. What is
+  // held here is only what a DOM test cannot see.
   const sheetCss = readFileSync('public/styles.css', 'utf8');
-  ok(/\.lead-row \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/.test(sheetCss),
-    'four columns, named once, not auto-fit');
-  ok(!/\.lead-edit \{\s*display: grid; gap: 12px; padding: 14px 16px 18px;/.test(sheetCss),
-    'and the old auto-fit block that let the rows drift is gone');
-  ok(/grid-template-rows: auto auto minmax\(15px, auto\)/.test(sheetCss),
-    'every field reserves its hint line, so a field without one does not step up');
-
-  // The phone box: +91 belongs to the field, not to the number.
-  ok(/function leadPhoneField\(/.test(app), 'the phone is its own field, with the code on it');
-  ok(/class="phone-code" aria-hidden="true">\+91</.test(app), 'and the code is drawn as +91');
-  ok(/data-lead-field="\$\{esc\(name\)\}" type="tel" inputmode="numeric"/.test(app),
-    'with a numeric keypad on a phone');
-  ok(/\^91\(\?=\\d\{10\}\$\)/.test(app), 'and a pasted +91 is stripped before it is saved');
-
-  // Every way out of the enquiry panel. The sheet had only a "Close" in the far
-  // right corner, and choosing a tab left the panel on screen - so the tab did
-  // nothing anybody could see and the shop reported being stuck on the form with
-  // no way back to the list.
-  ok((app.match(/lead-back/g) || []).length >= 3, 'a Back button sits on the sheet and on an open enquiry');
-  ok(/data-act="sales-open" title="Back to every enquiry"/.test(app),
-    'and on the sheet it goes back to the list, not merely away');
-  ok(/Choosing a tab is leaving\s+\/\/ a tab is leaving the panel/.test(app.replace(/\n/g, '\n'))
-    || (/An open enquiry is a panel over this page/.test(app)
-      && /S\.lead = \{ id: null, row: null, touches: \[\], loading: false, error: '', form: null \};[\s\S]{0,40}render\(\);\n    \/\/ Enquiries is a request/.test(app)),
+  ok(/\.eq-f \{ grid-column: span 3; min-width: 0; \}/.test(sheetCss), 'the boxes sit on one named grid, not auto-fit');
+  ok(/@keyframes eq-blink/.test(sheetCss) && /eq-blink \.7s ease-in-out 4/.test(sheetCss), 'an empty box blinks four times and stops');
+  ok(/prefers-reduced-motion: reduce\) \{\s*\.enquiry-overlay, \.eq-f\.miss\.blink/.test(sheetCss), 'and not at all for somebody who asked for no motion');
+  ok(/An open enquiry is a panel over this page/.test(app)
+      && /S\.lead = eqNone\(\);\s*render\(\);\n    \/\/ Enquiries is a request/.test(app),
     'and a tab press puts the panel away, so the tab visibly does something');
-  ok(/if \(S\.view !== 'sales'\) S\.lead = \{ id: null/.test(app),
+  ok(/if \(S\.view !== 'sales'\) S\.lead = eqNone\(\)/.test(app),
     'and walking off to another screen in the sidebar closes it too');
 
   ok(/function dashMember\(D\)/.test(app), 'with a person opened into their file');
@@ -516,7 +494,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/name="imp_design_ready" value="yes"/.test(app), 'with Yes as a real answer, not a note');
   ok(/function stampDesign\(rows, answer, people\)/.test(app),
     'and the answer is written on every row before the batch is posted');
-  ok(/askFieldsHtml\(guess, missing, 'table'\) \+ missingPrices \+ importedValuesHtml/.test(app)
+  ok(/askFieldsHtml\(guess, missing, 'table'\) \+ missingPrices \+ importedValuesHtml\(importQuantitiesHtml\(rows\)/.test(app)
     && /const after = param.key === 'sales_owner' \? \(designPlaced = true, importDesignCard\(\)\) : ''/.test(app)
     && /\$\{body\}\s*<\/div>\$\{after\}/.test(app),
   'the design question sits just after sales owner in the review');
@@ -722,7 +700,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(app.includes('const feedOwner = ev.target') && app.includes('[data-conn-owner]'),
     'and the dropdown is read in the change delegate, where a select actually fires');
   ok(/channel_label/.test(worker), 'an enquiry carries the machine it arrived from, in words');
-  ok(/function channelLabel\(channel: string, source: string\)/.test(worker),
+  ok(/function channelLabel\(channel: string, source: string, typed = ''\)/.test(worker),
     'falling back to the shop\'s own source for one typed by hand');
   ok(/class="src-chip"/.test(app), 'and the desk row shows it, so a queue and a walk-in look different');
   ok(/CONNECTOR|CHANNELS/.test(intake) || /export const CHANNELS/.test(intake),
@@ -753,7 +731,13 @@ console.log('\nthe wiring: schema, save path, routes');
 
   // One accent, and the semantic three. A raw hex in a block means the tokens
   // were bypassed, which is how the last build ended up with six blues.
-  const salesCss = css.slice(css.indexOf('Sales & CRM - the screen'));
+  // Later blocks include unrelated sign-in and reset styles. Stop at the first
+  // non-sales section, and separately include the enquiry sheet and TDS queue.
+  const salesCss = [
+    css.slice(css.indexOf('New enquiry sheet'), css.indexOf('Sales & CRM - the screen')),
+    css.slice(css.indexOf('Sales & CRM - the screen'), css.indexOf('Quantity is entered in either unit')),
+    css.slice(css.indexOf('Sales > TDS Approvals:'), css.indexOf('The first reset step')),
+  ].join('\n');
   ok(salesCss.length > 4000, 'and the screen block is one block, so it can be read against the rules');
   ok(!/#[0-9a-f]{3,6}\b/i.test(salesCss.replace(/--s-[a-z]+:[^;]+;/g, '')),
     'and the screen uses the tokens, not its own hex colours');

@@ -60,7 +60,7 @@ export const CHANNELS: Channel[] = [
     key: 'indiamart',
     label: 'IndiaMART',
     note: 'Buyers who enquire on your IndiaMART listings, landed as enquiries with the listing and the buyer number.',
-    source: 'digital',
+    source: 'indiamart',
     setup: 'Paste the CRM key from IndiaMART Lead Manager, then point its webhook at the address below.',
     needsSecret: true,
   },
@@ -68,7 +68,7 @@ export const CHANNELS: Channel[] = [
     key: 'website',
     label: 'Website form',
     note: 'The enquiry form on your own site. No account needed, and no monthly cost.',
-    source: 'digital',
+    source: 'website',
     setup: 'Point your form at the address below. The field names are listed under it.',
     needsSecret: true,
   },
@@ -76,7 +76,7 @@ export const CHANNELS: Channel[] = [
     key: 'email',
     label: 'Email to lead',
     note: 'Mail that arrives in the sales inbox becomes an enquiry, with the sender as the prospect.',
-    source: 'digital',
+    source: 'other',
     setup: 'Forward the sales mailbox to the address below, or add the Email Worker route.',
     needsSecret: true,
   },
@@ -84,7 +84,7 @@ export const CHANNELS: Channel[] = [
     key: 'whatsapp',
     label: 'WhatsApp',
     note: 'The first message from a number you have not spoken to becomes an enquiry.',
-    source: 'digital',
+    source: 'whatsapp',
     setup: 'Connect the WhatsApp Cloud API: the webhook address and the verify token go below.',
     needsSecret: true,
     fields: [
@@ -96,7 +96,7 @@ export const CHANNELS: Channel[] = [
     key: 'phone',
     label: 'Phone and missed calls',
     note: 'A call or a missed call from an unknown number becomes an enquiry, so the callback happens while the person remembers.',
-    source: 'field',
+    source: 'phone',
     setup: 'Your telephony provider (Exotel, MyOperator, Twilio) posts the call here.',
     needsSecret: true,
   },
@@ -104,7 +104,7 @@ export const CHANNELS: Channel[] = [
     key: 'instagram',
     label: 'Instagram',
     note: 'A direct message becomes an enquiry. Instagram has to be routed through WhatsApp, because Meta does not let an app read DMs without review.',
-    source: 'digital',
+    source: 'other',
     setup: 'Turn on the WhatsApp channel and link the Instagram account to that WhatsApp business account.',
     needsSecret: false,
   },
@@ -340,6 +340,26 @@ export function sameLead(
     if (hit) return hit.id;
   }
   return null;
+}
+
+/**
+ * Which enquiry an arrival belongs on, and which finished one it follows.
+ *
+ * The same person writing again while their enquiry is open is one conversation.
+ * The same person writing after it was won, lost or closed is a new one: added to
+ * the old record it would sit under Lost, where nobody looks for work. The sender's
+ * own id is different - that is the same message delivered twice, wherever it went.
+ */
+export function placeArrival(
+  arrival: Arrival,
+  existing: { id: string; stage?: string | null; external_id?: string | null; phone?: string | null; email?: string | null }[],
+  isOpen: (stage: string) => boolean,
+): { id: string | null; previous: string | null } {
+  const same = sameLead({ ...arrival, phone: null, email: null }, existing);
+  if (same) return { id: same, previous: null };
+  const open = sameLead(arrival, existing.filter((l) => isOpen(String(l.stage || 'new'))));
+  if (open) return { id: open, previous: null };
+  return { id: null, previous: sameLead(arrival, existing) };
 }
 
 /**

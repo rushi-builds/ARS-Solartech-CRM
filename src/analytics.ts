@@ -37,7 +37,7 @@
  */
 
 import {
-  round2, leadIsOpen, leadChase, leadOverdue, leadNext,
+  round2, leadIsOpen, leadStageOf, leadChase, leadOverdue, leadNext,
 } from './sales';
 
 // ------------------------------------------------------------------ the period
@@ -869,7 +869,7 @@ export function pipelineCards(
   const stageLabel = opts.stageLabel || ((k: string) => k);
   const cards: PipelineCard[] = [];
   for (const l of leads || []) {
-    const stage = String(l && l.stage || '');
+    const stage = leadStageOf(l && l.stage);   // an old row may carry a retired stage
     if (!leadIsOpen(stage)) continue;
     const idleDay = String(l.last_touch_at || l.updated_at || l.created_at || '').slice(0, 10);
     const idle = /^\d{4}-\d{2}-\d{2}$/.test(idleDay) ? daysBetween(idleDay, today) : null;
@@ -905,7 +905,7 @@ export function pipelineCards(
 /** Group the cards into the board's columns, in funnel order. */
 export function pipelineColumns(cards: PipelineCard[], stages: Array<{ key: string; label: string }>) {
   return stages
-    .filter((s) => ['new', 'contacted', 'measured', 'quoted'].includes(s.key))
+    .filter((s) => ['new', 'contacted', 'quoted'].includes(s.key))
     .map((s) => {
       const inStage = cards.filter((c) => c.stage === s.key);
       return {

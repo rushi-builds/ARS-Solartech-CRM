@@ -150,6 +150,15 @@ try {
   check(desTeam.length === 2, 'both intake designers are on the Design step', desTeam.join(', '));
   check(desTeam.includes('Neha') && desTeam.includes('Om'), 'by name, not just an id', desTeam.join(', '));
 
+  console.log('Production start assignments are visible in the profile history');
+  const productionMade = await mk('production@test.local', 'Production Person', 'Production');
+  const productionSub = productionMade.json.user && productionMade.json.user.sub;
+  check(productionMade.status === 200 && !!productionSub, 'Production member exists');
+  const productionAssigned = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/ps/assign`, { add: productionSub });
+  check(productionAssigned.status === 200, 'Production member is assigned to the start stage', `HTTP ${productionAssigned.status}`);
+  const productionHistory = await owner('GET', `/api/users/${encodeURIComponent(productionSub)}/profile-work-history`);
+  check((productionHistory.json.assignments || []).some((x) => x.orderId === orderId && x.stage === 'ps' && x.actor === 'Amol'), 'profile API returns the real Production start assignment');
+
   console.log('one of them closes the step: the list is the permission');
   const nehaIn = await signIn('neha', 'neha@test.local', 'TestPass123!');
   check(nehaIn.status === 200, 'Neha signs in', `HTTP ${nehaIn.status}`);
@@ -187,6 +196,17 @@ try {
   const anonymous = await fetch(`${BASE}/api/orders/${encodeURIComponent(orderId)}/notes`);
   check(anonymous.status === 401, 'order conversation requires sign in', `HTTP ${anonymous.status}`);
 
+  console.log('profile history preserves each recorded submission and assignment');
+  const personHistory = await owner('GET', `/api/users/${encodeURIComponent(nehaSub)}/profile-work-history`);
+  const submissions = (personHistory.json.completions || []).filter((x) => x.orderId === orderId && x.stage === 'des');
+  const assignmentHistory = (personHistory.json.assignments || []).filter((x) => x.orderId === orderId && x.stage === 'des');
+  check(personHistory.status === 200 && submissions.length === 3, 'three real Design submissions stay distinct after returns', `HTTP ${personHistory.status} count=${submissions.length}`);
+  check(submissions.every((x) => x.actor === 'Neha' && !!x.at && !!x.doneOn), 'completion date, recorded time and actor come from events');
+  check(assignmentHistory.some((x) => x.actor === 'Amol' && x.at && JSON.parse(x.afterTeam || '[]').some((p) => p.sub === nehaSub)), 'the original assignment records its actor, time and team');
+  const peerHistory = await owner('GET', `/api/users/${encodeURIComponent(omSub)}/profile-work-history`);
+  check((peerHistory.json.completions || []).filter((x) => x.orderId === orderId && x.stage === 'des').length === 3, 'a shared team is preserved at submission, not current membership');
+  check((personHistory.json.completions || []).every((x) => x.orderId !== another.json.id), 'unrelated order is not included');
+
   console.log('a step nobody was put on: it is offered, and it moves on acceptance');
   const offered = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/request`, { subs: [omSub] });
   check(offered.status === 200 && offered.json.requested === 1, 'the owner offers Drawing approval to Om',
@@ -204,6 +224,12 @@ try {
   check(accepted.status === 200, 'he accepts', `HTTP ${accepted.status}`);
   const aprTeam = teamOn(orderFrom(await state(), orderId), 'apr');
   check(aprTeam.includes('Om'), 'and the step is his now', aprTeam.join(', '));
+  const acceptedHistory = await owner('GET', `/api/users/${encodeURIComponent(omSub)}/profile-work-history`);
+  const offeredAssignment = (acceptedHistory.json.assignments || []).find((x) => x.orderId === orderId && x.stage === 'apr');
+  check(offeredAssignment && offeredAssignment.actor === 'Om' && offeredAssignment.offeredBy === 'Amol' && !!offeredAssignment.offeredAt,
+    'the offerer and the person accepting are recorded separately');
+  check((acceptedHistory.json.offers || []).some((x) => x.orderId === orderId && x.stage === 'apr' && x.offeredBy === 'Amol' && !!x.acceptedAt), 'accepted offers remain available as separately labelled historical evidence');
+
   const left = (await state('om')).stageRequests || [];
   check(!left.some((r) => r.id === asks[0].id), 'the answered request is gone from his list', String(left.length));
 
@@ -240,6 +266,15 @@ try {
   await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat/assign`, { remove: omSub });
   const matAfter = teamOn(orderFrom(await state(), orderId), 'mat');
   check(matAfter.length === 1 && matAfter[0] === 'Neha', 'and one can be taken off it again', matAfter.join(', '));
+  const materialDone = await owner('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/mat`, { date: '2026-12-06' });
+  check(materialDone.status === 200, 'material completion succeeds', `HTTP ${materialDone.status}`);
+  const nehaFinal = await owner('GET', `/api/users/${encodeURIComponent(nehaSub)}/profile-work-history`);
+  const omFinal = await owner('GET', `/api/users/${encodeURIComponent(omSub)}/profile-work-history`);
+  check((nehaFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat' && x.doneOn === '2026-12-06'), 'material completion keeps its team snapshot');
+  check(!(omFinal.json.completions || []).some((x) => x.orderId === orderId && x.stage === 'mat'), 'someone removed before completion is not credited');
+  const activity = await owner('GET', '/api/activity?limit=100');
+  check(activity.status === 200 && Array.isArray(activity.json.activity) && !activity.json.activity.some((e) => /^(work_team_history|work_stage_history|design_stage_history)$/.test(e.action)), 'internal snapshots do not duplicate the public Activity feed');
+
 } catch (e) {
   bad('the smoke itself ran', String(e && e.message).slice(0, 240));
 } finally {

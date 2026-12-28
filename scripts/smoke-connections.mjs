@@ -197,7 +197,7 @@ console.log('\nthe screen and the server agree on the six');
   // two people who run the shop hold it by role; the matrix still answers it
   // for everybody else.
   const dbSrc = readFileSync('src/db.ts', 'utf8');
-  ok(dbSrc.includes("u.role === 'admin' && ['conn', 'settings', 'users']"),
+  ok(dbSrc.includes("u.role === 'admin' && ['conn', 'settings', 'users', 'profile_activity']"),
     'the admin retains connection recovery while Owner connections follow the matrix');
   ok(/function connectionsPane\(/.test(app), 'and it has a pane of its own');
 

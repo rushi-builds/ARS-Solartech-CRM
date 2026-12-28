@@ -174,6 +174,49 @@ try {
     ok(pushedSettings.length > 0, 'and it pushes a frame too, without waiting for a poll',
       `${pushedSettings.length} frame(s)`);
 
+    /* ── leaving is seen at once, not at somebody's next heartbeat ── */
+    const names = (x) => {
+      const f = [...x.frames].reverse().find((m) => m.t === 'presence');
+      return ((f && f.here) || []).filter((p) => !p.away).map((p) => p.name).sort().join(',');
+    };
+    /** Milliseconds until the owner's tab sees this list, or null after `max`. */
+    const until = async (want, max = 1500) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < max) { if (names(a) === want) return Date.now() - t0; await wait(5); }
+      return null;
+    };
+    const says = (t) => (t === null ? `never, list is ${names(a)}` : `${t} ms`);
+    const r1 = await open(cookieB, 'Ravi 1');
+    ok((await until('Owner,Ravi')) !== null, 'somebody arriving shows up');
+    r1.ws.send(JSON.stringify({ t: 'ping', orderId: 'ARS-2627-001', view: 'orders', doc: 'challan:7' }));
+    await wait(150);
+    r1.ws.send(JSON.stringify({ t: 'ping', away: true, orderId: 'ARS-2627-001', view: 'orders', doc: 'challan:7' }));
+    let t = await until('Owner');
+    ok(t !== null && t < 500, 'switching to another tab takes them off the list at once', says(t));
+    ok((([...a.frames].reverse().find((m) => m.t === 'presence') || {}).here || []).some((p) => p.name === 'Ravi' && p.away && p.doc === 'challan:7'),
+      'but a sheet they left open in the pencil is still known to be open');
+    r1.ws.send(JSON.stringify({ t: 'ping', view: 'orders' }));
+    t = await until('Owner,Ravi');
+    ok(t !== null && t < 500, 'coming back puts them on again', says(t));
+    const ravi = (([...a.frames].reverse().find((m) => m.t === 'presence') || {}).here || []).find((p) => p.name === 'Ravi') || {};
+    ok(!ravi.orderId && !ravi.doc, 'an order or sheet they closed is not still said to be open', JSON.stringify(ravi));
+
+    const r2 = await open(cookieB, 'Ravi 2');
+    await wait(150);
+    r2.ws.send(JSON.stringify({ t: 'ping', away: true }));
+    await wait(200);
+    ok(names(a) === 'Owner,Ravi', 'one tab in the background does not hide somebody whose other tab is in front', names(a));
+    r2.ws.close(1000, ''); await wait(250);
+    ok(names(a) === 'Owner,Ravi', 'nor does closing one of two tabs', names(a));
+    r1.ws.close(1000, '');
+    t = await until('Owner');
+    ok(t !== null && t < 500, 'closing the last tab takes them off at once', says(t));
+    const r3 = await open(cookieB, 'Ravi 3');
+    await until('Owner,Ravi');
+    r3.ws.terminate();
+    t = await until('Owner');
+    ok(t !== null && t < 500, 'and so does a browser that dies without saying goodbye', says(t));
+
     a.ws.close(); b.ws.close();
     await wait(300);
   }

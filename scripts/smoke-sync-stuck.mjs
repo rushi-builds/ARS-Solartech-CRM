@@ -298,6 +298,40 @@ async function main() {
     window.close();
   }
 
+  {
+    console.log('\nrevocation removes an open dashboard immediately');
+    const { window, q } = buildPage({ socketMode: 'open' });
+    await wait(200);
+    const ws = window.eval('LIVE.ws');
+    ok(!q('#shell').hidden && !!ws, 'dashboard is open before revocation');
+    ws.onmessage({data:JSON.stringify({t:'access_revoked'})});
+    ok(q('#shell').hidden && !q('#gateDenied').hidden, 'server revocation shows access denied immediately');
+    ok(window.eval('S.d === null && S.accessRevoked === true'), 'the signed-in snapshot is discarded');
+    window.eval('apply({snapshot: ' + JSON.stringify(bootstrap) + '}); render()');
+    ok(q('#shell').hidden && window.eval('S.d === null'), 'a late response cannot bring the dashboard back');
+    window.fetch = async (path) => ({ok:true,status:200,json:async () => String(path).includes('/api/auth/login')
+      ? ({snapshot:bootstrap}) : ({note:'delta',revision:'10',seq:4,changes:{},expanded:{}})});
+    window.eval("showGate('login'); render = () => { document.querySelector('#shell').hidden = false; document.querySelector('#gate').hidden = true; };");
+    q('#loginForm input[name=email]').value = 'owner@e.com';
+    q('#loginForm input[name=password]').value = 'test';
+    q('#loginForm').dispatchEvent(new window.Event('submit', {bubbles:true,cancelable:true}));
+    await wait(100);
+    ok(!q('#shell').hidden && window.eval('S.accessRevoked === false && !!S.d.me'), 'a later authorized sign-in can open the workspace again');
+    ok(window.eval('LIVE.state') === 'open', 'live sync restarts after authorized sign-in', String(window.eval('LIVE.state')));
+    window.close();
+  }
+
+  {
+    console.log('\na revoked session also exits without a live connection');
+    const { window, q } = buildPage({socketMode:'hang'});
+    await wait(200);
+    window.fetch = async () => ({ok:false,status:401,json:async () => ({error:'signin_required'})});
+    await window.eval('syncPull()');
+    ok(q('#shell').hidden && !q('#gate').hidden, 'a rejected session hides the dashboard on the next check');
+    ok(window.eval('S.d === null && S.accessRevoked === true'), 'the expired snapshot cannot be repainted');
+    window.close();
+  }
+
   /* ── 7. a socket that does open is quiet ── */
   {
     console.log('\na working socket shows no chip at all');

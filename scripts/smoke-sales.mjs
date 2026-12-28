@@ -208,16 +208,15 @@ ok(act('lead') >= 2, 'recording an enquiry is asked for on create and on log-a-c
 
 // Winning and losing are decided by the body, not by which route was called,
 // so the act is chosen from the target stage before the route authorises.
-ok(/const\s+needs\s*=\s*targetStage\s*===\s*'won'\s*\|\|\s*targetStage\s*===\s*'lost'\s*\?\s*'lwon'\s*:\s*'lfup'/.test(worker),
-  'the stage route reads the target stage to pick Close a deal over Follow-up');
-ok(/salesAct\(c, needs\)/.test(worker), 'and then asks for that act, not a fixed one');
+ok(/salesAct\(c, moving && \(ending \|\| !leadIsOpen\(before\.stage\)\) \? 'lwon' : 'lfup'\)/.test(worker),
+  'moving to or away from Won, Lost or Closed asks for Close a deal; anything else asks for Follow-up');
 // Both words have to exist somewhere, or the tick is declared and never enforced.
 ok(/'lwon'/.test(worker) && /'lfup'/.test(worker), 'both closing and chasing reach the Worker');
 // Setting a date without the tick is refused, and the call itself still lands:
 // half a job done for the right reason is better than a rejection that teaches
 // the person to lie about the date.
 ok(/next_on/.test(worker) && /lfup/.test(worker), 'a next date without Follow-up is refused');
-ok(/setsDate/.test(worker), 'and it is the date being set, not the call, that is gated');
+ok(/if \(moving \|\| dates\) \{/.test(worker), 'and it is the date being set, not the call, that is gated');
 
 // The presets are a promise about what a role can do on day one. A sales rep
 // closes his own deals; an editor is trusted to work the desk but not to write
@@ -248,8 +247,8 @@ const app = readFileSync('public/app.js', 'utf8');
 acts.forEach((a) => ok(new RegExp(`cap\\('${a}'\\)`).test(app), `the screen gates a control on '${a}'`));
 ok(!/const readOnly = !cap\('order'\)/.test(app),
   'read-only on the desk is "none of these three", not "cannot raise an order"');
-ok(/const readOnly = !\(cap\('lead'\) \|\| cap\('lfup'\) \|\| cap\('lwon'\)\)/.test(app),
-  'which is what it now says');
+ok(/const canNote = cap\('lead'\) \|\| cap\('lfup'\) \|\| cap\('lwon'\)/.test(app),
+  'which is what the follow-up card asks before it offers a note');
 
 console.log(`\n${fails.length ? fails.length + ' failed' : 'all checks passed'}`);
 process.exit(fails.length ? 1 : 0);

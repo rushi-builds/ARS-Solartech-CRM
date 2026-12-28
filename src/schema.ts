@@ -3,6 +3,8 @@
 // so it is safe to run on every cold isolate (and on an already-populated DB).
 // Exported for `scripts/smoke-schema.mjs` (see the note on ALTERS).
 export const DDL: string[] = [
+  `CREATE TABLE IF NOT EXISTS profile_usage (sub TEXT NOT NULL, minute INTEGER NOT NULL, slots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
+  `CREATE TABLE IF NOT EXISTS profile_usage_seconds (sub TEXT NOT NULL, minute INTEGER NOT NULL, low INTEGER NOT NULL DEFAULT 0, high INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sub, minute))`,
   `CREATE TABLE IF NOT EXISTS users (
     sub TEXT PRIMARY KEY, email TEXT, name TEXT, dept TEXT,
     role TEXT NOT NULL DEFAULT 'viewer', active INTEGER NOT NULL DEFAULT 1,
@@ -64,7 +66,6 @@ export const DDL: string[] = [
   // activity feed's newest-first order without a full scan and sort.
   `CREATE INDEX IF NOT EXISTS idx_ev_entity ON events(entity, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_ev_actor ON events(actor_sub, id DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_ev_ent_id_at ON events(entity, entity_id, at)`,
   `CREATE INDEX IF NOT EXISTS idx_ev_ent_act_at ON events(entity, action, at)`,
   // Small append-maintained summaries replace recurring GROUP BY / DISTINCT
   // walks over the audit trail. They are rebuilt once on a schema repair.
@@ -84,6 +85,10 @@ export const DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_stage_order ON order_stages(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_disp_order ON dispatches(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_events_at ON events(at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_events_profile_work ON events(entity, action, entity_id, id)`,
+  // The dashboard asks each order for its newest audit row on every snapshot.
+  // Without this index that was a GROUP BY over the whole events table.
+  `CREATE INDEX IF NOT EXISTS idx_events_order_activity ON events(entity, entity_id, at)`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
   // Which shape this database is in. Bumped by hand whenever DDL/ALTERS grows.
   // The one row the whole live-sync path reads. `n` is the change counter,
@@ -156,6 +161,12 @@ export const ALTERS: string[] = [
   // The Design TL chooses one responsible designer for a change request. This
   // routes the rework without rewriting the existing shared assignment list.
   `ALTER TABLE order_stages ADD COLUMN changes_to TEXT`,
+  // Which round of "send it back" this is: 1, 2, 3... Written when the verdict
+  // lands so every screen can name the change (desk, stage row, drawer) without
+  // counting events. It only ever moves on 'changes' and never goes backwards.
+  `ALTER TABLE order_stages ADD COLUMN changes_rev INTEGER`,
+  // Keep one covering event index after upgrading a pre-merge PR database.
+  `DROP INDEX IF EXISTS idx_ev_ent_id_at`,
   // On hold: a step the shop cannot work right now - the customer is waiting on
   // a payment, the site is not ready, the drawing is with somebody outside. The
   // step keeps its place in the pipeline and its planned date; what stops is the
@@ -309,6 +320,32 @@ export const ALTERS: string[] = [
   // keeps a hold from eating the shop's promise: every planned day moves on by
   // the days the order was stopped, and "kitne din bache" counts from there.
   `ALTER TABLE orders ADD COLUMN hold_days INTEGER NOT NULL DEFAULT 0`,
+  // The two-part Design workflow: TDS & BOM first, MF & Design after the
+  // customer passes it. The phase lives on the order, not on a stage - the
+  // stage table keeps its eight steps, and this says which part of Design the
+  // order is in: null (never started / predates the flow), 'building', 'sales'
+  // (designer done, sales verifying), 'customer' (with the customer), 'changes'
+  // (sent back - the designer redoes it) and 'passed' (drawing may start).
+  // `tds_revision` counts the need-changes loop (1, 2, 3, 4...); `tds_days` is
+  // the sum of the working days the customer's change rounds asked for, fed
+  // into the plan beside `hold_days` so every future date moves with it.
+  `ALTER TABLE orders ADD COLUMN tds_state TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_revision INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE orders ADD COLUMN tds_note TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_days INTEGER NOT NULL DEFAULT 0`,
+  // The designer who makes the TDS & BOM is the designer who makes MF & Design
+  // - one drawing hand from paper to floor, so the answer to "who knows this
+  // order" is one name. The history below records every hand and verdict.
+  `ALTER TABLE orders ADD COLUMN tds_sub TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_name TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_at TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_by TEXT`,
+  `ALTER TABLE orders ADD COLUMN tds_history TEXT`,
+  // A design change that lands after Production has started is a different
+  // problem from one that lands before it: the shed is already cutting. The
+  // pending ask and Production's decision (who, when, why) live here as JSON
+  // so the drawer can show the alert and the answer together.
+  `ALTER TABLE orders ADD COLUMN late_change TEXT`,
   // A person's own link - a portfolio, a shop page, a folder of drawings. Label
   // and URL, because "https://…" on a card tells nobody what is on the other
   // side of it.
@@ -897,6 +934,14 @@ export const ALTERS: string[] = [
     next_on TEXT
   )`,
 
+  // The last enquiry number given out. Reading the highest number in the list
+  // instead handed two people the same one when they saved together, and gave a
+  // deleted enquiry's number to the next customer.
+  `CREATE TABLE IF NOT EXISTS lead_numbers (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    n INTEGER NOT NULL
+  )`,
+
   // A month's number for one person, or for the shop when `owner_sub` is ''.
   // Separate from `settings` because it is a row per month per person and
   // rewriting a JSON blob to change one number is how two people's targets get
@@ -1007,7 +1052,24 @@ ALTERS.push(
   'ALTER TABLE leads ADD COLUMN segment TEXT',
   'ALTER TABLE leads ADD COLUMN priority TEXT',
   'ALTER TABLE leads ADD COLUMN monthly_bill REAL',
+  // What the shop actually sells: a structure type and the steel it needs, in MT.
+  'ALTER TABLE leads ADD COLUMN structure_type TEXT',
+  'ALTER TABLE leads ADD COLUMN mt REAL',
+  'ALTER TABLE leads ADD COLUMN coating TEXT',
   'ALTER TABLE leads ADD COLUMN follow_up_time TEXT',
+  // The version of the row. Every change that somebody could be overwriting adds
+  // one, and a form saves only against the version it was opened on.
+  'ALTER TABLE leads ADD COLUMN rev INTEGER NOT NULL DEFAULT 1',
+  // The price told to the customer. Per kg is used when both are there.
+  'ALTER TABLE leads ADD COLUMN rate_kw REAL',
+  'ALTER TABLE leads ADD COLUMN rate_kg REAL',
+  // The day the customer asked, which is not always the day it was typed in.
+  'ALTER TABLE leads ADD COLUMN enquiry_on TEXT',
+  // The finished enquiry this customer came back from.
+  'ALTER TABLE leads ADD COLUMN prev_lead_id TEXT',
+  // One per opened form (or per message from a channel), so a double click or a
+  // retry finds the row it already made.
+  'ALTER TABLE leads ADD COLUMN client_key TEXT',
 );
 const ALTERS_SALES_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_orders_owner ON orders(owner_sub)',
@@ -1016,6 +1078,8 @@ const ALTERS_SALES_INDEXES = [
   // so they are indexed like any other lookup a request makes.
   'CREATE INDEX IF NOT EXISTS idx_leads_external ON leads(external_id)',
   'CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_client_key ON leads(client_key)',
+  'CREATE INDEX IF NOT EXISTS idx_leads_order ON leads(order_id)',
 ];
 
 /**
@@ -1181,10 +1245,33 @@ const REVISION_TABLES = [
 // three salespeople, and a typo into a fourth. Two nullable columns and one
 // backfill that refuses to guess; see `backfillOrderOwners` below for the rule.
 //
-// 46: the Design TL's change request can be routed to one responsible designer
-// without overwriting the order's shared assignment list.
-export const SCHEMA_VERSION = 46;
-
+// 45: `idx_events_order_activity` - the order-activity summary's backfill uses
+// this covering index instead of scanning the full audit trail.
+//
+// 48: the two-part Design workflow. TDS & BOM is made first, verified by sales,
+// then shown to the customer; only when the customer passes it does MF & Design
+// begin. Ten columns on `orders` hold the phase, the revision count of the
+// need-changes loop, the working days each round asked for (added to the plan
+// beside hold_days), the designer who must carry the order through both parts,
+// a JSON timeline of every hand, and the pending late-change decision when a
+// design change reaches the shop after Production has started. An order with
+// tds_state NULL is untouched by all of it - no gate, no plan shift, exactly
+// the behaviour it had before.
+//
+// 49: `order_stages.changes_rev` - the round number of a "need changes" verdict
+// (1, 2, 3...) so the desk, the stage row and the drawer can each say
+// "Revision 2" instead of making the reader count the notes. Additive, only
+// written when a verdict lands.
+//
+// 51: enquiries that two people can work on. `leads.rev` is the version a form
+// saves against, `lead_numbers` hands out LD numbers once, `client_key` stops a
+// double save, `prev_lead_id` links a returning customer to the old enquiry, and
+// `rate_kw`, `rate_kg` and `enquiry_on` hold what the new form asks. Additive only.
+//
+// 52: `order_stages.changes_to` routes a Design change to one already-assigned
+// designer without replacing the shared assignment list. The old duplicate event
+// index is removed in this migration; the canonical covering index remains.
+export const SCHEMA_VERSION = 52;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;

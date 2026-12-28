@@ -259,7 +259,9 @@ document.addEventListener('error', (ev) => {
 
 /* ── top bar popovers ──────────────────────────────────────── */
 function closePanels() {
-  ['#notifPanel', '#accountMenu'].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+  ['#notifPanel', '#accountMenu', '#herePanel'].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+  const here = $('#presenceBtn');
+  if (here) here.setAttribute('aria-expanded', 'false');
 }
 
 /* ── live sync ─────────────────────────────────────────────────
@@ -377,10 +379,7 @@ async function syncFetchDelta(signal) {
   const empty = !data.expanded || Object.keys(data.expanded).length === 0;
   if (empty && !(data.deleted || []).length) {
     // Nothing moved; still record where the server is so the next check is cheap.
-    SYNC.token = String(data.revision);
-    SYNC.seq = Number(data.seq);
-    SYNC.lastSync = Date.now();
-    SYNC.lastError = null;
+    markDeltaSynced(data);
     return null;
   }
   return data;
@@ -464,7 +463,7 @@ async function syncPull() {
     }
     SYNC.pending = false;
   } catch (e) {
-    if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
+    if (e.status === 401) { endSession(false); return; }
     // A refresh that fails is not "offline" - the screen simply could not keep
     // up. Say so, and retry on a slowing backoff rather than in a tight loop.
     SYNC.lastError = e.message || 'Could not refresh';
@@ -500,7 +499,17 @@ async function syncTick() {
     // A change is already known and only waited for the screen to be free.
     if (syncBusy()) { SYNC.timer = setTimeout(syncTick, 1200); return; }
     const held = S.d.__pending;
-    if (held) { delete S.d.__pending; }
+    if (held) {
+      delete S.d.__pending;
+      applyDelta(held);
+      SYNC.applySeq = (SYNC.applySeq || 0) + 1;
+      saveCache();
+      render();
+      SYNC.pending = false;
+      syncPaint(true);
+      SYNC.timer = setTimeout(syncTick, nextPollDelay());
+      return;
+    }
     await syncPull();
     SYNC.timer = setTimeout(syncTick, nextPollDelay());
     return;
@@ -523,7 +532,7 @@ async function syncTick() {
     }
     syncPaint(!!delta);
   } catch (e) {
-    if (e.status === 401) { clearCache(); stopSync(); showGate(); return; }
+    if (e.status === 401) { endSession(false); return; }
     SYNC.lastError = e.message || 'offline';
     SYNC.failures = (SYNC.failures || 0) + 1;
     SYNC.pollMs = Math.min(120000, SYNC_BASE_MS * Math.pow(1.6, SYNC.failures));
@@ -732,6 +741,8 @@ function liveStart() {
     LIVE.state = 'open';
     LIVE.retry = 0;
     LIVE.lastFrame = Date.now();
+    LIVE.said = '';
+    sayPresence();
     // A heartbeat only every 30s, and only while the tab is visible: presence
     // should not cost anything for a tab nobody is looking at.
     clearInterval(LIVE.beat);
@@ -747,6 +758,10 @@ function liveStart() {
     LIVE.lastFrame = Date.now();
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.t === 'access_revoked') {
+      accessRevoked();
+      return;
+    }
     if (msg.t === 'sync') {
       // Somebody else wrote. Do not trust the revision in the frame: ask for the
       // delta this tab is actually missing, exactly as the poll would.
@@ -783,7 +798,10 @@ function liveStart() {
     LIVE.retry += 1;
     LIVE.timer = setTimeout(liveStart, liveBackoff());
   };
-  ws.onclose = retry;
+  ws.onclose = (event) => {
+    if (LIVE.ws === ws && event && event.code === 1008 && event.reason === 'Access denied') { accessRevoked(); return; }
+    retry();
+  };
   ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
 }
 
@@ -803,7 +821,18 @@ function presencePayload() {
     // The sheet this tab is editing. Only a kind and an id, and only while the
     // pencil is open - the other person needs a warning, not the contents.
     doc: S.docEdit && S.docEdit.kind && S.docEdit.id ? `${S.docEdit.kind}:${S.docEdit.id}` : undefined,
+    // Another tab is in front, or the window is minimised.
+    away: document.hidden || undefined,
   };
+}
+
+/** Tells the room the moment something about this tab changes, and only then. */
+function sayPresence() {
+  if (!LIVE.ws || LIVE.ws.readyState !== 1) return;
+  const text = JSON.stringify({ t: 'ping', ...presencePayload() });
+  if (text === LIVE.said) return;
+  LIVE.said = text;
+  try { LIVE.ws.send(text); } catch { /* closing: the reconnect says it again */ }
 }
 
 /** Who else has this same sheet open in the pencil right now. */
@@ -814,28 +843,39 @@ function docAlsoEditing(kind, id) {
   return (LIVE.here || []).filter((p) => p.sub !== me && (p.doc === raw || p.doc === key));
 }
 
-/** Renders "who is here" beside the record being viewed. */
-function paintPresence() {
-  const host = $('#presence');
-  if (!host) return;
+/** The other people online or, while an order is open, on that order. */
+function peopleHere() {
   const me = S.d && S.d.me ? S.d.me.sub : null;
-  const others = (LIVE.here || []).filter((p) => p.sub !== me);
   const orderId = typeof S.open === 'string' ? S.open : null;
-  const here = others.filter((p) => !orderId || p.orderId === orderId);
+  return (LIVE.here || []).filter((p) => !p.away && p.sub !== me && (!orderId || p.orderId === orderId));
+}
 
-  if (!here.length) { host.hidden = true; host.innerHTML = ''; return; }
-  host.hidden = false;
-  // Initials in a small dot, the way Figma and Linear do it: readable at a
-  // glance, no layout shift, and nothing that looks like a control.
-  host.innerHTML = here.slice(0, 3).map((p) => {
-    const initials = String(p.name || '?').trim().split(/\s+/).slice(0, 2)
-      .map((w) => w[0] || '').join('').toUpperCase() || '?';
-    return `<span class="presence-dot" title="${esc(p.name || 'Someone')} is here${p.stage ? ' · ' + esc(p.stage) : ''}">${esc(initials)}</span>`;
-  }).join('') + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
-  // The devices screen draws the same list in full. It is only on screen for an
-  // admin, and only for as long as they are looking at it - a repaint here is
-  // one innerHTML write, not a view render.
+/** The dots in the top bar, and the list of names behind them. */
+function paintPresence() {
+  // The devices screen draws the same list in full, and it has to hear about the
+  // last person leaving too, so this comes before anything returns.
   paintLiveNow();
+  const host = $('#presence');
+  const btn = $('#presenceBtn');
+  const panel = $('#herePanel');
+  if (!host || !btn || !panel) return;
+  const here = peopleHere();
+  host.hidden = !here.length;
+  if (!here.length) { btn.innerHTML = ''; panel.innerHTML = ''; panel.hidden = true; return; }
+
+  const users = new Map(((S.d && S.d.users) || []).map((u) => [String(u.sub), u]));
+  const nameOf = (p) => (users.get(String(p.sub)) || {}).name || p.name || 'Someone';
+  const title = typeof S.open === 'string' ? 'On this order' : 'Online now';
+  const dots = here.slice(0, 3).map((p) => `<span class="presence-dot">${esc(initials(nameOf(p)))}</span>`).join('')
+    + (here.length > 3 ? `<span class="presence-more">+${here.length - 3}</span>` : '');
+  if (btn.innerHTML !== dots) btn.innerHTML = dots;   // never swapped out from under the press that opened the list
+  btn.title = `${title}: ${here.map(nameOf).join(', ')}`;
+  btn.setAttribute('aria-label', `${title}, ${here.length}. Show names`);
+  btn.setAttribute('aria-expanded', String(!panel.hidden));
+  // Names only. Which page a colleague is on is not everybody's business; an
+  // admin has it on Sessions & devices.
+  patchHtml(panel, `<div class="pop-head"><strong>${title}</strong><span class="hint">${here.length}</span></div>
+    <ul class="pop-body here-list">${here.map((p) => `<li>${avatarOf(p.sub, nameOf(p), '', 'team-ava')}<span>${esc(nameOf(p))}</span></li>`).join('')}</ul>`);
 }
 
 /* ── live timestamps ────────────────────────────────────────────
@@ -964,6 +1004,18 @@ const icon = (name) => {
   if (!ICONS[name]) console.warn('icon not defined:', name);
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || MISSING_ICON}</svg>`;
 };
+// The four brand marks a profile card carries, in their own colours instead
+// of the shared stroke: WhatsApp's green bubble, Instagram's gradient camera,
+// LinkedIn's blue badge, the navy envelope. Drawn inline - the card still
+// works offline and inside CSP - and vector, so they stay sharp at any size
+// the card is drawn at.
+const BRANDS = {
+  whatsapp: '<path fill="#25D366" d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.5L3 21l1.9-4.8A8.5 8.5 0 1 1 20.5 11.6z"/><path fill="#fff" d="M8.7 8.9c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .4-.1.5l-.4.5c-.1.2-.2.4-.1.6.5.8 1.1 1.5 1.9 2 .2.1.4.1.6-.1l.5-.6c.1-.2.3-.2.5-.1l1.5.7c.2.1.3.2.3.4v.5c0 .3-.2.7-.6.9-.5.2-1.1.3-1.9 0-1.4-.6-2.6-1.8-3.2-3.2-.3-.7-.2-1.3 0-1.8z"/>',
+  instagram: '<defs><linearGradient id="profIgG" x1="12" y1="22" x2="12" y2="2" gradientUnits="userSpaceOnUse"><stop stop-color="#F58529"/><stop offset=".45" stop-color="#DD2A7B"/><stop offset="1" stop-color="#8134AF"/></linearGradient></defs><rect x="2.7" y="2.7" width="18.6" height="18.6" rx="5.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="12" cy="12" r="4.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="17.5" cy="6.6" r="1.35" fill="url(#profIgG)"/>',
+  linkedin: '<rect x="2.5" y="2.5" width="19" height="19" rx="3.6" fill="#0A66C2"/><g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><path d="M8.1 10.5v6.4"/><path d="M8.1 7.4v.1"/><path d="M12.2 16.9v-3.9a2.3 2.3 0 0 1 4.6 0v3.9"/><path d="M12.2 10.5v6.4"/></g>',
+  mail: '<rect x="2" y="4.6" width="20" height="14.8" rx="2.6" fill="#1B2A4A"/><path d="M3.5 6.7 12 12.6l8.5-5.9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${BRANDS[name] || ''}</svg>`;
 
 /* ── state ─────────────────────────────────────────────────── */
 // One in-flight like per profile, in the order they were clicked.
@@ -1264,6 +1316,7 @@ async function api(path, method = 'GET', body, opts = {}) {
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: opts.signal ? anySignal([opts.signal, ctl.signal]) : ctl.signal,
+      keepalive: !!opts.keepalive,
     });
   } catch (e) {
     // An abort is not a network error the user can act on, so it gets a name
@@ -1284,6 +1337,9 @@ async function api(path, method = 'GET', body, opts = {}) {
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
+    // An expired or revoked session must not leave an old workspace on screen,
+    // even if this request was a button press rather than a background poll.
+    if (res.status === 401 && S.d && !String(path).startsWith('/api/auth/')) endSession(false);
     let msg = data.message || data.error || `Request failed (${res.status})`;
     // A runtime internal is not something the person can act on, and the exact
     // wording ("a promise was created by a request that has since ended") reads
@@ -1349,11 +1405,11 @@ function buildInfo() {
 
 /** Fill the sign-in footer with the same fingerprint. */
 function paintBuild() {
-  const host = document.querySelector('[data-build-stamp]');
-  if (!host) return;
+  const hosts = document.querySelectorAll('[data-build-stamp]');
+  if (!hosts.length) return;
   const b = buildInfo();
   const v = b.sha || b.app;
-  host.textContent = v ? `build ${v}` : '';
+  for (const host of hosts) host.textContent = v ? `build ${v}` : '';
 }
 
 function buildBadge() {
@@ -1438,6 +1494,7 @@ function patchUserLocal(row) {
 }
 
 function apply(payload) {
+  if (S.accessRevoked) return;
   const snap = payload && payload.snapshot ? payload.snapshot : payload;
   // A server answer, so what it says about permissions and enrollment is true.
   if (snap && (snap.me || snap.snapshot)) S.fresh = true;
@@ -1486,6 +1543,28 @@ function mergeMeta(next) {
 }
 
 /**
+ * Move the sync cursor to the server position carried by a payload.
+ *
+ * Every applied answer - a delta, a full snapshot, or the empty poll - has to
+ * advance the cursor. Without this the next poll asked for the same change
+ * again, applied it again, and (for an order change) pulled a full bootstrap
+ * each time: a refresh loop that read the whole workspace and the audit log
+ * every few seconds from one open tab.
+ */
+function markDeltaSynced(payload) {
+  if (!payload) return;
+  if (payload.revision !== undefined && payload.revision !== null && payload.revision !== '') {
+    SYNC.token = String(payload.revision);
+  }
+  if (payload.seq !== undefined && payload.seq !== null && Number.isFinite(Number(payload.seq))) {
+    SYNC.seq = Number(payload.seq);
+  }
+  SYNC.lastSync = Date.now();
+  SYNC.lastError = null;
+  SYNC.failures = 0;
+}
+
+/**
  * Applies a delta payload to the workspace in place.
  *
  * Every key is optional: a missing key means "unchanged", which is what keeps
@@ -1493,12 +1572,12 @@ function mergeMeta(next) {
  * pure delete arrives with no `orders` key at all.
  */
 function applyDelta(payload) {
+  markDeltaSynced(payload);
+  if (S.accessRevoked) return false;
   if (payload.note === 'full' && payload.snapshot && payload.snapshot.me) {
     const dayChanged = S.d && S.d.today !== payload.snapshot.today;
     S.d = payload.snapshot;
     S.fresh = true;
-    SYNC.token = String(payload.revision);
-    SYNC.seq = Number(payload.seq);
     if (dayChanged && S.sales) {
       S.sales.today = S.d.today;
       S.sales.fresh = false;
@@ -1719,6 +1798,177 @@ function orderHoldBar(o) {
   </div>`;
 }
 
+/* ── the TDS & BOM phase: part one of Design, on the order itself ───────
+ *
+ * Sales opens it and names the designer, the designer makes it, Sales
+ * verifies their own copy, the customer passes it - and only then does
+ * MF & Design begin, with the same designer. The card sits between the
+ * order's Details and its Stages because it gates the first of them.
+ */
+
+/** Sales-side power on the phase: the handover tick or the order desk. */
+function tdsSalesCap() {
+  const me = S.d.me || {};
+  if (FULL_ROLES.includes(me.role)) return true;
+  return !!(cap('sal') || cap('order'));
+}
+
+/** The phase's states in the shop's own words - the Worker says the same. */
+const TDS_HUMAN_UI = {
+  building: 'being made by the designer',
+  sales: 'with Sales to verify',
+  customer: 'with the customer',
+  changes: 'being redone after changes',
+  passed: 'passed',
+};
+
+/** Write the phase's fields on the in-memory order, where the card reads them. */
+function previewTds(orderId, patch) {
+  S.d.orders = S.d.orders.map((o) => (o.id === orderId ? { ...o, ...patch } : o));
+}
+
+/** The late-change answer, optimistically on the row the banner reads. */
+function previewLateChange(orderId, decision, note) {
+  const me = S.d.me || {};
+  S.d.orders = S.d.orders.map((o) => {
+    if (o.id !== orderId) return o;
+    let lc = {};
+    try {
+      const raw = typeof o.late_change === 'string' ? JSON.parse(o.late_change) : o.late_change;
+      if (raw && typeof raw === 'object') lc = raw;
+    } catch { /* a row written by another build */ }
+    return {
+      ...o,
+      late_change: JSON.stringify({
+        ...lc, state: 'decided', decision,
+        decision_note: note || null,
+        decided_by: me.sub, decided_by_name: me.name || me.email || null,
+        decided_at: new Date().toISOString(),
+      }),
+    };
+  });
+}
+
+/** One timeline line: what happened, and which revision of the argument. */
+function tdsEntryLine(e) {
+  const words = {
+    start: 'phase started', submit: 'handed to Sales', verify: 'verified by Sales',
+    pass: 'customer passed', changes: 'changes asked',
+  };
+  const what = words[e.action] || e.action || '';
+  const rev = e.revision ? ` · Revision ${e.revision}` : '';
+  const days = e.days ? ` · +${e.days}d` : '';
+  return `${what}${rev}${days}`;
+}
+
+/**
+ * The phase's own card. It shows whenever the phase exists, and - for the
+ * people who may open it - before it exists, so Sales has the button that
+ * starts it. An order that never entered the phase and whose viewer cannot
+ * start it draws nothing: the drawer keeps its old shape.
+ */
+function tdsCardHtml(o) {
+  const me = S.d.me || {};
+  const full = FULL_ROLES.includes(me.role);
+  const state = o.tds_state || null;
+  const sales = tdsSalesCap();
+  const desDone = !!(o.a || {}).des;
+  const canStart = sales && !state && !desDone;
+  if (!state && !canStart) return '';
+  const badge = state
+    ? `<span class="stage-badge ${state === 'passed' ? 'ok' : state === 'changes' ? 'late' : ''}">`
+      + `${icon(state === 'passed' ? 'check' : state === 'changes' ? 'warn' : 'clock')}`
+      + `${esc(TDS_HUMAN_UI[state] || state)}</span>`
+    : '<span class="hint">not started</span>';
+  const dasg = (o.asg || {}).des || {};
+  const onDes = (Array.isArray(dasg.all) ? dasg.all : dasg.sub ? [{ sub: dasg.sub }] : [])
+    .some((p) => p && p.sub === me.sub);
+  const isDesigner = !!(o.tds_sub && o.tds_sub === me.sub);
+  const maySubmit = (state === 'building' || state === 'changes') && (full || isDesigner || onDes);
+  const mayVerify = sales && state === 'sales';
+  const mayPass = sales && state === 'customer';
+  const mayChanges = sales && (state === 'sales' || state === 'customer');
+  // The buttons live where the work lives: the Design & BOM stage's two
+  // parts and the TDS Approval queue on the Sales desk. This card reads -
+  // who has it, which revision, the days in the plan and the history.
+  let hist = [];
+  try {
+    // The Worker sends the column as JSON text; a snapshot that has already
+    // parsed it is accepted too, so the card never blanks on either shape.
+    const raw = typeof o.tds_history === 'string' ? JSON.parse(o.tds_history || '[]') : o.tds_history;
+    if (Array.isArray(raw)) hist = raw;
+  } catch { /* a row written by another build */ }
+  const history = hist.length
+    ? `<details class="tds-history"><summary>Revision history (${hist.length})</summary>`
+      + hist.slice(-8).reverse().map((e) => `
+        <p><span>${esc(fmt(e.at))}${e.by_name ? ' · ' + esc(e.by_name) : ''}</span><b>${esc(tdsEntryLine(e))}</b></p>`).join('')
+      + '</details>'
+    : '';
+  const note = o.tds_note ? `<span class="stage-note" title="${esc(o.tds_note)}">"${esc(o.tds_note)}"</span>` : '';
+  const fields = state ? `<div class="kv">
+      <div><div class="k">Designer</div><div class="v">${esc(o.tds_name || 'not named')}</div></div>
+      <div><div class="k">Revision</div><div class="v">${esc(o.tds_revision || '1')}</div></div>
+      <div><div class="k">Days in the plan</div><div class="v">${esc(o.tds_days || '0')}</div></div>
+      ${o.tds_at ? `<div><div class="k">Last move</div><div class="v">${esc(fmt(o.tds_at))}</div></div>` : ''}
+    </div>` : `<p class="sub-line">Sales opens it when the order is confirmed: the designer makes the TDS &amp; BOM first, Sales verifies it, the customer passes it - and then MF &amp; Design begins with the same designer.</p>`;
+  const afterPass = state === 'passed'
+    ? `<p class="sub-line">MF &amp; Design follows - ${esc(o.tds_name || 'the same designer')} carries the order through both parts.</p>`
+    : '';
+  return `<div class="card tight" style="margin-bottom:14px">
+    <div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('file')}</span>
+        <div><p class="h-eyebrow">Design</p><h3>TDS &amp; BOM</h3></div></div>
+      ${badge}
+    </div>
+    ${fields}
+    ${note}
+    ${afterPass}
+    ${history}
+  </div>`;
+}
+
+/**
+ * A design change asked for after Production has started is Production's
+ * decision, not Design's: the banner on the order says what was asked and
+ * who answers it, and the answer lands on the same record.
+ */
+function lateChangeBar(o) {
+  let lc = null;
+  try {
+    const raw = typeof o.late_change === 'string' ? JSON.parse(o.late_change) : o.late_change;
+    if (raw && typeof raw === 'object' && raw.state) lc = raw;
+  } catch { /* a row written by another build */ }
+  if (!lc) return '';
+  const me = S.d.me || {};
+  const mayDecide = FULL_ROLES.includes(me.role) || cap('ps');
+  const head = `<div class="drawer-sec-head">
+      <div class="lead"><span class="head-ico grey">${icon('warn')}</span>
+        <div><p class="h-eyebrow">Design</p><h3>Late change</h3></div></div>
+      ${lc.state === 'pending'
+        ? `<span class="stage-badge late">${icon('warn')}waiting on Production</span>`
+        : `<span class="stage-badge ok">${icon('check')}decided</span>`}
+    </div>`;
+  if (lc.state === 'pending') {
+    return `<div class="card tight" style="margin-bottom:14px">
+      ${head}
+      <p>The drawing was sent back after Production started: ${esc(lc.note || '')}</p>
+      <p class="sub-line">Raised by ${esc(lc.by_name || 'Design')} ${esc(fmt(lc.at))}.</p>
+      ${mayDecide
+        ? `<div class="tds-actions">
+            <button type="button" class="btn primary small" data-act="late-change-decision" data-id="${esc(o.id)}" data-decision="accept">${icon('pause')}<span>Pause for the change</span></button>
+            <button type="button" class="btn ghost small" data-act="late-change-decision" data-id="${esc(o.id)}" data-decision="reject">${icon('play')}<span>Continue as is</span></button>
+          </div>`
+        : '<p class="sub-line">Production answers whether the build pauses for it.</p>'}
+    </div>`;
+  }
+  const accepted = lc.decision === 'accept';
+  return `<div class="card tight" style="margin-bottom:14px">
+    ${head}
+    <p>Production ${accepted ? 'pauses for the change' : 'continues - the change applies ahead'}: ${esc(lc.decision_note || lc.note || '')}</p>
+    <p class="sub-line">Decided by ${esc(lc.decided_by_name || 'Production')} ${esc(fmt(lc.decided_at))}.</p>
+  </div>`;
+}
+
 /**
  * Paint, then ask - the one shape every write in this app uses.
  *
@@ -1903,7 +2153,7 @@ const CACHE_MAX_AGE = 24 * 60 * 60_000;
 
 function saveCache() {
   try {
-    if (!S.d) return;
+    if (!S.d || S.accessRevoked) return;
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({
       at: Date.now(),
       snap: S.d,
@@ -2109,6 +2359,18 @@ function showAccessDenied() {
   closeDrawer();
 }
 
+// The server already invalidated the session. Hide the open workspace now,
+// rather than waiting for the next poll; stale in-flight replies cannot repaint.
+function endSession(denied) {
+  S.accessRevoked = true;
+  S.d = null;
+  S.fresh = false;
+  clearCache();
+  stopSync();
+  if (denied) showAccessDenied(); else showGate();
+}
+function accessRevoked() { endSession(true); }
+
 function showSignInAgain() {
   showGate('login');
   const email = document.querySelector('#loginForm input[name=email]');
@@ -2118,6 +2380,7 @@ function showSignInAgain() {
 async function loadApp(opts = {}) {
   try {
     const fresh = await api('/api/bootstrap');
+    if (S.accessRevoked) return;
     // quiet: update the data and repaint the bell only, so marking an alert read
     // does not make the whole workspace flash.
     if (opts.quiet && S.d) {
@@ -2133,7 +2396,7 @@ async function loadApp(opts = {}) {
     if (S.d.revision) syncMark(S.d.revision, S.d.seq);
     render();
   } catch (e) {
-    if (e.status === 401) { clearCache(); showGate(e.data && e.data.needsSetup ? 'setup' : 'login'); }
+    if (e.status === 401) { endSession(false); if (e.data && e.data.needsSetup) showGate('setup'); }
     else {
       toast(e.message || 'Could not load data', 'err');
       // Nothing has been painted yet, so the toast is the only thing on screen
@@ -2158,24 +2421,20 @@ async function loadApp(opts = {}) {
  */
 function forgotPasswordFlow(email = '') {
   modal({
-    className: 'auth-modal',
+    className: 'auth-modal auth-reset-request',
     closeX: true,
-    headHtml: `<div class="auth-stack">
-      <span class="auth-icon" aria-hidden="true">${icon('key')}</span>
-      <h3>Forgot your password?</h3>
-      <p class="auth-sub">Enter your email for a 6-digit reset code (valid for 10 mins).</p>
-    </div>`,
+    cancelHtml: S.d && S.d.me ? 'Cancel' : '← Back to sign in',
+    headHtml: `<div class="auth-reset-top"><span class="auth-reset-step">STEP 1 / 2</span></div>
+    <div class="auth-reset-title"><span class="auth-icon" aria-hidden="true">${icon('key')}</span><h3>Reset password</h3></div>
+    <p class="auth-sub">We’ll send a 6-digit verification code to your email. The code is valid for 10 mins.</p>`,
     body: `<label class="field auth-field">
-        <span>Email address</span>
+        <span>Email</span>
         <span class="field-ico">${icon('mail')}
           <input name="email" type="email" required autocomplete="username" autofocus
-                 placeholder="you@arsolartech.com" value="${esc(email)}" />
+                 placeholder="name@arssolartech.com" value="${esc(email)}" />
         </span>
-      </label>
-      <div class="auth-note">${icon('info')}
-        <span>No email linked? Ask the office to reset it under <b>Users &amp; roles</b>.</span>
-      </div>`,
-    submitHtml: `Send reset code ${icon('arrowRight')}`,
+      </label>`,
+    submitHtml: `Send code ${icon('arrowRight')}`,
     busyLabel: 'Sending…',
     async onSubmit(data) {
       const addr = String(data.email || '').trim();
@@ -2394,8 +2653,11 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        const wasRevoked = !!S.accessRevoked;
+        S.accessRevoked = false;
         apply(res);
         if (S.d && S.d.me) render(); else await loadApp();
+        if (wasRevoked) startSync();
         toast('Signed in', 'ok');
       } catch (e) {
         // A closed door is not a wrong password, and the screen has to say which
@@ -2429,8 +2691,11 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        const wasRevoked = !!S.accessRevoked;
+        S.accessRevoked = false;
         apply(res);
         if (S.d && S.d.me) render(); else await loadApp();
+        if (wasRevoked) startSync();
         toast('Signed in', 'ok');
       } catch (e) {
         // The ticket is burnt whatever happens, so a wrong code sends the person
@@ -2598,6 +2863,25 @@ function wireAuthForms() {
 
   const backToSignIn = $('#gateDeniedBack');
   if (backToSignIn) backToSignIn.addEventListener('click', showSignInAgain);
+  const refreshStatus = $('#gateRefreshStatus');
+  if (refreshStatus) refreshStatus.addEventListener('click', async () => {
+    const result = $('#gateRefreshResult');
+    refreshStatus.disabled = true;
+    if (result) { result.hidden = false; result.textContent = 'Checking sign-in status…'; }
+    try {
+      const response = await fetch('/api/auth/sign-in-status', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Status unavailable');
+      const state = await response.json();
+      if (state.everyoneSignIn === true) {
+        if (result) { result.hidden = true; result.textContent = ''; }
+        showSignInAgain();
+      } else if (state.everyoneSignIn === false) {
+        if (result) result.textContent = 'Sign-in is still paused. Please check again shortly.';
+      } else throw new Error('Status unavailable');
+    } catch {
+      if (result) result.textContent = 'Could not check status. Please try again.';
+    } finally { refreshStatus.disabled = false; }
+  });
 
   // "Forgot your password?" - the sign-in screen is the only place this can be
   // reached, because by definition nobody is signed in.
@@ -2648,6 +2932,7 @@ function wireAuthForms() {
    render
    ══════════════════════════════════════════════════════════════ */
 function render() {
+  if (S.accessRevoked) return;
   if (!S.d) { document.getElementById('enquiry-portal')?.remove(); return; }
   // An admin account without a second step gets the setup card and nothing else.
   if (needsTwoStep()) { showTwoStepGate(); return; }
@@ -2717,6 +3002,7 @@ function render() {
   renderNotifs();
   // Presence is per record, so it is repainted whenever the open order changes.
   paintPresence();
+  sayPresence();
 
   renderNav();
 
@@ -2844,6 +3130,10 @@ const ALERT_TONE = {
   created: 'blue', edit: 'blue', stage: 'blue', touch: 'blue', converted: 'blue',
   // An enquiry that came in from a channel: the same blue, for the same reason.
   inbound: 'blue',
+  // Design changed after Production started: the floor has to decide - pause for
+  // the change, or continue and apply it ahead. Amber, not blue, because it
+  // needs a person; not red, because nothing is late yet.
+  late_change: 'amber',
 };
 function alertTone(kind) { return ALERT_TONE[String(kind || '')] || 'blue'; }
 
@@ -5177,7 +5467,7 @@ function orderSummaryHtml(o) {
   const priority = String(o.priority || 'Normal');
   const priorityTone = /urgent|high/i.test(priority) ? 'amber' : 'grey';
   const value = orderValue(o);
-  const dispatchValue = value.rate === null ? 'Not priced' : inr(value.total);
+  const orderValueText = value.rate === null ? 'Not priced' : inr(value.total);
   const meta = [
     ['Customer', o.customer || '-'],
     ['Project / site', o.project || '-'],
@@ -5189,7 +5479,11 @@ function orderSummaryHtml(o) {
     ['Dispatched', `${n1(o.live && o.live.dispatchedMt)} / ${orderMt(o.mt)} MT`],
     ['Tables', Number(o.tables) > 0 ? n1(o.tables) : '-'],
     ['Sales owner', o.sales_owner || '-'],
-    ['Order value', dispatchValue],
+    ['Rate / MT', value.rate === null ? '-' : `${inr(value.rate)} / MT`],
+    ['Base value', value.rate === null ? '-' : inr(value.basic)],
+    ['GST', value.rate === null ? '-' : value.gst === null ? 'Not set' : `${value.gst}%`],
+    ['Order value', orderValueText],
+    ['Invoiced', value.rate === null ? 'Not priced' : inr(value.sentValue)],
   ];
   return `<section class="card tight order-summary-card" aria-label="Order summary">
     <div class="order-summary-head">
@@ -5264,6 +5558,7 @@ function openDrawer(id, silent) {
   if (!o) return;
   const sameRecord = S.open === id;
   S.open = id;
+  if (!sameRecord) { paintPresence(); sayPresence(); }
   // A silent repaint of the record already on screen must not tear the panel
   // down - that is what dropped the text being typed and reset the slide-in.
   // It still has to show new data, though: a colleague moving a stage must be
@@ -5361,6 +5656,9 @@ function openDrawer(id, silent) {
              </div>
            </div>`)
       : ''}
+
+    ${tdsCardHtml(o)}
+    ${lateChangeBar(o)}
 
     <section class="card tight progress-card" aria-label="Project Progress">
       <div class="drawer-sec-head">
@@ -5889,6 +6187,38 @@ async function answerWork(el, yes) {
  * state, planned/completed dates and assignees. The desk that owns the work
  * carries the controls, so this row never changes a stage.
  */
+/**
+ * The two read-only parts inside the Design & BOM stage: TDS & BOM first,
+ * MF Design under it. Actions are on the Sales and Design desks; Project
+ * Progress only says where each part is.
+ */
+function tdsProgressPartsHtml(o, stateChip) {
+  const state = o.tds_state || null;
+  const settled = !!(o.a || {}).des || String(o.design_ready || '') === 'yes' || state === 'passed';
+  const chip = (label, tone, ico) =>
+    `<span class="stage-chip ${tone}">${icon(ico)}<span>${esc(label)}</span></span>`;
+  const tdsChip = settled
+    ? chip('Passed', 'done', 'check')
+    : !state ? chip('Not started', '', 'clock')
+      : state === 'changes' ? chip('Changes needed', 'bad', 'warn')
+        : chip(TDS_HUMAN_UI[state] || state, '', 'clock');
+  const revision = Number(o.tds_revision) || 1;
+  const tdsNote = state === 'changes' && o.tds_note
+    ? `<span class="stage-note" title="${esc(o.tds_note)}">Revision ${revision} · "${esc(o.tds_note)}"</span>` : '';
+  return `<div class="stage-parts" aria-label="Design parts">
+    <div class="stage-part">
+      <div class="part-info">
+        <span class="part-name">TDS &amp; BOM</span>${tdsChip}${tdsNote}
+      </div>
+    </div>
+    <div class="stage-part">
+      <div class="part-info">
+        <span class="part-name">MF Design</span>${stateChip}
+      </div>
+    </div>
+  </div>`;
+}
+
 function stageRowHtml(o, m, plan) {
   const actual = o.a ? o.a[m.key] : null;
   const planned = m.key === 'sal' ? o.conf_date : plan ? plan[m.key] : null;
@@ -5920,10 +6250,10 @@ function stageRowHtml(o, m, plan) {
   const stateChip = `<span class="stage-chip ${esc(shown.tone)}" title="${esc(shown.title || '')}">${icon(stateIcon)}<span>${esc(shown.label)}</span></span>`;
   const stateCell = `${stateChip}${held ? '' : stageCountdown(o, m.key)}`;
   const changesNote = verdict && verdict.state === 'changes' && verdict.note
-    ? `<span class="stage-note" title="${esc(verdict.note)}">${esc(verdict.note)}</span>`
+    ? `<span class="stage-note" title="${esc(verdict.note)}">${verdict.rev ? `Revision ${verdict.rev} · ` : ''}${esc(verdict.note)}</span>`
     : '';
 
-  return `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
+  const row = `<div class="stage-row ${actual ? 'done' : ''} ${isCurrent ? 'current' : ''} ${held ? 'held' : ''}">
     <div class="stage-rail" data-lbl="#"><span class="stage-dot ${actual ? 'ok' : isCurrent ? 'now' : ''}">${actual ? icon('check') : esc(String(seq))}</span></div>
     <div class="stage-cell">
       <span class="stage-name">${esc(m.label)}</span>
@@ -5935,6 +6265,9 @@ function stageRowHtml(o, m, plan) {
     <div class="stage-who" data-lbl="Assigned To">${asgCell}</div>
     <div class="stage-done-cell" data-lbl="Done Date">${doneCell}</div>
   </div>`;
+  return m.key === 'des'
+    ? `<div class="stage-block${actual ? ' done' : ''}${isCurrent ? ' current' : ''}${held ? ' held' : ''}">${row}${tdsProgressPartsHtml(o, stateChip)}</div>`
+    : row;
 }
 
 /**
@@ -5953,6 +6286,8 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
   const onIt = onStage.some((p) => p.sub === me.sub);
   const full = FULL_ROLES.includes(me.role);
   const mayWork = !onStage.length || onIt || full;
+  const tdsBlocks = stage === 'des' && !!o.tds_state && o.tds_state !== 'passed'
+    && String(o.design_ready || '') !== 'yes';
   const approval = ((o.apr || {})[stage]) || {};
   const nextStage = NEXT_STAGE_OF[stage];
   const mayRequestChanges = stage === 'apr'
@@ -5979,8 +6314,9 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
     if (mayMark) {
       const idx = S.d.meta.stages.findIndex((s) => s.key === stage);
       const firstOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).find((s) => !(o.a || {})[s.key]);
-      const wait = firstOpen ? firstOpen.label || firstOpen.actual || 'the step above' : '';
-      actions.push(firstOpen
+      const wait = firstOpen ? firstOpen.label || firstOpen.actual || 'the step above'
+        : tdsBlocks ? 'the TDS & BOM' : '';
+      actions.push(firstOpen || tdsBlocks
         ? { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-blocked', icon: 'check', tone: 'ok blocked',
           extra: `data-wait="${esc(wait)}" data-name="${esc(m.label)}"` }
         : { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok',
@@ -6260,6 +6596,8 @@ document.addEventListener('pointerdown', healOverlays, true);
 function closeDrawer() {
   S.open = null;
   S.openStage = null;
+  paintPresence();
+  sayPresence();
   const host = $('#drawer');
   host.classList.remove('open');
   host.innerHTML = '';
@@ -6778,7 +7116,7 @@ function liveNow() {
   const out = [];
   for (const p of list) {
     const sub = String((p && p.sub) || '');
-    if (!sub || seen.has(sub)) continue;
+    if (!sub || p.away || seen.has(sub)) continue;
     seen.add(sub);
     out.push({ ...p, sub, user: bySub.get(sub) || null });
   }
@@ -7317,12 +7655,37 @@ function viewDesign() {
       ? `<div class="dsg-why">${icon('reopen')}
           <div class="dsg-why-txt">
             <b title="${esc(apr.note)}">${esc(apr.note)}</b>
-            <small>${apr.to ? `Assigned to ${esc(nameOfSub(apr.to) || 'the selected designer')} · ` : ''}${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
+            <small>${apr.rev ? `Revision ${apr.rev} · ` : ''}${apr.to ? `Assigned to ${esc(nameOfSub(apr.to) || 'the selected designer')} · ` : ''}${esc(nameOfSub(apr.by) || 'A colleague')}${apr.at ? ` · ${fmt(String(apr.at).slice(0, 10))}` : ''}</small>
           </div>
         </div>`
       : '';
     const pickable = assignRight && !isApproval && !isSubmitted && !isCompleted && !o.a.des;
     const isPicked = (S.dsgPicked || new Set()).has(o.id);
+    // The order's two design parts, side by side: TDS & BOM first, MF Design
+    // under it - each with its own state and its own revision, so "where are
+    // the changes" answers per part instead of in one lump.
+    const tdsState2 = o.tds_state || null;
+    const tdsTone = tdsState2 === 'passed' ? 'done' : tdsState2 === 'changes' ? 'bad' : '';
+    const tdsIco = tdsState2 === 'passed' ? 'check' : tdsState2 === 'changes' ? 'warn' : 'clock';
+    const tdsLabel = !tdsState2 ? 'Not started'
+      : tdsState2 === 'passed' ? 'Passed'
+        : tdsState2 === 'changes' ? 'Changes needed'
+          : TDS_HUMAN_UI[tdsState2] || tdsState2;
+    const tdsRev2 = Number(o.tds_revision) || 1;
+    const tdsSub2 = !tdsState2 ? 'Sales opens it'
+      : tdsState2 === 'changes'
+        ? `Revision ${tdsRev2}${o.tds_note ? ` · ${String(o.tds_note).slice(0, 90)}` : ''}`
+        : `Revision ${tdsRev2}`;
+    const dasg2 = (o.asg || {}).des || {};
+    const onDes2 = (Array.isArray(dasg2.all) ? dasg2.all : dasg2.sub ? [{ sub: dasg2.sub }] : [])
+      .some((p) => p && p.sub === me);
+    const maySubmit2 = (tdsState2 === 'building' || tdsState2 === 'changes')
+      && (full || o.tds_sub === me || onDes2);
+    const tdsAct2 = maySubmit2
+      ? `<button type="button" class="btn small primary" data-act="tds-submit" data-id="${esc(o.id)}">${icon('send')}<span>Hand to Sales</span></button>`
+      : '';
+    const dcr2 = designChangeRequest(o);
+    const mfSub2 = dcr2 && dcr2.rev ? `Revision ${dcr2.rev}` : '';
     return `<div class="dsg-row${pickable ? ' pickable' : ''}">
       ${pickable ? `<label class="dsg-check" title="Select ${esc(o.id)}">
         <input type="checkbox" data-dsg-pick="${esc(o.id)}" ${isPicked ? 'checked' : ''} />
@@ -7344,6 +7707,19 @@ function viewDesign() {
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
         ${why}
+        <div class="dsg-parts">
+          <div class="dsg-part">
+            <div class="part-head"><span class="part-name">TDS &amp; BOM</span>
+              <span class="stage-chip ${tdsTone}">${icon(tdsIco)}<span>${esc(tdsLabel)}</span></span></div>
+            <span class="part-meta">${esc(tdsSub2)}</span>
+            ${tdsAct2 ? `<div class="tds-actions">${tdsAct2}</div>` : ''}
+          </div>
+          <div class="dsg-part">
+            <div class="part-head"><span class="part-name">MF Design</span>
+              <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span></div>
+            ${mfSub2 ? `<span class="part-meta">${esc(mfSub2)}</span>` : ''}
+          </div>
+        </div>
       </div>
       <div class="dsg-side">
         ${isApproval
@@ -8920,49 +9296,59 @@ function quoteRowHtml(q, today) {
  */
 
 async function loadSales(force) {
-  const D = S.sales;
-  if (D.loading || (D.fresh && !force)) return;
-  S.sales = { ...D, loading: true, error: '' };
+  if (S.sales.loading || (S.sales.fresh && !force)) return;
+  S.sales = { ...S.sales, loading: true, error: '' };
   if (S.view === 'sales') render();
   try {
     const res = await api('/api/leads');
+    // Spread what is there *now*: the search and the tab may have changed while
+    // the request was out, and the copy from before it would put them back.
     S.sales = {
-      ...D,
+      ...S.sales,
       rows: res.leads || [],
       stages: res.stages || [],
       sources: res.sources || [],
       lostReasons: res.lostReasons || [],
-      funnel: res.funnel || null,
+      closeReasons: res.closeReasons || [],
       lost: res.lost || null,
       reps: res.reps || [],
       targets: res.targets || null,
-      rate: Number(res.ratePerKwp) || 0,
       today: res.today || '',
       fresh: true, loading: false, failed: false, error: '',
     };
   } catch (e) {
-    S.sales = { ...D, rows: [], fresh: false, loading: false, failed: true, error: e.message };
+    // A list already on screen is better than an error where it was.
+    S.sales = { ...S.sales, loading: false, failed: !S.sales.fresh, error: e.message };
   }
   if (S.view === 'sales') render();
 }
 
-async function loadLead(id) {
-  S.lead = { ...S.lead, id, loading: true, error: '', row: null, touches: [] };
+let leadRequestSeq = 0;
+/** One enquiry, opened as the follow-up card over whatever is on screen. */
+async function loadLead(id, o = {}) {
+  const seq = ++leadRequestSeq;
+  if (!eqHost()) EQ_OPENER = document.activeElement;   // focus goes back here when the card closes
+  S.lead = { ...eqNone(), id, loading: true, fresh: !!o.fresh };
   if (S.view === 'sales') render();
+  let next;
   try {
-    const res = await api('/api/leads/' + encodeURIComponent(id));
-    S.lead = { id, row: res.lead, touches: res.touches || [], loading: false, error: '', form: null };
+    // The card's stages and reasons come with the list, which the other tabs do not load.
+    const [res] = await Promise.all([api('/api/leads/' + encodeURIComponent(id)), S.sales.fresh ? null : loadSales()]);
+    next = { row: res.lead, touches: res.touches || [], card: eqCardOf(res.lead, o.callIn) };
   } catch (e) {
-    S.lead = { id, row: null, touches: [], loading: false, error: e.message, form: null };
+    next = { error: e.message };
   }
+  if (seq !== leadRequestSeq || S.lead.id !== id) return;   // closed, or another one opened meanwhile
+  S.lead = { ...eqNone(), id, fresh: !!o.fresh, ...next };
   if (S.view === 'sales') render();
 }
 
 /** How a lead's money is described, in the shop's words rather than in code. */
 const VALUE_SOURCE = {
   quoted: 'quoted',
-  estimate: 'estimate',
-  kwp: 'at your rate',
+  rate: 'quoted rate',
+  estimate: 'estimated',
+  kwp: 'at shop rate',
   none: 'not valued',
 };
 
@@ -8975,42 +9361,10 @@ function inrShort(n) {
   return '₹' + Math.round(v);
 }
 
-/** The dates a shop actually types, as buttons: today, tomorrow, next week. */
-function quickDateButtons(id) {
-  const today = (S.sales && S.sales.today) || todayLocal();
-  const add = (iso, d) => {
-    const t = Date.parse(iso + 'T00:00:00Z');
-    return new Date(t + d * 86400000).toISOString().slice(0, 10);
-  };
-  return `
-    <span class="inline" style="gap:6px">
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="1">Tomorrow</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="3">In 3 days</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="7">Next week</button>
-      <button class="btn ghost small" data-act="lead-date" data-id="${esc(id)}" data-days="0" title="${esc(add(today, 0))}">Today</button>
-    </span>`;
-}
-
 /** The whole desk. */
 function viewSales() {
   const D = S.sales;
   if (!D.fresh && !D.loading && !D.failed) loadSales();
-  // An open lead is a drawer over the board, not a separate page: a rep works
-  // down a call list and opens four in a row, and losing the list between them
-  // is the difference between a tool and a form.
-  if (S.lead.id === '__new__') {
-    // A sheet nobody may save is a form that lies. The button is hidden without
-    // `lead`, and this is the second half of that: reaching it by any other way
-    // gets a sentence rather than a save that fails.
-    if (!cap('lead')) {
-      return `<div class="card"><div class="empty">Recording an enquiry needs the Record an enquiry tick.
-        An admin can give it in Access control, under Sales & CRM.</div></div>`;
-    }
-    // Draw the list behind the sheet. The sheet itself is mounted at body level
-    // so an animated page cannot become the containing block for a fixed overlay.
-  }
-  if (S.lead.id && S.lead.id !== '__new__') return leadDrawerHtml();
-
   if (!D.fresh) {
     return `<div class="card">${D.failed
       ? `<div class="empty"><span class="empty-ico">${icon('warn')}</span>
@@ -9021,29 +9375,26 @@ function viewSales() {
   }
 
   const today = D.today || todayLocal();
-  const rows = (D.rows || []).filter((l) => {
-    if (D.owner && String(l.owner_name || '') !== D.owner) return false;
-    const q = String(D.q || '').trim().toLowerCase();
-    if (!q) return true;
-    return [l.no, l.prospect, l.project, l.site, l.phone, l.contact, l.owner_name]
-      .filter(Boolean).join(' ').toLowerCase().includes(q);
-  });
+  // The person filter is about whose work this is, so the figures above follow it.
+  // The search is about finding one row, so they do not.
+  const mine = (D.rows || []).filter((l) => !D.owner || String(l.owner_sub || 'none') === D.owner);
+  const rows = mine.filter((l) => salesFound(l, D.q));
 
+  // Every open enquiry is in exactly one of the first four, so nobody is missed.
+  const by = (key) => salesFiltered(rows, key).length;
   const tabs = [
-    { key: 'today', label: 'Today', count: rows.filter((l) => l.chase === 'chase' || l.chase === 'today').length },
-    { key: 'open', label: 'Open', count: rows.filter((l) => l.open).length },
-    // "No date" left the reader asking *date of what*. Every tab here is a state
-    // of the follow-up, so the label says so.
-    { key: 'undated', label: 'Date pending', count: rows.filter((l) => l.chase === 'undated').length },
-    { key: 'won', label: 'Won', count: rows.filter((l) => l.stage === 'won').length },
-    { key: 'lost', label: 'Lost', count: rows.filter((l) => l.stage === 'lost').length },
-    { key: 'all', label: 'All enquiries', count: rows.length },
-  ];
+    { key: 'overdue', label: 'Overdue' }, { key: 'today', label: 'Today' },
+    { key: 'ahead', label: 'Upcoming' }, { key: 'undated', label: 'No date' },
+    { key: 'open', label: 'All open' }, { key: 'won', label: 'Won' }, { key: 'lost', label: 'Lost' },
+    { key: 'closed', label: 'Closed' }, { key: 'all', label: 'All enquiries' },
+  ].map((t) => ({ ...t, count: by(t.key) })).filter((t) => t.key !== 'closed' || t.count || D.filter === 'closed');
   const tab = tabs.find((t) => t.key === D.filter) ? D.filter
     : (tabs.find((t) => t.count > 0) || tabs[0]).key;
-  const shown = salesFiltered(rows, tab, today);
+  const shown = salesFiltered(rows, tab);
+  const page = shown.slice(0, D.limit || 100);
+  const people = salesOwners(D.rows || []);
 
-  const fn = D.funnel || { by: {}, inPlay: 0, inPlayAmount: 0, won: 0, wonAmount: 0, lost: 0, winRate: null, decided: 0, undated: 0, overdue: 0, dueToday: 0 };
+  const fn = salesCount(mine);
 
   // Four facts about the month, and the foot of each says what the number means
   // rather than what it is worth. Two rules, and they are the same rule twice:
@@ -9063,49 +9414,48 @@ function viewSales() {
         // A value of zero on work that exists is not "worth nothing": nobody has
         // priced it yet. Saying so is the difference between a quiet month and a
         // pipeline nobody has quoted.
-        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value` : 'value not quoted yet'),
+        : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value${fn.guessed ? `, ${fn.guessed} estimated` : ''}` : 'value not quoted yet'),
       'accent')}
-    ${kpiTile('Converted', fn.won,
-      fn.won ? `${inrShort(fn.wonAmount)} won` : 'no enquiries converted yet', 'green')}
+    ${kpiTile('Won', fn.won,
+      fn.won ? `${inrShort(fn.wonAmount)}, ${fn.ordered} with an order` : 'no enquiries won yet', 'green')}
     ${kpiTile('Follow-ups due', calls,
       fn.overdue ? `${fn.overdue} overdue, ${fn.dueToday || 0} due today` : (calls ? 'all due today' : 'nothing due today'),
       fn.overdue ? 'amber' : 'blue')}
     ${kpiTile('Win rate', fn.winRate === null || fn.winRate === undefined ? '-' : `${fn.winRate}%`,
-      fn.decided ? `from ${fn.decided} closed enquir${fn.decided === 1 ? 'y' : 'ies'}` : 'no enquiry closed yet',
+      fn.decided ? `from ${fn.decided} won or lost` : 'nothing won or lost yet',
       fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'))}
   </div>
 
   ${salesTargetBand(D, today)}
 
   <div class="card flush" style="margin-top:14px">
-    <div class="card-head">
+    <div class="card-head sales-listhead">
       <div class="lead">
         <span class="head-ico grey">${icon('rupee')}</span>
-        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} lead${shown.length === 1 ? '' : 's'}</h3></div>
+        <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} enquir${shown.length === 1 ? 'y' : 'ies'}</h3></div>
       </div>
       <div class="inline">
         <label class="search-wrap">${icon('search')}
-          <input class="search" id="salesQ" placeholder="Search name, site, phone, rep…" value="${esc(D.q || '')}" />
+          <input class="search" id="salesQ" placeholder="Search name, phone, city, LD no…" value="${esc(D.q || '')}" />
         </label>
-        ${cap('lead') ? `<button class="btn primary small" data-act="lead-new">${icon('plus')} New enquiry</button>` : ''}
       </div>
     </div>
     <div class="sales-tabs">
       ${tabs.map((t) => `<button class="sales-tab${t.key === tab ? ' on' : ''}" data-act="sales-tab" data-tab="${t.key}">
         ${esc(t.label)}<b>${t.count}</b></button>`).join('')}
-      ${D.reps.length > 1 ? `<label class="sales-owner">
-        <span class="hint">Rep</span>
+      ${people.length > 1 ? `<label class="sales-owner">
+        <span class="hint">Sales person</span>
         <select data-act="sales-owner">
           <option value="">Everybody</option>
-          ${D.reps.map((r) => `<option value="${esc(r.name)}"${D.owner === r.name ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}
+          ${people.map((p) => `<option value="${esc(p.sub)}"${D.owner === p.sub ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
         </select></label>` : ''}
     </div>
-    ${shown.length ? `<div class="sales-list">${shown.map((l) => salesRowHtml(l, today)).join('')}</div>`
+    ${shown.length ? `<div class="sales-list">${page.map((l) => salesRowHtml(l, today)).join('')}</div>
+        ${shown.length > page.length ? `<div class="sales-more"><button class="btn small" data-act="sales-more">Show ${Math.min(100, shown.length - page.length)} more</button>
+          <small class="hint">${page.length} of ${shown.length}</small></div>` : ''}`
       : `<div class="empty"><span class="empty-ico">${icon('rupee')}</span>
-           <div>${rows.length ? 'Nothing in this tab.' : 'No enquiry is recorded yet.'}</div>
-           <small class="hint">${rows.length ? 'Try another tab, or clear the search.'
-             : 'Every order starts as a phone call. Record it here and it will not be forgotten.'}</small>
-           ${rows.length ? '' : (cap('lead') ? `<button class="btn primary small" data-act="lead-new" style="margin-top:12px">${icon('plus')} New enquiry</button>` : '')}
+           <div>${rows.length ? 'Nothing in this tab.' : (D.q ? 'No enquiry matches this search.' : 'No enquiries yet.')}</div>
+           ${D.q && rows.length ? `<button class="btn small" data-act="sales-tab" data-tab="all" style="margin-top:12px">Show ${rows.length} found in other tabs</button>` : ''}
          </div>`}
   </div>
 
@@ -9308,7 +9658,7 @@ function dashMember(D) {
   const name = (file && file.name) || (line && line.name) || team.name || 'This member';
   const leads = (file && file.leads) || [];
   const orders = (file && file.recent) || [];
-  const open = leads.filter((l) => !l.closed_at && l.stage !== 'won' && l.stage !== 'lost');
+  const open = leads.filter((l) => !l.closed_at && !['won', 'lost', 'closed'].includes(l.stage));
   const won = leads.filter((l) => l.stage === 'won');
   const lost = leads.filter((l) => l.stage === 'lost');
   const openValue = open.reduce((n, l) => n + (Number(l.value) || 0), 0);
@@ -9323,9 +9673,8 @@ function dashMember(D) {
   // of names is a directory; this is the file somebody reads before a review.
   const stageRows = [
     { key: 'new', label: 'New' },
-    { key: 'contacted', label: 'Contacted' },
-    { key: 'measured', label: 'Measured' },
-    { key: 'quoted', label: 'Quoted' },
+    { key: 'contacted', label: 'Under discussion' },
+    { key: 'quoted', label: 'Quotation sent' },
   ].map((r) => {
     const here = open.filter((l) => l.stage === r.key);
     return { ...r, count: here.length, value: here.reduce((n, l) => n + (Number(l.value) || 0), 0) };
@@ -9767,7 +10116,6 @@ function dashStar(D) {
         <div><p class="sc-eyebrow">${esc(when)}</p><h2>Nothing booked yet</h2></div></div></div>
       <div class="star-body">
         <p class="star-quiet">The first order of the day lands here with the person who brought it.</p>
-        <button class="sc-btn" data-act="lead-new">${icon('plus')} Add an enquiry</button>
       </div>
     </div>`;
   }
@@ -9937,7 +10285,6 @@ function dashDay(d, date, month) {
     </div>
     <div class="sc-day-foot">
       <span class="sc-day-foot-time">All times in India time</span>
-      ${cap('lead') ? `<button class="sc-day-add" data-act="lead-new">${icon('plus')} Add for this day</button>` : ''}
     </div>
   </div>`;
 }
@@ -10009,6 +10356,69 @@ function fmtMonth(key) {
  * A board needs width and the dashboard needs air, so they are two places. The
  * forecast sits on top because it is the number the pipeline exists to produce.
  */
+/**
+ * The TDS Approval queue, on the Sales desk as its own tab: what the
+ * designers have handed over and Sales has to answer. Approve and MF &
+ * Design begins with the same designer; need-changes opens the note-and-days
+ * dialog, and the days join the plan beside hold_days.
+ */
+function dashTdsPage() {
+  const orders = (S.d.orders || []).filter((o) => o.status === 'open');
+  const toStart = orders
+    .filter((o) => !o.tds_state && !(o.a || {}).des && String(o.design_ready || '') !== 'yes')
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const pending = orders
+    .filter((o) => o.tds_state === 'sales' || o.tds_state === 'customer')
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (!pending.length && !toStart.length) {
+    return `<div class="tds-queue-empty">${icon('check')}
+      <p><b>Nothing is waiting on Sales</b>
+      <span>Every TDS &amp; BOM has been started or answered. The next one lands here when an order needs it.</span></p></div>`;
+  }
+  const startRows = toStart.map((o) => `<div class="tds-q-row">
+    <div class="tds-q-main">
+      <div class="tds-q-line">
+        <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+        <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+        <span class="part-meta">Design not started</span>
+      </div>
+    </div>
+    <div class="tds-q-acts">
+      <button type="button" class="btn small primary" data-act="tds-start" data-id="${esc(o.id)}">${icon('check')}<span>Start TDS &amp; BOM</span></button>
+    </div>
+  </div>`).join('');
+  const approvalRows = pending.map((o) => {
+    const rev = Number(o.tds_revision) || 1;
+    const days = Number(o.tds_days) || 0;
+    return `<div class="tds-q-row">
+      <div class="tds-q-main">
+        <div class="tds-q-line">
+          <button type="button" class="dsg-id" data-act="open-order" data-id="${esc(o.id)}">${esc(o.id)}</button>
+          <span class="dsg-cust" title="${esc(o.customer || 'Customer')}">${esc(o.customer || 'Customer')}</span>
+          <span class="dsg-by">${icon('user')}${esc(o.tds_name || 'designer not named')}</span>
+          <span class="part-meta">Revision ${rev}${days ? ` · ${days} day(s) added to the plan` : ''}</span>
+        </div>
+      </div>
+      <div class="tds-q-acts">
+        <button type="button" class="btn small primary" data-act="tds-approve" data-id="${esc(o.id)}">${icon('check')}<span>Approve</span></button>
+        <button type="button" class="btn small ghost" data-act="tds-changes" data-id="${esc(o.id)}">${icon('reopen')}<span>Need changes</span></button>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="tds-queue">
+    ${toStart.length ? `<div class="tds-q-head">
+      <p class="sc-eyebrow">Start TDS &amp; BOM</p>
+      <h3>${toStart.length} ready for Design</h3>
+      <p class="sub-line">Sales names the designer who makes the TDS &amp; BOM and carries MF &amp; Design too.</p>
+    </div>${startRows}` : ''}
+    ${pending.length ? `<div class="tds-q-head">
+      <p class="sc-eyebrow">TDS Approvals</p>
+      <h3>${pending.length} waiting on Sales</h3>
+      <p class="sub-line">Approve and MF &amp; Design begins with the same designer. Need changes sends it back with the days you name - every round is Revision 1, 2, 3...</p>
+    </div>${approvalRows}` : ''}
+  </div>`;
+}
+
 function dashPipelinePage() {
   const D = S.dash;
   const d = D.data;
@@ -10140,7 +10550,7 @@ function dashForecast(D) {
     </div>
     <div class="fc-odds">
       ${(p.odds || []).filter((o) => o.key !== 'won').map((o) => `<span class="${o.assumed ? 'thin' : ''}">
-        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Contacted' : (o.key === 'measured' ? 'Measured' : 'Quoted')))}
+        ${esc(o.key === 'new' ? 'New' : (o.key === 'contacted' ? 'Under discussion' : 'Quotation sent'))}
         <b>${o.rate}%</b>${o.assumed ? '<i>assumed</i>' : ''}</span>`).join('')}
     </div>
   </div>`;
@@ -10206,6 +10616,10 @@ function viewSalesDash() {
     { key: 'pipeline', label: 'Pipeline' },
     { key: 'members', label: 'Members' },
   ];
+  // The queue of TDS & BOMs the designers have handed over. It is Sales's
+  // screen - the people who answer it - so the tab is there for them and not
+  // for everybody who can read the desk.
+  if (tdsSalesCap()) tabs.push({ key: 'tds', label: 'TDS Approvals' });
   // 'desk' is also still a place a link can land on - a funnel row opens the
   // list filtered to its stage - so it is a valid state even though the tab bar
   // now names it outright.
@@ -10216,47 +10630,85 @@ function viewSalesDash() {
         data-act="dash-tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>
     <div class="dash-bar-tools">
-      ${cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>Enquiry</span></button>` : ''}
+      ${tab === 'desk' && cap('lead') ? `<button class="dash-new" data-act="lead-new">${icon('plus')}<span>New Enquiry</span></button>` : ''}
     </div>
   </div>
   <div class="dash-body">
     ${tab === 'desk' ? viewSales()
       : tab === 'pipeline' ? dashPipelinePage()
         : tab === 'members' ? dashMembersPage(D)
-          : dashBoard()}
+          : tab === 'tds' ? dashTdsPage()
+            : dashBoard()}
   </div>`;
 }
 
 /** The tab, turned into rows. Kept apart from the markup so the smoke can test it. */
-function salesFiltered(rows, tab, today) {
-  const list = [...rows];
-  if (tab === 'today') {
-    return list.filter((l) => l.chase === 'chase' || l.chase === 'today')
-      .sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+function salesFiltered(rows, tab) {
+  const soonest = (a, b) => (String(a.follow_up_on || '9999') + (a.follow_up_time || '99')).localeCompare(String(b.follow_up_on || '9999') + (b.follow_up_time || '99'));
+  if (tab === 'overdue') return rows.filter((l) => l.chase === 'chase').sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+  if (tab === 'today') return rows.filter((l) => l.chase === 'today').sort(soonest);
+  if (tab === 'ahead') return rows.filter((l) => l.chase === 'ahead').sort(soonest);
+  if (tab === 'undated') return rows.filter((l) => l.chase === 'undated');
+  if (tab === 'open') return rows.filter((l) => l.open).sort(soonest);
+  if (tab === 'won' || tab === 'lost' || tab === 'closed') return rows.filter((l) => l.stage === tab);
+  return [...rows];
+}
+
+/** Whether a row is what was typed. Every word has to be somewhere in it, and a
+ * number is matched on its digits, so 98200 11111 finds 9820011111. */
+function salesFound(l, q) {
+  const text = String(q || '').trim().toLowerCase();
+  if (!text) return true;
+  const digits = text.replace(/\D/g, '');
+  if (digits.length >= 4 && /^[\d\s+()-]+$/.test(text)
+    && [l.phone, l.whatsapp].some((p) => String(p || '').replace(/\D/g, '').includes(eqDigits(digits)))) return true;
+  const hay = [l.no, l.prospect, l.project, l.site, l.city, l.phone, l.whatsapp, l.email, l.contact, l.owner_name,
+    l.source_label, l.segment, l.structure_type, l.coating, l.order_id].filter(Boolean).join(' ').toLowerCase();
+  return text.split(/\s+/).every((w) => hay.includes(w));
+}
+
+/** Who the enquiries on this list belong to, by account, so a renamed person keeps their rows. */
+function salesOwners(rows) {
+  const map = new Map();
+  rows.forEach((l) => map.set(String(l.owner_sub || 'none'), l.owner_sub ? (l.owner_name || 'Former user') : 'Not assigned'));
+  return [...map].map(([sub, name]) => ({ sub, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The figures over the list, counted from the rows it shows. */
+function salesCount(rows) {
+  const fn = { by: {}, inPlay: 0, inPlayAmount: 0, guessed: 0, won: 0, wonAmount: 0, ordered: 0, lost: 0, overdue: 0, dueToday: 0 };
+  for (const l of rows) {
+    const amount = Number(l.value_calc) || 0;
+    const step = fn.by[l.stage] || (fn.by[l.stage] = { count: 0, amount: 0 });
+    step.count += 1;
+    step.amount += amount;
+    if (l.open) {
+      fn.inPlay += 1;
+      fn.inPlayAmount += amount;
+      if (l.value_source === 'estimate' || l.value_source === 'kwp') fn.guessed += 1;
+      if (l.chase === 'chase') fn.overdue += 1;
+      if (l.chase === 'today') fn.dueToday += 1;
+    } else if (l.stage === 'won') {
+      fn.won += 1;
+      fn.wonAmount += amount;
+      if (l.order_id) fn.ordered += 1;
+    } else if (l.stage === 'lost') fn.lost += 1;
   }
-  if (tab === 'open') {
-    return list.filter((l) => l.open)
-      .sort((a, b) => (a.chase === 'undated' ? 1 : 0) - (b.chase === 'undated' ? 1 : 0)
-        || String(a.follow_up_on || '9999').localeCompare(String(b.follow_up_on || '9999')));
-  }
-  if (tab === 'undated') return list.filter((l) => l.chase === 'undated');
-  if (tab === 'won') return list.filter((l) => l.stage === 'won');
-  if (tab === 'lost') return list.filter((l) => l.stage === 'lost');
-  void today;
-  return list;
+  fn.decided = fn.won + fn.lost;
+  fn.winRate = fn.decided ? Math.round((fn.won / fn.decided) * 100) : null;
+  return fn;
 }
 
 /** One lead, as a line on the board. */
 function salesRowHtml(l, today) {
   const late = l.chase === 'chase';
   const tone = late ? 'late' : (l.chase === 'today' ? 'today' : (l.chase === 'undated' ? 'undated' : ''));
-  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}">
+  return `<div class="sales-row ${tone}" data-act="lead-open" data-id="${esc(l.id)}" role="button" tabindex="0">
     <div class="sales-who">
-      <div class="sales-name">${esc(l.prospect)}${l.stage === 'won' ? ' <span class="pill ok">won</span>'
-        : (l.stage === 'lost' ? ' <span class="pill">lost</span>' : '')}</div>
+      <div class="sales-name">${esc(l.prospect)}</div>
       <small class="sub-line">
         ${l.channel ? `<span class="src-chip" title="Arrived by itself from ${esc(l.channel_label)}">${esc(l.channel_label)}</span>` : ''}
-        ${esc(l.no)}${l.site ? ' · ' + esc(l.site) : ''}${l.project ? ' · ' + esc(l.project) : ''}
+        ${esc([l.no, l.city || l.site, l.project].filter(Boolean).join(' · '))}
       </small>
     </div>
     <div class="sales-stage">
@@ -10265,23 +10717,23 @@ function salesRowHtml(l, today) {
     </div>
     <div class="sales-money">
       <b>${inrShort(l.value_calc)}</b>
-      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kWp' : ''}</small>
+      <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}${l.kwp ? ' · ' + n1(l.kwp) + ' kW' : ''}</small>
     </div>
     <div class="sales-when">
       ${l.open
         ? (late ? `<span class="sales-due late">${l.overdue}d late</span>`
-          : (l.chase === 'today' ? `<span class="sales-due today">today</span>`
+          : (l.chase === 'today' ? `<span class="sales-due today">${l.follow_up_time ? esc(eqClock(l.follow_up_time)) : 'today'}</span>`
             : (l.chase === 'undated' ? `<span class="sales-due undated">no date</span>`
-              : `<span class="sales-due">${fmt(String(l.follow_up_on || ''))}</span>`)))
+              : `<span class="sales-due">${eqWhen(l)}</span>`)))
         : `<span class="sales-due">${l.closed_at ? fmt(String(l.closed_at)) : ''}</span>`}
-      <small class="sub-line">${esc(l.owner_name || 'unassigned')}</small>
+      <small class="sub-line">${esc(l.owner_name || 'Not assigned')}</small>
     </div>
   </div>`;
 }
 
 /** The funnel, drawn as a row of counters rather than a chart nobody reads. */
 function salesFunnelCard(D, fn) {
-  const stages = (D.stages || []).filter((s) => s.key !== 'lost');
+  const stages = (D.stages || []).filter((s) => s.key !== 'lost' && s.key !== 'closed');
   const total = Math.max(1, ...stages.map((s) => (fn.by[s.key] || {}).count || 0));
   return `<div class="card" style="margin-top:14px">
     <div class="drawer-sec-head">
@@ -10299,7 +10751,7 @@ function salesFunnelCard(D, fn) {
         </div>`;
       }).join('')}
     </div>
-    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided dealt${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
+    ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided deal${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
   </div>`;
 }
 
@@ -10350,242 +10802,487 @@ function salesRepCard(D) {
   </div>`;
 }
 
-/** Target against what has actually been booked. */
+/** The month's target against what was won, for the company and for each person who has one. */
 function salesTargetBand(D, today) {
   const T = (D.targets || {}).shop;
+  const reps = (D.targets || {}).reps || [];
   const month = (D.targets || {}).month || today.slice(0, 7);
   const monthLabel = new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric' });
-  if (!T || !T.target) {
+  const has = T && T.target;
+  if (!has && !reps.length) {
     return `<div class="card" style="margin-top:14px">
       <div class="note"><strong>No target for ${esc(monthLabel)}.</strong>
-        A target is what turns "we booked twelve" into "we are behind".
         ${cap('ovr') ? `<div style="flex:1"></div><button class="btn small" data-act="sales-target">Set the month's target</button>` : ''}</div>
     </div>`;
   }
-  const ahead = Number(T.ahead) >= 0;
+  const names = new Map(salesPeople().map((p) => [p.sub, p.name]));
+  const ahead = has && Number(T.ahead) >= 0;
   return `<div class="card" style="margin-top:14px">
     <div class="drawer-sec-head">
       <div class="lead"><span class="head-ico grey">${icon('chart')}</span>
         <div><p class="h-eyebrow">Target</p><h3>${esc(monthLabel)}</h3></div></div>
       <div class="inline">
-        <span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${ahead ? '+' : ''}${inrShort(T.ahead)} ${ahead ? 'ahead of pace' : 'behind pace'}</span>
+        ${has ? `<span class="sales-pace ${ahead ? 'ahead' : 'behind'}">${inrShort(Math.abs(T.ahead))} ${ahead ? 'ahead of pace' : 'behind pace'}</span>` : ''}
         ${cap('ovr') ? `<button class="btn ghost small" data-act="sales-target">Change</button>` : ''}
       </div>
     </div>
-    <div class="sales-target-bar">
+    ${has ? `<div class="sales-target-bar">
       <div class="sales-target-fill" style="width:${Math.min(100, Number(T.pct) || 0)}%"></div>
       <div class="sales-target-pace" style="left:${Math.min(100, Math.round((T.expected / (T.target || 1)) * 100))}%" title="where the month should be by today"></div>
     </div>
     <div class="sales-target-legend">
-      <span><b>${inrShort(T.booked)}</b> booked of ${inrShort(T.target)}</span>
+      <span><b>${inrShort(T.booked)}</b> won of ${inrShort(T.target)}</span>
       <span class="hint">${T.pct}% · day ${T.elapsed} of ${T.days} · ${inrShort(T.left)} to go</span>
-    </div>
+    </div>` : ''}
+    ${reps.length ? `<div class="sales-rep-targets">${reps.map((r) => `<div>
+      <span>${esc(names.get(r.owner) || 'Former user')}</span>
+      <div class="sales-step-bar"><i style="width:${Math.min(100, Number(r.pct) || 0)}%"></i></div>
+      <small><b>${inrShort(r.booked)}</b> of ${inrShort(r.target)}</small></div>`).join('')}</div>` : ''}
+    <p class="hint sales-target-basis">Counts enquiries marked Won this month. Orders entered are on the Overview tab.</p>
   </div>`;
 }
 
-/** One lead open: what is known, what happened, and what to do next. */
-function leadDrawerHtml() {
-  const L = S.lead;
-  if (L.loading || !L.row) {
-    return `<div class="card">
-      <div class="drawer-sec-head">
-        <div class="lead">
-          <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
-            ${icon('back')}<span>Back</span></button>
-          <span class="head-ico grey">${icon('rupee')}</span><div><h3>Lead</h3></div>
-        </div>
-        <button class="btn ghost small" data-act="lead-close">Close</button>
-      </div>
-      <div class="empty">${L.error ? esc(L.error) : 'Reading the lead…'}</div>
-    </div>`;
+/* ═══ The enquiry: one form, one card ══════════════════════════════════════
+ *
+ * Two small windows over the list, and nothing else:
+ *
+ *  - **The form** (`leadFormHtml`) says who is asking and for what. It is used to
+ *    add an enquiry and, later, to correct one. Paste a message and it fills
+ *    itself. A filled box turns light green; an empty one turns light red after
+ *    Auto-fill or Save. The panel beside it scores the record and prices it.
+ *  - **The card** (`leadCardHtml`) says what happens next: the stage, the next
+ *    call and what the customer said. It opens after saving and from the list.
+ *
+ * Both drafts live in `S.lead` (`form` and `card`), so a live update never loses
+ * what was typed. `S.lead.auto` remembers which boxes Auto-fill wrote: a second
+ * message may replace those, and never anything the person typed.
+ *
+ * Everything is namespaced `eq*` / `.eq-*`, away from the global `.field` rules.
+ */
+
+const EQ_TYPES = ['EPC contractor', 'Developer / IPP', 'Dealer', 'Industrial end-user', 'Government / PSU'];
+const EQ_STRUCTURES = ['MMS', 'Rooftop', 'Ground mount', 'RCC', 'Elevated', 'Carport', 'Canopy'];
+const EQ_COATINGS = ['HDG', 'Galvanised', 'Pre-galvanised'];
+const EQ_PRIORITIES = [['High', 'bad'], ['Medium', 'accent'], ['Low', 'ok']];
+/** What has to be filled, what it is worth on the ring, and the box to go to. A pair counts once. */
+const EQ_TRACK = [
+  ['prospect', 'Company / customer name', 20, ['prospect']], ['phone', 'Phone no.', 15, ['phone']],
+  ['source', 'Lead source', 5, ['source']], ['city', 'City / area', 10, ['city']],
+  ['segment', 'Customer type', 5, ['segment']], ['structure_type', 'Structure type', 10, ['structure_type']],
+  ['coating', 'Coating', 5, ['coating']], ['qty', 'Project size or material', 20, ['kwp', 'qty']],
+  ['rate', 'Rate per kW or kg', 10, ['rate_kg', 'rate_kw']],
+];
+/** What a reader may fill. `contact`, `email`, `site` and `project` have no box here; they are kept and shown on the card. */
+const EQ_READS = ['prospect', 'phone', 'city', 'segment', 'structure_type', 'coating', 'kwp', 'mt', 'rate_kw', 'rate_kg', 'source',
+  'contact', 'email', 'site', 'project'];
+const EQ_NUMBERS = ['kwp', 'mt', 'rate_kw', 'rate_kg'];
+let EQ_OPENER = null;
+
+const EQ_X = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+const eqNone = () => ({ id: null, mode: '', row: null, touches: [], loading: false, error: '', form: null, card: null });
+const eqForm = () => (S.lead && S.lead.form) || {};
+const eqSet = (patch) => { S.lead.form = { ...eqForm(), ...patch }; };
+const eqVal = (F, k) => (F[k] === null || F[k] === undefined ? '' : String(F[k]));
+const eqNum = (v) => (Number(v) > 0 && Number.isFinite(Number(v)) ? Number(v) : 0);
+const eqEditing = () => !!(S.lead && S.lead.mode === 'edit');
+
+/** Digits only: +91 and a leading 0 are dropped. Never shortened - eleven digits is a mistake to show, not to cut. */
+function eqDigits(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[^\d]/g, '')
+    .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+}
+const eqToday = () => (S.sales && S.sales.today) || todayLocal();
+function eqFuDate(days) {
+  return new Date(Date.parse(eqToday() + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+}
+/** Rupees the way the office says them: lakh and crore, not a row of digits. */
+function eqMoney(n) {
+  if (!(n > 0)) return '-';
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return `₹${Math.round(n).toLocaleString('en-IN')}`;
+}
+/** Steel as typed, in tonnes. The box holds the number and the unit beside it says kg or MT. */
+const eqMt = (F) => Math.round(eqNum(F.qty) * (F.unit === '1000' ? 1000 : 1) * 1000) / 1e6;
+const eqSteel = (mt) => (mt < 1 ? `${Math.round(mt * 1000)} kg` : `${+mt.toFixed(2)} MT`);
+
+function eqBlank() {
+  return { priority: 'Medium', enquiry_on: eqToday(), unit: '1' };
+}
+/** A saved enquiry as the form holds it. */
+function eqFromRow(l) {
+  const mt = eqNum(l.mt);
+  const F = { unit: mt >= 1 ? '1000' : '1', qty: mt ? String(mt >= 1 ? mt : Math.round(mt * 1000)) : '' };
+  for (const k of ['prospect', 'phone', 'whatsapp', 'email', 'contact', 'city', 'site', 'project', 'source', 'campaign', 'segment',
+    'structure_type', 'coating', 'kwp', 'rate_kw', 'rate_kg', 'priority', 'enquiry_on', 'notes', 'owner_sub']) F[k] = eqVal(l, k);
+  for (const k of ['phone', 'whatsapp']) if (eqDigits(F[k]).length === 10) F[k] = eqDigits(F[k]);
+  return F;
+}
+
+/* ── what the books already know ── */
+
+/** "Sunrise EPC Pvt. Ltd." and "sunrise epc private limited" are one company. */
+const eqNorm = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
+  .replace(/\b(pvt|private|ltd|limited|llp|co|company|corp|inc)\b/g, ' ').replace(/\s+/g, ' ').trim();
+function eqNameMatch(a, b) {
+  const x = eqNorm(a);
+  const y = eqNorm(b);
+  if (!x || !y) return false;
+  return x === y || (Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x)));
+}
+
+/** Every company the shop has met, for the name box to complete. */
+function eqKnown() {
+  const names = new Map();
+  const add = (n) => { const t = String(n || '').trim(); if (t) names.set(eqNorm(t) || t.toLowerCase(), t); };
+  ((S.customers && S.customers.rows) || []).forEach((c) => add(c.name));
+  ((S.d && S.d.orders) || []).forEach((o) => add(o.customer));
+  ((S.sales && S.sales.rows) || []).forEach((l) => add(l.prospect));
+  return [...names.values()].sort((a, b) => a.localeCompare(b)).slice(0, 400);
+}
+
+/** The company being typed, found in the customer master, the order book and the enquiries. */
+function eqMatch(F) {
+  const name = eqVal(F, 'prospect').trim();
+  if (name.length < 3) return null;
+  const orders = ((S.d && S.d.orders) || []).filter((o) => eqNameMatch(o.customer, name));
+  const leads = ((S.sales && S.sales.rows) || []).filter((l) => l.id !== S.lead.id && eqNameMatch(l.prospect, name));
+  const cust = ((S.customers && S.customers.rows) || []).find((c) => eqNameMatch(c.name, name));
+  if (!orders.length && !leads.length && !cust) return null;
+  const src = cust || leads.find((l) => l.phone || l.city) || {};
+  const reuse = {};
+  for (const k of ['phone', 'city']) {   // only what would fill an empty box
+    const v = k === 'phone' ? eqDigits(src[k]) : String(src[k] || '');
+    if (v && eqVal(F, k).trim() === '') reuse[k] = v;
   }
+  return { orders: orders.length, leads: leads.length, reuse };
+}
+
+/** The same number already on file, as the row itself. A deal still open comes first. */
+function eqDupRow(F) {
+  const key = eqDigits(F.phone);
+  if (key.length !== 10) return null;
+  const hits = ((S.sales && S.sales.rows) || []).filter((l) => l.id !== S.lead.id
+    && (eqDigits(l.phone) === key || eqDigits(l.whatsapp) === key));
+  return hits.find((l) => l.open) || hits[0] || null;
+}
+function eqDup(F) {
+  const hit = eqDupRow(F);
+  if (!hit || S.lead.dupOk === hit.id) return '';
+  const bits = [hit.prospect || hit.no, hit.project, hit.stage_label, hit.owner_name].filter(Boolean).map(esc).join(' · ');
+  return `<div class="eq-note" role="status"><span><b>This number is already on file</b>${bits}</span>
+    <span class="eq-note-acts"><button type="button" class="eq-link" data-act="lead-dup-open" data-id="${esc(hit.id)}">Open it</button>
+    ${eqEditing() ? '' : `<button type="button" class="eq-link" data-act="lead-dup-new" data-id="${esc(hit.id)}">Continue as new</button>`}</span></div>`;
+}
+
+/** Tonnes per kW in this shop's own books: the median of past orders, the same
+ * structure type when there are enough of them. Null when there is nothing to go on. */
+function eqRatio(F) {
+  const done = ((S.d && S.d.orders) || []).filter((o) => Number(o.kwp) > 0 && Number(o.mt) > 0);
+  const type = eqVal(F, 'structure_type');
+  let pool = type ? done.filter((o) => structureType(o.structure_type) === type) : [];
+  if (pool.length < 3) pool = done;
+  if (pool.length < 3) return null;
+  const r = pool.map((o) => Number(o.mt) / Number(o.kwp)).sort((x, y) => x - y);
+  return { r: r[Math.floor(r.length / 2)], n: pool.length };
+}
+
+/** Steel and value, with where each came from. Per kg wins when both rates are filled,
+ * as it does on the server. An estimate is said to be one. */
+function eqCalc(F) {
+  const kw = eqNum(F.kwp);
+  const typed = eqMt(F);
+  const kg = eqNum(F.rate_kg);
+  const rw = eqNum(F.rate_kw);
+  const ratio = (kw && !typed) || (typed && !kw) ? eqRatio(F) : null;
+  const guess = kw && !typed && ratio ? Math.max(0.1, Math.round(kw * ratio.r * 10) / 10) : 0;
+  const steel = typed ? { mt: typed, how: 'As entered' }
+    : guess ? { mt: guess, how: `From ${ratio.n} past orders`, est: true } : null;
+  let value = null;
+  if (kg && typed) value = { amount: kg * typed * 1000, how: 'By rate / kg' };
+  else if (rw && kw) value = { amount: rw * kw, how: 'By rate / kW' };
+  else if (kg && guess) value = { amount: kg * guess * 1000, how: 'Estimated', est: true };
+  else if (rw && typed && ratio) value = { amount: rw * typed / ratio.r, how: 'Estimated', est: true };
+  else if (S.lead.row && Number(S.lead.row.value_calc) > 0 && !kg && !rw) value = { amount: Number(S.lead.row.value_calc), how: VALUE_SOURCE[S.lead.row.value_source] || '' };
+  if (value) value.amount = Math.round(value.amount);
+  return { steel, value, why: !kw && !typed ? 'Add a size' : (!kg && !rw ? 'Add a rate' : (kg ? 'Add the material' : 'Add the kW')) };
+}
+
+/** What could be filled with one tap, each with its reason. Nothing is written until it is pressed. */
+function eqSuggest(F, calc) {
+  const out = [];
+  const m = eqMatch(F);
+  const kwp = eqNum(F.kwp);
+  const sizes = ((S.d && S.d.orders) || []).map((o) => Number(o.kwp)).filter((n) => n > 0).sort((a, b) => a - b);
+  if (m && Object.keys(m.reuse).length) {
+    const had = m.orders ? `${m.orders} past order${m.orders > 1 ? 's' : ''}` : `${m.leads || 1} past enquir${m.leads > 1 ? 'ies' : 'y'}`;
+    out.push(['reuse', '', `Use saved ${Object.keys(m.reuse).join(' and ')}`, `Known customer, ${had}`]);
+  }
+  if (calc.steel && calc.steel.est) out.push(['qty', String(calc.steel.mt), `Material: ${calc.steel.mt} MT`, calc.steel.how]);
+  if (eqVal(F, 'priority') !== 'High') {
+    if (m && m.orders >= 2) out.push(['priority', 'High', 'Priority: High', `Repeat customer, ${m.orders} orders`]);
+    else if (kwp && sizes.length >= 8 && kwp >= sizes[Math.floor(sizes.length * 0.75)]) out.push(['priority', 'High', 'Priority: High', 'Above your usual order size']);
+  }
+  return out;
+}
+
+/* ── is it filled ── */
+
+function eqGood(F, k) {
+  if (k === 'qty') return eqMt(F) > 0;
+  if (k === 'kwp' || k === 'rate_kg' || k === 'rate_kw') return eqNum(F[k]) > 0;
+  if (k === 'phone') {
+    if (eqEditing() && eqDigits(F.phone) && eqDigits(F.phone) === eqDigits(S.lead.row.phone)) return true;   // an old landline stays
+    return /^[6-9]\d{9}$/.test(eqDigits(F.phone));
+  }
+  if (k === 'source') return eqVal(F, 'source') !== '' && (F.source !== 'other' || eqVal(F, 'campaign').trim() !== '');
+  return eqVal(F, k).trim() !== '';
+}
+const eqMissing = (F) => EQ_TRACK.filter(([, , , boxes]) => !boxes.some((b) => eqGood(F, b)));
+function eqState(F, k) {
+  if (eqGood(F, k)) return ' ok';
+  if (!S.lead.checked) return '';
+  const row = EQ_TRACK.find(([, , , boxes]) => boxes.includes(k));
+  return row && !row[3].some((b) => eqGood(F, b)) ? ' miss' : '';
+}
+
+/* ── the boxes ── */
+
+const eqTag = (k) => `id="eq-${k}" data-lead-field="${k}"`;
+function eqWrap(F, k, label, inner, cls) {
+  return `<div class="eq-f${cls ? ' ' + cls : ''}${eqState(F, k)}" data-f="${k}"><label for="eq-${k}">${esc(label)}</label>${inner}</div>`;
+}
+function eqText(F, k, label, cls, o = {}) {
+  return eqWrap(F, k, label, `<div class="eq-box">${o.pre ? `<span class="eq-pre">${o.pre}</span>` : ''}
+    <input ${eqTag(k)} type="${o.type || 'text'}" value="${esc(eqVal(F, k))}"${o.type === 'number' ? ' min="0" step="any" inputmode="decimal"' : ''}${o.mode ? ` inputmode="${o.mode}"` : ''}${o.list ? ` list="${o.list}"` : ''}${o.ph ? ` placeholder="${esc(o.ph)}"` : ''} autocomplete="off" />${o.post || ''}</div>${o.after || ''}`, cls);
+}
+/** A dropdown whose last choice, Other, turns the same box into a typing box. */
+function eqList(F, k, label, items, cls) {
+  const cur = eqVal(F, k);
+  const typing = !!(S.lead.typing || {})[k] || (cur !== '' && !items.includes(cur));
+  return eqWrap(F, k, label, typing
+    ? `<div class="eq-box"><input ${eqTag(k)} type="text" value="${esc(cur)}" placeholder="Type here" autocomplete="off" /><button type="button" class="eq-back" data-act="lead-list" data-field="${k}">List</button></div>`
+    : `<div class="eq-box eq-sel"><select ${eqTag(k)}${cur ? '' : ' class="none"'}><option value="">Select</option>
+      ${items.map((o) => `<option${o === cur ? ' selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other">Other</option></select></div>`, cls);
+}
+/** The same for the source, which is stored as a key with the typed words beside it. */
+function eqSource(F, cls) {
+  const cur = eqVal(F, 'source');
+  const all = (S.sales && S.sales.sources) || [];
+  const items = all.filter((s) => s.key !== 'other' && (s.pick !== false || s.key === cur));
+  return eqWrap(F, 'source', 'Lead source', cur === 'other'
+    ? `<div class="eq-box"><input id="eq-source" data-lead-field="campaign" type="text" value="${esc(eqVal(F, 'campaign'))}" placeholder="Type here" autocomplete="off" /><button type="button" class="eq-back" data-act="lead-list" data-field="source">List</button></div>`
+    : `<div class="eq-box eq-sel"><select ${eqTag('source')}${cur ? '' : ' class="none"'}><option value="">Select</option>
+      ${items.map((s) => `<option value="${esc(s.key)}"${s.key === cur ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="other">Other</option></select></div>`, cls);
+}
+
+function eqPhoneHint(F) {
+  const d = eqDigits(F.phone);
+  if (!d || eqGood(F, 'phone') || !S.lead.phoneSeen) return '';
+  return d.length === 10 ? 'Mobile numbers start with 6 to 9.' : `${d.length} digits, needs 10.`;
+}
+
+/* ── the panel beside the form ── */
+
+const eqScore = (F) => EQ_TRACK.reduce((s, [, , p, boxes]) => s + (boxes.some((b) => eqGood(F, b)) ? p : 0), 0);
+const eqTier = (n) => (n === 100 ? 'Complete' : n >= 70 ? 'Almost done' : n >= 40 ? 'Good start' : 'Just started');
+function eqSideHtml(F) {
+  const c = eqCalc(F);
+  const sug = eqSuggest(F, c);
+  const left = eqMissing(F);
+  return `<div class="eq-tiles">
+      <div class="eq-card"><h4>Steel</h4><b>${c.steel ? eqSteel(c.steel.mt) : '-'}</b><small>${c.steel ? esc(c.steel.how) : (eqNum(F.kwp) ? 'Add the material' : 'Add a size')}</small></div>
+      <div class="eq-card"><h4>Value</h4><b>${c.value ? eqMoney(c.value.amount) : '-'}</b><small>${esc(c.value ? c.value.how : c.why)}</small></div>
+    </div>
+    ${sug.length ? `<div class="eq-card eq-only"><h4>Suggested</h4>${sug.map(([k, v, label, why]) =>
+      `<button type="button" class="eq-sug" data-act="lead-suggest" data-field="${k}" data-value="${esc(v)}"><b>${esc(label)}</b><small>${esc(why)}</small></button>`).join('')}</div>` : ''}
+    <div class="eq-card eq-only">${left.length ? `<h4>To complete</h4><ul class="eq-todo">${left.map(([, label, p, boxes]) =>
+      `<li><button type="button" data-act="lead-focus" data-field="${boxes[0]}"><span>${esc(label)}</span><i>+${p}</i></button></li>`).join('')}</ul>`
+      : '<span class="eq-ready">Ready to save</span>'}</div>`;
+}
+
+/* ── the form ── */
+
+function leadFormHtml() {
+  const F = eqForm();
+  const L = S.lead;
+  const edit = eqEditing();
+  const score = eqScore(F);
+  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
+  const owner = eqVal(F, 'owner_sub');
+  const canDelete = edit && cap('delete') && L.row.stage !== 'won' && !L.row.order_id;
+  return `<div class="enquiry-overlay"><section class="enquiry-dialog eq" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" tabindex="-1">
+    <header class="eq-head"><h3 id="enquiry-title">${edit ? `Edit enquiry <small>${esc(L.row.no)}</small>` : 'New enquiry'}</h3>
+      <button type="button" class="eq-x" data-act="lead-close" aria-label="Close">${EQ_X}</button></header>
+    <div class="eq-main">
+    <div class="eq-body">
+      ${edit ? '' : `<div class="eq-paste">
+        <textarea class="eq-area" id="eqPaste" aria-label="Enquiry message to fill from" placeholder="Paste the IndiaMART or WhatsApp message here">${esc(eqVal(F, 'paste'))}</textarea>
+        <button type="button" class="btn" data-act="lead-parse">Auto-fill</button>
+        <p id="eqPasteMsg" role="status">${esc(L.said || 'Paste, press Auto-fill, check, save.')}</p>
+      </div>`}
+
+      <section><h4 class="eq-title">Customer</h4><div class="eq-grid">
+        ${eqText(F, 'prospect', 'Company / customer name', 'm1', { list: 'eqCustomers' })}
+        ${eqText(F, 'phone', 'Phone no.', 'm1', { type: 'tel', mode: 'numeric', pre: '+91', after: `<small class="eq-err" id="eqPhoneErr">${eqPhoneHint(F)}</small>` })}
+        <div class="eq-wide" id="eqDup">${eqDup(F)}</div>
+        ${eqSource(F, '')}
+        ${eqText(F, 'city', 'City / area', '')}
+      </div></section>
+
+      <section><h4 class="eq-title">Requirement</h4><div class="eq-grid">
+        ${eqList(F, 'segment', 'Customer type', EQ_TYPES, 't m1')}
+        ${eqList(F, 'structure_type', 'Structure type', EQ_STRUCTURES, 't')}
+        ${eqList(F, 'coating', 'Coating', EQ_COATINGS, 't')}
+      </div></section>
+
+      <section><h4 class="eq-title">Size and rate</h4><div class="eq-grid">
+        ${eqText(F, 'kwp', 'Project size', '', { type: 'number', post: '<span class="eq-pre end">kW</span>' })}
+        ${eqText(F, 'qty', 'Material needed', '', { type: 'number', post: `<select class="eq-unit" id="eq-unit" data-lead-field="unit" aria-label="Material unit">
+          <option value="1"${F.unit === '1000' ? '' : ' selected'}>kg</option><option value="1000"${F.unit === '1000' ? ' selected' : ''}>Ton / MT</option></select>` })}
+        <p class="eq-tip">Fill any one.</p>
+        ${eqText(F, 'rate_kw', 'Rate per kW', '', { type: 'number', pre: '₹' })}
+        ${eqText(F, 'rate_kg', 'Rate per kg', '', { type: 'number', pre: '₹' })}
+        <p class="eq-tip">Fill any one rate. If both are filled, rate per kg is used.</p>
+        <div class="eq-f m1"><span class="eq-lab" id="eq-prio">Priority</span><div class="eq-seg" role="group" aria-labelledby="eq-prio">
+          ${EQ_PRIORITIES.map(([p, tone]) => `<button type="button" data-act="lead-pick" data-value="${p}" aria-pressed="${eqVal(F, 'priority') === p}"><i style="background:var(--${tone})"></i>${p}</button>`).join('')}</div></div>
+        ${eqText(F, 'enquiry_on', 'Enquiry date', 'm1', { type: 'date' })}
+      </div></section>
+
+      ${edit ? `<section><h4 class="eq-title">Other details</h4><div class="eq-grid">
+        ${eqText(F, 'contact', 'Contact person', '')}
+        ${eqText(F, 'whatsapp', 'WhatsApp no.', '', { type: 'tel', mode: 'numeric' })}
+        ${eqText(F, 'email', 'Email', 'm1', { type: 'email' })}
+        <div class="eq-f m1"><label for="eq-owner_sub">Sales person</label><div class="eq-box eq-sel"><select ${eqTag('owner_sub')}>
+          <option value="">Not assigned</option>
+          ${owner && !users.some((u) => u.sub === owner) ? `<option value="${esc(owner)}" selected>${esc(L.row.owner_name || 'Former user')}</option>` : ''}
+          ${users.map((u) => `<option value="${esc(u.sub)}"${u.sub === owner ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div></div>
+        ${eqText(F, 'project', 'Project', 'm1')}
+        ${eqText(F, 'site', 'Site address', 'm1')}
+        <div class="eq-f eq-wide"><label for="eq-notes">Details</label><textarea class="eq-area" ${eqTag('notes')}>${esc(eqVal(F, 'notes'))}</textarea></div>
+      </div></section>` : ''}
+    </div>
+    <aside class="eq-side" aria-label="Readiness"><div class="eq-sidein">
+      <div class="eq-score"><div class="eq-ring${score === 100 ? ' full' : ''}" id="eqRing" style="--p:${score}" role="img" aria-label="Readiness ${score} out of 100"><b id="eqScoreNum">${score}</b></div>
+        <div><b id="eqTier">${eqTier(score)}</b><small>Readiness</small></div></div>
+      <div id="eqSide">${eqSideHtml(F)}</div>
+    </div></aside>
+    </div>
+    <footer class="eq-foot">
+      <button type="button" class="btn quiet" data-act="lead-close">Cancel</button>
+      ${canDelete ? `<button type="button" class="btn quiet eq-del" data-act="lead-del" data-id="${esc(L.row.id)}" data-name="${esc(L.row.prospect)}">Delete</button>` : ''}
+      <span class="eq-msg" id="eqMsg" role="alert">${esc(L.msg || '')}</span>
+      <button type="button" class="btn primary" data-act="lead-create"${L.saving ? ' disabled' : ''}>${L.saving ? 'Saving…' : (edit ? 'Save changes' : 'Save enquiry')}</button>
+    </footer>
+    <datalist id="eqCustomers">${eqKnown().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+  </section></div>`;
+}
+
+/* ── the follow-up card ── */
+
+const EQ_DAYS = [[0, 'Today'], [1, 'Tomorrow'], [3, 'In 3 days'], [7, 'In 1 week']];
+const eqCardOf = (l, days) => ({
+  stage: l.stage, reason: '', note: '', correct: false,
+  next_on: l.follow_up_on || (days >= 0 && l.open ? eqFuDate(days) : ''), next_time: l.follow_up_time || '',
+});
+const eqStageOpen = (key) => !!((S.sales.stages || []).find((s) => s.key === key) || { open: key !== 'won' && key !== 'lost' && key !== 'closed' }).open;
+const eqClock = (t) => {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(t || ''));
+  return m ? `${(Number(m[1]) % 12) || 12}:${m[2]} ${Number(m[1]) < 12 ? 'am' : 'pm'}` : '';
+};
+const eqWhen = (l) => (l.follow_up_on ? fmt(String(l.follow_up_on)) + (l.follow_up_time ? `, ${eqClock(l.follow_up_time)}` : '') : '');
+const eqTouchName = (t) => ({
+  created: 'Added', call: 'Call', edit: 'Details edited', correct: 'Corrected', converted: 'Order linked', inbound: 'Came in again',
+}[t.kind] || '');
+function eqTouchHtml(t) {
+  const stage = t.kind === 'stage' || t.kind === 'correct' ? ((S.sales.stages || []).find((s) => s.key === t.stage) || {}).label || t.stage || '' : '';
+  const head = [eqTouchName(t), stage].filter(Boolean).join(': ') || t.kind;
+  return `<li><div><b>${esc(head)}</b><small>${esc(fmt(String(t.at || '').slice(0, 10)))}${t.by_name ? ' · ' + esc(t.by_name) : ''}</small></div>
+    ${t.note ? `<p>${esc(t.note)}</p>` : ''}${t.next_on ? `<small>Next call ${esc(fmt(String(t.next_on)))}</small>` : ''}</li>`;
+}
+
+function leadCardHtml() {
+  const L = S.lead;
   const l = L.row;
-  const form = L.form || {};
-  // Read-only here is "holds none of the desk's three acts", not "cannot raise an
-  // order". A telecaller has `lead` and not `order`, and the drawer used to hide
-  // every control from them - a screen where the person doing the work saw no
-  // way to do it.
-  const readOnly = !(cap('lead') || cap('lfup') || cap('lwon'));
-  const v = (k, d) => (k in form ? form[k] : (l[k] === null || l[k] === undefined ? (d === undefined ? '' : d) : l[k]));
-  const stages = (S.sales.stages || []);
-  const open = l.open;
-  const nextStage = stages.filter((s) => s.key !== l.stage && (s.key !== 'won' || l.stage !== 'lost'));
+  const shell = (head, body, foot) => `<div class="enquiry-overlay"><section class="enquiry-dialog eq eq-fu" role="dialog" aria-modal="true" aria-labelledby="enquiry-title" tabindex="-1">
+    <header class="eq-head"><div>${head}</div><button type="button" class="eq-x" data-act="lead-close" aria-label="Close">${EQ_X}</button></header>
+    <div class="eq-fubody">${body}</div>${foot}</section></div>`;
+  if (!l) {
+    return shell('<h3 id="enquiry-title">Enquiry</h3>', `<p class="eq-quiet">${esc(L.error || 'Loading…')}</p>`, '');
+  }
+  const C = L.card || eqCardOf(l);
+  const ended = !l.open;
+  const mayMove = (key) => cap(eqStageOpen(key) && l.open ? 'lfup' : 'lwon');
+  const locked = ended && !C.correct;
+  const stages = (S.sales.stages || []).filter((s) => s.key === C.stage || s.key === l.stage || mayMove(s.key));
+  const reasons = C.stage === l.stage ? [] : (C.stage === 'lost' ? S.sales.lostReasons : C.stage === 'closed' ? S.sales.closeReasons : []) || [];
+  const canDate = cap('lfup') && eqStageOpen(C.stage) && !locked;
+  const canNote = cap('lead') || cap('lfup') || cap('lwon');
+  const mt = eqNum(l.mt);
+  const facts = [
+    l.kwp ? `${n1(l.kwp)} kW` : '', mt ? eqSteel(mt) : '', l.structure_type, l.coating, l.segment,
+    l.rate_kg ? `₹${Number(l.rate_kg).toLocaleString('en-IN')} per kg` : (l.rate_kw ? `₹${Number(l.rate_kw).toLocaleString('en-IN')} per kW` : ''),
+    l.priority ? `${l.priority} priority` : '',
+  ].filter(Boolean);
+  const people = [l.contact === l.prospect ? '' : l.contact, l.source_label && l.source ? l.source_label : '', l.owner_name || 'Not assigned', l.enquiry_on ? `Enquired ${fmt(String(l.enquiry_on))}` : ''].filter(Boolean);
+  const wa = eqDigits(l.whatsapp || l.phone);
+  const last = [...L.touches].reverse().find((t) => t.kind === 'call' || t.kind === 'stage');
+  const orders = l.stage === 'won' && !l.order_id && cap('order')
+    ? ((S.d && S.d.orders) || []).slice().sort((a, b) => Number(eqNameMatch(b.customer, l.prospect)) - Number(eqNameMatch(a.customer, l.prospect))).slice(0, 60) : null;
 
-  return `
-  <div class="card flush lead-drawer">
-    <div class="card-head">
-      <div class="lead">
-        <button class="btn ghost small lead-back" data-act="lead-close" title="Back to every enquiry">
-          ${icon('back')}<span>Back</span></button>
-        <span class="head-ico grey">${icon('rupee')}</span>
-        <div>
-          <p class="h-eyebrow">${esc(l.no)} · ${esc(l.stage_label)}</p>
-          <h3>${esc(l.prospect)}</h3>
-          <small class="sub-line">${esc(l.next || '')}</small>
-        </div>
-      </div>
-      <div class="inline">
-        ${open && l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')} Call</a>` : ''}
-        ${open && cap('send') && l.phone ? `<a class="btn ghost small" href="https://wa.me/91${esc(String(l.phone).replace(/\\D/g, '').slice(-10))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
-        <button class="btn ghost small" data-act="lead-close">Close</button>
+  const head = `<h3 id="enquiry-title">${esc(l.prospect)}</h3>
+    <p>${esc([l.no, l.city].filter(Boolean).join(' · '))}${l.value_calc > 0 ? ` · ${eqMoney(l.value_calc)} <span>${esc(VALUE_SOURCE[l.value_source] || '')}</span>` : ''}</p>`;
+  const body = `
+    <div class="eq-about">
+      ${facts.length ? `<p>${esc(facts.join(' · '))}</p>` : ''}<p>${esc(people.join(' · '))}</p>
+      ${l.project || l.site ? `<p>${esc([l.project, l.site].filter(Boolean).join(', '))}</p>` : ''}
+      <div class="eq-acts">
+        ${l.phone ? `<a class="btn small" href="tel:${esc(l.phone)}">${icon('phone')}<span>Call ${esc(l.phone)}</span></a>` : ''}
+        ${wa.length === 10 && cap('send') ? `<a class="btn small" href="https://wa.me/91${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        ${cap('lead') ? '<button type="button" class="btn small" data-act="lead-edit">Edit details</button>' : ''}
       </div>
     </div>
-
-    <div class="lead-facts">
-      <div><span class="hint">Value</span><b>${inrShort(l.value_calc)}</b>
-        <small class="sub-line">${esc(VALUE_SOURCE[l.value_source] || '')}</small></div>
-      <div><span class="hint">Size</span><b>${l.kwp ? n1(l.kwp) + ' kWp' : '-'}</b></div>
-      <div><span class="hint">Rep</span><b>${esc(l.owner_name || '-')}</b></div>
-      <div><span class="hint">Source</span><b>${esc(l.source_label || '-')}</b></div>
-      <div><span class="hint">Next call</span><b>${l.follow_up_on ? fmt(String(l.follow_up_on)) : 'not set'}</b>
-        ${l.overdue ? `<small class="sub-line">${l.overdue}d late</small>` : ''}</div>
-    </div>
-
-    ${open && !readOnly && (cap('lead') || cap('lfup')) ? `<div class="lead-followup">
-      <strong>${cap('lfup') ? 'Log a call and set the next one.' : 'Log a call.'}</strong>
-      <div class="inline" style="margin-top:8px">
-        <input class="input" id="leadNote" placeholder="They said…" value="${esc(v('note') || '')}" style="flex:1" />
-        ${cap('lfup') ? `<input class="input" id="leadNext" type="date" value="${esc(v('follow_up_on_quick') || '')}" style="max-width:170px" />` : ''}
-        ${cap('lead') ? `<button class="btn primary small" data-act="lead-touch">Log it</button>` : ''}
-      </div>
-      ${cap('lfup') ? `<div style="margin-top:8px">${quickDateButtons(l.id)}</div>`
-        : `<p class="hint" style="margin-top:6px">Logging the call is yours. Setting the next date belongs to somebody with Follow-up.</p>`}
-    </div>` : ''}
-
-    ${open && !readOnly && (cap('lfup') || cap('lwon')) ? `<div class="lead-move">
-      <strong>Move it</strong>
-      <div class="inline" style="margin-top:8px;flex-wrap:wrap">
-        ${nextStage.map((s) => {
-          // Moving a deal along is Follow-up work; ending it - won, or lost with
-          // a reason - is the tick that moves the numbers a review is held on.
-          const needs = (s.key === 'won' || s.key === 'lost') ? 'lwon' : 'lfup';
-          if (!cap(needs)) return '';
-          return `<button class="btn ${s.key === 'won' ? 'primary' : ''} small" data-act="lead-stage"
-          data-id="${esc(l.id)}" data-stage="${esc(s.key)}">${esc(s.label)}</button>`;
-        }).join('')}
-      </div>
-    </div>` : (open && !readOnly ? `<div class="note" style="margin:0 16px 14px">
-      <strong>The stage is not yours to move.</strong> Moving it along needs Follow-up; closing it won or lost with a reason needs Close a deal.</div>` : '')}
-
-    ${l.stage === 'won' && !l.order_id && cap('order') ? `<div class="lead-move">
-      <strong>Won - but no order yet.</strong>
-      <small class="hint">That is the next form. Raise the order on the order book, then point this lead at it.</small>
-      <div class="inline" style="margin-top:8px">
-        <input class="input" id="leadOrder" placeholder="Order id, e.g. ARS-2627-004" />
-        <button class="btn primary small" data-act="lead-convert" data-id="${esc(l.id)}">Link the order</button>
-      </div>
-    </div>` : (l.order_id ? `<div class="note" style="margin:0 16px 14px">
-      <strong>Became order ${esc(l.order_id)}.</strong> The order book is where the work lives now.</div>` : '')}
-
-    ${l.stage === 'lost' ? `<div class="note" style="margin:0 16px 14px">
-      <strong>Closed: ${esc(l.lost_label || 'lost')}.</strong> ${esc(l.lost_note || '')}</div>` : ''}
-
-    ${open && readOnly ? `<div class="note" style="margin:0 16px 14px">
-      <strong>A read-only seat on the desk.</strong> You can see every enquiry, its stage and its history. Recording an enquiry, setting a follow-up and closing a deal are three separate ticks - ask an admin for the ones your work needs.</div>` : ''}
-
-    <div class="drawer-sec-head" style="padding:0 16px">
-      <div class="lead"><div><p class="h-eyebrow">History</p><h3>${L.touches.length} entries</h3></div></div>
-    </div>
-    <div class="lead-history">
-      ${L.touches.length ? L.touches.map((t) => `<div class="lead-touch">
-        <span class="lead-touch-at">${esc(fmt(String(t.at || '').slice(0, 10)))}</span>
-        <span class="lead-touch-kind">${esc(t.kind)}</span>
-        <span class="lead-touch-note">${esc(t.note || '')}</span>
-        <small class="hint">${esc(t.by_name || '')}${t.next_on ? ' · next ' + esc(String(t.next_on)) : ''}</small>
-      </div>`).join('') : `<div class="empty"><span>Nothing recorded yet.</span></div>`}
-    </div>
-
-    ${!readOnly && cap('lead') ? `<div class="drawer-sec-head" style="padding:14px 16px 0">
-      <div class="lead"><div><p class="h-eyebrow">The record</p><h3>Edit the enquiry</h3></div></div>
-    </div>
-    <div class="lead-edit">
-      ${leadField('prospect', 'Name', v('prospect'), 'text', 'Company, or the person who rang')}
-      ${leadField('project', 'Project', v('project'), 'text', 'What are they building')}
-      ${leadField('site', 'Site', v('site'), 'text', 'Where it goes')}
-      ${leadField('contact', 'Contact person', v('contact'), 'text')}
-      ${leadField('phone', 'Phone', v('phone'), 'tel')}
-      ${leadField('email', 'Email', v('email'), 'email')}
-      ${leadPhoneField('whatsapp', 'WhatsApp number', v('whatsapp'))}
-      ${leadField('city', 'City / area', v('city'), 'text')}
-      ${leadField('campaign', 'Marketing campaign', v('campaign'), 'text')}
-      ${leadField('segment', 'Segment / category', v('segment'), 'text')}
-      ${leadField('priority', 'Priority', v('priority'), 'text')}
-      ${leadField('monthly_bill', 'Avg monthly bill (₹)', v('monthly_bill'), 'number')}
-      ${leadField('follow_up_time', 'Follow-up time', v('follow_up_time'), 'time')}
-      ${leadField('kwp', 'Size (kWp)', v('kwp'), 'number')}
-      ${leadField('value', 'Value (₹)', v('value'), 'number', 'Leave empty and the shop rate is used')}
-      ${leadField('follow_up_on', 'Next follow-up', v('follow_up_on'), 'date')}
-      ${leadSelect('source', 'Came from', v('source'), [{ key: '', label: 'Not recorded' }, ...(S.sales.sources || [])])}
-      ${leadSelect('owner_sub', 'Sales owner', v('owner_sub'), [{ key: '', label: 'Unassigned' },
-        ...((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false)
-          .map((u) => ({ key: u.sub, label: u.name }))])}
-      <label class="field span2"><span>Notes</span>
-        <textarea class="input" id="leadNotesField" rows="3">${esc(v('notes') || '')}</textarea></label>
-      <div class="span2 inline" style="justify-content:flex-end">
-        ${cap('delete') && l.stage !== 'won' && !l.order_id ? `<button class="btn ghost small" data-act="lead-del" data-id="${esc(l.id)}" data-name="${esc(l.prospect)}">Delete</button>` : ''}
-        <button class="btn primary small" data-act="lead-save" data-id="${esc(l.id)}">Save</button>
-      </div>
-    </div>` : ''}
-  </div>`;
+    <div class="eq-f"><span class="eq-lab" id="eq-stage">Stage</span>
+      ${locked ? `<p class="eq-ended">${esc(l.stage_label)}${l.lost_label ? `: ${esc(l.lost_label)}` : ''}${l.closed_at ? ` <small>${esc(fmt(String(l.closed_at)))}</small>` : ''}
+          ${!l.order_id && cap('lwon') ? '<button type="button" class="eq-link" data-act="lead-correct">Marked by mistake?</button>' : ''}</p>`
+        : `<div class="eq-stages" role="group" aria-labelledby="eq-stage">${stages.map((s) =>
+          `<button type="button" data-act="lead-stage" data-stage="${esc(s.key)}" aria-pressed="${C.stage === s.key}"${mayMove(s.key) || s.key === l.stage ? '' : ' disabled'}>${esc(s.label)}</button>`).join('')}</div>`}</div>
+    ${l.order_id ? `<p class="eq-ended">Order <b>${esc(l.order_id)}</b></p>` : ''}
+    ${orders ? `<div class="eq-f"><label for="leadOrder">Link the order</label><div class="eq-box"><input id="leadOrder" data-card="order" list="eqOrders" value="${esc(C.order || '')}" placeholder="Order no." autocomplete="off" />
+        <button type="button" class="eq-back" data-act="lead-convert">Link</button></div>
+      <datalist id="eqOrders">${orders.map((o) => `<option value="${esc(o.id)}">${esc(o.customer || '')}</option>`).join('')}</datalist></div>` : ''}
+    ${reasons.length ? `<div class="eq-f"><label for="eqReason">Reason</label><div class="eq-box eq-sel"><select id="eqReason" data-card="reason"${C.reason ? '' : ' class="none"'}><option value="">Select</option>
+      ${reasons.map((r) => `<option value="${esc(r.key)}"${C.reason === r.key ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div></div>` : ''}
+    ${canDate ? `<div class="eq-f"><span class="eq-lab" id="eq-next">Next call</span>
+      ${last || l.overdue ? `<p class="eq-tip">${last ? `Last update ${esc(fmt(String(last.at || '').slice(0, 10)))}` : ''}${l.overdue ? `${last ? '. ' : ''}<b>${l.overdue} day${l.overdue > 1 ? 's' : ''} late</b>` : ''}</p>` : ''}
+      <div class="eq-days" role="group" aria-labelledby="eq-next">${EQ_DAYS.map(([d, label]) =>
+        `<button type="button" data-act="lead-day" data-days="${d}" aria-pressed="${C.next_on === eqFuDate(d)}">${label}</button>`).join('')}</div>
+      <div class="eq-pair"><div class="eq-box"><input type="date" data-card="next_on" aria-label="Next call date" value="${esc(C.next_on)}" /></div>
+        <div class="eq-box"><input type="time" data-card="next_time" aria-label="Next call time" value="${esc(C.next_time)}" /></div></div></div>` : ''}
+    ${canNote ? `<div class="eq-f"><label for="eqNote">${C.correct ? 'Why is this being corrected?' : 'Note'}</label>
+      <textarea class="eq-area" id="eqNote" data-card="note" placeholder="${C.correct ? '' : 'What did the customer say?'}">${esc(C.note)}</textarea></div>` : ''}
+    ${l.notes ? `<details class="eq-more"><summary>Enquiry message</summary><p>${esc(l.notes)}</p></details>` : ''}
+    ${L.touches.length ? `<details class="eq-more"${L.fresh ? '' : ' open'}><summary>History (${L.touches.length})</summary><ol class="eq-history">${[...L.touches].reverse().map(eqTouchHtml).join('')}</ol></details>` : ''}`;
+  const foot = `<footer class="eq-foot"><button type="button" class="btn quiet" data-act="lead-close">${L.fresh ? 'Skip' : 'Close'}</button>
+    <span class="eq-msg" id="eqMsg" role="alert">${esc(L.msg || '')}</span>
+    ${canNote ? `<button type="button" class="btn primary" data-act="lead-follow"${L.saving ? ' disabled' : ''}>${L.saving ? 'Saving…' : 'Save follow-up'}</button>` : ''}</footer>`;
+  return shell(head, body, foot);
 }
 
-function leadField(name, label, value, type, hint) {
-  return `<label class="field"><span>${esc(label)}</span>
-    <input class="input" data-lead-field="${esc(name)}" type="${esc(type || 'text')}"
-      value="${esc(value === null || value === undefined ? '' : value)}"${hint ? ` title="${esc(hint)}"` : ''} />
-    ${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</label>`;
-}
+/* ── showing them ── */
 
-/**
- * One row of the sheet, four fields across.
- *
- * The form used to be one `auto-fit` grid of eight boxes, so the row breaks fell
- * wherever the window happened to be wide and the second row sat a few pixels
- * lower than the first - the fields looked like they were drifting. Four named
- * columns and a row per line means the alignment is the layout's job, not the
- * viewport's. `.lead-row` carries the columns (see styles.css), and a field with
- * a hint keeps its box the same height as its neighbours because the hint is
- * drawn under every box whether it has one or not.
- */
-function leadRow(fields) {
-  return `<div class="lead-row">${fields.join('')}</div>`;
-}
-
-/**
- * The phone box, with the country code written on it.
- *
- * The digits are stored as they were typed - `phoneKey()` on the server folds
- * `+91`, a leading `0` and the bare ten digits onto one number for matching, so
- * what goes in the record does not have to be what the rep sees. `+91` is a
- * prefix on the field rather than text inside it, so nobody has to delete it
- * before typing ten digits, and a number pasted with the code already on it is
- * stripped of the duplicate before it is saved.
- */
-function leadPhoneField(name, label, value) {
-  const digits = String(value === null || value === undefined ? '' : value).replace(/[^\d]/g, '');
-  const local = digits.replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '').slice(0, 10);
-  return `<label class="field"><span>${esc(label)}</span>
-    <span class="phone-box">
-      <span class="phone-code" aria-hidden="true">+91</span>
-      <input class="input" data-lead-field="${esc(name)}" type="tel" inputmode="numeric"
-        autocomplete="tel-national" maxlength="14" placeholder="98200 11111"
-        value="${esc(local)}" title="Ten digits. +91 is added for you." />
-    </span>
-    <small class="hint">Ten digits, or paste with +91</small></label>`;
-}
-
-function leadSelect(name, label, value, opts) {
-  return `<label class="field"><span>${esc(label)}</span>
-    <select class="input" data-lead-field="${esc(name)}">
-      ${opts.map((o) => `<option value="${esc(o.key)}"${String(value || '') === String(o.key) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-    </select></label>`;
-}
-
-/** Keep the fixed sheet outside animated page containers and their stacking contexts. */
+/** Keep the window outside animated page containers and their stacking contexts. */
 function syncEnquiryDialog() {
   let host = document.getElementById('enquiry-portal');
-  if (!(S.view === 'sales' && S.dash.tab === 'desk' && S.lead.id === '__new__' && cap('lead'))) {
-    if (host) host.remove();
+  const id = S.view === 'sales' && S.lead && S.lead.id;
+  if (!id || (id === '__new__' && !cap('lead'))) {
+    if (host) {
+      host.remove();
+      const back = EQ_OPENER;
+      EQ_OPENER = null;
+      if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+    }
     return;
   }
   if (!host) {
@@ -10593,126 +11290,584 @@ function syncEnquiryDialog() {
     host.id = 'enquiry-portal';
     document.body.appendChild(host);
   }
+  const form = id === '__new__' || eqEditing();
+  const what = `${id}${form ? ':form' : (S.lead.row ? '' : ':loading')}`;
   // Patch instead of replacing on each refresh, preserving typed input and scroll.
-  patchHtml(host, leadNewHtml());
+  if (host.dataset.what !== what) host.innerHTML = '';
+  patchHtml(host, form ? leadFormHtml() : leadCardHtml());
+  if (host.dataset.what === what) return;
+  host.dataset.what = what;
+  setTimeout(() => {
+    if (!host.isConnected) return;
+    const touch = window.matchMedia && window.matchMedia('(hover: none)').matches;   // no keyboard over a phone screen nobody asked for
+    const first = !touch && id === '__new__' ? host.querySelector('#eq-prospect') : host.querySelector('.enquiry-dialog');
+    if (first) first.focus({ preventScroll: true });
+  }, 40);
 }
 
-/** The new-enquiry sheet for the Enquiries tab. */
-function leadNewHtml() {
-  const sources = S.sales.sources || [];
-  const users = ((S.d && S.d.users) || []).filter((u) => u.sub && u.name && u.active !== 0 && u.active !== false);
-  const options = (items) => [{ key: '', label: 'Select' }, ...items.map((label) => ({ key: label, label }))];
-  return `<div class="enquiry-overlay"><section class="card lead-drawer enquiry-dialog" role="dialog" aria-modal="true" aria-labelledby="enquiry-title">
-    <div class="card-head enquiry-head">
-      <div class="lead">
-        <button class="btn ghost small lead-back" data-act="sales-open" title="Back to every enquiry">${icon('back')}<span>Back</span></button>
-        <div><p class="h-eyebrow">Sales &amp; CRM</p><h3 id="enquiry-title">Add new solar enquiry</h3>
-          <p class="hint">Capture the customer, site, solar requirement and follow-up.</p></div>
-      </div>
-      <button class="btn ghost small" data-act="lead-close" aria-label="Close enquiry form">Close</button>
-    </div>
-    <div class="lead-edit enquiry-form">
-      ${leadRow([
-        leadField('contact', 'Contact person', '', 'text'),
-        leadField('prospect', 'Customer / society / company *', '', 'text'),
-      ])}
-      ${leadRow([
-        leadPhoneField('phone', 'Phone / mobile', ''),
-        leadPhoneField('whatsapp', 'WhatsApp number', ''),
-      ])}
-      ${leadRow([
-        leadField('email', 'Email', '', 'email'),
-        leadField('city', 'City / area', '', 'text'),
-      ])}
-      <div class="field-wide">${leadField('site', 'Site address', '', 'text')}</div>
-      ${leadRow([
-        leadSelect('source', 'Lead source / channel', '', [{ key: '', label: 'Select source' }, ...sources]),
-        leadField('campaign', 'Marketing campaign', '', 'text'),
-      ])}
-      ${leadRow([
-        leadSelect('segment', 'Segment / category', '', options(['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Other'])),
-        leadSelect('priority', 'Priority', '', options(['Hot', 'Warm', 'Cold'])),
-      ])}
-      ${leadRow([
-        leadField('kwp', 'Est. solar capacity (kWp)', '', 'number'),
-        leadField('monthly_bill', 'Avg monthly bill (₹)', '', 'number'),
-      ])}
-      ${leadRow([
-        leadField('value', 'Est. deal value (₹)', '', 'number', 'Leave empty to use the configured shop rate'),
-        leadSelect('stage', 'Pipeline stage', 'new', [{ key: 'new', label: 'New' }, ...(cap('lfup') ? (S.sales.stages || []).filter((st) => ['contacted', 'measured', 'quoted'].includes(st.key)) : [])]),
-      ])}
-      ${leadRow([
-        leadSelect('owner_sub', 'Assign sales owner', '', [{ key: '', label: 'Me' }, ...users.filter((u) => u.sub !== S.d.me.sub).map((u) => ({ key: u.sub, label: u.name }))]),
-        leadField('follow_up_on', 'Next follow-up date', '', 'date'),
-      ])}
-      ${leadRow([
-        leadField('follow_up_time', 'Follow-up time (optional)', '', 'time'),
-        leadField('project', 'Project', '', 'text'),
-      ])}
-      <div class="field-wide"><label class="field"><span>Next action / requirement note</span>
-        <textarea class="input" id="leadNotesField" rows="2"></textarea></label></div>
-      <div class="field-wide lead-act">
-        <span class="hint">Only customer / society / company is required.</span>
-        <button class="btn ghost small" data-act="lead-close">Cancel</button>
-        <button class="btn primary small" data-act="lead-create">${icon('plus')} Save enquiry</button>
-      </div>
-    </div>
-  </section></div>`;
+const eqHost = () => document.getElementById('enquiry-portal');
+function eqSay(text) {
+  S.lead.msg = text;
+  const n = eqHost() && eqHost().querySelector('#eqMsg');
+  if (n) n.textContent = text;
 }
 
-function quickDateLabel(today) {
-  return 'It will be yours, and it will be at the top of your call list until somebody gives it a date.';
-}
-
-
-/* ── the sales desk's two small forms ─────────────────────────
- * Both are `modal()`, because both are one decision each: why this deal died,
- * and what this month is worth. Anything longer belongs on the page.
- */
-
-/**
- * Why a deal was lost.
- *
- * Eight reasons and a box for the one that is not among them, because the tally
- * is the whole point - a "lost" with no reason is a row that teaches the shop
- * nothing, and it is refused on the server too rather than only here.
- */
-function leadLostModal(id) {
-  const reasons = S.sales.lostReasons || [];
-  modal({
-    title: 'Why was it lost?',
-    sub: 'The reason is the useful part. It is what next quarter\'s rate is decided on.',
-    body: `<div class="pod-form">
-      <label class="field"><span>What happened</span>
-        <select data-lost="reason">${reasons.map((r) =>
-          `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('')}</select></label>
-      <label class="field"><span>In your words</span>
-        <textarea data-lost="note" rows="3" placeholder="They went with a cheaper fabricator in Bhosari."></textarea></label>
-      <label class="field"><span>Anything to do about it later?</span>
-        <input data-lost="later" placeholder="Optional - a note for whoever rings them next" /></label>
-    </div>`,
-    submit: 'Close it as lost',
-    submitClass: 'primary',
-    onSubmit: async () => {
-      const get = (k) => document.querySelector(`[data-lost="${k}"]`)?.value || '';
-      const reason = get('reason');
-      const note = get('note');
-      if (reason === 'other' && !note.trim()) {
-        toast('Choose "Other" and then say what happened', 'err', 'Sales');
-        return;
-      }
-      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', {
-        stage: 'lost', lost_reason: reason, lost_note: note,
-      });
-      toast('Closed as lost', 'warn', 'Sales');
-      closeModal();
-      await loadLead(id);
-      await loadSales(true);
-      render();
-    },
+/** Colours, ring and panel, updated in place so typing never repaints the form. */
+function eqRefresh() {
+  const host = eqHost();
+  if (!host || !S.lead.form) return;
+  const F = eqForm();
+  const put = (id, html) => { const n = host.querySelector('#' + id); if (n && n.innerHTML !== html) n.innerHTML = html; };
+  host.querySelectorAll('[data-f]').forEach((n) => {
+    const st = eqState(F, n.dataset.f).trim();
+    n.classList.toggle('ok', st === 'ok');
+    n.classList.toggle('miss', st === 'miss');
+    if (st !== 'miss') n.classList.remove('blink');
   });
+  host.querySelectorAll('.eq-box select').forEach((s) => s.classList.toggle('none', !s.value));
+  host.querySelectorAll('[data-act="lead-pick"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === eqVal(F, 'priority'))));
+  put('eqDup', eqDup(F));
+  put('eqPhoneErr', eqPhoneHint(F));
+  put('eqSide', eqSideHtml(F));
+  const n = eqScore(F);
+  const ring = host.querySelector('#eqRing');
+  if (ring) { ring.style.setProperty('--p', String(n)); ring.classList.toggle('full', n === 100); ring.setAttribute('aria-label', `Readiness ${n} out of 100`); }
+  put('eqScoreNum', String(n));
+  put('eqTier', eqTier(n));
+}
+/** Empty boxes blink light red four times, then stay light red. */
+function eqBlink() {
+  const host = eqHost();
+  if (host) host.querySelectorAll('.eq-f.miss').forEach((n) => { n.classList.remove('blink'); void n.offsetWidth; n.classList.add('blink'); });
+}
+function eqFocus(k) {
+  const el = eqHost() && eqHost().querySelector(`#eq-${k}`);
+  if (!el) return;
+  el.focus();
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+/** One box redrawn, for when a dropdown becomes a typing box or back. */
+function eqRedraw() { syncEnquiryDialog(); eqRefresh(); }
+
+/* ── reading a pasted enquiry ──
+ *
+ * The quick reader: instant, offline, and it never guesses. A wrong fill costs
+ * more than an empty box, so anything ambiguous is left for the assistant or the
+ * person. It reads English, Hindi and Marathi in both scripts, and words that
+ * were run together. Measured by scripts/smoke-enquiry-reader.mjs. */
+
+// What it is called on the form, and every way it is written. Devanagari is
+// matched on the stem, because the ending changes: पुणे, पुण्यात, पुण्याला.
+const EQ_CITIES = [
+  ['Pimpri-Chinchwad', 'pimpri[\\s-]*chinchwad|chinchwad|pimpri', 'पिंपरी|चिंचवड'], ['Navi Mumbai', 'navi\\s*mumbai', 'नवी मुंबई|नवी मुम्बई'],
+  ['Chhatrapati Sambhajinagar', '(?:chh?atrapati\\s*)?sambh?aji\\s*nagar|aurangabad', 'संभाजी\\s*नगर|औरंगाबाद'],
+  ['Pune', 'pune|punya|poona', 'पुणे|पुण्या|पुणें'], ['Mumbai', 'mumbai|bombay', 'मुंबई|मुम्बई'], ['Thane', 'thane|thanya', 'ठाणे|ठाण्या'],
+  ['Nashik', 'nashik|nasik', 'नाशिक|नासिक'], ['Nagpur', 'nagpur', 'नागप[ूु]र'], ['Kolhapur', 'kolhapur', 'कोल्हाप[ूु]र'], ['Satara', 'satara|satarya', 'सातारा|साताऱ्या|सातार्‍या'],
+  ['Sangli', 'sangli', 'सांगली'], ['Solapur', 'solapur|sholapur', 'सोलाप[ूु]र'], ['Ahilyanagar', 'ahmednagar|ahilya\\s*nagar', 'अहमदनगर|अहिल्यानगर'],
+  ['Jalgaon', 'jalgaon', 'जळगाव|जलगांव'], ['Dhule', 'dhule', 'धुळे|धुळ्या'], ['Nandurbar', 'nandurbar', 'नंदुरबार'], ['Jalna', 'jalna', 'जालना|जालन्या'],
+  ['Beed', 'beed', 'बीड'], ['Latur', 'latur', 'लात[ूु]र'], ['Dharashiv', 'dharashiv|osmanabad', 'धाराशिव|उस्मानाबाद'], ['Nanded', 'nanded', 'नांदेड'],
+  ['Parbhani', 'parbhani', 'परभणी'], ['Hingoli', 'hingoli', 'हिंगोली'], ['Amravati', 'amravati', 'अमरावती'], ['Akola', 'akola', 'अकोला|अकोल्या'],
+  ['Yavatmal', 'yavatmal', 'यवतमाळ'], ['Wardha', 'wardha', 'वर्धा'], ['Chandrapur', 'chandrapur', 'चंद्रप[ूु]र'], ['Ratnagiri', 'ratnagiri', 'रत्नागिरी'],
+  ['Baramati', 'baramati', 'बारामती'], ['Karad', 'karad', 'कराड'], ['Ichalkaranji', 'ichalkaranji', 'इचलकरंजी'], ['Chakan', 'chakan', 'चाकण'], ['Ranjangaon', 'ranjangaon', 'रांजणगाव'],
+  ['Panvel', 'panvel', 'पनवेल'], ['Kalyan', 'kalyan', ''], ['Bhiwandi', 'bhiwandi', 'भिवंडी'], ['Vasai', 'vasai', 'वसई'], ['Palghar', 'palghar', 'पालघर'],
+  ['Ahmedabad', 'ahmedabad|amdavad', 'अहमदाबाद'], ['Surat', 'surat', 'सूरत'], ['Vadodara', 'vadodara|baroda', 'वडोदरा|बड़ौदा|बडोदा'], ['Rajkot', 'rajkot', 'राजकोट'], ['Vapi', 'vapi', 'वापी'],
+  ['Delhi', 'delhi', 'दिल्ली'], ['Noida', 'noida', 'नोएडा'], ['Gurugram', 'gurugram|gurgaon', 'गुरुग्राम|गुड़गांव'], ['Jaipur', 'jaipur', 'जयप[ूु]र'], ['Jodhpur', 'jodhpur', 'जोधप[ूु]र'], ['Udaipur', 'udaipur', 'उदयप[ूु]र'],
+  ['Indore', 'indore', 'इंदौर|इंदूर'], ['Bhopal', 'bhopal', 'भोपाल|भोपाळ'], ['Raipur', 'raipur', 'रायप[ूु]र'], ['Lucknow', 'lucknow', 'लखनऊ|लखनौ'], ['Kanpur', 'kanpur', 'कानप[ूु]र'], ['Patna', 'patna', 'पटना'],
+  ['Hyderabad', 'hyderabad', 'हैदराबाद'], ['Bengaluru', 'bengaluru|bangalore', 'बेंगलुरु|बंगलोर|बेंगलोर'], ['Hubballi', 'hubballi|hubli', 'हुबळी|हुबली'], ['Belagavi', 'belagavi|belgaum', 'बेळगाव|बेलगाम'],
+  ['Chennai', 'chennai', 'चेन्नई'], ['Coimbatore', 'coimbatore', 'कोयंबटूर'], ['Kolkata', 'kolkata', 'कोलकाता'], ['Panaji', 'panaji|panjim', 'पणजी'], ['Goa', 'goa', 'गोवा|गोव्या'],
+].map(([name, latin, deva]) => ({ name, latin, deva }));
+
+/** The one place the message is about, or '' when it names none or cannot decide. */
+function eqCity(low) {
+  // "punyat", "nashikmadhe", "satara la": the ending is stuck on. "Puneet" is a person.
+  const tail = '(?:t|at|la|cha|chi|che|hun|madhe|madhye|mein|me|mai)?';
+  let rest = low;
+  const hits = [];
+  for (const c of EQ_CITIES) {
+    const re = new RegExp(`(?<![a-z])(?:${c.latin})${tail}(?![a-z])${c.deva ? `|${c.deva}` : ''}`, 'g');
+    // Blanked once read, so "navi mumbai" is not also Mumbai.
+    rest = rest.replace(re, (m, at) => { hits.push({ name: c.name, at }); return ' '.repeat(m.length); });
+  }
+  if (!hits.length) {
+    // Words run together: only inside a token too long to be a word or a name.
+    for (const token of low.match(/[a-z0-9]{16,}/g) || []) {
+      for (const c of EQ_CITIES) if (new RegExp(c.latin.split('|').filter((x) => x.length > 3).join('|') || '$^').test(token)) hits.push({ name: c.name, at: 0 });
+    }
+  }
+  const names = [...new Set(hits.map((h) => h.name))];
+  if (names.length <= 1) return names[0] || '';
+  // Two places: the site is the one that matters, and only if the message says so.
+  const site = hits.filter((h) => /(?:site|project|plant|location|deliver\w*|साइट|साईट|प्रकल्प|प्रोजेक्ट)[^.\n]{0,18}$/.test(low.slice(0, h.at)));
+  const at = [...new Set(site.map((h) => h.name))];
+  return at.length === 1 ? at[0] : '';
 }
 
+/** Pull what can be pulled out of a pasted message. Labelled lines first, then patterns. */
+function eqParse(text) {
+  const t = String(text || '').slice(0, 12000).replace(/\r/g, '').replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966));
+  const out = {};
+  const LABEL = "(?:contact|company|firm|customer|buyer|sender|project|mobile|phone|mob|tel|e-?mail|city|location|area|address|site|name|requirement|material|नाव|नाम|कंपनी|शहर|पत्ता|पता|मोबाईल|मोबाइल|फोन)";
+  const line = (labels) => {
+    const m = t.match(new RegExp('(?:^|[\\n,;|])[ \\t]*(?:' + labels + ')[ \\t]*[:\\-\u2013][ \\t]*([^\\n]+)', 'i'));
+    // "Name: Rajesh, City: Pune" on one line stops at the next label.
+    return m ? m[1].replace(new RegExp(`[ \\t,;|]+${LABEL}[a-z' \\t]{0,14}[:\\-\u2013].*$`, 'i'), '').replace(/[\s,;|]+$/, '').trim().replace(/\s+/g, ' ') : '';
+  };
+
+  // From here each thing that is read is blanked, so 85/kg cannot also be a weight.
+  let low = t.toLowerCase().replace(/(?<!\d)\d{1,3}(?:,\d{2,3})*,\d{3}(?!\d)/g, (n) => n.replace(/,/g, ''));
+  const take = (re, use) => {
+    const m = low.match(re);
+    if (!m || use(m) === false) return false;
+    low = low.slice(0, m.index) + ' '.repeat(m[0].length) + low.slice(m.index + m[0].length);
+    return true;
+  };
+  const NUM = '(\\d+(?:\\.\\d+)?)';
+  const KG = '(?:kgs?|kilo(?!\\s?w)(?:gram)?s?|किलो(?!\\s?व)|के\\.?जी)';
+  const KW = '(?:k\\.?\\s?w\\.?p?|kilo\\s?watts?|किलो\\s?व्?ह?[ॅाॉ]?ट|के\\.?\\s?डब्ल्यू)(?!h)';
+  const MW = '(?:m\\.?\\s?w\\.?p?|mega\\s?watts?|मेगा\\s?व्?ह?[ॅाॉ]?ट|एम\\.?\\s?डब्ल्यू)(?!h)';
+  const TON = '(?:mts?(?!r|e|\\s*(?:height|high|clear|span|long|wide))|metric\\s*ton(?:ne)?s?|ton(?:ne)?s?|tan(?![a-z])|मेट्रिक\\s*टन|टन|एमटी)';
+
+  const mail = low.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/);
+  if (mail) { out.email = t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)[0]; low = low.replace(mail[0], ' '.repeat(mail[0].length)); }
+
+  // Exactly ten digits, spaced any way. Eleven is a typing mistake and is never cut to fit.
+  const phone = (m) => { out.phone = m[1].replace(/\D/g, ''); };
+  take(/(?<!\d)(?:\+?\s?91[\s-]*|0)?([6-9](?:[\s.-]?\d){9})(?!\d)/, phone) ||
+    take(new RegExp(`(?<!\\d)([6-9]\\d{9})(?=\\d{2,4}\\s?(?:${KW}|${MW}|${TON}))`), phone);
+
+  const RS = '(?:₹|rs\\.?|inr|rupees?|rupaye|rupay|रु\\.?(?!प)|रुपये|रुपए|रुपयें)';
+  const PER = '(?:\\/|per(?![a-z])|prati|प्रति|पर)';
+  const rate = (unit, key, min, max, times = 1) => {
+    const use = (m) => { const v = Number(m[1]); if (v < min || v > max) return false; out[key] = String(Math.round(v * times * 100) / 100); return true; };
+    return take(new RegExp(`${NUM}\\s*(?:\\/-)?\\s*${RS}?\\s*${PER}\\s*(?:1\\s*)?${unit}`), use) ||
+      take(new RegExp(`${RS}\\s*${NUM}\\s*(?:\\/-)?\\s*${unit}`), use) ||
+      take(new RegExp(`${NUM}\\s*(?:\\/-)?\\s*${RS}\\s*${unit}`), use);
+  };
+  rate(KG, 'rate_kg', 20, 1000) || rate(TON, 'rate_kg', 20000, 500000, 0.001) ||
+    take(new RegExp(`(?:rates?|bhaa?v|(?<![a-z])dar|रेट|दर|भाव)[\\s:=-]*${NUM}\\s*${KG}`), (m) => (Number(m[1]) >= 20 && Number(m[1]) <= 150 ? void (out.rate_kg = m[1]) : false));
+  rate(KW, 'rate_kw', 500, 50000) || rate('(?:watts?|wp?(?![a-z])|वॅट|वाट)', 'rate_kw', 0.5, 50, 1000);
+
+  take(new RegExp(NUM + '\\s*-?\\s*' + MW), (m) => (Number(m[1]) > 0 ? void (out.kwp = String(Math.round(Number(m[1]) * 1000))) : false)) ||
+    take(new RegExp(NUM + '\\s*-?\\s*' + KW), (m) => (Number(m[1]) > 0 ? void (out.kwp = m[1]) : false));
+  take(new RegExp(NUM + '\\s*-?\\s*' + TON), (m) => (Number(m[1]) > 0 ? void (out.mt = m[1]) : false)) ||
+    // Under 100 kg is the weight of one panel, not of a structure.
+    take(new RegExp(NUM + '\\s*' + KG), (m) => (Number(m[1]) >= 100 ? void (out.mt = String(Math.round(Number(m[1])) / 1000)) : false));
+
+  const first = (list) => (list.find(([re]) => re.test(low)) || [])[1];
+  const st = first([
+    [/car\s*port|कार\s*पोर्ट/, 'Carport'], [/canopy|कॅनोपी|कैनोपी/, 'Canopy'], [/elevated|एलिव्हेटेड|एलिवेटेड/, 'Elevated'],
+    [/ground[\s-]*(?:mount|par|pe|var)|jamini|(?<![a-z])jamin|zameen|ग्रा[उऊ]ंड|जमिन|जमीन|ज़मीन/, 'Ground mount'],
+    [/(?<!p)roof|chhat(?!ra)|terrace|(?<!प्रू)रू?फ\s*टॉप|रुफ\s*टॉप|छत(?!्र)|छप्पर|टेरेस/, 'Rooftop'],
+    [/(?<![a-z])rcc(?![a-z])|आरसीसी/, 'RCC'],
+  ]) || structureType(t);   // the short names the order book uses
+  if (st) out.structure_type = st;
+  // HDG is hot-dip galvanised; GI is pre-galvanised. Say HDG and it is HDG.
+  const coat = first([
+    [/hdg|hot[\s-]*dip|एचडीजी|हॉट\s*डि/, 'HDG'],
+    [/pre[\s-]*galv|(?<![a-z])g\.?i\.?(?![a-z])|प्री[\s-]*ग|जीआय|जीआई/, 'Pre-galvanised'],
+    [/galvani[sz]|गॅल्व|गैल्व/, 'Galvanised'],
+    [/(?<![a-z])(?:painted|paint|epoxy|powder[\s-]*coat\w*)(?![a-z])/, 'Painted'],
+  ]);
+  if (coat) out.coating = coat;
+
+  const project = line('project name|project');
+  if (project) out.project = project;
+  let contact = line("sender(?:'s)? name|contact person|contact name|customer name|buyer(?:'s)? name|name|नाव|नाम");
+  let company = line('company name|company|firm|society name|society|organi[sz]ation|business name|business|कंपनी');
+  if (!company) {
+    const m = t.match(/((?:[A-Z][\w&'.-]*[ \t]+){1,5}(?:Pvt\.?[ \t]*Ltd\.?|Private[ \t]+Limited|LLP|Limited|Ltd\.?|Enterprises?|Industries|Traders|Infra\w*|Constructions?|Engineers|Engineering|Associates))(?![a-z])/);
+    if (m) company = m[1].replace(/^(?:(?:Dear|Hi|Hello|From|Regards|Thanks|This|We|Is|Are|At|For|Need|Kindly|Sir|Quote|I|Am)[ \t]+)+/, '').replace(/\.$/, '').trim();
+    if (/^ars\b/i.test(company)) company = '';   // that is us, not the customer
+  }
+  if (!contact) {
+    const m = t.match(/(?:my name is|myself|mera naam|(?:maj[hz]?e|maze|majha) na(?:av|v|w))[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){0,2})/i) ||
+      t.match(/(?:माझे नाव|माझं नाव|मेरा नाम)[ \t]+(\S+(?:[ \t]+\S+){0,2})/) ||
+      t.match(/(?:I am|I'm|This is)[ \t]+([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){1,2})/) ||
+      t.match(/(?:^|\n)[ \t]*([A-Z][a-z]+[ \t]+[A-Z][a-z]+)[ \t]+here\b/);
+    if (m) contact = m[1].split(/[ \t]+(?:hai|aahe|ahe|from|and|here|है|आहे|से|और|आणि)(?![a-z])/i)[0].replace(/[,.;।]+$/, '').trim();
+  }
+  if (contact) out.contact = contact;
+  if (company || contact) out.prospect = company || contact;
+
+  const said = line('city|location|area|town|शहर|गाव');
+  const city = (said && eqCity(said.toLowerCase())) || said || eqCity(low);
+  if (city) out.city = city;
+  const site = line('site address|address|site|पत्ता|पता');
+  if (site) out.site = site;
+
+  const kinds = [
+    ['EPC contractor', /(?<![a-z])epc(?![a-z])/],
+    ['Developer / IPP', /(?<![a-z])(developer|ipp|power producer)(?![a-z])/],
+    ['Dealer', /(?<![a-z])(dealer|distributor|trader|reseller)(?![a-z])|डीलर/],
+    ['Industrial end-user', /(?<![a-z])(factory|industrial|manufacturing unit)(?![a-z])|कारखान|फॅक्टरी|फैक्ट्री/],
+    ['Government / PSU', /(?<![a-z])(government|govt|psu|mseb|msedcl|nhpc|ntpc)(?![a-z])|सरकारी/],
+  ].filter(([, re]) => re.test(low));
+  if (kinds.length === 1) out.segment = kinds[0][0];
+  if (/india\s*mart|इंडिया\s*मार्ट/.test(low)) out.source = 'indiamart';
+  else if (/(?:from|through|via)\s+(?:your|the)\s+website|website\s+(?:enquiry|inquiry|lead)/.test(low)) out.source = 'website';
+  return out;
+}
+
+function eqSayPaste(text) {
+  S.lead.said = text;
+  const n = eqHost() && eqHost().querySelector('#eqPasteMsg');
+  if (n) n.textContent = text;
+}
+
+/** Put what a reader found into the boxes that are empty or that a reader filled. Returns how many it changed. */
+function eqTake(found) {
+  const auto = S.lead.auto || (S.lead.auto = {});
+  const F = { ...eqForm() };
+  const typing = { ...(S.lead.typing || {}) };
+  let n = 0;
+  for (const k of EQ_READS) {
+    if (found[k] === undefined || found[k] === null || found[k] === '') continue;
+    if (EQ_NUMBERS.includes(k) && !(Number(found[k]) > 0)) continue;
+    const box = k === 'mt' ? 'qty' : k;
+    if (eqVal(F, box).trim() !== '' && !auto[box]) continue;   // typed by the person: never overwritten
+    if (k === 'mt') {
+      const mt = Number(found.mt);
+      F.unit = mt >= 1 ? '1000' : '1';
+      F.qty = String(mt >= 1 ? mt : Math.round(mt * 1000));
+    } else F[k] = String(found[k]);
+    if (['segment', 'structure_type', 'coating'].includes(k)) typing[k] = false;
+    if (!auto[box]) n += 1;
+    auto[box] = true;
+  }
+  S.lead.form = F;
+  S.lead.typing = typing;
+  return n;
+}
+/** How many boxes on the form a reader has filled, and how many are still empty. */
+function eqFilledSay() {
+  const auto = S.lead.auto || {};
+  const n = EQ_TRACK.reduce((s, [, , , boxes]) => s + boxes.filter((b) => auto[b]).length, 0);
+  const left = eqMissing(eqForm()).length;
+  if (!n) return left ? `Nothing to fill from this message, ${left} left.` : 'Everything is filled.';
+  return `${n} box${n > 1 ? 'es' : ''} filled${left ? `, ${left} left` : ''}. Check before saving.`;
+}
+
+/** The assistant's reading of the same text, for what the quick reader left empty. It is
+ * optional: with no key, no network or a limit reached, the quick reader's result stands. */
+async function eqAiParse(raw, requestId) {
+  const L = S.lead;
+  if (!L || L.id !== '__new__' || L.aiOff || raw.trim().length < 12) return;
+  eqSayPaste(`${eqFilledSay()} Still reading…`);
+  let res = null;
+  try {
+    res = await api('/api/leads/parse', 'POST', { text: raw }, { timeout: 26000 });
+  } catch (e) {
+    if (e && (e.code === 'ai_not_configured' || /not switched on/i.test(String(e.message || '')))) L.aiOff = true;
+  }
+  if (S.lead !== L || L.parseRequest !== requestId || !eqHost()) return;
+  const f = (res && res.fields) || {};
+  eqTake(f);
+  if (f.priority && L.auto && !L.prioSet) eqSet({ priority: String(f.priority) });
+  if (Number(f.follow_up_days) >= 0 && f.follow_up_days !== undefined) L.callIn = Number(f.follow_up_days);   // offered on the card
+  eqRedraw();
+  eqSayPaste(eqFilledSay());
+}
+
+function eqRunParse() {
+  const host = eqHost();
+  if (!host || S.lead.id !== '__new__') return;
+  const box = host.querySelector('#eqPaste');
+  const raw = String(box ? box.value : eqVal(eqForm(), 'paste'));
+  const requestId = S.lead.parseRequest = (S.lead.parseRequest || 0) + 1;
+  if (!raw.trim()) { eqSayPaste('Paste a message first.'); if (box) box.focus(); return; }
+  // Another message is another customer: what the last one filled goes first, so
+  // two people are never mixed into one enquiry. What was typed stays.
+  if (S.lead.readRaw !== undefined && S.lead.readRaw !== raw) {
+    const gone = {};
+    for (const k of Object.keys(S.lead.auto || {})) gone[k] = '';
+    eqSet(gone);
+    S.lead.auto = {};
+    delete S.lead.callIn;
+  }
+  S.lead.readRaw = raw;
+  const found = eqParse(raw);
+  eqTake(found);
+  eqSet({ paste: raw, notes: raw.trim().slice(0, 3000) });   // the message itself stays on the record
+  S.lead.checked = true;
+  S.lead.phoneSeen = true;
+  eqRedraw();
+  eqBlink();
+  eqSayPaste(eqFilledSay());
+  // The provider allows the whole company a limited number of questions a day, so
+  // one is only spent when the quick reader left something important empty.
+  if (!['prospect', 'city', 'structure_type'].every((k) => found[k]) || !(found.kwp || found.mt)) eqAiParse(raw, requestId);
+}
+
+/* ── save, close ── */
+
+/** The form as the API wants it. */
+function eqBody() {
+  const F = eqForm();
+  const text = (k) => eqVal(F, k).trim();
+  const num = (k) => (eqNum(F[k]) ? Number(F[k]) : null);
+  const calc = eqCalc(F);
+  const out = {
+    prospect: text('prospect'), phone: eqDigits(F.phone), whatsapp: eqDigits(F.whatsapp), email: text('email'), contact: text('contact') === text('prospect') && S.lead.id === '__new__' ? '' : text('contact'),
+    city: text('city'), site: text('site'), project: text('project'), source: text('source'), segment: text('segment'),
+    structure_type: text('structure_type'), coating: text('coating'), kwp: num('kwp'), mt: eqMt(F) || null,
+    rate_kw: num('rate_kw'), rate_kg: num('rate_kg'), priority: text('priority'), enquiry_on: text('enquiry_on') || eqToday(), notes: eqVal(F, 'notes'),
+  };
+  if (F.source === 'other') out.campaign = text('campaign');
+  // The list must show the figure the form showed. When it was worked out from past
+  // orders the server cannot repeat it, so it is saved as the estimate it is.
+  if (calc.value && calc.value.est) out.value = calc.value.amount;
+  return out;
+}
+
+/** Only what was changed, so a colleague's edit to another box is never undone. */
+function eqChanges() {
+  const before = eqFromRow(S.lead.row);
+  const F = eqForm();
+  const body = eqBody();
+  const out = {};
+  const moved = (k) => eqVal(F, k).trim() !== eqVal(before, k).trim();
+  for (const k of ['prospect', 'phone', 'whatsapp', 'email', 'contact', 'city', 'site', 'project', 'source', 'segment', 'structure_type',
+    'coating', 'kwp', 'rate_kw', 'rate_kg', 'priority', 'enquiry_on', 'notes']) if (moved(k)) out[k] = body[k];
+  if (eqMt(F) !== eqMt(before)) out.mt = body.mt;
+  if (moved('owner_sub')) out.owner_sub = eqVal(F, 'owner_sub');
+  if (F.source === 'other' && (moved('campaign') || moved('source'))) out.campaign = body.campaign;
+  // One number for both unless somebody gave a second one.
+  if (out.phone && !('whatsapp' in out) && eqDigits(before.whatsapp) === eqDigits(before.phone)) out.whatsapp = out.phone;
+  if (body.value && ['kwp', 'mt', 'rate_kw', 'rate_kg'].some((k) => k in out)) out.value = body.value;
+  return out;
+}
+
+const eqDirty = () => {
+  const L = S.lead || {};
+  if (L.id === '__new__') return ['paste', 'prospect', 'phone', 'source', 'city', 'segment', 'structure_type', 'coating', 'kwp', 'qty', 'rate_kw', 'rate_kg'].some((k) => eqVal(eqForm(), k).trim() !== '');
+  if (eqEditing()) return Object.keys(eqChanges()).length > 0;
+  return !!(L.card && L.card.note.trim());
+};
+function eqClose() {
+  S.lead = eqEditing() && S.lead.row
+    ? { ...S.lead, mode: '', form: null, msg: '', saving: false } : eqNone();
+  render();
+}
+function eqRequestClose() {
+  if (S.lead.saving) return false;
+  const what = S.lead.id === '__new__' ? 'Close without saving this enquiry?' : (eqEditing() ? 'Close without saving the changes?' : 'Close without saving the note?');
+  if (eqDirty() && !confirm(what)) return false;
+  eqClose();
+  return true;
+}
+/** After any save: the list, and the other tabs' figures the next time they are opened. */
+async function eqSaved() {
+  S.dash = { ...S.dash, data: null };
+  await loadSales(true);
+}
+
+async function eqSubmit() {
+  const L = S.lead;
+  if (!L || !L.form || L.saving) return null;
+  const F = eqForm();
+  const edit = eqEditing();
+  L.phoneSeen = true;
+  const stop = (msg, k) => { eqRefresh(); eqSay(msg); if (k) eqFocus(k); return null; };
+  let body;
+  if (edit) {
+    body = eqChanges();
+    if (!eqVal(F, 'prospect').trim()) return stop('Enter the company or customer name.', 'prospect');
+    if (body.phone && !eqGood(F, 'phone')) return stop('Check the phone number.', 'phone');
+    if (!Object.keys(body).length) { eqClose(); return null; }
+    body = { ...body, id: L.id, rev: L.row.rev };
+  } else {
+    L.checked = true;
+    const left = eqMissing(F);
+    if (left.length) { stop(`${left.length} box${left.length > 1 ? 'es' : ''} left`, left[0][3][0]); eqBlink(); return null; }
+    const dup = eqDupRow(F);
+    if (dup && L.dupOk !== dup.id) return stop('This number is already on file. Open it, or continue as new.');
+    body = { ...eqBody(), whatsapp: eqDigits(F.whatsapp) || eqDigits(F.phone), client_key: L.key };
+    if (dup && !dup.open) body.prev_lead_id = dup.id;   // the same customer coming back
+  }
+  if (eqVal(F, 'enquiry_on') > eqToday()) return stop('The enquiry date is in the future.', 'enquiry_on');
+  L.saving = true;
+  L.msg = '';
+  syncEnquiryDialog();
+  try {
+    const r = await apiWithDelta('/api/leads', 'POST', body);
+    toast(edit ? 'Changes saved' : `${(r && r.no) || 'Enquiry'} saved`, 'ok', 'Enquiry');
+    const callIn = L.callIn;
+    if (S.lead === L) S.lead = { ...eqNone(), id: (r && r.id) || L.id, loading: true, fresh: !edit };
+    await eqSaved();
+    if (S.lead.id === ((r && r.id) || L.id)) await loadLead(S.lead.id, { fresh: !edit, callIn });
+    return r;
+  } catch (e) {
+    if (S.lead !== L) { toast(e.message, 'err', 'Enquiry'); return null; }
+    L.saving = false;
+    if (e.code === 'stale' && e.data && e.data.lead) {
+      // Take the newest version and lay this person's own changes back over it.
+      const mine = eqFromRow(L.row);
+      const next = eqFromRow(e.data.lead);
+      for (const k of Object.keys(next)) if (eqVal(F, k) !== eqVal(mine, k)) next[k] = F[k];
+      L.row = e.data.lead;
+      L.form = next;
+    }
+    L.msg = e.message;
+    eqRedraw();
+    return null;
+  }
+}
+
+async function eqFollow() {
+  const L = S.lead;
+  const l = L.row;
+  const C = L.card;
+  if (!l || !C || L.saving) return null;
+  const moving = C.stage !== l.stage;
+  const note = C.note.trim();
+  if (C.correct && moving && !note) { eqSay('Write why this is being corrected.'); return null; }
+  if (moving && (C.stage === 'lost' || C.stage === 'closed')) {
+    if (!C.reason) { eqSay('Choose a reason.'); return null; }
+    if (C.reason === 'other' && !note) { eqSay('Write the reason in the note.'); return null; }
+  }
+  const body = { rev: l.rev, note };
+  if (moving) Object.assign(body, { stage: C.stage, reason: C.reason || undefined, correct: C.correct || undefined });
+  if (eqStageOpen(C.stage) && cap('lfup')) {
+    if (C.next_time && !C.next_on) { eqSay('Choose a date with the time.'); return null; }
+    if (C.next_on && C.next_on !== (l.follow_up_on || '') && C.next_on < eqToday()) { eqSay('The next call date has already passed.'); return null; }
+    if (C.next_on !== (l.follow_up_on || '') || C.next_time !== (l.follow_up_time || '')) {
+      if (C.next_on) Object.assign(body, { next_on: C.next_on, next_time: C.next_time });
+      else body.clear_next = true;
+    }
+  }
+  if (!note && !moving && !('next_on' in body) && !body.clear_next) { eqClose(); return null; }
+  L.saving = true;
+  L.msg = '';
+  syncEnquiryDialog();
+  try {
+    const r = await apiWithDelta(`/api/leads/${encodeURIComponent(l.id)}/follow`, 'POST', body);
+    toast('Follow-up saved', 'ok', 'Enquiry');
+    // Won leads straight to the next thing to do: linking the order.
+    const stay = moving && C.stage === 'won' && cap('order') && S.lead === L;
+    if (S.lead === L) S.lead = stay ? { ...eqNone(), id: l.id, loading: true } : eqNone();
+    render();
+    await eqSaved();
+    if (stay) await loadLead(l.id);
+    return r;
+  } catch (e) {
+    if (S.lead !== L) { toast(e.message, 'err', 'Enquiry'); return null; }
+    L.saving = false;
+    L.msg = e.message;
+    if (e.code === 'stale' && e.data && e.data.lead) {
+      const now = e.data.lead;
+      const old = eqCardOf(l);
+      const latest = eqCardOf(now);
+      for (const k of ['stage', 'next_on', 'next_time']) if (C[k] === old[k]) C[k] = latest[k];   // untouched here: show theirs
+      L.row = now;
+      api('/api/leads/' + encodeURIComponent(l.id)).then((d) => { if (S.lead === L) { L.touches = d.touches || []; syncEnquiryDialog(); } }).catch(() => {});
+    }
+    syncEnquiryDialog();
+    return null;
+  }
+}
+
+/* ── events: one set of listeners, added once ── */
+
+const eqOpen = () => !!(S.lead && S.lead.id && eqHost());
+
+function eqOnInput(ev) {
+  const el = ev.target;
+  if (!eqOpen() || !el.closest || !el.closest('#enquiry-portal')) return;
+  if (el.dataset.card) {
+    const C = S.lead.card;
+    if (!C) return;
+    C[el.dataset.card] = el.value;
+    if (S.lead.msg) eqSay('');
+    if (el.dataset.card === 'next_on') eqHost().querySelectorAll('[data-act="lead-day"]').forEach((b) => b.setAttribute('aria-pressed', String(eqFuDate(Number(b.dataset.days)) === el.value)));
+    if (el.tagName === 'SELECT') el.classList.toggle('none', !el.value);
+    return;
+  }
+  if (!S.lead.form) return;
+  if (el.id === 'eqPaste') { S.lead.parseRequest = (S.lead.parseRequest || 0) + 1; eqSet({ paste: el.value }); return; }
+  const name = el.dataset.leadField;
+  if (!name) return;
+  if (S.lead.msg) eqSay('');
+  let v = el.value;
+  if (name === 'phone' || name === 'whatsapp') {
+    v = eqDigits(v);
+    if (el.value !== v) el.value = v;   // +91, spaces and a leading 0 go as they are typed or pasted
+  }
+  const box = name === 'unit' ? 'qty' : (name === 'campaign' ? 'source' : name);
+  if (S.lead.auto) delete S.lead.auto[box];   // the person's own from here on
+  if (v === '__other' || (name === 'source' && v === 'other')) {
+    S.lead.typing = { ...(S.lead.typing || {}), [name]: true };
+    eqSet(name === 'source' ? { source: 'other', campaign: '' } : { [name]: '' });
+    el.blur();   // a box with focus is never redrawn, and this one has to change
+    eqRedraw();
+    eqFocus(name);
+    return;
+  }
+  eqSet({ [name]: v });
+  eqRefresh();
+}
+
+/** The phone is checked as the person leaves it, not only at Save. */
+function eqOnBlur(ev) {
+  if (!eqOpen() || !S.lead.form || !ev.target.dataset || ev.target.dataset.leadField !== 'phone') return;
+  S.lead.phoneSeen = !!ev.target.value;
+  eqRefresh();
+}
+
+function eqOnKey(ev) {
+  if (!eqOpen()) {
+    const row = (ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.classList && ev.target.classList.contains('sales-row') ? ev.target : null;
+    if (row) { ev.preventDefault(); row.click(); }
+    return;
+  }
+  const host = eqHost();
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); eqRequestClose(); return; }
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+    ev.preventDefault();
+    const save = host.querySelector('.eq-foot .btn.primary');
+    if (save) save.click();
+    return;
+  }
+  if (ev.key !== 'Tab') return;
+  const items = Array.from(host.querySelectorAll('button, input, select, textarea, summary, a[href]'))
+    .filter((n) => !n.disabled && n.getClientRects().length);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!host.contains(document.activeElement)) { ev.preventDefault(); first.focus(); }
+  else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+}
+
+let EQ_DOWN = null;
+(function eqInit() {
+  if (window.__eqInit) return;
+  window.__eqInit = true;
+  document.addEventListener('input', eqOnInput);
+  document.addEventListener('change', eqOnInput);
+  document.addEventListener('focusout', eqOnBlur);
+  document.addEventListener('keydown', eqOnKey, true);
+  document.addEventListener('paste', (ev) => {
+    if (ev.target && ev.target.id === 'eqPaste') setTimeout(eqRunParse, 0);   // pasting is the request: fill straight away
+  }, true);
+  // Only a press that both starts and ends on the dim backdrop closes it, so
+  // dragging a text selection out of a box never throws the form away.
+  document.addEventListener('pointerdown', (ev) => { EQ_DOWN = ev.target; }, true);
+  document.addEventListener('click', (ev) => {
+    if (eqOpen() && ev.target && ev.target.classList && ev.target.classList.contains('enquiry-overlay') && EQ_DOWN === ev.target) eqRequestClose();
+  });
+})();
+
+
+/* ── the month's target ── */
+
+/** Everybody an enquiry can belong to, by account: the users, and whoever already has one. */
+function salesPeople() {
+  const map = new Map();
+  ((S.sales && S.sales.rows) || []).forEach((l) => { if (l.owner_sub) map.set(String(l.owner_sub), l.owner_name || 'Former user'); });
+  (((S.sales || {}).targets || {}).reps || []).forEach((t) => { if (t.owner && !map.has(t.owner)) map.set(t.owner, ''); });
+  ((S.d && S.d.users) || []).forEach((u) => { if (u.sub && u.name && (map.has(u.sub) || (u.active !== 0 && u.active !== false))) map.set(String(u.sub), u.name); });
+  return [...map].map(([sub, name]) => ({ sub, name: name || 'Former user' })).sort((a, b) => a.name.localeCompare(b.name));
+}
 /**
  * This month's number.
  *
@@ -10724,15 +11879,15 @@ function salesTargetModal() {
   const D = S.sales;
   const month = (D.targets || {}).month || (D.today || '').slice(0, 7);
   const shop = (D.targets || {}).shop || {};
-  const reps = D.reps || [];
+  const reps = salesPeople();
   modal({
     title: 'A target for the month',
     sub: `What ${month} is supposed to be worth. A target is what turns a count into a pace.`,
     body: `<div class="pod-form">
       <label class="field"><span>For</span>
         <select data-target="sub">
-          <option value="">The whole shop</option>
-          ${reps.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join('')}
+          <option value="">The whole company</option>
+          ${reps.map((r) => `<option value="${esc(r.sub)}">${esc(r.name)}</option>`).join('')}
         </select></label>
       <label class="field"><span>Month</span>
         <input data-target="month" type="month" value="${esc(month)}" /></label>
@@ -10740,7 +11895,7 @@ function salesTargetModal() {
         <input data-target="amount" type="number" min="0" step="1000"
           value="${Number(shop.target) || ''}" placeholder="e.g. 25000000" /></label>
     </div>
-    <p class="hint">The bar on the desk fills from what has actually been won this month, against this number.</p>`,
+    <p class="hint">The bar fills from enquiries marked Won this month.</p>`,
     submit: 'Save the target',
     submitClass: 'primary',
     onSubmit: async () => {
@@ -10755,32 +11910,13 @@ function salesTargetModal() {
       render();
     },
   });
-}
-
-/** Everything typed into the lead form, as the API wants it. */
-function readLeadForm() {
-  const out = {};
-  document.querySelectorAll('[data-lead-field]').forEach((el) => {
-    const key = el.dataset.leadField;
-    const raw = el.value === undefined ? '' : el.value;
-    if (key === 'kwp' || key === 'value' || key === 'monthly_bill') out[key] = raw === '' ? null : Number(raw);
-    else if (key === 'phone' || key === 'whatsapp') {
-      // Ten digits, whatever form they arrived in. A number typed as
-      // `+91 98200 11111` or `098200 11111` is stored as `9820011111` - the
-      // server can match either, but one shape in the column is one shape to
-      // read, export and dial.
-      const ten = String(raw || '').replace(/[^\d]/g, '')
-        .replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
-      out[key] = ten ? ten.slice(-10) : '';
-    } else out[key] = raw;
+  // The amount shown is the one being changed: picking a person brings their own.
+  const pick = document.querySelector('[data-target="sub"]');
+  if (pick) pick.addEventListener('change', () => {
+    const mine = ((D.targets || {}).reps || []).find((r) => r.owner === pick.value);
+    const box = document.querySelector('[data-target="amount"]');
+    if (box) box.value = Number(pick.value ? (mine || {}).target : shop.target) || '';
   });
-  const notes = document.getElementById('leadNotesField');
-  if (notes) out.notes = notes.value || '';
-  if (out.owner_sub) {
-    const person = ((S.d && S.d.users) || []).find((u) => u.sub === out.owner_sub);
-    if (person) out.owner_name = person.name;
-  }
-  return out;
 }
 
 function viewQuotes() {
@@ -12065,6 +13201,7 @@ const ACCESS_BASE = [
   // amounts of trust.
   ['lead', 'Record an enquiry'], ['lfup', 'Set a follow-up'], ['lwon', 'Close a deal won or lost'],
   ['settings', 'Settings'], ['approve', 'Final approval'], ['delete', 'Delete'],
+  ['profile_activity', 'View sign-in and usage history'],
   // Settings is two ticks because it is two jobs: the shop's numbers, and the
   // channels that let the outside world write into the desk. `ovr` follows
   // `settings` in the same tab, so it is listed once, above, where it was.
@@ -12179,7 +13316,7 @@ function accessKeys() {
  */
 function pagePoints(p) {
   const acts = Array.isArray(p.controls) ? p.controls : [];
-  return p.key === 'page_workspace' ? acts.slice() : [p.key, ...acts];
+  return ['page_workspace', 'profile_card'].includes(p.key) ? acts.slice() : [p.key, ...acts];
 }
 
 function accessRoles() {
@@ -12465,7 +13602,7 @@ function accessDiscardStaged(silent) {
 }
 
 /** The ticks, written to the working copy - never to a draft that can vanish. */
-function stageAccessKeys(keys) {
+function stageAccessKeys(keys, force = null) {
   const ui = accessUi();
   const cat = new Set(accessKeys());
   const out = [];
@@ -12485,6 +13622,8 @@ function stageAccessKeys(keys) {
     const prev = accessEveryoneKeys();
     const added = out.filter((k) => !prev.includes(k));
     const removed = prev.filter((k) => !out.includes(k));
+    if (force && force.on && !added.includes(force.key)) added.push(force.key);
+    if (force && !force.on && !removed.includes(force.key)) removed.push(force.key);
     const dept = { ...(s.accessDept || {}) };
     for (const name of accessLiveDepts()) {
       const cur = accessDeptKeys(name);
@@ -12496,6 +13635,13 @@ function stageAccessKeys(keys) {
       dept[name] = [...cur.filter((k) => !removed.includes(k)), ...added.filter((k) => !cur.includes(k))];
     }
     s.accessDept = dept;
+    // Everyone means every account, including personal overrides, granted floors
+    // and people without a department. Change only the selected points.
+    const update = (list) => [...(list || []).filter((k) => !removed.includes(k)), ...added.filter((k) => !(list || []).includes(k))];
+    s.access = Object.fromEntries(Object.entries(s.access || {}).map(([role, list]) => [role, update(list)]));
+    s.accessPeople = Object.fromEntries(Object.entries(s.accessPeople || {}).map(([sub, list]) => [sub, update(list)]));
+    s.accessGrants = Object.fromEntries(Object.entries(s.accessGrants || {}).map(([sub, floors]) =>
+      [sub, Object.fromEntries(Object.entries(floors || {}).map(([floor, list]) => [floor, update(list)]))]));
   } else {
     const dept = { ...(s.accessDept || {}) };
     for (const name of Object.keys(dept)) {
@@ -12583,7 +13729,7 @@ function applyTick(key, on) {
   accessStageBegin();
   if (!on) {
     accessStageNote(`${owner ? owner.label + ': ' : ''}\u2212 ${label}`);
-    return stageAccessKeys(rest);
+    return stageAccessKeys(rest, ui.dept === ACCESS_ALL_DEPTS && !ui.sub ? { key, on: false } : null);
   }
   const next = [...rest, key];
   // A control without its page is a permission nobody can use - the screen it
@@ -12671,6 +13817,7 @@ const ACCESS_PAGE_FALLBACK = [
   { key: 'page_capacity', label: 'Capacity plan', group: 'Work', controls: [] },
   { key: 'page_analytics', label: 'Analytics', group: 'Work', controls: [] },
   { key: 'page_users', label: 'Users & roles', group: 'Administration', controls: ['users'] },
+  { key: 'profile_card', label: 'Profile card', group: 'Administration', controls: ['profile_activity'] },
   { key: 'page_settings', label: 'Settings', group: 'Administration', controls: ['settings', 'conn', 'ovr'] },
   { key: 'page_activity', label: 'Activity', group: 'Administration', controls: [] },
   { key: 'page_sessions', label: 'Sessions & devices', group: 'Administration', controls: [] },
@@ -12740,6 +13887,7 @@ const POINT_LABEL = {
   lfup: 'Set a follow-up',
   lwon: 'Close a deal won or lost',
   users: 'Add people and change access',
+  profile_activity: 'View sign-in and active usage history',
   settings: 'Change the planning numbers',
   ovr: 'Override a step',
   login: 'Sign in',
@@ -12856,7 +14004,7 @@ function accessCardHtml(canEdit, canPower) {
 
   const pages = accessPages();
   const page = accessPageNow(pages);
-  const isScreen = page.key !== 'page_workspace';
+  const isScreen = !['page_workspace', 'profile_card'].includes(page.key);
   const points = pagePoints(page);
   const held = points.filter((k) => body.includes(k)).length;
 
@@ -13028,7 +14176,7 @@ function accessCardHtml(canEdit, canPower) {
         </div>
         <div class="access-ticks acc-points">${pageTick}${ticks.join('')}</div>
         ${customKeys.has('login') && page.key === 'page_workspace'
-          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app: ticked, this person gets in at the sign-in screen; unticked, they are told Access denied and their sessions close when you save.</p>` : ''}
+          ? `<p class="sub-line" style="margin:2px 0 0">Sign in is the door to the whole app. When access is removed, existing sessions close on Save. Admin and the recovery account remain available.</p>${everyone && canEdit ? '<button type="button" class="btn ghost small" data-act="deny-login-everyone">Turn off sign in for everyone</button>' : ''}` : ''}
         ${page.key === 'page_workspace'
           ? `<p class="sub-line" style="margin:2px 0 0">A new access arrives ticked for everybody - take it away from the people who should not have it.</p>` : ''}
         ${isScreen && (page.controls || []).some((k) => customKeys.has(k))
@@ -13809,9 +14957,10 @@ function personLinks(u) {
   const asLink = (raw, build) => (/^https?:\/\//i.test(String(raw).trim()) ? String(raw).trim() : build(String(raw).trim()));
   const out = [];
   if (u.phone) {
-    const digits = String(u.phone).replace(/[^0-9]/g, '');
+    const rawDigits = String(u.phone).replace(/[^0-9]/g, '');
+    const digits = rawDigits.length === 10 ? '91' + rawDigits : rawDigits;
     out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
-      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${icon('whatsapp')}</a>`);
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${brandIcon('whatsapp')}</a>`);
   }
   if (u.instagram) {
     // `@handle`, `handle` or a full profile link - all three end up at the same
@@ -13821,21 +14970,21 @@ function personLinks(u) {
     const handle = raw.replace(/^@+/, '');
     const href = asLink(raw, (h) => `https://instagram.com/${h.replace(/^@+/, '')}`);
     out.push(`<a class="prof-link ig" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${icon('instagram')}</a>`);
+      title="${esc(/^https?:/i.test(raw) ? raw : '@' + handle + ' on Instagram')}" aria-label="Instagram">${brandIcon('instagram')}</a>`);
   }
   if (u.linkedin) {
     const href = asLink(u.linkedin, (h) => `https://linkedin.com/in/${h.replace(/^\/+/, '')}`);
     out.push(`<a class="prof-link li" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(href)}" aria-label="LinkedIn">${icon('linkedin')}</a>`);
+      title="${esc(href)}" aria-label="LinkedIn">${brandIcon('linkedin')}</a>`);
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${icon('mail')}</a>`);
+      aria-label="Email ${esc(u.name || '')}">${brandIcon('mail')}</a>`);
   }
   if (u.custom_url) {
     const href = asLink(u.custom_url, (h) => `https://${h}`);
     out.push(`<a class="prof-link custom" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="${esc(href)}" aria-label="${esc(u.custom_label || 'Link')}">${icon('link')}<span>${esc(u.custom_label || 'Link')}</span></a>`);
+      title="${esc(href)}" aria-label="${esc(u.custom_label || 'Link')}">${icon('link')}</a>`);
   }
   if (u.teams) {
     // A full chat link wins; a work email or a handle opens a chat with them.
@@ -13859,11 +15008,197 @@ function personLinks(u) {
  * photo and links are yours to correct, and the dialog behind the pencil is the
  * same one Settings → Edit profile opens.
  */
+// A timestamp uses the viewer's local day and time; a date-only value stays a date.
+function profileWorkDate(v) {
+  if (!v) return 'Not recorded';
+  const raw = String(v);
+  if (!raw.includes('T')) return fmt(raw);
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return 'Not recorded';
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${fmt(day)} · ${clockOf(raw)}`;
+}
+// Only current stored assignments and completions; legacy history is not inferred.
+function profileWorkHtml(u, history = [], failed = false, leads = [], assignments = [], offers = []) {
+  const sub = String(u.sub), departments = deptListOf(u).map((d) => d.toLowerCase());
+  const choices = [
+    { stage: 'sal', page: 'page_orders', dept: 'Sales', arrived: () => false },
+    { stage: 'des', page: 'page_design', dept: 'Design', arrived: () => true },
+    { stage: 'apr', page: 'page_design', dept: 'Design', arrived: (o) => !!(o.a || {}).des },
+    { stage: 'mat', page: 'page_purchase', dept: 'Purchase', arrived: (o) => !!(o.a || {}).des },
+    { stage: 'pf', page: 'page_production', dept: 'Production', assignedStage: 'ps', arrived: (o) => !!(o.a || {}).mat },
+    { stage: 'qc', page: 'page_qc', dept: 'QA / QC', arrived: (o) => !!(o.a || {}).pf },
+    { stage: 'dsp', page: 'page_dispatchdesk', dept: 'Dispatch', arrived: (o) => !!(o.a || {}).qc },
+  ].filter((x) => cap(x.page) || cap('page_orders'));
+  const orders = S.d.orders || [], ongoing = [], completed = [];
+  const stageName = (stage) => (((S.d.meta || {}).stages || []).find((x) => x.key === stage) || {}).label || stage;
+  const teamHas = (team, fallback) => {
+    try { return (JSON.parse(team || '[]') || []).some((p) => String(p.sub) === sub); } catch { return String(fallback || '') === sub; }
+  };
+  const assignedFor = (orderId, stage, beforeId = Infinity) => {
+    const events = assignments.filter((x) => x.orderId === orderId && x.stage === stage && Number(x.id) <= beforeId)
+      .sort((a, b) => Number(b.id) - Number(a.id));
+    if (!events.length || !teamHas(events[0].afterTeam)) return null;
+    for (const event of events) {
+      if (!teamHas(event.afterTeam)) break;
+      if (!teamHas(event.beforeTeam, event.beforeSub) && String(event.beforeSub || '') !== sub) return event;
+    }
+    return null;
+  };
+  const completedAssignmentFor = (orderId, choice, beforeId = Infinity) => {
+    const candidates = [assignedFor(orderId, choice.stage, beforeId)];
+    if (choice.assignedStage) candidates.push(assignedFor(orderId, choice.assignedStage, beforeId));
+    return candidates.filter(Boolean).sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
+  };
+  for (const o of orders) for (const c of choices) {
+    const assignmentStage = c.assignedStage && deskPeople(o, c.stage).length === 0 ? c.assignedStage : c.stage;
+    const assigned = deskPeople(o, assignmentStage).some((p) => String(p.sub) === sub);
+    const doneDate = (o.a || {})[c.stage];
+    const by = ((o.verif || {})[c.stage]) || {};
+    if (assigned && o.status === 'open' && !doneDate && c.arrived(o)) ongoing.push({ o, stage:c.stage, dept:c.dept, assignment:assignedFor(o.id, assignmentStage), offer:offers.find((x) => x.orderId === o.id && x.stage === assignmentStage) });
+    if (doneDate && String(by.sub || '') === sub && (assigned || !deskPeople(o, assignmentStage).length) && !history.some((h) => h.orderId === o.id && h.stage === c.stage && (!h.doneOn || h.doneOn === doneDate))) {
+      completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:doneDate, actor:by.name || '', assignment:null });
+    }
+  }
+  for (const event of history) {
+    const o = orders.find((x) => x.id === event.orderId), c = choices.find((x) => x.stage === event.stage);
+    if (o && c) completed.push({ o, stage:c.stage, dept:c.dept, finished:true, doneOn:event.doneOn, recordedAt:event.at, actor:event.actor, assignment:completedAssignmentFor(o.id, c, Number(event.id) || Infinity) });
+  }
+  const salesLeads = cap('page_sales') && (departments.includes('sales') || leads.length > 0);
+  const relevant = choices.some((x) => departments.includes(x.dept.toLowerCase())) || ongoing.length || completed.length || salesLeads;
+  if (!relevant) return '';
+  const dateText = profileWorkDate;
+  const field = (label, value) => `<div><span>${esc(label)}</span><b>${esc(value || 'Not recorded')}</b></div>`;
+  const orderEntry = (x) => {
+    const o = x.o, ass = x.assignment, knownOwner = ((S.d.users || []).find((p) => String(p.sub) === String(o.owner_sub)) || {}).name;
+    const rawOwner = String(o.sales_owner || '').trim();
+    const owner = knownOwner || (rawOwner && rawOwner !== String(o.owner_sub || '') && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawOwner) ? rawOwner : 'Unassigned');
+    const stage = x.stage === 'pf' ? 'Production' : `${x.dept} · ${stageName(x.stage)}`;
+    const change = x.stage === 'des' ? designChangeRequest(o) : (((o.apr || {})[x.stage] || {}).state === 'changes' ? (o.apr || {})[x.stage] : null);
+    const note = change && change.note || '';
+    return `<details class="profile-entry"><summary><span><b>${esc(o.id)}</b><small>${esc(stage)}</small></span><span>${esc(o.customer || 'Customer')}</span><i aria-hidden="true">⌄</i></summary>
+      <div class="profile-entry-body"><div class="profile-facts">
+      ${ass && ass.offeredAt ? field('Offered by', ass.offeredBy) + field('Offered on', dateText(ass.offeredAt)) : (!ass && x.offer ? field('Last accepted offer by', x.offer.offeredBy) + field('Offer accepted on', dateText(x.offer.acceptedAt)) : '')}${field('Assignment recorded by', ass && ass.actor)}${field('Assigned on', ass && dateText(ass.at))}
+      ${x.finished ? field('Completed on', x.doneOn && dateText(x.doneOn)) + field('Recorded by', x.actor) + (x.recordedAt ? field('Recorded at', dateText(x.recordedAt)) : '') : ''}${field('Sales owner', owner)}</div>
+      ${note && !x.doneOn ? `<p class="profile-entry-note"><b>Current update</b> ${esc(note)}</p>` : ''}
+      <details class="profile-entry-notes" data-profile-notes="order" data-id="${esc(o.id)}"><summary>Notes &amp; updates</summary><div class="profile-entry-timeline">Open to load.</div></details>
+      <button type="button" class="profile-view" data-act="profile-order" data-id="${esc(o.id)}">View order <span aria-hidden="true">↗</span></button></div></details>`;
+  };
+  const leadEntry = (l) => `<details class="profile-entry"><summary><span><b>${esc(l.no)}</b><small>${esc(l.stage === 'won' ? 'Won' : l.stage === 'lost' ? 'Lost' : 'Open enquiry')}</small></span><span>${esc(l.prospect)}</span><i aria-hidden="true">⌄</i></summary>
+    <div class="profile-entry-body"><div class="profile-facts">${field('Recorded on', dateText(l.created_at))}${field('Recorded by', l.recorded_by)}${field('Sales owner', u.name || 'Unassigned')}${field('Stage', l.stage_label)}${l.source_label ? field('Source', l.source_label) : ''}${!l.open ? field('Outcome on', l.closed_at && dateText(l.closed_at)) : ''}${l.lost_label ? field('Lost reason', l.lost_label) : ''}</div>
+    ${l.lost_note ? `<p class="profile-entry-note"><b>Outcome note</b> ${esc(l.lost_note)}</p>` : ''}
+    <details class="profile-entry-notes" data-profile-notes="lead" data-id="${esc(l.id)}"><summary>Notes &amp; updates</summary><div class="profile-entry-timeline">Open to load.</div></details>
+    <button type="button" class="profile-view" data-act="profile-lead" data-id="${esc(l.id)}">View enquiry <span aria-hidden="true">↗</span></button></div></details>`;
+  const section = (title, list, type, tone) => `<details class="profile-work-list ${tone}"><summary><span>${esc(title)}</span><b>${list.length}</b><svg class="profile-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+    <div class="profile-work-items">${list.length ? list.map(type === 'order' ? orderEntry : leadEntry).join('') : '<p>Nothing recorded yet.</p>'}</div></details>`;
+  return `<section class="profile-work"><div class="profile-work-head"><h4>Work overview</h4><small>Recorded work</small></div>
+    <p>${failed ? 'History unavailable. Reopen to retry.' : 'Earlier history may be incomplete.'}</p><div class="profile-work-grid">
+    ${choices.length ? section('Ongoing work', ongoing, 'order', 'is-active') + (!failed ? section('Completed work', completed, 'order', 'is-complete') : '') : ''}
+    ${salesLeads && !failed ? section('Open enquiries', leads.filter((l) => l.open), 'lead', 'is-enquiries') + section('Won enquiries', leads.filter((l) => l.stage === 'won'), 'lead', 'is-complete') + section('Lost enquiries', leads.filter((l) => l.stage === 'lost'), 'lead', 'is-closed') : ''}</div></section>`;
+}
+async function loadProfileWork(u) {
+  const host = document.querySelector('[data-profile-work]');
+  if (!host || host.dataset.profileWork !== String(u.sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(u.sub)}/profile-work-history`);
+    if (host.isConnected && host.dataset.profileWork === String(u.sub)) {
+      host.innerHTML = profileWorkHtml(u, data.completions || [], false, data.leads || [], data.assignments || [], data.offers || []);
+      host.addEventListener('toggle', async (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLDetailsElement) || !target.open || !target.dataset.profileNotes || target.dataset.loaded) return;
+        const box = target.querySelector('.profile-entry-timeline');
+        if (!box) return;
+        target.dataset.loaded = 'loading'; box.textContent = 'Loading...';
+        try {
+          const type = target.dataset.profileNotes, id = encodeURIComponent(target.dataset.id);
+          const result = await api(type === 'order' ? `/api/orders/${id}/notes` : `/api/leads/${id}`);
+          const entries = type === 'order' ? result.notes || [] : result.touches || [];
+          entries.sort((a, b) => String(a.created_at || a.at || '').localeCompare(String(b.created_at || b.at || '')));
+          if (!target.isConnected) return;
+          box.innerHTML = entries.length ? entries.map((entry) => {
+            const at = entry.created_at || entry.at, name = entry.author_name || entry.by_name || '';
+            const body = entry.body || entry.note || entry.stage || entry.kind || '';
+            return `<div class="profile-timeline-item"><small>${esc(at ? profileWorkDate(at) : '')}${name ? ` · ${esc(name)}` : ''}</small><p>${esc(body)}</p></div>`;
+          }).join('') : '<p>No recorded updates.</p>';
+          target.dataset.loaded = 'yes';
+        } catch {
+          if (!target.isConnected) return;
+          box.textContent = 'Could not load updates. Close and reopen to retry.'; delete target.dataset.loaded;
+        }
+      }, true);
+    }
+  } catch {
+    if (host.isConnected && host.dataset.profileWork === String(u.sub)) host.innerHTML = profileWorkHtml(u, [], true);
+  }
+}
+
+function usageTime(seconds) {
+  const total = Math.floor(Math.max(0, Number(seconds) || 0));
+  return `${Math.floor(total / 3600)} hr ${Math.floor(total / 60) % 60} min ${total % 60} sec`;
+}
+async function loadProfileActivity(sub) {
+  const host = document.querySelector('[data-profile-activity]');
+  if (!host || host.dataset.profileActivity !== String(sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(sub)}/profile-activity`);
+    if (!host.isConnected || host.dataset.profileActivity !== String(sub)) return;
+    const today = (data.days || []).find((d) => d.day === data.today);
+    // Keep the details and its focused summary in the DOM while refreshing.
+    // A focused history must not freeze the displayed number indefinitely.
+    if (!host.querySelector('[data-usage-value]')) {
+      host.innerHTML = `<div class="usage-today"><span><small>ACTIVE TIME · TODAY</small><b data-usage-value></b></span><span class="usage-pulse" aria-hidden="true">◷</span></div>
+        <details><summary>Usage history</summary><div data-usage-history></div></details>`;
+    }
+    host.querySelector('[data-usage-value]').textContent = today ? usageTime(today.seconds) : 'No time recorded today';
+    host.querySelector('[data-usage-history]').innerHTML = `${(data.days || []).length ? `<p><span>Total</span><b>${esc(usageTime(data.totalSeconds))}</b></p>${data.days.map((d) => `<p><span>${esc(fmt(d.day))}</span><b>${esc(usageTime(d.seconds))}</b></p>`).join('')}` : '<p>No usage recorded yet.</p>'}
+      <small>Visible and focused · pauses after 2 min idle · older time is estimated.</small>`;
+    const card = host.closest('.prof2');
+    const first = card && card.querySelector('[data-profile-first]');
+    const last = card && card.querySelector('[data-profile-last]');
+    if (first) first.textContent = data.firstSignIn ? stampLong(data.firstSignIn) : 'never';
+    if (last) last.textContent = `Last sign-in ${data.lastSignIn ? stampLong(data.lastSignIn) : 'never'}`;
+  } catch (e) {
+    if (!host.isConnected) return;
+    host.textContent = 'Could not load private activity. Close and reopen to try again.';
+    const card = host.closest('.prof2');
+    for (const el of card ? card.querySelectorAll('[data-profile-first], [data-profile-last]') : []) el.textContent = 'Unavailable';
+  }
+}
+
+/**
+ * What changed on this profile, for the card itself.
+ *
+ * The same edits Activity holds, read where a name is looked at: who changed
+ * which field, and when - so a number that looks wrong has a history instead
+ * of an argument. Self, an admin, or whoever holds the Users tick.
+ */
+async function loadProfileChanges(sub) {
+  const host = document.querySelector('[data-profile-changes]');
+  if (!host || host.dataset.profileChanges !== String(sub)) return;
+  try {
+    const data = await api(`/api/users/${encodeURIComponent(sub)}/changes`);
+    if (!host.isConnected || host.dataset.profileChanges !== String(sub)) return;
+    const rows = data.changes || [];
+    host.innerHTML = rows.length
+      ? `<details><summary>Change history</summary>${rows.map((r) => `
+          <p><span>${esc(stampLong(r.at))}</span><b>${esc(r.detail || r.action || '')}</b></p>`).join('')}</details>`
+      : '<p class="sub-line">No profile edits recorded yet.</p>';
+  } catch {
+    if (host.isConnected && host.dataset.profileChanges === String(sub)) {
+      host.innerHTML = '<p class="sub-line">Change history unavailable.</p>';
+    }
+  }
+}
+
 function personCardModal(u) {
   const canManage = cap('users');
   const me = S.d.me || {};
   const isMe = String(u.sub) === String(me.sub);
   const canEdit = canManage || isMe;
+  const canActivity = cap('profile_activity');
+  // The change history reads where a name is looked at: self, an admin, or
+  // whoever holds the Users tick - the same three the Worker allows.
+  const canSeeChanges = isMe || canManage || FULL_ROLES.includes(me.role);
   // One labelled strip per fact, in the order the card was asked for: reach them
   // (email, number), place them (department, then the role inside it), and when
   // they first signed in. A job title used to sit between department and role -
@@ -13876,7 +15211,6 @@ function personCardModal(u) {
     row('Contact number', u.phone ? esc(u.phone) : 'not set', !u.phone),
     row('Department', deptListOf(u).length ? profileDeptTagsOf(u) : 'none', !deptListOf(u).length),
     row('Role', roleCell, false),
-    row('First sign-in', u.first_login_at ? esc(stampLong(u.first_login_at)) : 'never', !u.first_login_at),
   ];
   // Department first, then role - the order the card reads in.
   // "Welcome pending" belongs on this line with the rest of the facts about the
@@ -13885,7 +15219,6 @@ function personCardModal(u) {
   const meta = [profileDeptTagsOf(u), esc(roleLabel(u.role)), u.active ? '' : 'Disabled',
     u.welcome_pending && u.email && u.active ? 'welcome mail pending' : '']
     .filter(Boolean).join(' · ');
-  const lastSeen = u.last_login_at ? esc(stampLong(u.last_login_at)) : 'never';
   // The heart is a shape, not a paragraph: filled when it is on, an outline when
   // it is not, and the number beside it is the whole count. Nothing flies out of
   // it - the click already answered, instantly, in the button itself.
@@ -13896,7 +15229,7 @@ function personCardModal(u) {
         <span class="prof2-ava">${avatarFor(u, 'avatar')}</span>
         <div class="prof2-id">
           <div class="prof2-meta">${meta}</div>
-          <div class="prof2-last"><i></i>Last sign-in ${lastSeen}</div>
+          ${canActivity ? '<div class="prof2-last" data-profile-last>Loading sign-in...</div>' : ''}
         </div>
         <div class="prof2-tools">
           <button type="button" class="prof2-like" data-act="like-person" data-id="${esc(u.sub)}"
@@ -13906,14 +15239,16 @@ function personCardModal(u) {
           ${canEdit ? `<button type="button" class="prof2-edit" data-act="edit-person" data-sub="${esc(u.sub)}" title="Edit profile" aria-label="Edit profile">${icon('pencil')}</button>` : ''}
         </div>
       </div>
+      ${canActivity ? `<div class="profile-usage" data-profile-activity="${esc(u.sub)}">Loading active usage...</div>` : ''}
       ${personLinks(u)}
-      <div class="prof-rows prof2-fields">${rows.join('')}</div>
-      ${canManage ? `<div class="prof2-actions">
+      <div class="prof-rows prof2-fields">${rows.join('')}${canActivity ? '<div class="prof-row"><span>First sign-in</span><b data-profile-first>Loading...</b></div>' : ''}</div>
+      <div data-profile-work="${esc(u.sub)}">${['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap) ? '<p class="profile-loading">Loading work overview...</p>' : ''}</div>
+      ${canSeeChanges ? `<div class="profile-usage" data-profile-changes="${esc(u.sub)}">Loading changes...</div>` : ''}
+      ${canManage ? `<div class="prof2-actions"><strong>Account actions</strong>
         ${u.email && u.active ? `<button type="button" class="btn ghost" data-act="welcome-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Send welcome</button>` : ''}
         <button type="button" class="btn ghost" data-act="reset-password" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Reset password</button>
         ${isMe ? '' : `<button type="button" class="btn delete" data-act="delete-person" data-id="${esc(u.sub)}" data-name="${esc(u.name || u.email || '')}">Delete this User</button>`}
       </div>` : ''}
-      ${canManage ? '<p class="prof2-note">Only an admin or manager can manage members. Resetting a password or removing an account signs that member out everywhere.</p>' : ''}
     </div>`;
 
   modal({
@@ -13925,6 +15260,18 @@ function personCardModal(u) {
     onSubmit() { closeModal(); },
   });
   wirePersonLikes(u.sub);
+  if (canActivity) {
+    void loadProfileActivity(u.sub);
+    const activityHost = document.querySelector('[data-profile-activity]');
+    const refreshActivity = () => {
+      if (!activityHost || !activityHost.isConnected) return;
+      void loadProfileActivity(u.sub);
+      setTimeout(refreshActivity, 15000);
+    };
+    setTimeout(refreshActivity, 15000);
+  }
+  if (canSeeChanges) void loadProfileChanges(u.sub);
+  if (['page_sales', 'page_orders', 'page_design', 'page_purchase', 'page_production', 'page_qc', 'page_dispatchdesk'].some(cap)) void loadProfileWork(u);
 }
 
 /**
@@ -14147,8 +15494,8 @@ function departmentContactModal(p) {
     row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
   ];
   const links = [];
-  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${icon('phone')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${icon('send')}</a>`);
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${brandIcon('whatsapp')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${brandIcon('mail')}</a>`);
   const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',
@@ -15473,7 +16820,7 @@ document.addEventListener('input', (ev) => {
   // whole board is already in the browser.
   const salesQ = ev.target && ev.target.closest ? ev.target.closest('#salesQ') : null;
   if (salesQ) {
-    S.sales = { ...S.sales, q: String(salesQ.value || '') };
+    S.sales = { ...S.sales, q: String(salesQ.value || ''), limit: 0 };
     const host = $('#view');
     if (host) {
       const live = $('#salesQ');
@@ -15499,7 +16846,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const owner = ev.target && ev.target.closest ? ev.target.closest('[data-act="sales-owner"]') : null;
   if (owner) {
-    S.sales = { ...S.sales, owner: owner.value || '' };
+    S.sales = { ...S.sales, owner: owner.value || '', limit: 0 };
     render();
     return;
   }
@@ -15724,7 +17071,7 @@ function modal(opts) {
       ${opts.body}
       ${opts.plain ? '' : `<div class="form-actions">
         ${opts.footNote ? `<p class="form-foot-note">${opts.footNote}</p>` : ''}
-        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button type="button" class="btn ghost" data-modal-close>${opts.cancelHtml || 'Cancel'}</button>
         <button type="submit" class="btn ${opts.submitClass || 'primary'}">${opts.submitHtml || esc(opts.submit || 'Save')}</button>
       </div>`}
     </form>
@@ -23689,6 +25036,8 @@ const ACTIONS = {
     } catch (e) { toast(e.message, 'err'); }
   },
   'open-order': (el) => openDrawer(el.dataset.id),
+  'profile-order': (el) => { const id = el.dataset.id; closeModal(); openDrawer(id); },
+  'profile-lead': (el) => { const id = el.dataset.id; closeModal(); location.hash = '#/sales'; void loadLead(id); },
   // The attention card opens six rows by default: a dashboard is read standing
   // up, and twelve rows push the shortcuts off the screen. Anyone who wants the
   // rest asks for it.
@@ -24000,15 +25349,16 @@ const ACTIONS = {
   /* ── the sales desk ───────────────────────────────────────── */
   'sales-reload': () => loadSales(true),
   'sales-tab': (el) => {
-    S.sales = { ...S.sales, filter: el.dataset.tab || 'today' };
+    S.sales = { ...S.sales, filter: el.dataset.tab || '', limit: 0 };
     render();
   },
+  'sales-more': () => { S.sales = { ...S.sales, limit: (S.sales.limit || 100) + 100 }; render(); },
   // The list is its own dataset, loaded on demand: opening it is a request, not
   // only a repaint, or the page shows an empty table that reads as a CRM with no
   // customers in it.
   'sales-open': () => {
     S.dash = { ...S.dash, tab: 'desk', member: '' };
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    S.lead = eqNone();
     S.sales = { ...S.sales, filter: 'open' };
     render();
     loadSales();
@@ -24019,7 +25369,7 @@ const ACTIONS = {
     // a tab is leaving the panel - without this it stayed on screen and the tab
     // did nothing anybody could see, which is how a shop gets stuck on a form
     // with no way back to the list.
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+    S.lead = eqNone();
     render();
     // Enquiries is a request, not only a repaint: the list is its own dataset
     // and opening the tab without fetching it drew an empty table, which reads
@@ -24202,105 +25552,99 @@ const ACTIONS = {
   },
   'dash-reload': () => loadDash(true),
   'lead-new': () => {
-    // The form is rendered by the Enquiries tab, including when this button is
-    // pressed from Overview, Pipeline or Members.
     S.dash = { ...S.dash, tab: 'desk', member: '' };
-    S.lead = { id: '__new__', row: null, touches: [], loading: false, error: '', form: null };
+    EQ_OPENER = document.activeElement;   // focus goes back here when the form closes
+    // One key per opened form: Save pressed twice, or retried after a timeout, is one enquiry.
+    S.lead = { ...eqNone(), id: '__new__', form: eqBlank(), key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}` };
     render();
   },
   'lead-open': (el) => loadLead(el.dataset.id),
-  'lead-close': () => {
-    S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-    loadSales(true);
+  'lead-close': () => { eqRequestClose(); },
+  'lead-edit': () => {
+    const L = S.lead;
+    if (!L.row || (L.card && L.card.note.trim() && !confirm('Leave without saving the note?'))) return;
+    S.lead = { ...L, mode: 'edit', form: eqFromRow(L.row), typing: {}, msg: '', card: eqCardOf(L.row) };
     render();
   },
-  'lead-date': (el) => {
-    // The three buttons under the follow-up box write straight into it. They do
-    // not save: the date belongs with the note that explains why, and saving a
-    // date on its own is how a call list fills with dates nobody remembers
-    // agreeing to.
-    const box = document.getElementById('leadNext');
-    if (!box) return;
-    const days = Number(el.dataset.days) || 0;
-    const today = (S.sales && S.sales.today) || todayLocal();
-    const t = Date.parse(today + 'T00:00:00Z');
-    box.value = new Date(t + days * 86400000).toISOString().slice(0, 10);
-    box.focus();
+  'lead-dup-open': (el) => {
+    if (eqDirty() && !confirm('Open the saved enquiry? What you typed here will be lost.')) return;
+    return loadLead(el.dataset.id);
   },
-  'lead-touch': (el) => {
-    void el;
-    const note = (document.getElementById('leadNote') || {}).value || '';
-    const next = (document.getElementById('leadNext') || {}).value || '';
-    const id = S.lead.id;
-    if (!id || id === '__new__') return;
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/touch`, 'POST', { kind: 'call', note, next_on: next }),
-      () => { toast(next ? `Follow-up logged, next on ${next}` : 'Follow-up logged', 'ok', 'Sales'); return loadLead(id); },
-    );
+  'lead-dup-new': (el) => { S.lead.dupOk = el.dataset.id; eqSay(''); eqRefresh(); },
+  'lead-list': (el) => {
+    const k = el.dataset.field;
+    S.lead.typing = { ...(S.lead.typing || {}), [k]: false };
+    eqSet(k === 'source' ? { source: '', campaign: '' } : { [k]: '' });
+    if (S.lead.auto) delete S.lead.auto[k];
+    eqRedraw();
+    eqFocus(k);
   },
+  'lead-pick': (el) => { S.lead.prioSet = true; eqSet({ priority: el.dataset.value }); eqRefresh(); },
+  'lead-parse': () => eqRunParse(),
+  'lead-focus': (el) => eqFocus(el.dataset.field),
+  'lead-suggest': (el) => {
+    const { field, value } = el.dataset;
+    if (field === 'priority') { S.lead.prioSet = true; eqSet({ priority: value }); }
+    else if (field === 'qty') eqSet({ qty: value, unit: '1000' });
+    else {
+      const m = eqMatch(eqForm());
+      if (m) eqSet(m.reuse);
+    }
+    eqRedraw();
+  },
+  'lead-create': () => eqSubmit(),
   'lead-stage': (el) => {
-    const { id, stage } = el.dataset;
-    // `lost` needs a reason, so it opens a small form rather than silently
-    // recording the one thing that teaches the shop nothing.
-    if (stage === 'lost') return leadLostModal(id);
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/stage`, 'POST', { stage }),
-      async (res) => {
-        toast(`${String(stage).replace(/^./, (c) => c.toUpperCase())}${res && res.note ? ' - ' + res.note : ''}`, 'ok', 'Sales');
-        return loadLead(id);
-      },
-    );
+    const C = S.lead.card;
+    if (!C || !S.lead.row) return;
+    if (C.stage !== el.dataset.stage) C.reason = '';
+    C.stage = el.dataset.stage;
+    S.lead.msg = '';
+    syncEnquiryDialog();
   },
-  'lead-save': (el) => {
-    const id = el.dataset.id;
-    const body = readLeadForm();
-    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads`, 'POST', { ...body, id, stage: S.lead.row.stage }),
-      () => { toast('Enquiry saved', 'ok', 'Sales'); return loadLead(id).then(() => loadSales(true)); },
-    );
+  'lead-correct': () => { if (S.lead.card) { S.lead.card.correct = true; syncEnquiryDialog(); } },
+  'lead-day': (el) => {
+    const C = S.lead.card;
+    if (!C) return;
+    C.next_on = eqFuDate(Number(el.dataset.days));
+    S.lead.msg = '';
+    syncEnquiryDialog();
   },
-  'lead-create': () => {
-    const body = readLeadForm();
-    if (!body.prospect) return toast('A lead needs a name', 'warn', 'Sales');
-    return paintThen(
-      () => render(),
-      () => apiWithDelta('/api/leads', 'POST', body),
-      async (res) => {
-        toast(`${res && res.no ? res.no : 'Enquiry'} recorded`, 'ok', 'Sales');
-        S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-        await loadSales(true);
-        return render();
-      },
-    );
-  },
-  'lead-del': (el) => {
+  'lead-follow': () => eqFollow(),
+  'lead-del': async (el) => {
     const { id, name } = el.dataset;
     if (!confirm(`Delete the enquiry from ${name}? Its history goes with it.`)) return;
-    return (() =>
-      paintThen(
-        () => render(),
-        () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE'),
-        async () => {
-          toast('Enquiry deleted', 'warn', 'Sales');
-          S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
-          await loadSales(true);
-          return render();
-        },
-      ))();
+    S.lead.saving = true;
+    render();
+    try {
+      await apiWithDelta(`/api/leads/${encodeURIComponent(id)}`, 'DELETE');
+    } catch (e) { S.lead.saving = false; S.lead.msg = e.message; render(); return; }
+    toast('Enquiry deleted', 'warn', 'Enquiry');
+    S.lead = eqNone();
+    render();
+    await eqSaved();
   },
-  'lead-convert': () => {
+  'lead-convert': async () => {
     const id = S.lead.id;
-    const orderId = ((document.getElementById('leadOrder') || {}).value || '').trim();
-    if (!orderId) return toast('Which order? Type its id.', 'warn', 'Sales');
-    return paintThen(
-      () => render(),
-      () => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId }),
-      () => { toast(`Linked to ${orderId}`, 'ok', 'Sales'); return loadLead(id); },
-    );
+    const orderId = String((S.lead.card || {}).order || '').trim();
+    if (!orderId) { eqSay('Choose the order.'); return; }
+    const L = S.lead;
+    const send = (confirmed) => apiWithDelta(`/api/leads/${encodeURIComponent(id)}/convert`, 'POST', { order_id: orderId, confirm: confirmed });
+    L.saving = true;
+    render();
+    try {
+      await send(false).catch((e) => {
+        if (e.code !== 'other_customer' || !confirm(e.message)) throw e;
+        return send(true);
+      });
+    } catch (e) {
+      L.saving = false;
+      L.msg = e.code === 'other_customer' ? '' : e.message;
+      render();
+      return;
+    }
+    toast(`Linked to ${orderId}`, 'ok', 'Enquiry');
+    await eqSaved();
+    if (S.lead.id === id) await loadLead(id);
   },
   'sales-target': () => salesTargetModal(),
   'quote-reload': () => loadQuotes(true),
@@ -24540,6 +25884,185 @@ const ACTIONS = {
           apply(res); render();
           if (S.open === id) { openDrawer(id, true); void loadNotes(id); }
           toast(onApr ? 'Sent back to Design with your note' : 'Sent back with your note', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  // ── the TDS & BOM phase: part one of Design ─────────────────────────────
+  // Sales opens it and names the designer who carries both parts; the
+  // designer hands it back; Sales verifies their own copy, the customer
+  // passes it - and the days a need-changes costs go into the plan.
+  'tds-start': (el) => {
+    const id = el.dataset.id;
+    const team = stageTeam({ key: 'des', dept: 'Design', label: 'Design & BOM' });
+    if (!team.length) { toast('No designer is available on the Design floor', 'err'); return; }
+    modal({
+      title: 'Start the TDS & BOM',
+      sub: 'Sales opens the first part of Design. The designer you name makes the TDS & BOM and carries MF & Design too - the same hands both parts.',
+      submit: 'Start it',
+      body: `<label class="field"><span>Who makes the TDS & BOM?</span>
+        <select name="sub" required autofocus>${team.map((p) => `<option value="${esc(p.sub)}">${esc(p.name || p.sub)}</option>`).join('')}</select>
+        <small class="sub-line">They get it on their desk, and the Design row carries their name before anything else can assign it.</small></label>`,
+      onSubmit: async (data) => {
+        const sub = String(data.sub || '');
+        if (!sub) { toast('Pick the designer', 'err'); return; }
+        const who = team.find((p) => p.sub === sub);
+        closeModal();
+        const preview = optimistic(() => {
+          previewTds(id, {
+            tds_state: 'building', tds_revision: 1, tds_note: null,
+            tds_sub: sub, tds_name: (who && who.name) || sub, tds_at: S.d.today,
+          });
+          previewStage(id, 'des', { subs: [sub] });
+        });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/start`, 'POST', { sub });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast('TDS & BOM started - the designer has it', 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  'tds-submit': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'sales', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/submit`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Handed to Sales to verify', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  'tds-verify': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'customer', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/verify`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Verified - the customer has it now', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  'tds-pass': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'passed', tds_at: S.d.today }); });
+    try {
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/pass`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('Customer passed - MF & Design begins', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  // Sales answers the queue in one click: the verdict records, the middle
+  // step is answered with it, and MF & Design unlocks - two calls, one
+  // decision, the same designer carries on.
+  'tds-approve': async (el) => {
+    const id = el.dataset.id;
+    el.disabled = true;
+    const o = (S.d.orders || []).find((x) => x.id === id);
+    const fromSales = !!o && o.tds_state === 'sales';
+    const preview = optimistic(() => { previewTds(id, { tds_state: 'passed', tds_at: S.d.today }); });
+    try {
+      if (fromSales) {
+        const v = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/verify`, 'POST', {});
+        apply(v);
+      }
+      const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/pass`, 'POST', {});
+      preview.commit();
+      apply(res); render();
+      if (S.open === id) openDrawer(id, true);
+      toast('TDS & BOM approved - MF & Design begins', 'ok');
+    } catch (e) {
+      preview.rollback();
+      toast(e.message, 'err');
+      el.disabled = false;
+    }
+  },
+  // The days are the point of this dialog: the system asks, the answer is
+  // added to the plan beside hold_days, and every future date moves by them.
+  'tds-changes': (el) => {
+    const { id } = el.dataset;
+    modal({
+      title: 'What needs to change?',
+      sub: 'The designer redoes the TDS & BOM at the next revision. The days you answer are added below - every future date on this order moves by them.',
+      submit: 'Mark need-changes',
+      body: `<label class="field"><span>Points to fix</span>
+        <textarea name="note" rows="4" maxlength="1200" required autofocus
+          placeholder="e.g. BOM row 3 - MS angle 50x50 is missing; drawing shows 6 purlins, quote says 7"></textarea>
+        <small class="sub-line">At least a few words - that note is all the designer gets.</small></label>
+        <label class="field"><span>How many working days will the redo take?</span>
+        <input type="number" name="days" min="0" max="60" step="1" value="0" required inputmode="numeric">
+        <small class="sub-line">0, 1, 2, 3, 4, 5... up to 60. These working days are added to the schedule below.</small></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        const days = Math.trunc(Number(data.days));
+        if (note.length < 3) { toast('Write what needs to change', 'err'); return; }
+        if (!Number.isFinite(days) || days < 0 || days > 60) { toast('Days must be between 0 and 60', 'err'); return; }
+        closeModal();
+        const preview = optimistic(() => { previewTds(id, { tds_state: 'changes', tds_note: note, tds_at: S.d.today }); });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/tds/changes`, 'POST', { note, days });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast(`Revision marked - ${days} working day${days === 1 ? '' : 's'} added to the plan`, 'ok');
+        } catch (e) {
+          preview.rollback();
+          toast(e.message, 'err');
+        }
+      },
+    });
+  },
+  // A late change is Production's call: pause the build for it, or continue
+  // and apply it ahead. Either way the person who asked hears the answer.
+  'late-change-decision': (el) => {
+    const { id, decision } = el.dataset;
+    const accept = decision === 'accept';
+    modal({
+      title: accept ? 'Pause the build for the change?' : 'Continue and apply the change ahead?',
+      sub: accept
+        ? 'Production stops for the change; the person who asked hears that it was accepted.'
+        : 'The current build stands; the change is applied after it. The person who asked hears the answer.',
+      submit: accept ? 'Pause for it' : 'Continue',
+      body: `<label class="field"><span>Note (optional)</span>
+        <textarea name="note" rows="3" maxlength="600"
+          placeholder="e.g. stop the batch - the gutter touches the frame we are bending"></textarea></label>`,
+      onSubmit: async (data) => {
+        const note = String(data.note || '').trim();
+        closeModal();
+        const preview = optimistic(() => { previewLateChange(id, decision, note); });
+        try {
+          const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/late-change/decision`, 'POST', { decision, note });
+          preview.commit();
+          apply(res); render();
+          if (S.open === id) openDrawer(id, true);
+          toast(accept ? 'Production will pause for the change' : 'Production continues - the change applies ahead', 'ok');
         } catch (e) {
           preview.rollback();
           toast(e.message, 'err');
@@ -25360,6 +26883,8 @@ const ACTIONS = {
     refreshAccessCard();
   },
 
+  'deny-login-everyone': () => { applyTick('login', false); refreshAccessCard(); },
+
   // Discard: everything the card is holding goes back to what the record says.
   'discard-access': () => accessDiscardStaged(false),
 
@@ -25821,6 +27346,7 @@ const ACTIONS = {
     }
   },
   notif: () => togglePanel('#notifPanel'),
+  presence: () => { togglePanel('#herePanel'); paintPresence(); },
   // The menu is also the only place the like count is read, so it is read when
   // the menu opens and not on a poll: a heart count is not worth a query a
   // minute for a panel nobody has open.
@@ -26150,7 +27676,7 @@ document.addEventListener('click', async (ev) => {
   if (!fn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  if (!['notif', 'account', 'theme'].includes(el.dataset.act)) closePanels();
+  if (!['notif', 'account', 'theme', 'presence'].includes(el.dataset.act)) closePanels();
   await fn(el);
 });
 
@@ -26172,7 +27698,7 @@ document.addEventListener('focusin', (ev) => {
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest('.pick')) closePicks();
   if (!ev.target.closest('.act-menu')) closeActMenus();
-  if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]')) return;
+  if (ev.target.closest('.popover') || ev.target.closest('[data-act="notif"]') || ev.target.closest('[data-act="account"]') || ev.target.closest('[data-act="presence"]')) return;
   closePanels();
 });
 
@@ -26814,7 +28340,8 @@ window.addEventListener('offline', () => { syncPaint(); });
 // Tab woken up. A browser freezes timers in a hidden tab, so the socket is
 // often dead on return even though the page looks alive.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && S.d) syncRecover('visible');
+  if (document.hidden) sayPresence();     // off everybody's list now, not at a timeout
+  else if (S.d) syncRecover('visible');
 });
 
 function routeFromHash() {
@@ -26867,7 +28394,7 @@ function routeFromHash() {
   // An enquiry panel belongs to the desk. Walking out of it - any other screen in
   // the sidebar - puts it away, so coming back lands on the list rather than on
   // a form somebody had forgotten was open.
-  if (S.view !== 'sales') S.lead = { id: null, row: null, touches: [], loading: false, error: '', form: null };
+  if (S.view !== 'sales') S.lead = eqNone();
   // Every visit to the log is a fresh question. Cached for a whole session, the
   // page answered last week's.
   if (S.view === 'activity') S.activity.dirty = true;
@@ -26904,7 +28431,7 @@ document.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowRight') { ev.preventDefault(); lookStep(1); return; }
     if (ev.key === 'ArrowLeft') { ev.preventDefault(); lookStep(-1); return; }
   }
-  if (ev.key === 'Escape') { closeModal(); closeDrawer(); }
+  if (ev.key === 'Escape' && !document.getElementById('enquiry-portal')) { closePanels(); closeModal(); closeDrawer(); }
   // A single "/" focuses the search box on the screen you are on.
   if (ev.key === '/' && !PLAINTEXT.includes(document.activeElement && document.activeElement.tagName)) {
     const box = $('#q') || $('#custQ');
@@ -26994,6 +28521,68 @@ async function boot() {
 }
 
 if (typeof window !== 'undefined' && document.getElementById('shell')) {
+  let profileLastInteraction = 0, profilePreviousTick = 0, profileSending = false, profileOwner = '';
+  let profileClock = null, profileClockLoading = false, profileClockGeneration = 0;
+  const profilePending = new Map();
+  const profileEligible = (now) => !!(S.d && S.d.me && document.visibilityState === 'visible' && document.hasFocus() && profileLastInteraction && now - profileLastInteraction <= 120000);
+  const syncProfileOwner = () => {
+    const owner = String((S.d && S.d.me && S.d.me.sub) || '');
+    if (owner !== profileOwner) { profilePending.clear(); profilePreviousTick = 0; profileLastInteraction = 0; profileClock = null; profileClockGeneration++; profileOwner = owner; }
+  };
+  const calibrateProfileClock = async () => {
+    if (profileClock || profileClockLoading || !profileOwner) return;
+    const owner = profileOwner, generation = profileClockGeneration, start = performance.now();
+    profileClockLoading = true;
+    try {
+      const response = await api('/api/me/usage-clock');
+      const end = performance.now();
+      if (profileOwner === owner && profileClockGeneration === generation && response.sub === owner && Number.isFinite(response.now) && end - start < 10000) {
+        profileClock = { server: response.now, local: (start + end) / 2 };
+      }
+    } catch { /* Retry while active; do not report using an untrusted clock. */ }
+    finally { profileClockLoading = false; }
+  };
+  const profileServerNow = () => profileClock ? profileClock.server + performance.now() - profileClock.local : null;
+  const noteProfileInteraction = () => { syncProfileOwner(); if (document.visibilityState === 'visible' && document.hasFocus()) { profileLastInteraction = performance.now(); void calibrateProfileClock(); } };
+  const flushProfileUsage = async () => {
+    if (profileSending || !profilePending.size || !profileClock) return;
+    if (!S.d || !S.d.me || String(S.d.me.sub) !== profileOwner) { profilePending.clear(); return; }
+    const nowMinute = Math.floor(profileServerNow() / 60000);
+    for (const minute of profilePending.keys()) if (minute < nowMinute - 2 || minute > nowMinute) profilePending.delete(minute);
+    const minutes = [...profilePending].map(([minute, bits]) => ({ minute, low: bits.low, high: bits.high }));
+    if (!minutes.length) return;
+    const sentOwner = profileOwner;
+    profileSending = true;
+    try {
+      const result = await api('/api/me/active-usage-seconds', 'POST', { minutes }, { keepalive: true });
+      if (profileOwner !== sentOwner) return;
+      for (const sent of (Array.isArray(result.accepted) ? result.accepted : [])) {
+        const bits = profilePending.get(sent.minute);
+        if (!bits) continue;
+        bits.low &= ~sent.low; bits.high &= ~sent.high;
+        if (!bits.low && !bits.high) profilePending.delete(sent.minute);
+      }
+    } catch { /* Retain recent seconds for the next retry, never manufacture missing time. */ }
+    finally { profileSending = false; }
+  };
+  for (const kind of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(kind, noteProfileInteraction, { passive: true });
+  const pauseProfile = () => { profileLastInteraction = 0; profilePreviousTick = 0; void flushProfileUsage(); profileClock = null; profileClockGeneration++; };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') pauseProfile(); });
+  window.addEventListener('blur', pauseProfile);
+  window.addEventListener('pagehide', pauseProfile);
+  setInterval(() => {
+    const now = performance.now();
+    syncProfileOwner();
+    if (profileEligible(now) && !profileClock) void calibrateProfileClock();
+    if (profileEligible(now) && profileClock && profilePreviousTick && now - profilePreviousTick >= 800 && now - profilePreviousTick <= 1500) {
+      const second = Math.floor(profileServerNow() / 1000) - 1, minute = Math.floor(second / 60), index = second % 60;
+      const bits = profilePending.get(minute) || { low: 0, high: 0 };
+      if (index < 30) bits.low |= 1 << index; else bits.high |= 1 << (index - 30);
+      profilePending.set(minute, bits);
+    }
+    profilePreviousTick = profileEligible(now) ? now : 0;
+  }, 1000);
+  setInterval(() => { void flushProfileUsage(); }, 15000);
   try {
     boot().catch((e) => {
       if (typeof window.__arsBootFail === 'function') window.__arsBootFail((e && e.message) || 'The app stopped while starting.');

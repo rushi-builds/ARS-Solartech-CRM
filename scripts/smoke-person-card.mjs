@@ -79,6 +79,17 @@ async function buildPage(me, capabilities, likes = 3) {
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  const originalTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 15000 && fn.name === 'refreshActivity') { window.__refreshProfile = fn; return 912343; }
+    return originalTimeout(fn, ms, ...args);
+  };
+  const originalInterval = window.setInterval.bind(window);
+  window.setInterval = (fn, ms, ...args) => {
+    if (ms === 1000) { window.__profileTick = fn; return 912344; }
+    if (ms === 15000) { window.__profileFlush = fn; return 912345; }
+    return originalInterval(fn, ms, ...args);
+  };
   window.open = () => ({});
   const writes = [];
   window.fetch = async (path, opts = {}) => {
@@ -90,6 +101,16 @@ async function buildPage(me, capabilities, likes = 3) {
     if (url.includes('/api/delta')) {
       return { ok: true, status: 200, json: async () => ({ note: 'delta', revision: '9', seq: 9, changes: {} }) };
     }
+    if (url.endsWith('/profile-work-history') && method === 'GET') {
+      return { ok:true, status:200, json:async () => window.__workData || ({completions: [], leads: [{id:'lead-1', no:'ENQ-1', prospect:'Mohan', open:true}]}) };
+    }
+    if (url.endsWith('/api/orders/P-1/notes') && method === 'GET') {
+      return {ok:true,status:200,json:async () => ({notes:[{created_at:'2026-11-03T12:00:00Z',author_name:'B',body:'second update'},{created_at:'2026-11-01T12:00:00Z',author_name:'A',body:'<unsafe> first update'}]})};
+    }
+    if (url.endsWith('/api/me/usage-clock') && method === 'GET') return { ok:true, status:200, json:async () => ({now:window.__serverNow ?? Date.now(),sub:me.sub}) };
+    if (url.endsWith('/profile-activity') && method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ firstSignIn: OWNER.first_login_at, lastSignIn: OWNER.last_login_at, today: '2026-11-27', days: [{day:'2026-11-27',seconds:window.__activitySeconds ?? 4800}], totalSeconds:window.__activitySeconds ?? 4800 }) };
+    }
     if (url.endsWith('/likes') && method === 'GET') {
       return { ok: true, status: 200, json: async () => ({ ok: true, likes, liked: false }) };
     }
@@ -100,7 +121,8 @@ async function buildPage(me, capabilities, likes = 3) {
     if (method !== 'GET') {
       let body = null;
       try { body = JSON.parse(opts.body || '{}'); } catch { body = null; }
-      writes.push({ url, method, body });
+      writes.push({ url, method, body, keepalive:opts.keepalive });
+      if (url.endsWith('/api/me/active-usage-seconds')) return {ok:true,status:200,json:async () => ({ok:true,accepted:window.__rejectUsage ? [] : body.minutes})};
       // The answer the profile form expects: the row as it now stands.
       const patched = { ...USERS.find((u) => url.endsWith(u.sub)), ...(body || {}) };
       return { ok: true, status: 200, json: async () => ({ ok: true, user: patched, revision: '10' }) };
@@ -124,7 +146,7 @@ const submit = (window, form) => form.dispatchEvent(new window.Event('submit', {
 /* ── 1. the tile, and the card behind it ───────────────────────────────── */
 console.log('a person tile opens that person');
 {
-  const { window } = await buildPage(OWNER, { users: true, settings: true, order: true });
+  const { window } = await buildPage(OWNER, { users: true, settings: true, order: true, profile_activity: true });
   await wait(150);
   await go(window, '#/settings');
   const doc = window.document;
@@ -155,6 +177,16 @@ console.log('a person tile opens that person');
   ok(!/prof-row[^>]*>.{0,80}Last sign-in/i.test(modal.innerHTML),
     'and is not repeated as a row of its own');
   ok(/First sign-in/i.test(text), 'and when they first signed in');
+  ok(/ACTIVE TIME · TODAY\s*1 hr 20 min 0 sec/.test(text) && /Total\s*1 hr 20 min 0 sec/.test(text), 'today and total are visible from recorded usage');
+  ok(!!modal.querySelector('.profile-usage details'), 'usage history is an expandable dropdown');
+  const history = modal.querySelector('.profile-usage details');
+  const summary = history.querySelector('summary');
+  history.open = true; summary.focus();
+  window.__activitySeconds = 4807;
+  window.__refreshProfile(); await wait(20);
+  ok(/1 hr 20 min 7 sec/.test(modal.querySelector('[data-usage-value]').textContent), 'focused history does not freeze today’s usage');
+  ok(history.open && doc.activeElement === summary && summary.isConnected, 'refresh preserves the expanded history and keyboard focus');
+
   ok(!/Member since/i.test(text), 'member since is not a row on this card');
   ok(!!modal.querySelector('.prof2-like'), 'the heart and its count are drawn');
   ok(!!modal.querySelector('.modal-x'), 'and the card closes from a corner X');
@@ -269,6 +301,7 @@ console.log('\nsomebody without the Users power can look, not edit');
   ok(!form.querySelector('[data-act="delete-person"]'), 'and no way to delete anybody');
   ok(!form.querySelector('[data-act="edit-person"]'), 'and no pencil on somebody else');
   ok(!!form.querySelector('[data-act="like-person"]'), 'but the heart is there for everyone');
+  ok(!form.querySelector('[data-profile-activity]') && !/First sign-in|Last sign-in/.test(form.textContent), 'sign-in and usage are hidden without the explicit permission');
   ok(/Owner/.test(form.textContent) && /Management/.test(form.textContent),
     'and the role and department are still readable');
 
@@ -281,6 +314,105 @@ console.log('\nsomebody without the Users power can look, not edit');
   ok(!!selfCard.querySelector('[data-act="edit-person"]'), 'your own card has a pencil');
   ok(!selfCard.querySelector('[data-act="delete-person"]'), 'still without a delete');
   ok(!selfCard.querySelector('[data-act="reset-password"]'), 'and without a reset');
+}
+
+console.log('profile work uses stored ownership and opens the real list');
+{
+  base.orders.push({id:'ORD-A',customer:'Swayamurja Renewable Energy Private Limited',owner_sub:'u2',status:'open',a:{},asg:{des:{sub:'u2',name:'Ravi Kumar'}},verif:{},live:{rag:'GREEN',plan:{},countdown:{}}});
+  base.orders.push({id:'ORD-B',customer:'Beta',owner_sub:'u2',status:'closed',a:{des:'2026-11-27'},asg:{},verif:{des:{sub:'u2',name:'Ravi Kumar'}},live:{rag:'CLOSED',plan:{},countdown:{}}});
+  const {window} = await buildPage(OWNER, {users:true, settings:true, page_orders:true, page_sales:true});
+  await wait(150); await go(window, '#/settings');
+  const doc = window.document;
+  click(window, [...doc.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(120);
+  const form = doc.querySelector('#modalForm');
+  ok(/Ongoing work\s*1/.test(form.textContent) && /Completed work\s*1/.test(form.textContent), 'ongoing and completed work counts come from assignment and recorded completion');
+  ok(!!form.querySelector('[data-act="profile-order"][data-id="ORD-A"]'), 'active count expands to the order');
+  const workList = form.querySelector('.profile-work-list.is-active');
+  const orderLink = form.querySelector('[data-act="profile-order"][data-id="ORD-A"]');
+  ok(!!workList.querySelector('summary .profile-chevron path'), 'work cards have a centred chevron icon');
+  ok(/Swayamurja Renewable Energy Private Limited/.test(orderLink.closest('.profile-entry').textContent), 'long customer names remain complete and accessible');
+  ok(/\.prof2 \.profile-work-list\[open\]\s*\{\s*grid-column:\s*1\s*\/\s*-1/.test(css), 'an expanded card uses the full work grid width');
+  ok(/white-space:\s*normal;\s*overflow:\s*visible/.test(css), 'narrow layouts can show long names without clipping');
+
+  ok(!!form.querySelector('[data-act="profile-lead"][data-id="lead-1"]'), 'sales enquiries are listed from authorized records');
+  ok(/Won enquiries/.test(form.textContent) && /Lost enquiries/.test(form.textContent), 'won and lost enquiries are separate');
+  ok(/Sales owner/.test(form.textContent) && /Not recorded/.test(form.textContent), 'work summary uses recorded fields and honest missing values');
+  base.orders.length = 0;
+}
+
+console.log('profile summaries keep stages, history, outcomes and missing facts honest');
+{
+  const {window} = await buildPage(OWNER, {users:true, settings:true, page_orders:true, page_sales:true, page_production:true, page_qc:true});
+  const person = USERS.find((x) => x.sub === 'u2');
+  base.orders.push({id:'P-1', customer:'Production Client', owner_sub:'u2', status:'open', a:{mat:'2026-11-01',ps:'2026-11-02'}, asg:{ps:{sub:'u2',name:'Ravi Kumar'}}, verif:{ps:{sub:'u2',name:'Ravi Kumar'}}, apr:{}, live:{rag:'GREEN',plan:{},countdown:{}}});
+  window.__workData = {
+    completions: [{id:20,orderId:'P-1',stage:'pf',doneOn:'2026-11-03',at:'2026-11-03T10:00:00Z',actor:'Operator'}],
+    assignments: [{id:10,orderId:'P-1',stage:'ps',at:'2026-11-02T10:00:00Z',actor:'Manager',afterTeam:JSON.stringify([{sub:'u2'}]),beforeTeam:null}],
+    leads: [{id:'LW',no:'ENQ-W',prospect:'Won Customer',stage:'won',open:false,created_at:'2026-11-01T10:00:00Z',closed_at:'2026-11-03'}, {id:'LL',no:'ENQ-L',prospect:'Lost Customer',stage:'lost',open:false,created_at:'2026-11-02T10:00:00Z'}]
+  };
+  await wait(150); await go(window, '#/settings');
+  click(window, [...window.document.querySelectorAll('.person-tile')].find((t) => /Ravi/.test(t.textContent)));
+  await wait(120);
+  const form = window.document.querySelector('#modalForm');
+  const active = form.querySelector('.profile-work-list.is-active');
+  const done = form.querySelector('.profile-work-list.is-complete');
+  ok(/Ongoing work\s*1/.test(active.textContent) && /Completed work\s*1/.test(done.textContent), 'production start is not a second completed task, and a real completion survives a return');
+  ok(/Assignment recorded by\s*Manager/.test(active.textContent) && /Assigned on/.test(active.textContent), 'ongoing work uses the actual assignment event');
+  ok(/Completed on/.test(done.textContent) && /Recorded by\s*Operator/.test(done.textContent), 'completed work exposes the recorded date and actor');
+  ok(/Won enquiries\s*1/.test(form.textContent) && /Lost enquiries\s*1/.test(form.textContent), 'won and lost enquiry outcomes stay separate');
+  ok(!!form.querySelector('[data-profile-notes="order"]') && !!form.querySelector('[data-profile-notes="lead"]'), 'work and enquiries expose notes on demand');
+  const updates = form.querySelector('[data-profile-notes="order"]');
+  updates.open = true;
+  updates.dispatchEvent(new window.Event('toggle')); await wait(30);
+  const timeline = updates.querySelector('.profile-entry-timeline');
+  ok(timeline.textContent.indexOf('first update') < timeline.textContent.indexOf('second update'), 'notes are chronological');
+  ok(timeline.textContent.includes('<unsafe>') && !timeline.querySelector('unsafe'), 'notes are escaped as text');
+
+  ok(/Assignment recorded by\s*Manager/.test(done.textContent), 'Production completion uses the recorded start-stage assignment');
+  ok(/Not recorded/.test(form.textContent), 'missing facts remain unknown');
+  base.orders.length = 0;
+}
+
+console.log('only recent interaction in a visible tab reports active usage');
+{
+  const {window, writes} = await buildPage(EDITOR, {settings:true, order:true});
+  await wait(150);
+  let now = 1000000;
+  window.Date.now = () => now;
+  Object.defineProperty(window.performance, 'now', {configurable:true, value:() => now});
+  window.__serverNow = 2000000; // Browser clock is wrong; seconds must use server time.
+  Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
+  window.document.hasFocus = () => true;
+  const count = () => writes.filter((w) => w.url.endsWith('/api/me/active-usage-seconds')).length;
+  window.__profileTick(); window.__profileFlush(); await wait(10);
+  ok(count() === 0, 'no usage before a user interaction');
+  window.document.dispatchEvent(new window.Event('pointerdown', {bubbles:true}));
+  await wait(10);
+  window.__profileTick(); now += 1000; window.__profileTick();
+  window.__rejectUsage = true;
+  window.__profileFlush(); await wait(10);
+  ok(count() === 1 && writes.at(-1).body.minutes[0].minute === Math.floor(2000000 / 60000), 'visible interaction uses server time even with a skewed device clock');
+  window.__rejectUsage = false;
+  window.__profileFlush(); await wait(10);
+  ok(count() === 2 && writes.at(-1).body.minutes.length === 1, 'unacknowledged seconds are retried');
+  ok(writes.at(-1).keepalive === true, 'activity flush survives page navigation where supported');
+  Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'hidden'});
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
+  ok(count() === 2, 'hidden tab reports no usage');
+  Object.defineProperty(window.document, 'visibilityState', {configurable:true, value:'visible'});
+  window.__profileTick(); window.__profileFlush(); await wait(10);
+  ok(count() === 2, 'returning to tab alone does not count without interaction');
+  window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
+  window.document.hasFocus = () => false;
+  window.dispatchEvent(new window.Event('blur'));
+  now += 1000; window.__profileTick(); window.__profileFlush(); await wait(10);
+  ok(count() === 2, 'unfocused window reports no usage');
+  window.document.hasFocus = () => true;
+  window.document.dispatchEvent(new window.Event('keydown', {bubbles:true}));
+  now += 120001; window.__profileTick(); window.__profileFlush(); await wait(10);
+  ok(count() === 2, 'idle beyond two minutes reports no usage');
 }
 
 /* ── 4b. the like count is a small footnote, and zero is not printed ────── */
@@ -390,8 +522,8 @@ ok(/ALTER TABLE users ADD COLUMN job_title TEXT/.test(schemaSrc)
   'and so are the profile fields');
 // The select list may grow after these (welcome_pending did), so the check is
 // that the card's own columns travel together, not that they are last.
-ok(/created_at, first_login_at, last_login_at/.test(dbSrc),
-  'the row carries them to the card without a second request');
+ok(!/const USER_COLS = '[^']*first_login_at/.test(dbSrc) && /profile-activity/.test(worker),
+  'sign-in dates are fetched through a protected endpoint, not the general roster');
 
 console.log('\nthe server owns what may be edited');
 ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagram\\\.com\$\/i\)/.test(worker)

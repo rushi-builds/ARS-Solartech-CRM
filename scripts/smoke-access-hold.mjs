@@ -344,6 +344,24 @@ console.log('\nAll departments: one job for everybody, written onto every floor'
     'Save writes it into all of them in one request', JSON.stringify(Object.keys(depts)));
 }
 
+console.log('\nEveryone really includes personal and floor overrides');
+{
+  window.eval(`S.d.settings.accessCustom = [{key:'login',label:'Login'}];
+    S.d.settings.accessPeople.u2 = ['login','des'];
+    S.d.settings.accessGrants.u2 = {Store:['login','mat']};
+    S.d.settings.access.editor = [...new Set([...(S.d.settings.access.editor || []), 'login'])];
+    S.accessUI.dept = '__all__'; S.accessUI.sub = ''; S.accessUI.page = 'page_workspace'; render();`);
+  await wait(80);
+  click(card().querySelector('[data-act="deny-login-everyone"]'));
+  const result = JSON.parse(window.eval(`JSON.stringify({people:S.d.settings.accessPeople.u2, grants:S.d.settings.accessGrants.u2.Store, role:S.d.settings.access.editor})`));
+  ok(!result.people.includes('login') && result.people.includes('des'), 'everyone removes Login from a personal override without removing other points');
+  ok(!result.grants.includes('login') && result.grants.includes('mat'), 'everyone removes Login from granted floors without removing other points');
+  ok(!result.role.includes('login'), 'everyone includes role-based and no-department accounts');
+  ok(!!pending(), 'the explicit off action waits for Save');
+  click(card().querySelector('[data-act="discard-access"]'));
+  window.eval("S.d.settings.accessCustom = [];");
+}
+
 console.log('\nthe add box sits where it was asked to: top right, with the page card');
 {
   window.eval("S.accessUI.dept = 'Design'; S.accessUI.sub = ''; S.accessUI.page = 'page_orders'; render();");

@@ -74,7 +74,11 @@ eq(salesCaps(user('sales rep', 'Design')).join(','), 'lead,lfup,lwon',
 eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
   'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
-ok(Object.values(actionsOnly(capabilities(user('manager', 'Design'), A))).every(Boolean), 'a manager still holds every action');
+const managerCaps = actionsOnly(capabilities(user('manager', 'Design'), A));
+ok(Object.entries(managerCaps).every(([key, value]) => key === 'profile_activity' ? !value : value), 'manager holds existing actions, but private profile activity needs a grant');
+ok(can(user('admin', null), 'profile_activity', A, {u1: []}), 'admin retains private profile access');
+ok(!can(user('owner', null), 'profile_activity', A), 'owner does not get private profile activity by default');
+ok(can(user('editor', 'Design'), 'profile_activity', A, {u1: ['profile_activity']}), 'an explicit personal grant works');
 
 console.log('one person can differ from their role');
 const people = { u1: ['mat'] };
@@ -129,9 +133,9 @@ ok(loginAllowed(user('editor', 'Design'), A, {}, []) === true, 'no Login control
 ok(loginAllowed(user('editor', 'Design'), A, {}, LOGIN) === false, 'with Login defined, an unticked editor is turned away');
 ok(loginAllowed(user('editor', 'Design'), withLogin, {}, LOGIN) === true, 'a ticked editor gets in');
 ok(loginAllowed(user('editor', 'Design'), A, { u1: ['login'] }, LOGIN) === true, 'a personal tick is enough');
-ok(loginAllowed(user('owner', null), A, {}, LOGIN) === true, 'the owner is never locked out');
+ok(loginAllowed(user('owner', null), A, {}, LOGIN) === false, 'ordinary owner follows the login tick');
 ok(loginAllowed(user('admin', null), A, {}, LOGIN) === true, 'whoever hands out access always gets in');
-ok(loginAllowed({ ...user('editor', 'Design'), dept: 'Super Admin' }, A, {}, LOGIN) === true, 'so does the Super Admin department');
+ok(loginAllowed({ ...user('editor', 'Design'), dept: 'Super Admin' }, A, {}, LOGIN) === false, 'a department name cannot bypass the login tick');
 ok(loginAllowed(null, A, {}, LOGIN) === false, 'a stranger is still a stranger');
 
 /* ── 2. the screen ───────────────────────────────────────────── */

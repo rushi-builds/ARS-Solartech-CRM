@@ -11,6 +11,7 @@ import {
   ACCESS_ACTIONS,
 } from './plan';
 import { quoteNo, nextQuoteSeq, quoteTotals } from './quote';
+import { leadPriorityOf, leadStageOf } from './sales';
 import { outsideNo, nextOutsideSeq } from './outside';
 
 /** Presets plus any custom job title an admin typed (e.g. "Store Keeper"). */
@@ -94,10 +95,9 @@ export type User = {
 };
 
 /** Every column a User row is built from, so the selects cannot drift apart. */
-// `created_at`, `first_login_at` and `last_login_at` travel with the row so the
-// profile card has its dates without a second request; they are three short
-// strings per person, not three photographs.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, first_login_at, last_login_at, welcome_pending';
+// Sign-in dates are deliberately excluded from general user rows. The protected
+// profile-activity endpoint fetches them only for authorized viewers.
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -350,7 +350,7 @@ function canWithDepts(
   } else {
     // The administrative recovery account retains its connection settings.
     // Owner actions, like everybody else's, follow the stored matrix.
-    if (u.role === 'admin' && ['conn', 'settings', 'users'].includes(String(action))) return true;
+    if (u.role === 'admin' && ['conn', 'settings', 'users', 'profile_activity'].includes(String(action))) return true;
   }
   // Legacy: an account whose department was named "Super Admin" (or ticked
   // dept_admin before roles did this job) still opens the backend Settings, so
@@ -542,36 +542,21 @@ export function grantsFor(
   return base;
 }
 
-/**
- * May this account sign in at all?
- *
- * `login` is the one invented access control the server can enforce by itself,
- * and it is the one an admin is most likely to add: "only the people we tick may
- * even open the CRM". It is deliberately impossible to lock everyone out:
- *   - no `login` control defined means no gate at all,
- *   - the owner is never limited,
- *   - anyone who may hand out access (Users power) always gets in, so the person
- *     who ticks the boxes can never shut themselves out,
- *   - a ticked account gets in, and the tick can be personal or from their role.
- */
+/** Login follows the same personal and multi-department rules as other access.
+ * The Admin role is the recovery account. The deployment's designated root and
+ * the original bootstrap account are handled by the Worker separately. */
 export function loginAllowed(
   u: User | null,
   access?: AccessMap,
   people?: PeopleAccess,
   custom?: { key: string; label: string }[],
   deptAccess?: Record<string, string[]>,
+  grants?: DeptGrants,
 ): boolean {
+  if (!u || !u.active) return false;
   if (!(custom || []).some((d) => d && d.key === 'login')) return true;
-  if (!u) return false;
-  if (u.role === 'owner') return true;
-  // Whoever can change this screen always gets in: the Users power, or the
-  // Super Admin department that owns Access control.
-  if (can(u, 'users', access, people, deptAccess)) return true;
-  if (isDeptSuperAdmin(u)) return true;
-  // The department rules are asked too: a floor that has its own list has
-  // already answered for everybody on it, and answering from the role instead
-  // would hand a door back to a department that shut it.
-  return can(u, 'login', access, people, deptAccess);
+  if (u.role === 'admin') return true;
+  return can(u, 'login', access, people, grantsFor(u, deptAccess, grants));
 }
 
 const nowISO = () => new Date().toISOString();
@@ -621,7 +606,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
         const extras = (upgraded.accessCustom || []).map((entry) => entry.key);
         const hadAccessControl = canEditAccess(owner, upgraded.accessPeople, upgraded.accessDept);
         people[owner.sub] = [...new Set([...existing.filter((key) => !key.startsWith('page_')),
-          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users'), ...extras,
+          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users' && key !== 'profile_activity'), ...extras,
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
@@ -1130,6 +1115,8 @@ export async function updateUser(
 export async function deleteUserAccount(db: D1Database, sub: string): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM profile_usage WHERE sub = ?').bind(sub),
+    db.prepare('DELETE FROM profile_usage_seconds WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM user_likes WHERE from_sub = ? OR to_sub = ?').bind(sub, sub),
     db.prepare('DELETE FROM notification_reads WHERE sub = ?').bind(sub),
     db.prepare('DELETE FROM alerts WHERE sub = ?').bind(sub),
@@ -1307,6 +1294,22 @@ export type OrderRow = {
   approval?: string | null;
   approved_by?: string | null;
   approved_at?: string | null;
+  /**
+   * The two-part Design workflow. See schema.ts 46. `tds_state` NULL means the
+   * order never entered the phase (or predates it) and the rest is absent from
+   * the snapshot; `enrich` drops them the way it drops an order's hold.
+   */
+  tds_state?: string | null;
+  tds_revision?: number | null;
+  tds_note?: string | null;
+  tds_days?: number | null;
+  tds_sub?: string | null;
+  tds_name?: string | null;
+  tds_at?: string | null;
+  tds_by?: string | null;
+  tds_history?: string | null;
+  /** Pending or decided late design change after Production started. JSON. */
+  late_change?: string | null;
   created_at: string;
   created_by: string | null;
   updated_at: string;
@@ -1381,17 +1384,28 @@ export async function setStageApproval(
   to?: string | null,
 ) {
   const at = nowISO();
+  // The round number of a send-back: 1, 2, 3... It moves only when the verdict
+  // is 'changes', never backwards, and the other states leave it alone.
+  let rev: number | null = null;
+  if (state === 'changes') {
+    const prev = await db
+      .prepare('SELECT changes_rev FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(orderId, stage)
+      .first<{ changes_rev?: number | null }>();
+    rev = (Number(prev?.changes_rev) || 0) + 1;
+  }
   await db
     .prepare(
-      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_to, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO order_stages (order_id, stage, approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET approval_state = excluded.approval_state,
          changes_note = excluded.changes_note, changes_by = excluded.changes_by,
          changes_at = excluded.changes_at, changes_to = excluded.changes_to,
+         changes_rev = COALESCE(excluded.changes_rev, order_stages.changes_rev),
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
     .bind(orderId, stage, state, note, by, state === 'changes' ? at : null,
-      state === 'changes' ? (to || null) : null, by || 'system', at)
+      state === 'changes' ? (to || null) : null, rev, by || 'system', at)
     .run();
 }
 
@@ -1419,6 +1433,8 @@ export type StageRow = {
   changes_by?: string | null;
   changes_at?: string | null;
   changes_to?: string | null;
+  /** Which round of send-back this verdict is: 1, 2, 3... */
+  changes_rev?: number | null;
   /** Set while the step is on hold; the note says why. */
   hold_at?: string | null;
   hold_by?: string | null;
@@ -1433,6 +1449,8 @@ export type StageApproval = {
   at: string | null;
   /** A single responsible designer selected for a Design change request. */
   to?: string | null;
+  /** The round this send-back is: 1, 2, 3... Named on every screen. */
+  rev?: number | null;
 };
 
 /**
@@ -1478,8 +1496,7 @@ export function readAssignees(r: {
 
 export async function listStageRows(db: D1Database): Promise<StageRow[]> {
   const { results } = await db
-    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_to, hold_at, hold_by, hold_note FROM order_stages')
-    .all<StageRow>();
+    .prepare('SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name, approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, hold_at, hold_by, hold_note FROM order_stages')    .all<StageRow>();
   // Same defence as listOrderRows: a legacy stage date is ignored, not fatal.
   return (results || []).map((r) => {
     if (r.actual_date && !validDate(r.actual_date)) r.actual_date = null;
@@ -1506,7 +1523,7 @@ export async function listStagesForOrders(db: D1Database, ids: string[]): Promis
   const { results } = await db
     .prepare(
       `SELECT order_id, stage, actual_date, planned_date, assigned_sub, assigned_name, assigned_list, done_sub, done_name,
-              approval_state, changes_note, changes_by, changes_at, changes_to, hold_at, hold_by, hold_note
+              approval_state, changes_note, changes_by, changes_at, changes_to, changes_rev, hold_at, hold_by, hold_note
          FROM order_stages WHERE order_id IN (${inList(wanted)})`,
     )
     .bind(...wanted)
@@ -1607,7 +1624,7 @@ export function enrich(
         by: r.changes_by || null,
         at: r.changes_at || null,
         to: r.changes_to || null,
-      };
+        rev: r.changes_rev || null,      };
     }
     // A hold is read before the date check: the step is still open, and this is
     // the reason it is not moving.
@@ -1640,6 +1657,31 @@ export function enrich(
       delete row.hold_note;
     }
     if (!row.hold_days) delete row.hold_days;
+    // The TDS & BOM phase travels only when there is one. An order that never
+    // entered it (or predates the flow) pays nothing for its ten columns in a
+    // snapshot that carries the whole book - tds_state is the anchor, the way
+    // hold_at is for a hold. A pending late change likewise rides only while
+    // it is pending or decided; a row that has never had one carries none.
+    if (!row.tds_state) {
+      delete row.tds_state;
+      delete row.tds_revision;
+      delete row.tds_note;
+      delete row.tds_days;
+      delete row.tds_sub;
+      delete row.tds_name;
+      delete row.tds_at;
+      delete row.tds_by;
+      delete row.tds_history;
+    } else {
+      if (!row.tds_note) delete row.tds_note;
+      if (!row.tds_sub) delete row.tds_sub;
+      if (!row.tds_name) delete row.tds_name;
+      if (!row.tds_at) delete row.tds_at;
+      if (!row.tds_by) delete row.tds_by;
+      if (!row.tds_history) delete row.tds_history;
+      if (!row.tds_days) delete row.tds_days;
+    }
+    if (!row.late_change) delete row.late_change;
     return {
       ...row,
       a,
@@ -1746,16 +1788,30 @@ export async function setStage(
   by: string,
   doneName: string | null = null,
 ) {
-  await db
-    .prepare(
+  const at = nowISO();
+  const update = db.prepare(
       `INSERT INTO order_stages (order_id, stage, actual_date, planned_date, done_sub, done_name, updated_by, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET actual_date = excluded.actual_date,
          planned_date = excluded.planned_date, done_sub = excluded.done_sub,
          done_name = excluded.done_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    )
-    .bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, nowISO())
-    .run();
+    ).bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, at);
+  const stageAction = stage === 'des' || stage === 'apr' ? 'design_stage_history' : 'work_stage_history';
+  // Keep the last state before replacing it. Batch commits the audit entry and
+  // the stage write together; a retry with no date change adds no duplicate.
+  const history = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', actual_date, 'after', ?, 'team', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_list END,
+                  'assigned_sub', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_sub END, 'assigned_name', CASE WHEN ? = 'pf' AND assigned_list IS NULL AND assigned_sub IS NULL THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE assigned_name END)
+    FROM order_stages WHERE order_id = ? AND stage = ? AND actual_date IS NOT ?`)
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, orderId, stage, actualDate);
+  // A first completion may have no stage row yet (e.g. legacy imports).
+  const first = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, ?,
+      json_object('stage', ?, 'before', NULL, 'after', ?, 'team', CASE WHEN ? = 'pf' THEN (SELECT assigned_list FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_sub', CASE WHEN ? = 'pf' THEN (SELECT assigned_sub FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END, 'assigned_name', CASE WHEN ? = 'pf' THEN (SELECT assigned_name FROM order_stages WHERE order_id = ? AND stage = 'ps') ELSE NULL END)
+    WHERE ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ?)`)
+    .bind(at, by, by, orderId, stageAction, stage, actualDate, stage, orderId, stage, orderId, stage, orderId, actualDate, orderId, stage);
+  await db.batch([history, first, update]);
 }
 
 /**
@@ -1771,6 +1827,7 @@ export async function assignStage(
   stage: StageKey,
   people: StageAssignee[],
   by?: string | null,
+  source?: { offeredAt: string | null; offeredBy: string | null },
 ) {
   const list: StageAssignee[] = [];
   for (const p of people || []) {
@@ -1778,24 +1835,29 @@ export async function assignStage(
     list.push({ sub: p.sub, name: p.name || null });
   }
   const first = list[0] || null;
-  await db
-    .prepare(
+  const at = nowISO();
+  const next = list.length ? JSON.stringify(list) : null;
+  const update = db.prepare(
       `INSERT INTO order_stages (order_id, stage, assigned_sub, assigned_name, assigned_list, updated_by, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(order_id, stage) DO UPDATE SET assigned_sub = excluded.assigned_sub,
          assigned_name = excluded.assigned_name, assigned_list = excluded.assigned_list,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    )
-    .bind(
-      orderId,
-      stage,
-      first ? first.sub : null,
-      first ? first.name : null,
-      list.length ? JSON.stringify(list) : null,
-      by || null,
-      nowISO(),
-    )
-    .run();
+    ).bind(orderId, stage, first ? first.sub : null, first ? first.name : null, next, by || null, at);
+  // Record old and new assignment identities, not just a display name, before
+  // replacing the current team. This includes intake, transfer and auto-assign.
+  const history = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'work_team_history',
+      json_object('stage', ?, 'before', assigned_list, 'before_sub', assigned_sub, 'before_name', assigned_name, 'after', ?, 'offered_at', ?, 'offered_by', (SELECT name FROM users WHERE sub = ?))
+    FROM order_stages WHERE order_id = ? AND stage = ?
+      AND (assigned_list IS NOT ? OR assigned_sub IS NOT ?)`)
+    .bind(at, by || null, by || null, orderId, stage, next, source?.offeredAt || null, source?.offeredBy || null, orderId, stage, next, first ? first.sub : null);
+  const firstHistory = db.prepare(`INSERT INTO events (at, actor_sub, actor_name, entity, entity_id, action, detail)
+    SELECT ?, ?, (SELECT name FROM users WHERE sub = ?), 'order', ?, 'work_team_history',
+      json_object('stage', ?, 'before', NULL, 'after', ?, 'offered_at', ?, 'offered_by', (SELECT name FROM users WHERE sub = ?))
+    WHERE ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_stages WHERE order_id = ? AND stage = ?)`)
+    .bind(at, by || null, by || null, orderId, stage, next, source?.offeredAt || null, source?.offeredBy || null, next, orderId, stage);
+  await db.batch([history, firstHistory, update]);
 }
 
 // ------------------------------------------------------- work requests
@@ -2552,7 +2614,8 @@ export type EventFilter = {
 export async function listEvents(db: D1Database, limitOrFilter: number | EventFilter = 200) {
   const f: EventFilter = typeof limitOrFilter === 'number' ? { limit: limitOrFilter } : limitOrFilter || {};
   const limit = Math.min(500, Math.max(1, Number(f.limit) || 200));
-  const where: string[] = [];
+  // Structured profile snapshots are internal evidence, not duplicate activity cards.
+  const where: string[] = ["action NOT IN ('work_team_history', 'work_stage_history', 'design_stage_history')"];
   const args: any[] = [];
   if (f.entity) { where.push('entity = ?'); args.push(f.entity); }
   if (f.actor) { where.push('actor_sub = ?'); args.push(f.actor); }
@@ -3036,9 +3099,11 @@ export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
  * Read from the audit trail, which is already written on every act - a stage
  * done, a note added, an assignment changed. That makes "nothing has happened
  * for six days" a fact the shop already has, rather than a number somebody has
- * to remember to update. One grouped query, not one per order.
+ * to remember to update. One small summary read for the whole book.
  */
 export async function lastActivityByOrder(db: D1Database): Promise<Map<string, string>> {
+  // One append-maintained summary row per order replaces a scan, sort or
+  // correlated read of the full audit trail on each snapshot.
   const { results } = await db
     .prepare('SELECT order_id AS entity_id, at FROM order_activity')
     .all<{ entity_id: string; at: string }>();
@@ -3870,6 +3935,13 @@ export type LeadRow = {
   created_by: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  rev: number;
+  follow_up_time: string | null;
+  rate_kw: number | null;
+  rate_kg: number | null;
+  enquiry_on: string | null;
+  prev_lead_id: string | null;
+  client_key: string | null;
 };
 
 const LEAD_COLS = [
@@ -3885,17 +3957,14 @@ const LEAD_COLS = [
   // Written by the intake route; a lead typed by hand leaves them null.
   'channel', 'external_id', 'last_inbound_at',
   'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'follow_up_time',
+  'structure_type', 'mt', 'coating',
+  'rate_kw', 'rate_kg', 'enquiry_on', 'prev_lead_id', 'client_key',
 ];
 
-/** Lead numbers are sequential and read as LD-001. */
-export function nextLeadNo(rows: Array<{ no?: string | null }>): string {
-  let max = 0;
-  for (const r of rows) {
-    const m = /^LD-(\d+)$/.exec(String(r.no || ''));
-    if (m) max = Math.max(max, Number(m[1]));
-  }
-  return `LD-${String(max + 1).padStart(3, '0')}`;
-}
+/** Old words read as today's: a retired stage, and Hot / Warm / Cold. */
+const readLead = (row: LeadRow): LeadRow => ({
+  ...row, stage: leadStageOf(row.stage) || 'new', priority: leadPriorityOf((row as any).priority),
+} as LeadRow);
 
 /**
  * Every lead, newest enquiry first.
@@ -3910,18 +3979,22 @@ export async function listLeads(db: D1Database, opts?: { stage?: string; owner?:
   let sql = 'SELECT * FROM leads';
   const binds: any[] = [];
   const where: string[] = [];
-  if (opts && opts.stage) { where.push('stage = ?'); binds.push(opts.stage); }
+  if (opts && opts.stage) {
+    // Rows still carrying the retired stage belong to the one that replaced it.
+    where.push(opts.stage === 'contacted' ? "stage IN (?, 'measured')" : 'stage = ?');
+    binds.push(opts.stage);
+  }
   if (opts && opts.owner) { where.push('owner_sub = ?'); binds.push(opts.owner); }
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
   sql += ' ORDER BY created_at DESC';
   const stmt = binds.length ? db.prepare(sql).bind(...binds) : db.prepare(sql);
   const res = await stmt.all<LeadRow>();
-  return (res.results || []) as LeadRow[];
+  return ((res.results || []) as LeadRow[]).map(readLead);
 }
 
 export async function getLead(db: D1Database, id: string): Promise<LeadRow | null> {
   const row = await db.prepare('SELECT * FROM leads WHERE id = ?').bind(id).first<LeadRow>();
-  return row || null;
+  return row ? readLead(row) : null;
 }
 
 /** One row per time somebody touched the lead, oldest first - it is read as a story. */
@@ -3935,123 +4008,146 @@ export async function listLeadTouches(db: D1Database, leadId: string): Promise<A
   return (res.results || []) as any[];
 }
 
-export async function addLeadTouch(
-  db: D1Database,
-  input: {
-    leadId: string; kind: string; stage?: string | null;
-    note?: string | null; nextOn?: string | null;
-    bySub?: string | null; byName?: string | null; at?: string;
-  },
-): Promise<string> {
-  const id = `LT-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  await db.prepare(
-    `INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    id, input.leadId, input.at || nowISO(), input.kind,
-    input.stage || null,
-    input.note ? String(input.note).slice(0, 2000) : null,
-    input.bySub || null, input.byName || null,
-    input.nextOn ? String(input.nextOn).slice(0, 10) : null,
-  ).run();
-  return id;
-}
+/** One line of history, written in the same act as the change it describes. */
+export type LeadTouchInput = {
+  kind: string; stage?: string | null; note?: string | null; nextOn?: string | null;
+  bySub?: string | null; byName?: string | null;
+};
 
-/**
- * Save a lead, whether it is new or one being edited.
- *
- * `keepNo` is the important argument. A lead already saved keeps its number
- * forever: the number is what a person says on the phone, and the only thing
- * worse than a duplicate number is a number that changes under somebody who has
- * already written it on a pad.
- */
-export async function saveLead(
-  db: D1Database,
-  input: Record<string, any>,
-  by: string,
-): Promise<{ id: string; no: string; created: boolean } | null> {
-  const prospect = String(input.prospect || '').trim();
-  if (!prospect) return null;
+export type LeadSave =
+  | { ok: true; id: string; no: string; created: boolean; changed: string[] }
+  | { ok: false; why: 'no_name' | 'missing' | 'stale' | 'order_taken'; lead?: LeadRow | null };
 
-  const num = (v: any, min = 0) => {
+/** Values as they are stored: trimmed, bounded, and null instead of an empty string. */
+function leadValues(input: Record<string, any>): Record<string, any> {
+  const text = (max: number) => (v: any) => {
+    const t = v === null || v === undefined ? '' : String(v).trim();
+    return t ? t.slice(0, max) : null;
+  };
+  const num = (v: any) => {
     if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
-    if (!Number.isFinite(n)) return null;
-    return Math.max(min, Math.round(n * 100) / 100);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : null;
   };
   const date = (v: any) => {
     const d = String(v || '').slice(0, 10);
     return validDate(d) ? d : null;
   };
-  const text = (v: any, max = 200) => {
-    const t = v === null || v === undefined ? '' : String(v).trim();
-    return t ? t.slice(0, max) : null;
+  const SHAPE: Record<string, (v: any) => any> = {
+    prospect: text(160), customer_id: text(80), project: text(200), site: text(240),
+    stage: text(20), source: text(40), owner_sub: text(80), owner_name: text(120), from_sub: text(80),
+    phone: text(40), email: text(160), contact: text(120), kwp: num, value: num,
+    quote_id: text(80), order_id: text(80), follow_up_on: date, last_touch_at: date,
+    lost_reason: text(40), lost_note: text(1000), notes: text(4000), response_days: num, closed_at: date,
+    channel: text(24), external_id: text(160), last_inbound_at: text(30),
+    whatsapp: text(40), city: text(160), campaign: text(160), segment: text(80),
+    priority: (v) => leadPriorityOf(text(40)(v)), monthly_bill: num, follow_up_time: text(5),
+    structure_type: text(80), mt: num, coating: text(40),
+    rate_kw: num, rate_kg: num, enquiry_on: date, prev_lead_id: text(80), client_key: text(200),
   };
+  const out: Record<string, any> = {};
+  for (const k of LEAD_COLS) if (input[k] !== undefined) out[k] = SHAPE[k](input[k]);
+  return out;
+}
 
-  const id = input.id ? String(input.id) : `L-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const existing = await getLead(db, id);
-  // Update forms and integrations send only fields they own. Preserve everything
-  // else, including source attribution, rather than erasing it on every edit.
-  if (existing) input = { ...existing, ...input };
-  const no = existing ? existing.no : nextLeadNo(await listLeads(db));
+const newLeadId = (head: string) => `${head}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+function touchBinds(leadId: string, t: LeadTouchInput, at: string) {
+  return [newLeadId('LT'), leadId, at, t.kind, t.stage || null,
+    t.note ? String(t.note).slice(0, 2000) : null, t.bySub || null, t.byName || null,
+    t.nextOn ? String(t.nextOn).slice(0, 10) : null];
+}
+const TOUCH_INTO = 'INSERT INTO lead_touches (id, lead_id, at, kind, stage, note, by_sub, by_name, next_on)';
+
+/**
+ * Add an enquiry.
+ *
+ * The number, the row and its first line of history are one batch, which D1 runs
+ * as one transaction. The number comes from a counter that only goes up, taken
+ * inside that transaction, so two people saving together cannot be given the same
+ * one and a deleted enquiry's number is never given to somebody else.
+ */
+export async function createLead(
+  db: D1Database, input: Record<string, any>, by: string, touch?: LeadTouchInput,
+): Promise<LeadSave> {
+  const cols = leadValues(input);
+  if (!cols.prospect) return { ok: false, why: 'no_name' };
+  if (!cols.stage) cols.stage = 'new';
   const at = nowISO();
+  if (cols.stage === 'won' || cols.stage === 'lost' || cols.stage === 'closed') cols.closed_at = cols.closed_at || at.slice(0, 10);
+  const id = newLeadId('L');
+  const key = cols.client_key || null;
+  const free = '(?1 IS NULL OR NOT EXISTS (SELECT 1 FROM leads WHERE client_key = ?1))';
+  const keys = Object.keys(cols);
+  await db.batch([
+    db.prepare(
+      `INSERT INTO lead_numbers (id, n)
+       SELECT 1, 1 + COALESCE((SELECT MAX(CAST(substr(no, 4) AS INTEGER)) FROM leads WHERE no LIKE 'LD-%'), 0) WHERE ${free}
+       ON CONFLICT(id) DO UPDATE SET n = MAX(lead_numbers.n + 1, excluded.n)`,
+    ).bind(key),
+    db.prepare(
+      `INSERT INTO leads (id, no, ${keys.join(', ')}, created_at, created_by)
+       SELECT ?2, (SELECT printf('LD-%03d', n) FROM lead_numbers WHERE id = 1), ${keys.map((_, i) => `?${i + 5}`).join(', ')}, ?3, ?4 WHERE ${free}`,
+    ).bind(key, id, at, by, ...keys.map((k) => cols[k])),
+    ...(touch ? [db.prepare(
+      `${TOUCH_INTO} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leads WHERE id = ?)`,
+    ).bind(...touchBinds(id, touch, at), id)] : []),
+  ]);
+  const made = await db.prepare('SELECT id, no FROM leads WHERE id = ?').bind(id).first<{ id: string; no: string }>();
+  if (made) return { ok: true, id: made.id, no: made.no, created: true, changed: keys };
+  const first = await db.prepare('SELECT id, no FROM leads WHERE client_key = ?').bind(key).first<{ id: string; no: string }>();
+  return first ? { ok: true, id: first.id, no: first.no, created: false, changed: [] } : { ok: false, why: 'missing' };
+}
 
-  const stage = ['new', 'contacted', 'measured', 'quoted', 'won', 'lost'].includes(String(input.stage))
-    ? String(input.stage)
-    : (existing ? existing.stage : 'new');
-
-  const cols: Record<string, any> = {
-    prospect: prospect.slice(0, 160),
-    customer_id: text(input.customer_id, 80),
-    project: text(input.project, 200),
-    site: text(input.site, 240),
-    stage,
-    source: text(input.source, 40),
-    owner_sub: text(input.owner_sub, 80),
-    owner_name: text(input.owner_name, 120),
-    from_sub: text(input.from_sub, 80),
-    phone: text(input.phone, 40),
-    email: text(input.email, 160),
-    contact: text(input.contact, 120),
-    kwp: num(input.kwp),
-    value: num(input.value),
-    quote_id: text(input.quote_id, 80),
-    order_id: text(input.order_id, 80),
-    follow_up_on: date(input.follow_up_on),
-    last_touch_at: date(input.last_touch_at),
-    // A reason and its note only mean anything on a lost lead. Writing them on a
-    // live one and leaving them there is how a won deal carries "rate too high"
-    // into next month's report.
-    lost_reason: stage === 'lost' ? text(input.lost_reason, 40) : null,
-    lost_note: stage === 'lost' ? text(input.lost_note, 1000) : null,
-    notes: text(input.notes, 4000),
-    response_days: num(input.response_days),
-    channel: text(input.channel, 24),
-    external_id: text(input.external_id, 160),
-    last_inbound_at: text(input.last_inbound_at, 30),
-    // Partial updates (including stage moves and incoming messages) must not
-    // erase details they did not send. An explicit empty value clears them.
-    whatsapp: text(input.whatsapp === undefined ? (existing as any)?.whatsapp : input.whatsapp, 40),
-    city: text(input.city === undefined ? (existing as any)?.city : input.city, 160),
-    campaign: text(input.campaign === undefined ? (existing as any)?.campaign : input.campaign, 160),
-    segment: text(input.segment === undefined ? (existing as any)?.segment : input.segment, 80),
-    priority: text(input.priority === undefined ? (existing as any)?.priority : input.priority, 40),
-    monthly_bill: num(input.monthly_bill === undefined ? (existing as any)?.monthly_bill : input.monthly_bill),
-    follow_up_time: text(input.follow_up_time === undefined ? (existing as any)?.follow_up_time : input.follow_up_time, 5),
-    closed_at: stage === 'won' || stage === 'lost' ? date(input.closed_at) || (existing && existing.closed_at) || at.slice(0, 10) : null,
-  };
-
-  if (existing) {
-    await db.prepare(
-      `UPDATE leads SET ${LEAD_COLS.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`,
-    ).bind(...LEAD_COLS.map((k) => cols[k]), at, by, id).run();
-  } else {
-    await db.prepare(
-      `INSERT INTO leads (id, no, ${LEAD_COLS.join(', ')}, created_at, created_by)
-       VALUES (?, ?, ${LEAD_COLS.map(() => '?').join(', ')}, ?, ?)`,
-    ).bind(id, no, ...LEAD_COLS.map((k) => cols[k]), at, by).run();
+/**
+ * Change an enquiry: only the fields that differ, only if nobody else got there first.
+ *
+ * `patch` is handed the row as it is now and says what should change. `rev` is the
+ * version the person was looking at; when it is given and the row has moved on the
+ * answer is `stale` and nothing is written. Without it the change is applied to
+ * whatever is there now, and tried again if somebody writes in between.
+ *
+ * The history line goes in the same batch and is guarded by the same version, and
+ * it is written first: both statements then see the same row, so there is never a
+ * line for a change that did not happen, or a change without its line.
+ */
+export async function updateLead(
+  db: D1Database, id: string, by: string,
+  patch: (now: LeadRow) => { set: Record<string, any>; touch?: LeadTouchInput | null },
+  opts: { rev?: number | null } = {},
+): Promise<LeadSave> {
+  for (let tries = 0; tries < 6; tries += 1) {
+    const now = await getLead(db, id);
+    if (!now) return { ok: false, why: 'missing' };
+    if (opts.rev && Number(opts.rev) !== Number(now.rev)) return { ok: false, why: 'stale', lead: now };
+    const { set, touch } = patch(now);
+    const cols = leadValues(set);
+    if (cols.prospect === null) return { ok: false, why: 'no_name' };
+    const changed = Object.keys(cols).filter((k) => (cols[k] ?? null) !== ((now as any)[k] ?? null));
+    if (!changed.length && !touch) return { ok: true, id, no: now.no, created: false, changed };
+    const at = nowISO();
+    // A logged call is not a change anybody can overwrite, so it does not make an
+    // open form stale.
+    const bump = changed.some((k) => k !== 'last_touch_at' && k !== 'last_inbound_at') ? 1 : 0;
+    const order = changed.includes('order_id') && cols.order_id ? cols.order_id : null;
+    const guard = `id = ? AND rev = ?${order ? ' AND NOT EXISTS (SELECT 1 FROM leads AS o WHERE o.order_id = ? AND o.id <> ?)' : ''}`;
+    const guardBinds = [id, now.rev, ...(order ? [order, id] : [])];
+    const write = db.prepare(
+      `UPDATE leads SET ${[...changed.map((k) => `${k} = ?`), `rev = rev + ${bump}`, 'updated_at = ?', 'updated_by = ?'].join(', ')} WHERE ${guard}`,
+    ).bind(...changed.map((k) => cols[k]), at, by, ...guardBinds);
+    const res = await db.batch([
+      ...(touch ? [db.prepare(`${TOUCH_INTO} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM leads WHERE ${guard})`)
+        .bind(...touchBinds(id, touch, at), ...guardBinds)] : []),
+      write,
+    ]);
+    if (Number(res[res.length - 1]?.meta?.changes) > 0) return { ok: true, id, no: now.no, created: false, changed };
+    if (order) {
+      const taken = await db.prepare('SELECT 1 AS x FROM leads WHERE order_id = ? AND id <> ?').bind(order, id).first();
+      if (taken) return { ok: false, why: 'order_taken' };
+    }
+    if (opts.rev) return { ok: false, why: 'stale', lead: await getLead(db, id) };
   }
-  return { id, no, created: !existing };
+  return { ok: false, why: 'stale', lead: await getLead(db, id) };
 }
 
 // ------------------------------------------------------------------ connections
@@ -4165,9 +4261,10 @@ export async function listIntake(db: D1Database, limit = 40): Promise<IntakeRow[
 }
 
 export async function deleteLead(db: D1Database, id: string): Promise<boolean> {
-  await db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM leads WHERE id = ?').bind(id).run();
-  return true;
+  await db.batch([
+    db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id),
+    db.prepare('DELETE FROM leads WHERE id = ?').bind(id),
+  ]);
 }
 
 /** Every month's target for everybody, so the screen can show a person and the shop. */

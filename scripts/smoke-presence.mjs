@@ -91,9 +91,8 @@ try {
   ok(FakeSocket.last.readyState === 1, 'and the socket is open');
 
   /* ── nothing is open yet: a heartbeat must not invent an order ── */
-  // Reach the heartbeat without waiting 30 seconds by closing and reopening the
-  // socket - `onopen` restarts the interval, and the timer is what we inspect.
-  ok(sent.length === 0, 'no heartbeat is sent before the interval fires');
+  const said = () => sent.map((m) => (typeof m === 'string' ? JSON.parse(m) : m)).filter((m) => m.t === 'ping');
+  ok(said().length >= 1 && said().every((m) => !m.orderId), 'the tab says where it is as soon as it connects, and claims no order', JSON.stringify(said()));
 
   /* ── open an order, then read what the app would publish ── */
   window.location.hash = '#/orders';
@@ -132,6 +131,10 @@ try {
   ok(probe.openType === 'string', 'S.open holds the order id as a string', `is ${probe.openType}`);
   ok(probe.openValue === 'ARS-2627-001', 'and it is the order that was opened', String(probe.openValue));
   ok(probe.fnExists, 'the app exposes presencePayload()');
+  ok(said().at(-1).orderId === 'ARS-2627-001', 'and the room was told the moment it opened, not at the next heartbeat');
+  const quiet = said().length;
+  window.eval('render(); render();');
+  ok(said().length === quiet, 'a repaint that changes nothing sends nothing', `${quiet} then ${said().length}`);
   ok(probe.asBuilt === 'ARS-2627-001',
     'the app\'s own payload resolves to that id', `${probe.asBuilt} from ${probe.raw}`);
   ok(probe.asBuilt !== 'undefined' && probe.asBuilt !== undefined,

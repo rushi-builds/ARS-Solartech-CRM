@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>New enquiry form - preview</title>
+<!-- A design to discuss, not the app: nothing here saves. Colours are the app's own light-theme tokens. -->
+<style>
+:root{--bg:#f4f2ee;--surface:#fff;--surface-2:#f8f7f4;--line:#e7e3dc;--line-2:#d8d2c8;--text:#171410;--text-2:#4a443a;--text-3:#726a5c;
+ --accent:#e8940f;--accent-ink:#1d1405;--accent-soft:rgba(232,148,15,.13);--accent-line:rgba(196,126,12,.4);--accent-text:#8f5600;
+ --ok:#0f9d69;--ok-fill:#eff9f4;--ok-line:#a9dcc6;--ok-ink:#0a7b51;--bad:#d13b32;--bad-fill:#fdf1f0;--bad-line:#ecb4b0;--bad-ink:#ab2a22}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 Roboto,"Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the page behind */
+.page{max-width:1080px;margin:0 auto;padding:24px}
+.tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px;min-height:52px}
+.tab{border:0;background:none;padding:14px 12px;color:var(--text-3);font-weight:500;white-space:nowrap}
+.tab.on{color:var(--text);box-shadow:0 -2px 0 var(--accent) inset}
+.new{margin-left:auto;min-height:40px}
+.listcard{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;color:var(--text-3)}.none0{padding:56px 24px;text-align:center}
+.btn{border:1px solid var(--line-2);background:var(--surface);border-radius:10px;min-height:42px;padding:0 16px;font-weight:550;white-space:nowrap}
+.btn:hover{border-color:var(--text-3)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
+.btn.pri:hover{filter:brightness(1.05)}
+.btn.quiet{border-color:transparent;background:none;color:var(--text-2)}
+[hidden]{display:none!important}
+
+/* the sheet */
+.scrim{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(32,27,18,.42)}
+.sheet{width:min(784px,100%);max-height:calc(100dvh - 32px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--surface);border-radius:18px;
+ box-shadow:0 30px 70px -30px rgba(24,20,12,.5);overflow:hidden}
+.head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 12px 22px;border-bottom:1px solid var(--line)}
+.head h1{margin:0;font-size:18px;font-weight:650;letter-spacing:-.015em}
+.x{width:40px;height:40px;border:0;border-radius:10px;background:none;color:var(--text-3);display:grid;place-items:center}
+.x:hover{background:var(--surface-2);color:var(--text)}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 244px;min-height:0;overflow-y:auto}
+.form{padding:14px 22px 16px;display:grid;gap:14px;min-width:0}
+.side{border-left:1px solid var(--line);background:var(--surface-2);padding:16px}
+.sidein{position:sticky;top:16px;display:grid;gap:12px}
+
+.paste{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.paste textarea{height:58px;resize:none;padding:9px 12px;line-height:1.4}
+.paste .btn{height:58px}
+.pastefoot{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12.5px;color:var(--text-3)}
+.link{border:0;background:none;padding:0;color:var(--accent-text);font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{padding:0;margin:0 0 6px;font-size:14px;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px 12px}
+.tip{grid-column:1/-1;margin-top:-4px;font-size:12.5px;color:var(--text-3)}
+.f{grid-column:span 3;min-width:0}.f.t{grid-column:span 2}.f.w{grid-column:1/-1}
+.f>label,.f>.lab{display:block;margin-bottom:4px;font-size:12.5px;font-weight:500;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f em{font-style:normal;font-weight:400;color:var(--text-3)}
+.req{color:var(--bad-ink)}
+
+.box{display:flex;align-items:stretch;min-height:42px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);overflow:hidden;transition:background-color .2s,border-color .2s}
+.box:hover{border-color:var(--text-3)}
+.box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.box input,.box select,textarea{flex:1;min-width:0;width:100%;border:0;background:transparent;padding:0 12px;outline:0}
+textarea{border:1px solid var(--line-2);border-radius:10px;background:var(--surface)}
+textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+::placeholder{color:#8a8274}
+.box .pre{display:grid;place-items:center;padding:0 10px;border-right:1px solid var(--line);color:var(--text-2);background:rgba(24,20,12,.025)}
+.box select{appearance:none;cursor:pointer;padding-right:30px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23726a5c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center}
+.box select.unit{flex:0 0 112px;border-left:1px solid var(--line);font-weight:500;padding-left:10px}
+.box select.none{color:#8a8274}
+.back{border:0;border-left:1px solid var(--line);background:none;padding:0 10px;font-size:12.5px;color:var(--accent-text)}
+.ok>.box{background:var(--ok-fill);border-color:var(--ok-line)}
+.miss>.box{background:var(--bad-fill);border-color:var(--bad-line)}
+.miss.blink>.box{animation:blink .7s ease-in-out 4}
+@keyframes blink{50%{background:#f9cfcb;border-color:var(--bad)}}
+.err{margin-top:4px;font-size:12.5px;color:var(--bad-ink)}
+
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;padding:3px;min-height:42px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2)}
+.seg button{border:0;border-radius:7px;background:none;color:var(--text-2);padding:0 6px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--text);font-weight:650;box-shadow:0 1px 3px rgba(24,20,12,.18)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
+
+.score{display:flex;align-items:center;gap:14px}
+.ring{--p:0;flex:none;width:76px;height:76px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(closest-side,var(--surface-2) 81%,transparent 82%),conic-gradient(var(--rc,var(--accent)) calc(var(--p)*1%),#e6e1d8 0);
+ font-size:22px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.ring.full{--rc:var(--ok)}
+.score b{display:block;font-size:15px;font-weight:650}.score small{color:var(--text-3);font-size:12.5px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.card h2{margin:0 0 2px;font-size:12.5px;font-weight:600;color:var(--text-3)}
+.tiles b{display:block;font-size:17px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tiles small{display:block;font-size:12px;color:var(--text-3);white-space:nowrap}
+.sug{display:block;width:100%;margin-top:6px;padding:8px 10px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft);text-align:left}
+.sug:hover{border-color:var(--accent)}.sug b{display:block;font-size:13px;font-weight:650;color:var(--accent-text)}.sug small{display:block;font-size:12px;line-height:1.3;color:var(--text-2)}
+.todo{list-style:none;margin:0 -6px;padding:0}
+.todo button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:29px;padding:2px 6px;border:0;border-radius:7px;background:none;text-align:left;font-size:13px}
+.todo button:hover{background:var(--surface-2)}
+.todo i{font-style:normal;font-size:12px;font-weight:650;padding:1px 8px;border-radius:9px;background:var(--accent-soft);color:var(--accent-text);font-variant-numeric:tabular-nums}
+.ready{color:var(--ok-ink);font-weight:600;font-size:13px}
+
+/* the follow-up card */
+.sheet.fu{width:min(480px,100%)}
+.fu .head p{margin:2px 0 0;font-size:13px;color:var(--text-3)}
+.fubody{overflow-y:auto;padding:16px 22px 20px;display:grid;gap:14px}
+.stages{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stages button,.days button{min-height:40px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--text-2);padding:0 6px;white-space:nowrap}
+.stages button:hover,.days button:hover{border-color:var(--text-3)}
+.stages button[aria-pressed=true],.days button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text);font-weight:650}
+.days{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}
+.fu textarea{display:block;width:100%;height:64px;padding:9px 12px;resize:none}
+
+/* the list behind */
+.row{display:grid;grid-template-columns:minmax(0,1.6fr) 1.1fr 1fr 1fr 110px;gap:16px;align-items:center;width:100%;padding:14px 18px;border:0;background:none;text-align:left}
+.row:hover{background:var(--surface-2)}.row b{display:block;font-weight:650;color:var(--text)}.row small{color:var(--text-3)}.row+.row{border-top:1px solid var(--line)}
+
+.foot{display:flex;align-items:center;gap:8px;padding:12px 22px;border-top:1px solid var(--line)}
+.foot .pri{margin-left:auto}
+.said{font-size:13px;color:var(--ok-ink)}
+
+@media (max-width:700px){
+ .page{padding:12px}.tabs{overflow-x:auto}.new{position:sticky;right:0}
+ .scrim{padding:0;place-items:end stretch}
+ .sheet{max-height:96dvh;border-radius:18px 18px 0 0}
+ .main{grid-template-columns:minmax(0,1fr)}
+ .side{order:-1;border-left:0;border-bottom:1px solid var(--line);padding:8px 16px;position:sticky;top:0;z-index:2}
+ .sidein{position:static;display:flex;align-items:center;gap:14px}.sidein>.card,.score small{display:none}
+ .ring{width:46px;height:46px;font-size:15px}.tiles{flex:1;gap:6px}.tiles .card{padding:4px 10px}.tiles h2,.tiles small{display:none}.tiles b{font-size:14px;text-align:right}.tiles .card{border:0;background:none}
+ .row{grid-template-columns:1fr auto}.row .h{display:none}
+.fubody{padding:14px 16px 18px}
+ .form{padding:14px 16px 18px}.foot{padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+ .f,.f.t{grid-column:span 3}.f.m1{grid-column:1/-1}
+ .box,.seg,.btn{min-height:44px}.box input,.box select,textarea{font-size:16px}
+ .hideM{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<div class="page">
+  <div class="tabs" role="tablist">
+    <button class="tab" data-tab="0">Overview</button><button class="tab on" data-tab="1">Enquiries</button><button class="tab" data-tab="0">Pipeline</button><button class="tab" data-tab="0">Members</button>
+    <button class="btn pri new" id="open">+ New Enquiry</button>
+  </div>
+  <div class="listcard" id="behind"><div class="none0">No enquiries yet</div></div>
+</div>
+
+<div class="scrim" id="scrim"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="ttl">
+  <header class="head"><h1 id="ttl">New enquiry</h1>
+    <button class="x" id="close" aria-label="Close"><svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l10 10M14 4L4 14"/></svg></button></header>
+
+  <div class="main">
+    <form class="form" id="form" onsubmit="return false" novalidate>
+      <div class="paste">
+        <textarea id="paste" aria-label="Enquiry details to fill from" placeholder="Paste the IndiaMART or WhatsApp message here"></textarea>
+        <button type="button" class="btn" id="fill">Auto-fill</button>
+        <div class="pastefoot"><span id="said" role="status">Paste, press Auto-fill, check, save.</span><button type="button" class="link" id="sample">Use a sample message</button></div>
+      </div>
+
+      <fieldset><legend>Customer</legend><div class="grid">
+        <div class="f m1" data-f="company"><label for="company">Company / customer name</label><div class="box"><input id="company" autocomplete="off" /></div></div>
+        <div class="f m1" data-f="phone"><label for="phone">Phone no.</label><div class="box"><span class="pre">+91</span><input id="phone" type="tel" inputmode="numeric" autocomplete="off" /></div><div class="err" id="phoneErr" hidden></div></div>
+        <div class="f" data-f="source" data-list="IndiaMART|Website|WhatsApp|Phone call|Reference|Old customer|Exhibition|Dealer"></div>
+        <div class="f" data-f="city"><label for="city">City / area</label><div class="box"><input id="city" autocomplete="off" /></div></div>
+      </div></fieldset>
+
+      <fieldset><legend>Requirement</legend><div class="grid">
+        <div class="f t m1" data-f="type" data-list="EPC contractor|Developer / IPP|Dealer|Industrial end-user|Government / PSU"></div>
+        <div class="f t" data-f="structure" data-list="MMS|Rooftop|Ground mount|RCC|Elevated|Carport|Canopy"></div>
+        <div class="f t" data-f="coating" data-list="HDG|Galvanised|Pre-galvanised"></div>
+      </div></fieldset>
+
+      <fieldset><legend>Size and rate</legend><div class="grid">
+        <div class="f" data-f="size"><label for="size">Project size</label><div class="box"><input id="size" type="number" min="0" step="any" inputmode="decimal" /><span class="pre" style="border-right:0;border-left:1px solid var(--line)">kW</span></div></div>
+        <div class="f" data-f="material"><label for="material">Material needed</label><div class="box"><input id="material" type="number" min="0" step="any" inputmode="decimal" /><select class="unit" id="unit" aria-label="Material unit"><option value="1">kg</option><option value="1000">Ton / MT</option></select></div></div>
+        <div class="tip">Fill any one.</div>
+        <div class="f" data-f="ratekw"><label for="ratekw">Rate per kW</label><div class="box"><span class="pre">₹</span><input id="ratekw" type="number" min="0" step="any" inputmode="decimal" /></div></div>
+        <div class="f" data-f="ratekg"><label for="ratekg">Rate per kg</label><div class="box"><span class="pre">₹</span><input id="ratekg" type="number" min="0" step="any" inputmode="decimal" /></div></div>
+        <div class="tip">Fill any one rate. If both are filled, rate per kg is used.</div>
+        <div class="f m1" data-f="prio"><span class="lab">Priority</span><div class="seg" id="prio" role="group" aria-label="Priority">
+          <button type="button" aria-pressed="false"><i class="dot" style="background:var(--bad)"></i>High</button><button type="button" aria-pressed="true"><i class="dot" style="background:var(--accent)"></i>Medium</button><button type="button" aria-pressed="false"><i class="dot" style="background:var(--ok)"></i>Low</button></div></div>
+        <div class="f m1" data-f="date"><label for="date">Enquiry date</label><div class="box"><input id="date" type="date" /></div></div>
+      </div></fieldset>
+
+    </form>
+
+    <aside class="side" aria-label="Readiness"><div class="sidein">
+      <div class="score"><div class="ring" id="ring">0</div><div><b id="tier"></b><small>Readiness</small></div></div>
+      <div class="tiles"><div class="card"><h2>Steel</h2><b id="stn">-</b><small id="sth"></small></div><div class="card"><h2>Value</h2><b id="valn">-</b><small id="valh"></small></div></div>
+      <div class="card" id="sugs" hidden></div>
+      <div class="card" id="left"></div>
+    </div></aside>
+  </div>
+
+  <footer class="foot"><button type="button" class="btn quiet" id="cancel">Cancel</button><span class="said" id="saved" role="status"></span>
+    <button type="button" class="btn pri" id="save">Save enquiry</button></footer>
+</section></div>
+
+<div class="scrim" id="fu" hidden><section class="sheet fu" role="dialog" aria-modal="true" aria-labelledby="fut">
+  <header class="head"><div><h1 id="fut">Follow-up</h1><p id="fus"></p></div>
+    <button class="x" id="fux" aria-label="Close"><svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l10 10M14 4L4 14"/></svg></button></header>
+  <div class="fubody">
+    <div class="f"><span class="lab">Stage</span><div class="stages" id="stages" role="group" aria-label="Stage"><button aria-pressed="true">New</button><button aria-pressed="false">Under discussion</button><button aria-pressed="false">Quotation sent</button><button aria-pressed="false">Won</button><button aria-pressed="false">Lost</button><button aria-pressed="false">Closed</button></div></div>
+    <div class="f" id="whyf" hidden><label for="why">Reason</label><div class="box"><select id="why"></select></div></div>
+    <div class="f" id="callf"><span class="lab">Next call</span><div class="days" id="days" role="group" aria-label="Next call"><button data-d="0" aria-pressed="false">Today</button><button data-d="1" aria-pressed="false">Tomorrow</button><button data-d="3" aria-pressed="false">In 3 days</button><button data-d="7" aria-pressed="false">In 1 week</button></div>
+      <div class="grid"><div class="f"><div class="box"><input type="date" id="fudate" aria-label="Next call date" /></div></div><div class="f"><div class="box"><input type="time" id="futime" aria-label="Next call time" /></div></div></div></div>
+    <div class="f"><label for="funote">Note</label><textarea id="funote" placeholder="What did the customer say?"></textarea></div>
+  </div>
+  <footer class="foot"><button type="button" class="btn quiet" id="skip">Skip</button><button type="button" class="btn pri" id="fusave">Save follow-up</button></footer>
+</section></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const TRACK=[['company','Company / customer name'],['phone','Phone no.'],['source','Lead source'],['city','City / area'],['type','Customer type'],['structure','Structure type'],['coating','Coating'],['qty','Project size or material'],['rate','Rate per kW or kg']];
+const PTS={company:20,phone:15,source:5,city:10,type:5,structure:10,coating:5,qty:20,rate:10};
+const LABEL=Object.fromEntries(TRACK);
+let afterFill=false;
+
+// A dropdown whose last choice, Other, turns the same box into a typing box.
+function asList(host){const k=host.dataset.f;
+ host.innerHTML=`<label for="${k}">${LABEL[k]}</label><div class="box"><select id="${k}" class="none"><option value="">Select</option>${host.dataset.list.split('|').map(o=>`<option>${o}</option>`).join('')}<option value="__o">Other</option></select></div>`;}
+function asText(host,v=''){const k=host.dataset.f;
+ host.innerHTML=`<label for="${k}">${LABEL[k]}</label><div class="box"><input id="${k}" placeholder="Type here" autocomplete="off" /><button type="button" class="back">List</button></div>`;$('#'+k).value=v;$('#'+k).focus();}
+$$('[data-list]').forEach(asList);
+
+const val=k=>{const e=$('#'+k);return e?String(e.value).trim():''};
+const digits=v=>String(v).replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'').replace(/^0(?=\d{10}$)/,'');
+const PAIR={rate:['ratekg','ratekw'],qty:['size','material']};
+const first=k=>PAIR[k]?PAIR[k][0]:k;
+const good=k=>k==='qty'?good('size')||good('material'):k==='rate'?good('ratekw')||good('ratekg'):k==='phone'?/^[6-9]\d{9}$/.test(digits(val(k))):(k==='size'||k==='material'||k==='ratekw'||k==='ratekg')?Number(val(k))>0:val(k)!==''&&val(k)!=='__o';
+const money=n=>n>=1e7?`₹${(n/1e7).toFixed(2)} Cr`:n>=1e5?`₹${(n/1e5).toFixed(2)} L`:`₹${Math.round(n).toLocaleString('en-IN')}`;
+
+function paint(){
+ for(const k of TRACK.flatMap(([t])=>PAIR[t]||[t])){const h=$(`[data-f="${k}"]`),g=good(k),pair=Object.keys(PAIR).find(x=>PAIR[x].includes(k)),need=!g&&!(pair&&good(pair));
+  h.classList.toggle('ok',g);h.classList.toggle('miss',need&&afterFill);if(!need)h.classList.remove('blink');}
+ $$('.box select:not(.unit)').forEach(s=>s.classList.toggle('none',!s.value));
+ const p=TRACK.reduce((n,[k])=>n+(good(k)?PTS[k]:0),0),R=$('#ring');R.textContent=p;R.style.setProperty('--p',p);R.classList.toggle('full',p===100);
+ $('#tier').textContent=p===100?'Complete':p>=70?'Almost done':p>=40?'Good start':'Just started';
+ const mt=Number(val('material'))*Number($('#unit').value)/1000,kw=Number(val('size'));
+ $('#stn').textContent=mt?(mt<1?`${Math.round(mt*1000)} kg`:`${+mt.toFixed(2)} MT`):'-';
+ const est=mt||kw*.056,rg=Number(val('ratekg')),rw=Number(val('ratekw'));
+ if(!mt&&kw)$('#stn').textContent=`${+est.toFixed(1)} MT`;$('#sth').textContent=mt?'As entered':kw?'Estimated':'Add a size';
+ const [m,how]=rg&&mt?[rg*mt*1000,'By rate / kg']:rw&&kw?[rw*kw,'By rate / kW']:rg&&est?[rg*est*1000,'Estimated']:rw&&mt?[rw*mt/.056,'Estimated']:[0,est?'Add a rate':'Add a size'];
+ $('#valn').textContent=m?money(m):'-';$('#valh').textContent=how;
+ const S=[];
+ if(kw>=300&&prio()!=='High')S.push(['prio','Priority: High','Above your usual order size']);
+ $('#sugs').hidden=!S.length;$('#sugs').innerHTML='<h2>Suggested</h2>'+S.map(x=>`<button type="button" class="sug" data-sug="${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></button>`).join('');
+ const L=TRACK.filter(([k])=>!good(k));
+ $('#left').innerHTML=L.length?`<h2>To complete</h2><ul class="todo">${L.map(([k,l])=>`<li><button type="button" data-go="${first(k)}"><span>${l}</span><i>+${PTS[k]}</i></button></li>`).join('')}</ul>`:'<span class="ready">Ready to save</span>';
+}
+const prio=()=>$('#prio [aria-pressed=true]').textContent.trim();
+const setPrio=v=>$$('#prio button').forEach(b=>b.setAttribute('aria-pressed',b.textContent.trim()===v));
+const flash=()=>$$('.miss').forEach(h=>{h.classList.remove('blink');void h.offsetWidth;h.classList.add('blink')});
+
+function read(t){const o={},ln=r=>{const m=t.match(new RegExp('(?:^|\\n)\\s*(?:'+r+')\\s*[:\\-]\\s*([^\\n]+)','i'));return m?m[1].trim():''};
+ o.company=ln('company name|company|firm')||ln('contact person|customer name|contact|name');o.city=ln('city|location|area');
+ const ph=(t.match(/\+?\d[\d -]{8,15}\d/g)||[]).map(digits).find(d=>/^[6-9]\d{9}$/.test(d));if(ph)o.phone=ph;
+ let m=t.match(/([\d.]+)\s*mw/i);if(m)o.size=m[1]*1000;else if(m=t.match(/([\d.]+)\s*kw/i))o.size=m[1];
+ if(m=t.match(/([\d.]+)\s*(?:mt|tons?|tonnes?)\b/i)){o.material=m[1];o.unit='1000'}else if(m=t.match(/([\d.]+)\s*kgs?\b/i)){o.material=m[1];o.unit='1'}
+ if(m=t.match(/(?:rate|rs\.?|₹)\s*([\d.]+)\s*(?:\/|per)\s*kg/i))o.ratekg=m[1];if(m=t.match(/(?:rate|rs\.?|₹)\s*([\d.]+)\s*(?:\/|per)\s*kw/i))o.ratekw=m[1];
+ if(/indiamart/i.test(t))o.source='IndiaMART';else if(/website/i.test(t))o.source='Website';
+ if(/pre[\s-]*galv/i.test(t))o.coating='Pre-galvanised';else if(/hdg|hot[\s-]*dip/i.test(t))o.coating='HDG';else if(/galvani[sz]ed/i.test(t))o.coating='Galvanised';
+ for(const [r,v] of [[/ground/i,'Ground mount'],[/carport/i,'Carport'],[/canopy/i,'Canopy'],[/elevated/i,'Elevated'],[/roof/i,'Rooftop'],[/\brcc\b/i,'RCC'],[/\bmms\b/i,'MMS']])if(r.test(t)){o.structure=v;break}
+ if(/\bepc\b/i.test(t))o.type='EPC contractor';else if(/dealer/i.test(t))o.type='Dealer';return o;}
+
+$('#fill').onclick=()=>{const t=$('#paste').value;if(!t.trim()){$('#said').textContent='Paste a message first.';$('#paste').focus();return}
+ const o=read(t);let n=0;for(const [k,v] of Object.entries(o)){if(!v)continue;if(k==='unit'){if(o.material&&Number(val('material'))===Number(o.material))$('#unit').value=v;continue}if(good(k))continue;$('#'+k).value=v;n++}
+ afterFill=true;paint();const left=TRACK.filter(([k])=>!good(k)).length;flash();$('#said').textContent=n?`${n} boxes filled${left?`, ${left} left`:''}. Check before saving.`:left?`Nothing new found, ${left} left.`:'Everything is filled.';};
+$('#sample').onclick=()=>{$('#paste').value='IndiaMART enquiry\nCompany: Sunrise EPC Pvt Ltd\nName: Rajesh Patil\nMobile: +91 98200 11111\nNeed ground mount structure for 500 kW, about 28 MT, rate 85 per kg';$('#fill').focus();};
+
+document.addEventListener('input',e=>{if(e.target.id==='phone')$('#phoneErr').hidden=true;$('#saved').textContent='';if(e.target.closest('#form'))paint()});
+document.addEventListener('change',e=>{if(e.target.value==='__o')asText(e.target.closest('.f'));if(e.target.closest('#form')||e.target.value==='__o')paint()});
+document.addEventListener('focusout',e=>{if(e.target.id!=='phone')return;const d=digits(e.target.value);const bad=d&&!good('phone');$('#phoneErr').hidden=!bad;$('#phoneErr').textContent=bad?(d.length===10?'Mobile numbers start with 6 to 9.':`${d.length} digits, needs 10.`):'';});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.classList.contains('back')){const h=b.closest('.f');asList(h);$('select',h).focus();paint()}
+ if(b.dataset.go){$('#'+b.dataset.go).focus()}
+ if(b.dataset.sug==='prio'){setPrio('High');paint()}
+
+ const s=b.closest('.seg');if(s){const on=b.getAttribute('aria-pressed')==='true';void on;$$('button',s).forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');paint()}
+ if(b.dataset.tab){$$('.tab').forEach(x=>x.classList.toggle('on',x===b));$('#open').hidden=b.dataset.tab!=='1';list(b.dataset.tab!=='1'&&b.textContent)}});
+const show=v=>{$('#scrim').hidden=!v;if(v)$('#company').focus();else $('#open').focus()};
+$('#open').onclick=()=>show(true);$('#close').onclick=$('#cancel').onclick=()=>show(false);
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#fu').hidden)shutFu();else if(!$('#scrim').hidden)show(false)});
+$('#save').onclick=()=>{const L=TRACK.filter(([k])=>!good(k));
+ if(L.length){afterFill=true;paint();flash();$('#'+first(L[0][0])).focus();$('#saved').style.color='var(--bad-ink)';$('#saved').textContent=`${L.length} ${L.length===1?'box':'boxes'} left`;return}
+ const n={name:val('company'),sub:`${val('city')}, ${val('source')}`,value:$('#valn').textContent,stage:'New',next:'',by:'You'};
+ rows.unshift(n);cur=n;$('#scrim').hidden=true;
+ blank();list();openFu();};
+function blank(){$('#form').reset();$$('[data-list]').forEach(asList);setPrio('Medium');$('#date').value=iso(0);$('#saved').textContent='';$('#said').textContent='Paste, press Auto-fill, check, save.';$('#ttl').textContent='New enquiry';afterFill=false;paint();}
+
+/* follow-up */
+let cur=null;
+const rows=[];
+const iso=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date(Date.now()+d*864e5));
+const nice=v=>v?new Date(v+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'No date';
+const WHY={Lost:['Rate too high','Went to a competitor','No response','Specification did not fit','Other'],Closed:['Wrong number','Duplicate','Requirement cancelled','Not our product','Other']};
+const stage=()=>$('#stages [aria-pressed=true]').textContent;
+function setStage(v){$$('#stages button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===v));$('#whyf').hidden=!WHY[v];if(WHY[v])$('#why').innerHTML=WHY[v].map(x=>`<option>${x}</option>`).join('');$('#callf').hidden=['Won','Lost','Closed'].includes(v);}
+function setDay(v){$('#fudate').value=v;$$('#days button').forEach(b=>b.setAttribute('aria-pressed',iso(+b.dataset.d)===v));}
+function openFu(){$('#fus').textContent=`${cur.name}, ${cur.value}. Sales person: ${cur.by}`;setStage(cur.stage);setDay(cur.next);$('#funote').value='';$('#fu').hidden=false;$('#stages button').focus();}
+function shutFu(){$('#fu').hidden=true;$('#open').focus();}
+function list(other){const B=$('#behind');B.textContent='';if(other){B.innerHTML='<div class="none0"></div>';B.firstChild.textContent=other;return}
+ if(!rows.length)B.innerHTML='<div class="none0">No enquiries yet</div>';
+ rows.forEach(x=>{const e=document.createElement('button');e.className='row';e.innerHTML='<span><b></b><small></small></span><span class="h"></span><span class="h"></span><span class="h"></span><span></span>';const q=[...e.children];
+  q[0].firstChild.textContent=x.name;q[0].lastChild.textContent=x.sub;q[1].textContent=x.stage;q[2].textContent=x.value;q[3].textContent=x.by;
+  q[4].textContent=['Won','Lost','Closed'].includes(x.stage)?'':nice(x.next);
+  e.onclick=()=>{cur=x;openFu()};B.append(e)});}
+$('#stages').onclick=e=>{if(e.target.tagName==='BUTTON')setStage(e.target.textContent)};
+$('#days').onclick=e=>{if(e.target.dataset.d)setDay(iso(+e.target.dataset.d))};
+$('#fudate').onchange=e=>setDay(e.target.value);
+$('#fux').onclick=$('#skip').onclick=shutFu;
+$('#fusave').onclick=()=>{cur.stage=stage();cur.next=$('#fudate').value;list();shutFu()};
+$('#date').value=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
+paint();list();
+</script></body></html>

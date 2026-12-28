@@ -315,6 +315,23 @@ try {
   ok(raviBoot.status === 200 && raviBoot.json?.security?.needs_two_step === false,
     'an editor is never asked - the account is not a key to the workspace');
 
+  console.log('\naccess can be revoked while a two-step ticket is outstanding');
+  const rStart = await api('/api/account/2fa/start', {method:'POST',body:'{}'}, ravi);
+  const rSecret = rStart.json?.secret;
+  const rOn = await api('/api/account/2fa/confirm', {method:'POST',body:JSON.stringify({code:totp(rSecret)})}, ravi);
+  ok(rOn.status === 200, 'editor enables two-step');
+  const rHalf = await login('ravi2fa@ars.test', 'RaviPass123!');
+  ok(!!rHalf.json?.ticket, 'editor receives a two-step ticket');
+  const settingsBefore = (await api('/api/bootstrap', {}, watcher)).json.settings;
+  const addedGate = await api('/api/settings', {method:'PUT',body:JSON.stringify({...settingsBefore,accessCustom:[...(settingsBefore.accessCustom || []),{key:'login',label:'Login'}]})}, watcher);
+  ok(addedGate.status === 200, 'admin enables login controls');
+  const current = (await api('/api/bootstrap', {}, watcher)).json;
+  const raviSub = current.users.find(u => u.email === 'ravi2fa@ars.test').sub;
+  const deniedSettings = {...current.settings,accessPeople:{...current.settings.accessPeople,[raviSub]:[]}};
+  ok((await api('/api/settings',{method:'PUT',body:JSON.stringify(deniedSettings)},watcher)).status === 200, 'admin removes login before the second step');
+  const deniedTicket = await api('/api/auth/login/2fa',{method:'POST',body:JSON.stringify({ticket:rHalf.json.ticket,code:totp(rSecret)})});
+  ok(deniedTicket.status === 403 && deniedTicket.json?.error === 'login_access', 'a previously issued two-step ticket cannot bypass revocation');
+
   /* ── 8. the screen has the pieces ─────────────────────────────────────── */
   console.log('\nthe screen');
   const html = readFileSync(join(ROOT, 'public', 'index.html'), 'utf8');

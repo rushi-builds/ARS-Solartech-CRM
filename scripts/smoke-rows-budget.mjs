@@ -67,7 +67,8 @@ console.log('the audit feed reads bounded pages and small maintained facets');
     [/FROM order_activity/, rows(150, (i) => ({ entity_id: `O-${i}`, at: '2026-12-18T00:00:00.000Z' }))],
     [/events_fts MATCH \?/, rows(20, (i) => ({ id: 59000 - i }))],
     [/events_fts WHERE detail LIKE \? OR entity_id LIKE \? OR actor_name LIKE \?/, rows(20, (i) => ({ id: 10 + i }))],
-    [/FROM events ORDER BY id DESC LIMIT \?$/, rows(150, (i) => ({ id: 60000 - i }))],
+    [(sql) => /FROM events WHERE action NOT IN/.test(sql) && /ORDER BY id DESC LIMIT \?$/.test(sql),
+      rows(150, (i) => ({ id: 60000 - i }))],
   ]);
   const [actors, entities, activity] = await Promise.all([
     listEventActors(db), listEventEntities(db), lastActivityByOrder(db),
@@ -78,7 +79,9 @@ console.log('the audit feed reads bounded pages and small maintained facets');
 
   ok(actors.length === 30 && entities.length === 12 && activity.size === 150,
     'actors, entity types and order timestamps come from the small rollups');
-  ok(page.length === 150, 'the audit page is capped at its requested limit');
+  const pageQuery = log.find((entry) => /FROM events WHERE action NOT IN/.test(entry.sql));
+  ok(page.length === 150 && /work_team_history/.test(pageQuery?.sql || ''),
+    'the audit page is bounded and omits internal profile snapshots');
   ok(search.length === 20 && /events_fts MATCH/.test(log.find((e) => /events_fts MATCH/.test(e.sql))?.sql || ''),
     '3+ character search goes through the trigram index');
   ok(shortSearch.length === 20 && /events_fts WHERE detail LIKE/.test(log.find((e) => /events_fts WHERE detail LIKE/.test(e.sql))?.sql || ''),
@@ -179,7 +182,7 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
 {
   const schema = readFileSync('src/schema.ts', 'utf8');
   const sql = readFileSync('schema.sql', 'utf8');
-  for (const name of ['idx_ev_entity', 'idx_ev_actor', 'idx_ev_ent_id_at', 'idx_ev_ent_act_at']) {
+  for (const name of ['idx_ev_entity', 'idx_ev_actor', 'idx_events_order_activity', 'idx_ev_ent_act_at']) {
     ok(schema.includes(name) && sql.includes(name), `${name} is declared in both schema sources`);
   }
   const worker = readFileSync('src/worker.ts', 'utf8');

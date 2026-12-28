@@ -79,8 +79,8 @@ ok(/export const ACCESS_ACTIONS = \[[\s\S]*?'hold'/.test(planSrc), "'hold' is an
 ok(/ACCESS_VERSION = 13/.test(planSrc), 'the matrix rules are on version 12');
 ok(/const giveHold =/.test(planSrc) && /list\.includes\('approve'\) \|\| list\.includes\('ovr'\)/.test(planSrc),
   'an upgrade gives the tick to whoever already overrides or approves');
-ok(/\[...ACCESS_ACTIONS, ...WORK_PAGES, 'page_settings', 'page_activity'\]/.test(planSrc),
-  'and the owner has it by default, plus the Activity tick the backup route needs');
+ok(/owner: \[\.\.\.ACCESS_ACTIONS\.filter\(\(key\) => key !== 'profile_activity'\), \.\.\.WORK_PAGES, 'page_settings', 'page_activity'\]/.test(planSrc),
+  'owner retains hold and Activity, while profile activity is separately granted');
 ok(/\['hold', 'Hold order'\]/.test(appSrc), "the Access screen shows it as 'Hold order'");
 ok(/const caps = capabilities\(head, settings\.access/.test(workerSrc), 'the Worker answers with the same matrix');
 // The `das` lesson, held: the Access screen once offered a tick that
