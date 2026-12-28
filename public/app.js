@@ -10275,15 +10275,15 @@ function dashDay(d, date, month) {
   const kindInk = { order: 'won', won: 'won', lost: 'lost', lead: 'lead', touch: 'touch' };
   const body = [
     events.length ? `<div class="sc-tl">
-      ${events.map((it) => `<div class="sc-tl-row ${esc(it.what || it.kind)}">
-        <span class="sc-tl-time">${esc(it.time || '')}</span>
-        <span class="sc-tl-dot ${esc(kindInk[it.what || it.kind] || 'lead')}"></span>
-        <span class="sc-tl-body">
-          <b>${esc(it.title)}</b>
-          ${it.detail ? `<em>${esc(it.detail)}</em>` : ''}
-        </span>
-        ${it.value ? `<span class="sc-tl-val">${esc(inrShort(it.value))}</span>` : ''}
-      </div>`).join('')}
+             ${events.map((it) => `<button type="button" class="sc-tl-row ${esc(it.what || it.kind)}" data-act="${it.what === 'order' ? 'open-order' : 'dash-lead'}" data-id="${esc(it.id || '')}">
+         <span class="sc-tl-time">${esc(it.time || '')}</span>
+         <span class="sc-tl-dot ${esc(kindInk[it.what || it.kind] || 'lead')}"></span>
+         <span class="sc-tl-body">
+           <b>${esc(it.title)}</b>
+           ${it.detail ? `<em>${esc(it.detail)}</em>` : ''}
+         </span>
+         ${it.value ? `<span class="sc-tl-val">${esc(inrShort(it.value))}</span>` : ''}
+       </button>`).join('')}
     </div>` : '',
     leads.length ? `<div class="sc-day-list">
       <p class="sc-day-label">To chase</p>

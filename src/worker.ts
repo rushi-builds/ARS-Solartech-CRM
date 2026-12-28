@@ -4691,6 +4691,27 @@ function shopRatePerKwp(settings: any): number {
   return 0;
 }
 
+/** The rate the shop sells at. Settings first; when nobody has set it, the order
+ *  book is the better answer than zero - an enquiry with 150 kWp and no typed
+ *  value is worth something, and showing the whole pipeline as Rs 0 because a
+ *  setting was left blank is the kind of number people stop believing. Both the
+ *  sales desk and the board use this, so the two agree on what an enquiry is
+ *  worth. */
+async function resolveShopRatePerKwp(db: any, settings: any, orderRows?: any[]): Promise<number> {
+  const s = shopRatePerKwp(settings);
+  if (s > 0) return s;
+  const rows = orderRows
+    ? orderRows
+    : await db.prepare('SELECT kwp, mt, rate FROM orders').all<any>().then((r: any) => (r.results || [])).catch(() => []);
+  const agg = (rows || []).reduce((acc: any, o: any) => {
+    const kwp = Number(o.kwp); const mt = Number(o.mt); const rate = Number(o.rate);
+    if (kwp > 0 && mt > 0 && rate > 0) { acc.kwp += kwp; acc.value += mt * rate; }
+    return acc;
+  }, { kwp: 0, value: 0 });
+  if (agg.kwp > 0) return Math.round(agg.value / agg.kwp);
+  return 45000;
+}
+
 /** A lead, with its arithmetic already done by `sales.ts`. */
 /**
  * Where an enquiry arrived from, said the way the desk says it.
@@ -4739,7 +4760,7 @@ app.get('/api/leads', async (c) => {
   if (denied) return denied;
   const today = todayISO();
   const settings = await getSettings(c.env.DB);
-  const ratePerKwp = shopRatePerKwp(settings);
+  const ratePerKwp = await resolveShopRatePerKwp(c.env.DB, settings);
   const rows = await listLeads(c.env.DB, {
     stage: c.req.query('stage') || undefined,
     owner: c.req.query('owner') || undefined,
@@ -4813,7 +4834,7 @@ async function targetBoard(db: D1Database, today: string) {
   const month = today.slice(0, 7);
   const rows = await listLeads(db);
   const settings = await getSettings(db);
-  const ratePerKwp = shopRatePerKwp(settings);
+  const ratePerKwp = await resolveShopRatePerKwp(db, settings);
   const quotes = await listQuotes(db);
   const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
   const targets = await listSalesTargets(db);
@@ -4890,8 +4911,8 @@ app.get('/api/sales/board', async (c) => {
   // setting was left blank is the kind of number people stop believing.
   const settingsRate = shopRatePerKwp(settings);
   const bookedRate = ((orderRows || []) as any[])
-    .filter((o) => Number(o.kwp) > 0 && Number(o.rate) > 0)
-    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.kwp) * Number(o.rate) }), { kwp: 0, value: 0 });
+    .filter((o) => Number(o.kwp) > 0 && Number(o.mt) > 0 && Number(o.rate) > 0)
+    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.mt) * Number(o.rate) }), { kwp: 0, value: 0 });
   // Last resort: a new shop with no orders yet still has a selling price in the
   // quotation form. Without this the pipeline reads Rs 0 on the day the desk is
   // first used, which is the day somebody decides the dashboard is broken.
@@ -4949,7 +4970,9 @@ app.get('/api/sales/board', async (c) => {
 
   // The order query already carries owner_sub; avoid reading that same book a
   // second time just to build an attribution map.
-  const deals: DealRow[] = ((orderRows || []) as any[]).map((o) => {
+  const deals: DealRow[] = ((orderRows || []) as any[])
+    .filter((o) => String(o.status || 'open') !== 'cancelled')
+    .map((o) => {
     const lead = leadByOrder.get(String(o.id));
     const money = dealValue({
       rate: o.rate, mt: o.mt,
@@ -5261,8 +5284,11 @@ app.get('/api/sales/board', async (c) => {
     (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
   );
   const monthTarget = shopTargets.get(String(today).slice(0, 7)) || 0;
-  const monthBucket = buckets.find((b) => String(b.month) === String(today).slice(0, 7));
-  const monthBooked = monthBucket ? Number(monthBucket.value) || 0 : 0;
+  // Ring's "booked" is the orders booked in the target month, valued the same
+  // way the board values them (rate * mt). Computing it directly from `deals`
+  // keeps it correct for any period the user is looking at, instead of only the
+  // current month's bucket.
+  const monthBooked = deals.reduce((sum, d) => (String(d.date || '').slice(0, 7) === String(today).slice(0, 7) ? sum + (Number(d.value) || 0) : sum), 0);
   const targetRing = {
     target: monthTarget,
     booked: monthBooked,
@@ -5935,7 +5961,7 @@ app.get('/api/leads/:id', async (c) => {
   return c.json({
     ok: true,
     today,
-    lead: leadView({ ...row, quoted_amount: quoted }, today, shopRatePerKwp(settings)),
+    lead: leadView({ ...row, quoted_amount: quoted }, today, await resolveShopRatePerKwp(c.env.DB, settings)),
     touches: leadTimeline(touches as any),
   });
 });
