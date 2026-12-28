@@ -6376,7 +6376,7 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
   </div>`;
 }
 
-/** One compact split dropdown for every Design TL approval decision. */
+/** One compact action chooser: the TL must pick each decision inside the menu. */
 function designApprovalActionMenuHtml(o, m) {
   const id = esc(o.id);
   const held = !!(o && (o.hold_at || (o.live && o.live.held)));
@@ -6403,8 +6403,8 @@ function designApprovalActionMenuHtml(o, m) {
     reopenOnly: true,
     undoSeparator: true,
     splitTrigger: true,
-    triggerLabel: 'Approve',
-    triggerIcon: 'check',
+    triggerLabel: 'Choose action',
+    triggerIcon: 'list',
     triggerTone: 'ok',
     menuClass: 'dsg-approval-menu',
     menuFooter: mayHold
