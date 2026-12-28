@@ -3074,20 +3074,45 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 
 /* ── floating AI assistant ────────────────────────────────── */
 .ai-widget { position: fixed; right: 22px; bottom: 22px; z-index: 70; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+/* The assistant: a floating gold button, the word on hover or focus. It breathes slowly while idle so it is found
+ * without a label sitting on the page, and holds still the moment a pointer is on it or the panel is open. The dot is
+ * "answers from live data". Motion is `translate` and a ring, so the hover lift (`transform`) never fights the float. */
 .ai-fab {
-  display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px;
-  border-radius: 999px; border: 1px solid var(--accent-line);
-  background: linear-gradient(180deg, var(--accent-soft), transparent 80%), var(--surface);
-  color: var(--accent-text); font-weight: 650; font-size: 12px; cursor: pointer;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, .36); transition: transform .16s ease, box-shadow .16s ease;
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0;
+  min-width: 56px; height: 56px; padding: 0; border-radius: 999px; border: 1px solid rgba(0, 0, 0, .08);   /* the width only ever grows, so the pointer never ends up outside it */
+  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: var(--accent-ink);
+  font-weight: 650; font-size: 13px; letter-spacing: .01em; cursor: pointer;
+  box-shadow: 0 16px 34px -12px rgba(245, 165, 36, .75), 0 6px 14px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .45);
+  transition: transform .18s ease, box-shadow .18s ease, padding .22s ease, gap .22s ease;
+  animation: ai-float 5.5s ease-in-out infinite;
 }
-.ai-fab:hover { transform: translateY(-1px); box-shadow: 0 18px 40px rgba(0, 0, 0, .42); }
-.ai-fab svg { width: 18px; height: 18px; }
-/* A button that is always on screen should not sit on the content: a small round button, the word on hover or focus. */
-.ai-fab { width: 46px; height: 46px; padding: 0; gap: 0; justify-content: center; }
+.ai-fab::before {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  animation: ai-halo 3.6s ease-out infinite;
+}
+.ai-fab::after {
+  content: ""; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--ok); border: 2px solid var(--surface); box-shadow: 0 0 0 1px rgba(0, 0, 0, .1);
+}
+.ai-fab svg { width: 22px; height: 22px; flex: none; }
 .ai-fab span { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .22s ease, opacity .15s ease; }
-.ai-fab:hover, .ai-fab:focus-visible { width: auto; padding: 0 16px; gap: 8px; }
-.ai-fab:hover span, .ai-fab:focus-visible span { max-width: 80px; opacity: 1; }
+.ai-fab:focus-visible { padding: 0 22px 0 18px; gap: 9px; animation-play-state: paused; }
+.ai-fab:focus-visible span { max-width: 84px; opacity: 1; }
+/* A thumb has no hover, and a tap would leave it "hovered": the lift and the word are for a pointer. */
+@media (hover: hover) {
+  .ai-fab:hover {
+    padding: 0 22px 0 18px; gap: 9px; transform: translateY(-2px); animation-play-state: paused;
+    box-shadow: 0 22px 40px -12px rgba(245, 165, 36, .85), 0 8px 18px rgba(0, 0, 0, .26), inset 0 1px 0 rgba(255, 255, 255, .5);
+  }
+  .ai-fab:hover span { max-width: 84px; opacity: 1; }
+}
+.ai-fab:active { transform: translateY(0) scale(.97); }
+.ai-fab:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+.ai-panel:not([hidden]) ~ .ai-fab { animation: none; }
+.ai-panel:not([hidden]) ~ .ai-fab::before { animation: none; }
+@keyframes ai-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
+@keyframes ai-halo { 0% { box-shadow: 0 0 0 0 rgba(245, 165, 36, .42); } 70%, 100% { box-shadow: 0 0 0 16px rgba(245, 165, 36, 0); } }
+
 .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
 .ai-chip {
   min-height: 40px; padding: 0 14px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft);
@@ -3095,7 +3120,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .ai-chip:hover { border-color: var(--accent); }
 .ai-chip:active { transform: scale(.97); }
-@media (prefers-reduced-motion: reduce) { .ai-fab span, .ai-chip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ai-fab, .ai-fab::before { animation: none; } .ai-fab, .ai-fab span, .ai-chip { transition: none; } }
 .ai-panel {
   /* 100vh on a phone is the height the page would have with the browser's own
      bars hidden, so a panel sized from it runs under them. dvh is the height
@@ -3123,10 +3148,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .ai-form input:focus { outline: none; border-color: var(--accent-line); }
 @media (max-width: 640px) {
   .ai-widget { right: 12px; bottom: 12px; }
-  /* The assistant is a 46px circle here, so the cards clear it by a little more. */
+  /* The assistant is a 52px circle here, so the cards clear it by a little more. */
   .toasts { right: 12px; bottom: 70px; max-width: calc(100vw - 24px); }
   .ai-fab span { display: none; }
-  .ai-fab { width: 46px; height: 46px; padding: 0; justify-content: center; }
+  .ai-fab { min-width: 52px; width: 52px; height: 52px; padding: 0; justify-content: center; }
   .ai-panel { width: calc(100vw - 24px); height: min(70vh, 520px); height: min(70dvh, 520px); }
 }
 

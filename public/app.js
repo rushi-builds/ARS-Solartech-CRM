@@ -27764,6 +27764,8 @@ const ACTIONS = {
     const panel = $('#aiPanel');
     if (!panel) return;
     panel.hidden = !panel.hidden;
+    const fab = $('.ai-fab');
+    if (fab) fab.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) {
       renderAi();
       const input = $('#aiInput');
