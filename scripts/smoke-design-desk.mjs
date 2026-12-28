@@ -264,19 +264,24 @@ else {
 }
 const fullQueue = parse(result.fullQueue);
 const approvalStack = fullQueue.querySelector('.dsg-list .dsg-row .dsg-approval-tools');
-if (!approvalStack) problems.push('the approval row has no shared action stack');
+if (!approvalStack) problems.push('the approval row has no shared action dropdown');
 else {
-  const actionOrder = [...approvalStack.querySelectorAll(
-    '.dsg-acts > .btn, .dsg-acts > .act-menu > .act-btn, .order-hold > .btn',
-  )].map((button) => (button.textContent || '').trim());
+  const menu = approvalStack.querySelector('.dsg-approval-menu');
+  const trigger = menu?.querySelector('.act-btn[data-act="act-menu-open"]');
+  if (!trigger || !/Approve/.test(trigger.textContent || '')) problems.push('the single approval dropdown is not labeled Approve');
+  const actionOrder = [...(menu?.querySelectorAll('.act-list [role="menuitem"]') || [])]
+    .map((button) => (button.textContent || '').trim());
   if (actionOrder.join('|') !== 'Approve|Need Changes|Undo|Hold order') {
-    problems.push('approval actions are not stacked Approve, Need Changes, Undo, Hold: ' + actionOrder.join('|'));
+    problems.push('the approval dropdown options are not Approve, Need Changes, Undo, Hold: ' + actionOrder.join('|'));
+  }
+  if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
+    problems.push('the approval row still has separate action buttons outside its dropdown');
   }
 }
-if (!styles.includes('.dsg-approval-tools {')
-  || !styles.includes('.dsg-approval-tools .dsg-acts {')
-  || !styles.includes('width: 208px; max-width: 100%;')) {
-  problems.push('approval actions are not styled as a vertical stack');
+if (!styles.includes('.dsg-approval-tools .dsg-approval-menu { width: 100%; }')
+  || !styles.includes('.dsg-approval-menu .act-list { width: 100%; min-width: 100%; max-width: 100%; }')
+  || !styles.includes('width: 260px; max-width: 100%;')) {
+  problems.push('the single approval dropdown is not styled as one full-width control');
 }
 if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
 if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');

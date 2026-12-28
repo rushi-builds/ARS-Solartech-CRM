@@ -1777,9 +1777,10 @@ function previewOrderHold(orderId, on, note) {
  * The whole-order Hold control lives with the Design approval decision, never
  * in read-only Project Progress. Accounts without the Access tick see no control.
  */
-function orderHoldBar(o) {
+function orderHoldBar(o, options = {}) {
   const held = !!(o && (o.hold_at || (o.live && o.live.held)));
   const may = cap('hold');
+  const actionInMenu = !!options.actionInMenu;
   if (!held && !may) return '';
   if (held) {
     const by = (o.live && o.live.heldBy) ? nameOfSub(o.live.heldBy) : '';
@@ -1789,9 +1790,10 @@ function orderHoldBar(o) {
       <span class="order-hold-chip">${icon('pause')}Order on hold</span>
       <span class="order-hold-why">${esc(why)}</span>
       <span class="order-hold-meta">${esc(fmt(o.hold_at || (o.live && o.live.heldAt)))}${by ? ' - ' + esc(by) : ''}${days ? ' - ' + days + ' working day(s) stopped' : ''}</span>
-      ${may ? `<button type="button" class="btn ghost small" data-act="order-hold-release" data-id="${esc(o.id)}">${icon('play')}<span>Release</span></button>` : ''}
+      ${may && !actionInMenu ? `<button type="button" class="btn ghost small" data-act="order-hold-release" data-id="${esc(o.id)}">${icon('play')}<span>Release</span></button>` : ''}
     </div>`;
   }
+  if (actionInMenu) return '';
   return `<div class="order-hold quiet" data-hold-off="${esc(o.id)}">
     <span class="order-hold-why">Holding an order stops every day count and every reminder on it.</span>
     <button type="button" class="btn ghost small" data-act="order-hold" data-id="${esc(o.id)}">${icon('pause')}<span>Hold order</span></button>
@@ -6293,7 +6295,7 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
   const mayRequestChanges = stage === 'apr'
     ? cap('apr')
     : cap(stage) || (nextStage && cap(nextStage)) || ['admin', 'manager'].includes(String(me.role || ''));
-  const actions = [];
+  const actions = Array.isArray(options.prefixActions) ? [...options.prefixActions] : [];
 
   if (actual) {
     if (full && cap(stage)) {
@@ -6338,8 +6340,10 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
     }
   }
 
+  if (Array.isArray(options.suffixActions)) actions.push(...options.suffixActions);
   if (!actions.length) return '';
-  return `<div class="act-menu desk-act-menu">
+  const menuClass = options.menuClass ? ` ${esc(options.menuClass)}` : '';
+  return `<div class="act-menu desk-act-menu${menuClass}">
     <button type="button" class="act-btn ${esc(actions[0].tone)}" data-act="act-menu-open"
       aria-haspopup="menu" aria-expanded="false" title="${esc(actions.map((a) => a.label).join(' / '))}">
       ${icon(actions[0].icon)}<span>${esc(actions[0].label)}</span>${icon('chevron')}
@@ -6350,6 +6354,30 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
       </button>`).join('')}
     </div>
   </div>`;
+}
+
+/** One dropdown for every decision on the Design TL's approval row. */
+function designApprovalActionMenuHtml(o, m) {
+  const id = esc(o.id);
+  const held = !!(o && (o.hold_at || (o.live && o.live.held)));
+  const holdActions = cap('hold') ? [{
+    label: held ? 'Release order' : 'Hold order',
+    act: held ? 'order-hold-release' : 'order-hold',
+    icon: held ? 'play' : 'pause',
+    tone: 'hold',
+    extra: `data-id="${id}"`,
+  }] : [];
+  return stageDeskActionMenuHtml(o, m, {
+    reopenOnly: true,
+    menuClass: 'dsg-approval-menu',
+    prefixActions: [
+      { label: 'Approve', act: 'stage-set', icon: 'check', tone: 'ok',
+        extra: `data-id="${id}" data-stage="apr"` },
+      { label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+        extra: `data-id="${id}" data-stage="apr" data-name="Design approval"` },
+    ],
+    suffixActions: holdActions,
+  });
 }
 
 /**
@@ -7659,8 +7687,9 @@ function viewDesign() {
     const assignRight = stageAssignRight(m, onIt);
     // Action controls stay on the Design desk. Submitted drawings retain only
     // the designer's safe withdraw/reopen actions; approval decisions are below.
-    const workActions = stageDeskActionMenuHtml(o, m, { reopenOnly: isSubmitted || isApproval });
-    const approvalHold = isApproval ? orderHoldBar(o) : '';
+    const workActions = stageDeskActionMenuHtml(o, m, { reopenOnly: isSubmitted });
+    const approvalActions = isApproval ? designApprovalActionMenuHtml(o, m) : '';
+    const approvalHold = isApproval ? orderHoldBar(o, { actionInMenu: true }) : '';
     // Who made it, named on the queue rows: those rows carry the decision
     // instead of the picker, so the name has to live in the line above.
     const byLine = (isApproval || isSubmitted) && people.length
@@ -7749,11 +7778,7 @@ function viewDesign() {
           // The TL's queue is a decision: approve the drawing or route requested
           // changes to one named designer. Order-level Hold lives on this desk.
           ? `<div class="dsg-approval-tools" role="group" aria-label="Approval and order hold actions">
-              <div class="dsg-acts">
-                <button type="button" class="btn small primary" data-act="stage-set" data-id="${esc(o.id)}" data-stage="apr">${icon('check')} Approve</button>
-                <button type="button" class="btn small ghost" data-act="stage-changes" data-id="${esc(o.id)}" data-stage="apr" data-name="Design approval">${icon('reopen')} Need Changes</button>
-                ${workActions}
-              </div>
+              ${approvalActions}
               ${approvalHold}
             </div>`
           : isSubmitted
