@@ -2398,7 +2398,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .toast.ok { --tone: var(--ok); --tone-soft: var(--ok-soft); --tone-line: var(--ok-line); --tone-ink: var(--ok-ink); }
 .toast.err { --tone: var(--bad); --tone-soft: var(--bad-soft); --tone-line: var(--bad-line); --tone-ink: var(--bad-ink); }
+.toast.bad { --tone: var(--bad); --tone-soft: var(--bad-soft); --tone-line: var(--bad-line); --tone-ink: var(--bad-ink); }
 .toast.warn { --tone: var(--warn); --tone-soft: var(--warn-soft); --tone-line: var(--warn-line); --tone-ink: var(--warn-ink); }
+.toast.info { --tone: var(--info); --tone-soft: var(--info-soft); --tone-line: var(--info-line); --tone-ink: var(--info-ink); }
 .toast-mark {
   width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
   font-size: 13px; font-weight: 800; line-height: 1; margin-top: -1px;
@@ -6421,7 +6423,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dsg-kpi.flat { cursor: default; }
 
-/* A compact green action chooser; the completed row turns green too. */
+/* One compact chooser: the trigger stays neutral; decisions carry their own color. */
 .dsg-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dsg-acts .btn { margin: 0; }
 .dsg-approval-tools {
@@ -6431,33 +6433,25 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-approval-tools .dsg-approval-menu { width: 100%; }
 .dsg-approval-menu .act-btn {
   justify-content: space-between; gap: 0; min-height: 30px; padding: 0;
-  border: 1px solid #047857; border-radius: 8px;
-  background: linear-gradient(115deg, #10b981, #047857);
-  color: #fff; font-size: 12px; font-weight: 700;
-  box-shadow: 0 6px 13px -10px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
+  border: 1px solid #cbd5e1; border-radius: 8px;
+  background: #fff; color: #111827; font-size: 12px; font-weight: 700;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
-.dsg-approval-menu .act-btn:hover { filter: brightness(1.04); }
-.dsg-approval-menu .act-btn.ok:hover,
-.dsg-approval-menu .act-btn.ok:active {
-  background: linear-gradient(115deg, #0b9a70, #065e45);
-  border-color: #065e45; color: #fff; filter: none;
+.dsg-approval-menu .act-btn:hover,
+.dsg-approval-menu.open .act-btn,
+.dsg-approval-menu .act-btn:active {
+  background: #fff; border-color: #94a3b8; color: #111827; filter: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
-.dsg-approval-menu .act-btn.ok:hover svg,
-.dsg-approval-menu .act-btn.ok:active svg { color: #fff; }
-.dsg-approval-menu.open .act-btn {
-  background: linear-gradient(115deg, #10b981, #047857);
-  border-color: #047857; color: #fff;
-  box-shadow: 0 6px 13px -10px rgba(4, 120, 87, .9), inset 0 1px 0 rgba(255, 255, 255, .25);
-}
-.dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #047857; outline-offset: 2px; }
-.dsg-approval-menu .act-btn svg { color: #fff; }
+.dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #64748b; outline-offset: 2px; }
+.dsg-approval-menu .act-btn svg { color: #111827; }
 .dsg-approval-trigger-main {
   flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
 .dsg-approval-trigger-main svg { width: 14px; height: 14px; }
 .dsg-approval-trigger-caret {
   align-self: stretch; display: grid; place-items: center; width: 26px; flex: none;
-  border-left: 1px solid rgba(255, 255, 255, .38);
+  border-left: 1px solid rgba(17, 24, 39, .18);
 }
 .dsg-approval-trigger-caret svg { width: 13px; height: 13px; }
 .dsg-approval-menu .act-list {
@@ -6476,13 +6470,18 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-approval-option-copy { min-width: 0; display: grid; gap: 2px; }
 .dsg-approval-option-copy b { color: inherit; font-size: 12px; font-weight: 700; line-height: 1.2; }
 .dsg-approval-option-copy small { color: var(--text-2); font-size: 10.5px; font-weight: 450; line-height: 1.3; }
-.dsg-approval-menu .act-opt.dsg-approval-detailed.ok { background: var(--ok-soft); color: var(--ok-ink); }
-.dsg-approval-menu .act-opt.ok .dsg-approval-option-icon { background: var(--ok-soft); color: var(--ok-ink); }
-.dsg-approval-menu .act-opt.dsg-approval-detailed.bad { background: var(--warn-soft); color: var(--warn-ink); }
-.dsg-approval-menu .act-opt.bad .dsg-approval-option-icon { background: var(--warn-soft); color: var(--warn-ink); }
-.dsg-approval-menu .act-opt.dsg-approval-detailed.hold { background: var(--surface-2); color: var(--text); }
-.dsg-approval-menu .act-opt.hold .dsg-approval-option-icon { background: var(--surface-3); color: var(--text-2); }
-.dsg-approval-menu .act-opt.dsg-approval-detailed:hover { filter: brightness(.985); }
+.dsg-approval-menu .act-opt.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.ok svg { color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.dsg-approval-menu .act-opt.bad svg { color: var(--bad-ink); }
+.dsg-approval-menu .act-opt.hold { background: var(--warn-soft); color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.hold svg { color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.info { background: var(--info-soft); color: var(--info-ink); }
+.dsg-approval-menu .act-opt.info svg { color: var(--info-ink); }
+.dsg-approval-menu .act-opt.ok:hover,
+.dsg-approval-menu .act-opt.bad:hover,
+.dsg-approval-menu .act-opt.hold:hover,
+.dsg-approval-menu .act-opt.info:hover { filter: brightness(.97); }
 .dsg-approval-menu .act-opt-separator { height: 1px; margin: 3px 5px; background: var(--line-2); }
 .dsg-approval-note {
   display: flex; align-items: flex-start; gap: 7px; margin-top: 4px; padding: 7px 8px;

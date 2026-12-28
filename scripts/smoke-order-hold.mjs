@@ -102,9 +102,9 @@ const approvalMenuStart = appSrc.indexOf('function designApprovalActionMenuHtml'
 const approvalMenu = appSrc.slice(approvalMenuStart, appSrc.indexOf('/**', approvalMenuStart));
 ok(/label: held \? 'Release order' : 'Hold order'/.test(approvalMenu)
   && /act: held \? 'order-hold-release' : 'order-hold'/.test(approvalMenu)
-  && /description: held \?/.test(approvalMenu)
-  && /Selecting Hold stops every day count and reminder/.test(approvalMenu),
-  'Hold and Release are descriptive choices in the approval dropdown');
+  && !/\bdescription:/.test(approvalMenu)
+  && /Selecting Hold stops every day count and reminder\./.test(approvalMenu),
+  'Hold and Release are concise choices with the final stop-counts note');
 
 // The order-level action is in the approval menu; Project Progress remains read-only.
 const designAt = appSrc.indexOf('function viewDesign()');
