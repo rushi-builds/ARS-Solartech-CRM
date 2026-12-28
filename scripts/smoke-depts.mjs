@@ -163,7 +163,7 @@ ok(!(reload3.access.editor || []).includes('order'), 'and the next current-versi
 console.log('\nthe live socket is allowed by the CSP');
 const page = await fetch(`${BASE}/`);
 const csp = page.headers.get('content-security-policy') || '';
-ok(/connect-src 'self' wss:/.test(csp), 'connect-src allows wss:', csp.match(/connect-src[^;]*/)?.[0] || 'missing');
+ok(/connect-src[^;]*\bwss:/.test(csp), 'connect-src allows wss:', csp.match(/connect-src[^;]*/)?.[0] || 'missing');
 
 /* ── 2. the screen ───────────────────────────────────────────────────── */
 console.log('\nthe form offers the same list, and the four roles');
