@@ -4979,6 +4979,13 @@ app.get('/api/sales/board', async (c) => {
       quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
       leadValue: lead ? leadValue({ ...lead, quoted: 0 }, ratePerKwp).amount : 0,
     });
+    // An order with no rate but a size is still worth something: value it at the
+    // shop's own rate, the same way an enquiry is valued, so the money totals
+    // are not zero just because somebody forgot to type a price.
+    const kwpNum = Number(o.kwp);
+    const valued = money.value > 0
+      ? money
+      : (kwpNum > 0 ? { value: Math.round(kwpNum * ratePerKwp), source: 'estimate' } : money);
     // Attribution: the account on the order, else the account on the lead that
     // became it, else the typed name resolved through the refusing attributor.
     const sub = String(o.owner_sub || (lead && lead.owner_sub) || '').trim()
@@ -4993,8 +5000,8 @@ app.get('/api/sales/board', async (c) => {
       owner_name: o.sales_owner || (lead && lead.owner_name) || null,
       kwp: o.kwp == null ? null : Number(o.kwp),
       mt: o.mt == null ? null : Number(o.mt),
-      value: money.value,
-      source: money.source,
+      value: valued.value,
+      source: valued.source,
       source_label: lead ? leadSourceLabel(String(lead.source || '')) : null,
       stage: o.live ? o.live.stage : null,
       status: o.status || null,
