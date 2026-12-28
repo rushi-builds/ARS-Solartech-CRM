@@ -32,6 +32,7 @@ window.document.body.appendChild(script);
 
 const result = window.eval(`(() => {
   const stage = { key: 'des', no: 1, actual: 'Designer', label: 'Design & BOM', dept: 'Design' };
+  const approvalStage = { key: 'apr', no: 2, actual: 'Design TL', label: 'Design approval', dept: 'Design' };
   const orders = [
     // Nothing decided yet, nobody on it: the pool.
     { id: 'ARS-2627-009', customer: 'Kirloskar Oil', status: 'open', kwp: 120.5, mt: 4.2,
@@ -41,16 +42,30 @@ const result = window.eval(`(() => {
     { id: 'ARS-2627-011', customer: 'Bharat Forge', status: 'open', kwp: 250, mt: 9,
       priority: 'High', a: {}, apr: {}, asg: { des: { sub: 'om', name: 'Om Tale', all: [{ sub: 'om', name: 'Om Tale' }] } },
       live: { stageNo: 1, countdown: { des: -2 }, plan: { des: '2026-12-01' } } },
-    // Design done, waiting on the TL.
+    // MF Drawing is ready for the TL. The TDS is separately waiting on Sales;
+    // Design must show only the MF Drawing decision on this queue.
     { id: 'ARS-2627-012', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3, files: 3,
-      priority: 'Normal', a: { des: '2026-12-01' }, apr: {}, asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      priority: 'Normal', a: { des: '2026-12-01' }, apr: {}, tds_state: 'sales', design_ready: 'yes',
+      asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-12-01' } } },
-    // Approved, and sent back for changes on a later drawing revision.
+    // Sent back to Pratham: the TL can approve, but the named recipient owns this rework.
     { id: 'ARS-2627-013', customer: 'Cummins', status: 'open', kwp: 60, mt: 2,
       priority: 'Normal', a: { des: '2026-11-28', apr: '2026-11-30' },
-      apr: { des: { state: 'changes', note: 'Panel layout does not match the SLD - fix row 2 and the earthing', by: 'pratham', at: '2026-12-02T09:10:00Z' } },
+      apr: { des: { state: 'changes', note: 'Panel layout does not match the SLD - fix row 2 and the earthing', by: 'office-tl', to: 'pratham', at: '2026-12-02T09:10:00Z' } },
       asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-28' } } },
+    // A second request is for Om; a Design TL looking at Changes needed must not see it.
+    { id: 'ARS-2627-014', customer: 'Larsen & Toubro', status: 'open', kwp: 75, mt: 2.5,
+      priority: 'Normal', a: { des: '2026-11-29' },
+      apr: { apr: { state: 'changes', note: 'Move the inverter clearance by 50 mm', by: 'office-tl', to: 'om', at: '2026-12-02T10:15:00Z' } },
+      asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-29' } } },
+    // Fully completed design, with both action menus expected in All Completed.
+    { id: 'ARS-2627-015', customer: 'Green Energy Co', status: 'open', kwp: 45, mt: 1.5,
+      priority: 'Normal', a: { des: '2026-12-01', apr: '2026-12-02' }, tds_state: 'passed', tds_revision: 2,
+      apr: { apr: { state: 'approved', by: 'office-tl', at: '2026-12-02T11:00:00Z' } },
+      asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
+      live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-12-01' } } },
   ];
   const people = [
     { dept: 'Design', sub: 'om', name: 'Om Tale', account: true, active: true, role: 'editor' },
@@ -59,7 +74,7 @@ const result = window.eval(`(() => {
   ];
   const boot = (me, caps) => {
     S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
-      meta: { stages: [stage] } };
+      meta: { stages: [stage, approvalStage] } };
     S.designTab = null;
     cap = (k) => caps.includes(k);
   };
@@ -81,6 +96,9 @@ const result = window.eval(`(() => {
   const tlQueue = viewDesign();
   S.designTab = 'changes';
   const tlChanges = viewDesign();
+  boot({ sub: 'om', role: 'editor', dept: 'Design' }, ['des']);
+  S.designTab = 'changes';
+  const omChanges = viewDesign();
 
   // A Purchase manager with the scoped Design reassign tick can delegate Design
   // work from that department, but cannot accept the work as a Design member.
@@ -131,8 +149,11 @@ const result = window.eval(`(() => {
   boot({ sub: 'office-tl', role: 'manager', dept: 'Management' }, ['page_design', 'das']);
   S.designTab = 'all';
   const crossDeptTl = viewDesign();
-  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, foreign, gates, badge,
-    tlLate, tlBulk, designerAll, crossDeptTl };
+  boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'das']);
+  S.designTab = 'all';
+  const fullAll = viewDesign();
+  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, omChanges, foreign, gates, badge,
+    tlLate, tlBulk, designerAll, crossDeptTl, fullAll };
 })()`);
 
 const problems = [];
@@ -194,9 +215,10 @@ const tl = parse(result.tl);
 const tlText = tl.textContent || '';
 if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab');
 if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
-if (!/All design/.test(tlText)) problems.push('the TL has no view of every drawing');
+if (!/All Completed/.test(tlText)) problems.push('the TL has no combined All Completed view');
 const tabs = Array.from(tl.querySelectorAll('.set-tab[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
 if (tabs.join(',') !== 'pool,mine,submitted,approve,changes,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
+if (tabs.includes('done')) problems.push('Completed still has a separate tab instead of joining All Completed');
 // Open orders first, and the desk opens there - the pool is what a TL looks at
 // before he starts handing work out.
 if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
@@ -219,7 +241,7 @@ if (!crossDeptTl.querySelector('.pick-opt[data-sub="om"]')) problems.push('the M
 if (crossDeptTl.querySelector('.pick-opt[data-sub="vp"]')) problems.push('the cross-department Design TL is offered a Purchase member');
 if (/stage-claim/.test(result.crossDeptTl)) problems.push('a cross-department Design TL can accept work despite lacking Design membership');
 const tlAll = parse(result.tlAll);
-if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the all-design view does not show the load');
+if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the All Completed view does not show the load');
 if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
 // On every drawing, the names are his to move.
 if (!/assign-toggle/.test(result.tlAll)) problems.push('the TL cannot move a drawing between designers');
@@ -230,12 +252,15 @@ else {
   if (!queue.querySelector('[data-act="stage-set"][data-stage="apr"]')) problems.push('a drawing waiting on the TL has no Approve button');
   if (!queue.querySelector('[data-act="stage-changes"][data-stage="apr"]')) problems.push('a drawing waiting on the TL cannot be sent back');
   if (!/With the TL/.test(queue.textContent || '')) problems.push('the queue does not say the drawing is with the TL');
+  if (!/MF Drawing/.test(queue.textContent || '')) problems.push('the TL approval row does not identify MF Drawing');
+  if (/TDS & BOM/.test(queue.textContent || '')) problems.push('the TL approval row also shows the Sales-owned TDS & BOM part');
   // The name of the person who drew it lives in the line above, because the
   // right-hand side of a queue row is the decision.
   if (!/Pratham/.test(queue.textContent || '')) problems.push('the queue does not say who drew it');
   if (/data-act="pick-open"/.test(parse(result.tlQueue).innerHTML)) problems.push('a queue row still carries a picker next to its decision');
 }
-if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from the all-design view');
+if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
+if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');
 
 /* ── sent back with points is a list of its own ──────────────── */
 const changes = parse(result.tlChanges);
@@ -245,15 +270,44 @@ if (changes.querySelector('.set-tab[data-tab="changes"]')?.getAttribute('aria-se
   problems.push('the Changes needed card does not land on a changes list of its own');
 }
 const changesRows = changes.querySelectorAll('.dsg-list .dsg-row');
-if (changesRows.length !== 1) problems.push('the changes list is not the drawings that were sent back (' + changesRows.length + ')');
+if (changesRows.length !== 1) problems.push("the changes list is not limited to Pratham's assigned rework (" + changesRows.length + ')');
 if (!/ARS-2627-013/.test(changesText)) problems.push('a drawing sent back is missing from the changes list');
 if (/ARS-2627-012/.test(changesText)) problems.push('the changes list shows a drawing that is merely waiting for approval');
+if (/ARS-2627-014/.test(changesText)) problems.push('the TL sees a change assigned to Om');
 // The note is the reason the row is here, so it is on the row.
 if (!/Panel layout does not match the SLD/.test(changesText)) problems.push('the row does not say what needs to change');
 if (!/Pratham/.test(changesText)) problems.push('the row does not say who asked');
 if (!/02 Dec 26/.test(changesText)) problems.push('the row does not say when');
 if (!/class="dsg-why"/.test(result.tlChanges)) problems.push('the note is not drawn as the reason behind the row');
 if (!styles.includes('.dsg-why')) problems.push('the note on a sent-back row has no style');
+const omChanges = parse(result.omChanges);
+const omChangesText = omChanges.textContent || '';
+const omChangeRows = omChanges.querySelectorAll('.dsg-list .dsg-row');
+if (omChangeRows.length !== 1 || !/ARS-2627-014/.test(omChangesText)) {
+  problems.push('Om does not see the change request assigned to him');
+}
+if (/ARS-2627-013/.test(omChangesText)) problems.push("Om sees Pratham's assigned change request");
+// Full Design managers get one combined tab, not separate All design and Completed tabs.
+const allCompleted = parse(result.fullAll);
+const allCompletedTab = allCompleted.querySelector('.set-tab[data-tab="all"]');
+if (!allCompletedTab || !/All Completed/.test(allCompletedTab.textContent || '')) problems.push('the full Design view is not labelled All Completed');
+if (allCompleted.querySelector('.set-tab[data-tab="done"]')) problems.push('the full Design view still has a separate Completed tab');
+const completedRow = allCompleted.querySelector('.dsg-id[data-id="ARS-2627-015"]')?.closest('.dsg-row');
+if (!completedRow) problems.push('the completed project row is missing from All Completed');
+else {
+  const groups = [...completedRow.querySelectorAll('.dsg-completion-action')];
+  const labels = groups.map((group) => group.querySelector('.dsg-completion-label')?.textContent.trim());
+  if (labels.join('|') !== 'TDS & BOM|MF Drawing') problems.push('each completed action is not labelled by design part: ' + labels.join('|'));
+  const tds = groups.find((group) => group.querySelector('.dsg-completion-label')?.textContent.trim() === 'TDS & BOM');
+  const mf = groups.find((group) => group.querySelector('.dsg-completion-label')?.textContent.trim() === 'MF Drawing');
+  for (const [group, stage, name] of [[tds, 'des', 'TDS & BOM'], [mf, 'apr', 'MF Drawing']]) {
+    if (!group?.querySelector(`[data-act="stage-reopen"][data-stage="${stage}"]`)) problems.push(`${name} has no Undo action`);
+    if (!group?.querySelector(`[data-act="stage-changes"][data-stage="${stage}"]`)) problems.push(`${name} has no Need Changes action`);
+  }
+}
+if (!styles.includes('.dsg-design-completion-actions') || !styles.includes('.dsg-completion-label')) {
+  problems.push('the labelled completion actions have no layout styles');
+}
 // A list with nothing on it says so, in its own words.
 {
   const none = window.eval(`(() => {
