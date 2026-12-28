@@ -7442,6 +7442,20 @@ function designChangeRequest(o) {
   return null;
 }
 
+/** The Design TL approves MF Drawing only, never an unfinished TDS & BOM. */
+function mfDrawingWaitingForApproval(o) {
+  if (!o) return false;
+  const actuals = o.a || {};
+  const tdsReady = !o.tds_state || o.tds_state === 'passed' || String(o.design_ready || '') === 'yes';
+  return !!(actuals.des && !actuals.apr && !designChangeRequest(o) && tdsReady);
+}
+
+function designStagesComplete(o) {
+  if (!o) return false;
+  const actuals = o.a || {};
+  return !!(actuals.des && actuals.apr && !designChangeRequest(o));
+}
+
 function designWorkAssignedTo(o, sub) {
   const request = designChangeRequest(o);
   if (request && request.to) return request.to === sub;
@@ -7488,11 +7502,10 @@ function designBadge() {
   if (!S.d || !Array.isArray(S.d.orders)) return 0;
   // Drawn from whatever the snapshot holds: a row without a done-map is a row
   // with nothing done, not a reason to throw on every page in the app.
-  const done = (o) => o.a || {};
   const orders = S.d.orders.filter((o) => o && o.status === 'open');
-  if (cap('apr')) return orders.filter((o) => done(o).des && !done(o).apr).length;
+  if (cap('apr')) return orders.filter(mfDrawingWaitingForApproval).length;
   const me = (S.d.me || {}).sub;
-  return orders.filter((o) => !done(o).des && designWorkAssignedTo(o, me)).length;
+  return orders.filter((o) => !(o.a || {}).des && designWorkAssignedTo(o, me)).length;
 }
 
 /**
@@ -7512,13 +7525,19 @@ function myRecordedCompletions(orders, stages, sub, assignedStage = stages[0]) {
       deskPeople(o, assignedStage).some((person) => person.sub === sub))));
 }
 
-function recordedCompletionRows(orders, stages, assignedStage = stages[0], showActions = true) {
+function recordedCompletionRows(orders, stages, assignedStage = stages[0], showActions = true, actionLabels = null) {
   return orders.map((o) => {
     const finished = stages.filter((key) => (o.a || {})[key]);
     const stage = finished[finished.length - 1] || stages[0];
     const date = (o.a || {})[stage];
     const actions = showActions
-      ? finished.map((key) => stageDeskActionMenuHtml(o, stageMetaFor(key))).join('')
+      ? finished.map((key) => {
+        const menu = stageDeskActionMenuHtml(o, stageMetaFor(key));
+        const label = actionLabels && actionLabels[key];
+        return !menu ? '' : label
+          ? `<div class="dsg-completion-action"><span class="dsg-completion-label">${esc(label)}</span>${menu}</div>`
+          : menu;
+      }).join('')
       : '';
     const people = deskPeople(o, assignedStage);
     return `<div class="dsg-row"><div class="dsg-main"><div class="dsg-line">
@@ -7528,7 +7547,7 @@ function recordedCompletionRows(orders, stages, assignedStage = stages[0], showA
       <div class="dsg-meta"><span>Completed ${esc(fmt(date))}</span><span class="dot">·</span>
       <span>Sales: ${esc(o.sales_owner || 'Unassigned')}</span>
       ${people.length ? `<span class="dot">·</span><span>${esc(people.map((p) => p.name || p.sub).join(', '))}</span>` : ''}</div></div>
-      ${actions ? `<div class="dsg-side desk-completion-actions">${actions}</div>` : ''}</div>`;
+      ${actions ? `<div class="dsg-side desk-completion-actions${actionLabels ? ' dsg-design-completion-actions' : ''}">${actions}</div>` : ''}</div>`;
   }).join('');
 }
 
@@ -7552,13 +7571,15 @@ function viewDesign() {
   const mine = open.filter((o) => designWorkAssignedTo(o, me));
   const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
   const pool = open.filter((o) => !designPeople(o).length);
-  const withTl = orders.filter((o) => o.a.des && !o.a.apr);
+  const withTl = orders.filter(mfDrawingWaitingForApproval);
   const submittedMine = withTl.filter((o) => designPeople(o).some((p) => p.sub === me));
-  const completed = full ? orders.filter((o) => o.a.des && o.a.apr) : [];
   const changes = orders.filter((o) => {
     const request = designChangeRequest(o);
     if (!request) return false;
-    return mayApprove || (request.to ? request.to === me : designPeople(o).some((p) => p.sub === me));
+    // A named rework belongs only to the designer selected for it, even when
+    // the person looking at this tab can approve drawings. Legacy requests
+    // without a recipient stay visible to the current Design team.
+    return request.to ? request.to === me : designPeople(o).some((p) => p.sub === me);
   });
   const drawing = open.filter((o) => designPeople(o).length);
 
@@ -7574,22 +7595,23 @@ function viewDesign() {
     // different card above it: these are drawings that need work doing, and a
     // figure that names a list has to open that list.
     { id: 'changes', label: 'Changes needed', count: changes.length, show: true },
-    { id: 'done', label: 'Completed', count: completed.length, show: full && completed.length > 0 },
-    { id: 'all', label: 'All design', count: open.length, show: mayAssign || mayApprove },
+    // One combined view replaces the separate All design and Completed tabs.
+    // It includes every open order, with completed designs rendered with their
+    // own TDS & BOM / MF Drawing actions.
+    { id: 'all', label: 'All Completed', count: orders.length, show: mayAssign || mayApprove },
   ].filter((t) => t.show);
   // It opens on the pool, every time: the first question of a design floor is
   // "what is not taken yet". My work is one click away and still carries its
   // count, so nothing is hidden by the choice.
-  const wanted = S.designTab || 'pool';
+  const wanted = S.designTab === 'done' ? 'all' : S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
   const isApproval = tab === 'approve';
   const isSubmitted = tab === 'submitted';
-  const isCompleted = tab === 'done';
   const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'approve' ? withTl : tab === 'submitted' ? submittedMine
-      : tab === 'changes' ? changes : tab === 'done' ? completed : open;
+      : tab === 'changes' ? changes : orders;
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
     return d === null || d === undefined ? 9999 : d;
@@ -7625,8 +7647,7 @@ function viewDesign() {
     submitted: ['Nothing is awaiting approval', 'A drawing you submitted appears here until the Design TL responds.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
     changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
-    done: ['Nothing completed yet', 'Approved drawings and their stage records appear here.'],
-    all: ['No drawing is open', 'Every order on the book has its design finished and approved.'],
+    all: ['No design orders yet', 'Open design work and completed drawings will appear here.'],
   }[isRecorded ? 'recorded' : tab];
 
   const rowHtml = (o) => {
@@ -7659,7 +7680,7 @@ function viewDesign() {
           </div>
         </div>`
       : '';
-    const pickable = assignRight && !isApproval && !isSubmitted && !isCompleted && !o.a.des;
+    const pickable = assignRight && !isApproval && !isSubmitted && !o.a.des;
     const isPicked = (S.dsgPicked || new Set()).has(o.id);
     // The order's two design parts, side by side: TDS & BOM first, MF Design
     // under it - each with its own state and its own revision, so "where are
@@ -7686,6 +7707,20 @@ function viewDesign() {
       : '';
     const dcr2 = designChangeRequest(o);
     const mfSub2 = dcr2 && dcr2.rev ? `Revision ${dcr2.rev}` : '';
+    const tdsPart = `<div class="dsg-part">
+      <div class="part-head"><span class="part-name">TDS &amp; BOM</span>
+        <span class="stage-chip ${tdsTone}">${icon(tdsIco)}<span>${esc(tdsLabel)}</span></span></div>
+      <span class="part-meta">${esc(tdsSub2)}</span>
+      ${tdsAct2 ? `<div class="tds-actions">${tdsAct2}</div>` : ''}
+    </div>`;
+    const mfPart = `<div class="dsg-part">
+      <div class="part-head"><span class="part-name">MF Drawing</span>
+        <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span></div>
+      ${mfSub2 ? `<span class="part-meta">${esc(mfSub2)}</span>` : ''}
+    </div>`;
+    const designParts = isApproval
+      ? `<div class="dsg-parts dsg-parts-approval">${mfPart}</div>`
+      : `<div class="dsg-parts">${tdsPart}${mfPart}</div>`;
     return `<div class="dsg-row${pickable ? ' pickable' : ''}">
       ${pickable ? `<label class="dsg-check" title="Select ${esc(o.id)}">
         <input type="checkbox" data-dsg-pick="${esc(o.id)}" ${isPicked ? 'checked' : ''} />
@@ -7707,19 +7742,7 @@ function viewDesign() {
           ${(o.priority && o.priority !== 'Normal') ? `<span class="badge grey">${esc(o.priority)}</span>` : ''}
         </div>
         ${why}
-        <div class="dsg-parts">
-          <div class="dsg-part">
-            <div class="part-head"><span class="part-name">TDS &amp; BOM</span>
-              <span class="stage-chip ${tdsTone}">${icon(tdsIco)}<span>${esc(tdsLabel)}</span></span></div>
-            <span class="part-meta">${esc(tdsSub2)}</span>
-            ${tdsAct2 ? `<div class="tds-actions">${tdsAct2}</div>` : ''}
-          </div>
-          <div class="dsg-part">
-            <div class="part-head"><span class="part-name">MF Design</span>
-              <span class="stage-chip ${esc(st.tone)}">${icon(st.icon)}<span>${esc(st.label)}</span></span></div>
-            ${mfSub2 ? `<span class="part-meta">${esc(mfSub2)}</span>` : ''}
-          </div>
-        </div>
+        ${designParts}
       </div>
       <div class="dsg-side">
         ${isApproval
@@ -7803,7 +7826,9 @@ function viewDesign() {
     ${shown.length
       ? `<div class="dsg-list">${isRecorded
           ? recordedCompletionRows(shown, ['des'], 'des')
-          : isCompleted ? recordedCompletionRows(shown, ['des', 'apr'], 'des')
+          : tab === 'all' ? shown.map((o) => designStagesComplete(o)
+            ? recordedCompletionRows([o], ['des', 'apr'], 'des', true, { des: 'TDS & BOM', apr: 'MF Drawing' })
+            : rowHtml(o)).join('')
             : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
