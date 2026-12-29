@@ -142,6 +142,12 @@ try {
     'the stage-team snapshot exposes account, active status, and role', JSON.stringify(omRoster || {}));
   check((omRoster?.depts || []).includes('Purchase'),
     'the stage-team snapshot keeps a member’s secondary department', JSON.stringify(omRoster?.depts || []));
+  check(omRoster?.never === true && omRoster?.idle === undefined,
+    'an account that has never signed in is marked never, with no idle count', JSON.stringify(omRoster || {}));
+  const ownerSub = people.find((u) => u.role === 'owner')?.sub || '';
+  const ownerRoster = (firstSnap.deptPeople || []).find((p) => p.sub === ownerSub);
+  check(!ownerRoster || (ownerRoster.never !== true && ownerRoster.idle === undefined),
+    'the signed-in owner carries no idle warning', JSON.stringify(ownerRoster || {}));
 
   console.log('an order is taken: Sales handover is already done, and it has a team');
   const created = await owner('POST', '/api/orders', {

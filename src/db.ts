@@ -1147,6 +1147,36 @@ export async function touchSignIn(db: D1Database, sub: string): Promise<void> {
     .bind(at, at, sub).run();
 }
 
+/**
+ * The last day (Asia/Kolkata, YYYY-MM-DD) each account used the dashboard:
+ * the newest of its last sign-in and its last recorded active minute. A
+ * long-lived session signs in once and then works for days, so sign-in alone
+ * would call a daily user idle; the usage minutes are the dashboard being
+ * open. Only the day travels — the exact sign-in stamps stay behind the
+ * profile-activity permission, as they always were.
+ */
+export async function listActivityDays(db: D1Database): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const seen = (sub: string, day: string) => {
+    if (day && day > (out.get(sub) || '')) out.set(sub, day);
+  };
+  const istDay = (epochMs: number) => new Date(epochMs + 19800000).toISOString().slice(0, 10);
+  const [logins, usage, seconds] = await Promise.all([
+    db.prepare('SELECT sub, last_login_at FROM users WHERE last_login_at IS NOT NULL').all<any>(),
+    db.prepare('SELECT sub, MAX(minute) AS m FROM profile_usage GROUP BY sub').all<any>(),
+    db.prepare('SELECT sub, MAX(minute) AS m FROM profile_usage_seconds GROUP BY sub').all<any>(),
+  ]);
+  for (const r of logins.results || []) {
+    const t = Date.parse(String(r.last_login_at || ''));
+    if (Number.isFinite(t)) seen(String(r.sub), istDay(t));
+  }
+  for (const r of [...(usage.results || []), ...(seconds.results || [])]) {
+    const m = Number(r.m);
+    if (Number.isFinite(m)) seen(String(r.sub), istDay(m * 60000));
+  }
+  return out;
+}
+
 // ---------------- access requests ----------------
 // A person without enough access asks for a role/department; an admin approves
 // or denies from the notification panel or the Users & roles page.
