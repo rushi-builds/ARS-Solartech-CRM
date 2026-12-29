@@ -1022,7 +1022,7 @@ const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusab
 const LIKE_QUEUE = new Map();
 
 const S = {
-  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', lateStep: false, orderListSort: 'newest', open: null,
+  d: null, view: 'dashboard', q: '', status: 'all', rag: 'all', stage: 'all', lateStep: false, orderListSort: 'newest', orderDept: '', open: null,
   // Short-lived visual confirmation for action chooser decisions, keyed to the
   // order and workflow stage so one row cannot color another row's control.
   actionFeedback: {},
@@ -4110,6 +4110,7 @@ function goWhere(go) {
     S.status = go.status || 'open';
     S.rag = go.rag || 'all';
     S.stage = go.stage || 'all';
+    S.orderDept = '';
     // "Delayed" means a step past its planned date, which is not the same
     // question as the rag colour: one is the forecast, the other is today.
     S.lateStep = !!go.late;
@@ -4198,8 +4199,37 @@ function orderDueTime(order) {
   const time = Date.parse(`${date}T00:00:00Z`);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? time : null;
 }
+/**
+ * Where open work is waiting, department by department, in the order a job
+ * moves through the shop. The Department wise sort lists these in its second
+ * dropdown, with how many orders are stuck at each department right now.
+ */
+function orderDeptChoices(orders) {
+  const map = new Map();
+  for (const o of orders || []) {
+    if (!o || orderIsClosedOrComplete(o)) continue;
+    const dept = String((o.live && o.live.dept) || '').trim();
+    if (!dept) continue;
+    const no = Number(o.live.stageNo);
+    const row = map.get(dept) || { dept, count: 0, stage: Number.isFinite(no) ? no : 99 };
+    row.count += 1;
+    if (Number.isFinite(no) && no < row.stage) row.stage = no;
+    map.set(dept, row);
+  }
+  return [...map.values()].sort((a, b) => a.stage - b.stage || a.dept.localeCompare(b.dept));
+}
+
 function compareOrderList(a, b, sort) {
   if (sort === 'oldest') return orderCreatedCompare(a, b, true);
+  if (sort === 'dept') {
+    // Group by the department holding the order, in shop order, then soonest due.
+    const sx = Number((a.live || {}).stageNo), sy = Number((b.live || {}).stageNo);
+    const nx = Number.isFinite(sx) ? sx : 99, ny = Number.isFinite(sy) ? sy : 99;
+    if (nx !== ny) return nx - ny;
+    const dx = orderDueTime(a), dy = orderDueTime(b);
+    if (dx !== null && dy !== null && dx !== dy) return dx - dy;
+    return orderCreatedCompare(a, b);
+  }
   if (sort === 'due') {
     const x = orderDueTime(a), y = orderDueTime(b);
     if (x === null || y === null) {
@@ -4230,6 +4260,9 @@ function filteredOrders() {
     } else if (S.status === 'open') {
       if (!(st === 'open' && !terminal)) return false;
     } else if (S.status !== 'all' && st !== S.status) return false;
+    // Department wise: a picked department narrows to work still stuck there -
+    // finished and cancelled orders are not waiting on anybody.
+    if (S.orderListSort === 'dept' && S.orderDept && (terminal || String((o.live || {}).dept || '') !== S.orderDept)) return false;
     if (S.rag !== 'all' && (terminal ? S.rag !== 'CLOSED' : o.live.rag !== S.rag)) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
     // A step that is past its planned date. Not the rag colour - that is the
@@ -4274,6 +4307,8 @@ function viewOrders() {
     : `No orders match this filter - ${total} order${total === 1 ? '' : 's'} in the book.`;
   const open = rows.filter((o) => !orderIsClosedOrComplete(o));
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
+  const depts = orderDeptChoices(S.d.orders);
+  if (S.orderDept && !depts.some((d) => d.dept === S.orderDept)) depts.push({ dept: S.orderDept, count: 0, stage: 99 });
 
   return `
   <div class="ob-tool">
@@ -4285,8 +4320,12 @@ function viewOrders() {
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
     </select>
     <label class="ob-sort"><span>Sort by</span><select id="fSort" class="ob-sel" aria-label="Sort orders">
-      ${opt('newest', 'Newest first', S.orderListSort)}${opt('oldest', 'Oldest first', S.orderListSort)}${opt('due', 'Due date (soonest)', S.orderListSort)}${opt('customer', 'Customer A-Z', S.orderListSort)}
+      ${opt('newest', 'Newest first', S.orderListSort)}${opt('oldest', 'Oldest first', S.orderListSort)}${opt('due', 'Due date (soonest)', S.orderListSort)}${opt('customer', 'Customer A-Z', S.orderListSort)}${opt('dept', 'Department wise', S.orderListSort)}
     </select></label>
+    ${S.orderListSort === 'dept' ? `<label class="ob-sort"><span>Stuck at</span><select id="fDept" class="ob-sel" aria-label="Which department">
+      ${opt('', 'All departments', S.orderDept)}
+      ${depts.map((d) => opt(d.dept, `${d.dept} (${d.count})`, S.orderDept)).join('')}
+    </select></label>` : ''}
     ${S.picked.size ? `<div class="bulk-bar">
       <b>${S.picked.size}</b> selected
       <select id="bulkAction">
@@ -25496,6 +25535,7 @@ const ACTIONS = {
     S.status = 'all';
     S.rag = 'all';
     S.stage = 'all';
+    S.orderDept = '';
     S.lateStep = false;
     render();
   },
@@ -28640,6 +28680,7 @@ document.addEventListener('input', (ev) => {
   }
   if (ev.target.id === 'fStatus') { S.status = ev.target.value; render(); }
   if (ev.target.id === 'fSort') { S.orderListSort = ev.target.value; render(); }
+  if (ev.target.id === 'fDept') { S.orderDept = ev.target.value; render(); }
 });
 
 // Audit search is debounced: it hits the server, so typing must not fire a

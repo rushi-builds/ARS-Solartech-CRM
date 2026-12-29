@@ -75,7 +75,7 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   ok(!/\bshown\b|Overdue step/.test(tool.textContent), 'the toolbar does not show the count or overdue-step control');
   const sorter = tool.querySelector('#fSort');
   ok(!!sorter && sorter.value === 'newest' && sorter.getAttribute('aria-label') === 'Sort orders', 'sorting is labelled and defaults to newest first');
-  ok([...sorter.options].map((o) => o.textContent.trim()).join(' | ') === 'Newest first | Oldest first | Due date (soonest) | Customer A-Z', 'all four sorting options are available');
+  ok([...sorter.options].map((o) => o.textContent.trim()).join(' | ') === 'Newest first | Oldest first | Due date (soonest) | Customer A-Z | Department wise', 'all five sorting options are available');
   const green = tool.querySelector('.btn.accept');
   ok(!!green && /Import order/.test(green.textContent), 'Import order is the soft green button');
   ok(!!green && /data-act="import"/.test(green.outerHTML), 'and still opens the importer');
@@ -210,6 +210,24 @@ console.log('\nthe Closed filter holds done work, including what waits for appro
   ok(openIds.length === 1 && openIds[0] === 'ARS-2627-001', 'and it is no longer listed as open work', openIds.join(','));
   window.eval("S.status = 'all';");
   window.eval(`S.d.orders = ${JSON.stringify([moving, done])};`);
+}
+
+console.log('\ndepartment wise shows where open work is stuck');
+{
+  const design = order({ id: 'ARS-2627-011', customer: 'Design Co', live: { rag: 'GREEN', stage: 'Design & BOM', dept: 'Design', stageNo: 1, progress: 30, daysLeft: 5, bufferDays: 2, forecastDispatch: '2026-12-22', plan: {} } });
+  const dispatch = order({ id: 'ARS-2627-012', customer: 'Dispatch Co', live: { rag: 'GREEN', stage: 'Dispatch', dept: 'Dispatch', stageNo: 6, progress: 90, daysLeft: 3, bufferDays: 1, forecastDispatch: '2026-12-20', plan: {} } });
+  const done = order({ id: 'ARS-2627-013', customer: 'Done Co', live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatch', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } });
+  window.eval(`S.d.today = '2026-12-18'; S.q = ''; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.lateStep = false; S.orderListSort = 'dept'; S.orderDept = ''; S.d.orders = ${JSON.stringify([done, dispatch, design])};`);
+  ok(window.eval('filteredOrders().map((o) => o.id).join(",")') === 'ARS-2627-011,ARS-2627-012,ARS-2627-013', 'department wise lists open work in shop order, finished last', window.eval('filteredOrders().map((o) => o.id).join(",")'));
+  const host = window.document.createElement('div');
+  host.innerHTML = window.eval('viewOrders()');
+  const deptSel = host.querySelector('#fDept');
+  ok(!!deptSel, 'choosing Department wise opens the department dropdown');
+  ok([...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | ') === 'All departments | Design (1) | Dispatch (1)', 'each department with how many orders wait there', [...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  window.eval("S.orderDept = 'Design'");
+  ok(window.eval('filteredOrders().map((o) => o.id).join(",")') === 'ARS-2627-011', 'picking a department shows only orders stuck there', window.eval('filteredOrders().map((o) => o.id).join(",")'));
+  window.eval("S.orderListSort = 'newest'; S.orderDept = '';");
+  window.eval(`S.d.orders = ${JSON.stringify([design])};`);
 }
 
 console.log('\nthe layout holds on a phone');
