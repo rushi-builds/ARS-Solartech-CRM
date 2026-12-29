@@ -2938,7 +2938,8 @@ export function workload(
   const bump = (sub: string) => (acc[sub] = acc[sub] || { open: 0, late: 0, done: 0 });
   let unassigned = 0;
   for (const o of orders) {
-    const closed = o.live.rag === 'CLOSED' || o.status === 'closed';
+    const closed = o.live.rag === 'CLOSED'
+      || ['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase());
     for (const [stage, who] of Object.entries(o.asg || {})) {
       if (!who || !who.sub) continue;
       if ((o.a as any)[stage] || closed) continue;
@@ -2983,7 +2984,10 @@ export function workload(
  */
 export function analytics(orders: EnrichedOrder[], s: Settings, months = 6) {
   const today = todayISO();
-  const closed = orders.filter((o) => o.live.rag === 'CLOSED' || o.status === 'closed');
+  // A cancelled order is terminal, not a delivery. Do not let one with an old
+  // dispatch date inflate the on-time-delivery denominator.
+  const closed = orders.filter((o) => String(o.status || '').trim().toLowerCase() !== 'cancelled'
+    && (o.live.rag === 'CLOSED' || o.status === 'closed'));
 
   // ---- monthly throughput (last N months incl. current) ----
   const now = new Date(today + 'T00:00:00Z');
@@ -3117,7 +3121,8 @@ export async function lastActivityByOrder(db: D1Database): Promise<Map<string, s
 export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Settings, lastTouched: Map<string, string> = new Map()) {
   const today = todayISO();
   const active = orders.filter((o) => o.live.rag !== 'CLOSED' && o.status === 'open');
-  const closed = orders.filter((o) => o.live.rag === 'CLOSED' || o.status === 'closed');
+  const closed = orders.filter((o) => String(o.status || '').trim().toLowerCase() !== 'cancelled'
+    && (o.live.rag === 'CLOSED' || o.status === 'closed'));
   const count = (rag: string) => active.filter((o) => o.live.rag === rag).length;
   const mtActive = active.reduce((s, o) => s + (o.mt || 0), 0);
   const balance = active.reduce((s, o) => s + o.live.balanceMt, 0);

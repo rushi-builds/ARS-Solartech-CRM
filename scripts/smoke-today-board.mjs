@@ -123,6 +123,21 @@ console.log('\nMe means my name, My dept means my floor');
   ok(rows().length === 8, 'Everyone brings the whole book back');
 }
 
+console.log('\na cancelled partial order is not live work');
+{
+  const savedOrders = window.eval('JSON.stringify(S.d.orders)');
+  window.eval(`S.d.orders = ${JSON.stringify([{
+    id: 'CANCELLED-1', customer: 'Cancelled job', status: 'cancelled', a: {},
+    asg: { des: { sub: 'u1', name: 'Amol Sonar' } },
+    live: { rag: 'RED', stage: 'Design', dept: 'Design', daysLeft: -5, daysOverdue: 5 },
+  }])}; S.todayScope = 'all';`);
+  const board = window.document.createElement('div');
+  board.innerHTML = window.eval('todayBoard()');
+  ok(/Nothing is live right now/.test(board.textContent) && !/Cancelled job/.test(board.textContent),
+    'the board excludes cancelled unfinished stages');
+  window.eval(`S.d.orders = JSON.parse(${JSON.stringify(savedOrders)}); S.todayScope = 'all';`);
+}
+
 console.log('\nshared work and extra departments');
 {
   const savedMe = window.eval('JSON.stringify(S.d.me)');

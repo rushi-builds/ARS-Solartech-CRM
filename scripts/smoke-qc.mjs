@@ -37,12 +37,13 @@ const ok = (cond, label, detail) => {
 };
 
 // A sheet that is half done, with one line failed and its reason written down.
-const seed = (over = {}) => window.eval(`(() => {
+const seed = (over = {}, order = {}) => window.eval(`(() => {
   window.__puts = [];
   api = async (path, method, body) => {
     if (method === 'PUT') { window.__puts.push({ path, body }); return { ok: true, items: (body.items || []).map((i) => ({ ...i, checked_name: 'Ravi' })) }; }
     return { items: [], photos: [], can_check: true };
   };
+  S.d = { orders: [Object.assign({ id: 'A-1', status: 'open', a: {}, live: {} }, ${JSON.stringify(order)})] };
   S.qc = Object.assign({
     orderId: 'A-1',
     canCheck: true,
@@ -223,6 +224,24 @@ console.log('\na check of the shop\'s own, after the twelve');
   ok(window.eval(`S.qc.items.some(i => i.item === '${key}' && i.result === 'pending')`), 'state agrees');
 }
 
+console.log('\nclosed, cancelled and workflow-complete QC sheets stay readable but cannot be changed');
+{
+  const done = Object.fromEntries(['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'].map((stage) => [stage, '2026-11-20']));
+  for (const [label, order] of [
+    ['closed', { status: 'closed' }],
+    ['cancelled', { status: 'cancelled' }],
+    ['complete', { a: done, live: { rag: 'GREEN' } }],
+  ]) {
+    const root = box(seed({ canCheck: true }, order));
+    ok(root.querySelectorAll('.qc-static-verdict').length === 12 && !root.querySelector('.qc-btn'),
+      `${label} checklist verdicts are static, not actionable`);
+    ok(!root.querySelector('.qc-bulk, .qc-add, [data-qc-sheet-note], [data-qc-photo], [data-act="qc-remove-line"]'),
+      `${label} checklist has no bulk, custom, note, photo or remove controls`);
+    ok(!!root.querySelector('.qc-sheet-note') && /Leg length 4 mm/.test(root.textContent || ''),
+      `${label} QC notes and verdicts remain readable`);
+  }
+}
+
 console.log('\nsomebody without the QC power reads it and changes nothing');
 {
   const root = box(seed({ canCheck: false }));
@@ -278,7 +297,7 @@ console.log('\nthe server keeps the sheet, and says who may tick it');
 
 console.log('\nand it is styled');
 for (const sel of ['.qc', '.qc-score', '.qc-bar', '.qc-verdict', '.qc-list', '.qc-item', '.qc-seg',
-  '.qc-btn', '.qc-note-box textarea', '.qc-photos', '.qc-shot']) {
+  '.qc-btn', '.qc-static-verdict', '.qc-note-box textarea', '.qc-photos', '.qc-shot']) {
   ok(css.includes(sel), sel + ' has a rule');
 }
 ok(/\.qc-item\.is-fail/.test(css) && /\.qc-btn\.fail\.on/.test(css), 'a failure is drawn as a failure');

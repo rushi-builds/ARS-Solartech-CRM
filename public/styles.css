@@ -1929,6 +1929,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-btn.blocked svg { color: #b4bdb8; }
 .act-btn.blocked:hover { background: var(--surface-2); border-color: #d6ded9; }
 .act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
+.act-btn.neutral,
+.act-btn.neutral:hover {
+  border-color: var(--line-2); color: var(--text-2); background: var(--surface);
+}
+.act-btn.neutral:hover { background: var(--surface-2); }
+.act-btn.result-ok { border-color: #cbe7d6; color: #1a7a4c; background: #f1faf4; }
+.act-btn.result-ok:hover { border-color: #b6ddc6; background: #e6f6ec; }
+.act-btn.result-ok svg { color: #2f9e5f; }
+.act-btn.result-bad { border-color: #f2d4ce; color: #a33f32; background: #fdf0ee; }
+.act-btn.result-bad:hover { background: #fae7e3; }
+.act-btn.result-bad svg { color: #b04a2b; }
+.act-btn.result-hold { border-color: #f4e3bd; color: #8a5a06; background: #fdf6e6; }
+.act-btn.result-hold:hover { background: #fbf0d6; }
+.act-btn.result-hold svg { color: #d99a2b; }
 
 /* ── One width, one middle ─────────────────────────────────────
    Status, the two dates, the name, the bar and the action are all the same box
@@ -4112,6 +4126,7 @@ input::-webkit-calendar-picker-indicator { cursor: pointer; }
 .qc-item.is-review .qc-label { color: var(--amber-ink, #8a5a00); }
 
 .qc-seg { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); }
+.qc-static-verdict { flex: none; min-width: 76px; color: var(--text-3); font-size: 11px; text-align: right; }
 
 /* Three words that set the whole sheet. Above the lines, quiet until hovered:
    a lot that arrives right is twelve clicks otherwise, and the twelfth is the
@@ -5175,6 +5190,7 @@ button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: lef
 .rr-status.green { color: #1f8a5b; background: rgba(31, 138, 91, .1); border-color: rgba(31, 138, 91, .25); }
 .rr-status.amber { color: #a4661a; background: rgba(196, 124, 26, .12); border-color: rgba(196, 124, 26, .28); }
 .rr-status.red { color: #b4402f; background: rgba(180, 64, 47, .12); border-color: rgba(180, 64, 47, .28); }
+.rr-status.grey { color: var(--text-3); background: rgba(127, 145, 166, .1); border-color: rgba(127, 145, 166, .24); }
 
 @media (max-width: 1180px) {
   .rep-row { grid-template-columns: 100px minmax(0, 1fr) 140px 76px auto auto; }
@@ -6443,6 +6459,21 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   background: #fff; border-color: #94a3b8; color: #111827; filter: none;
   box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
+.dsg-approval-menu .act-btn.result-ok,
+.dsg-approval-menu .act-btn.result-ok:hover {
+  border-color: #cbe7d6; color: #1a7a4c; background: #f1faf4;
+}
+.dsg-approval-menu .act-btn.result-bad,
+.dsg-approval-menu .act-btn.result-bad:hover {
+  border-color: #f2d4ce; color: #a33f32; background: #fdf0ee;
+}
+.dsg-approval-menu .act-btn.result-hold,
+.dsg-approval-menu .act-btn.result-hold:hover {
+  border-color: #f4e3bd; color: #8a5a06; background: #fdf6e6;
+}
+.dsg-approval-menu .act-btn.result-ok svg { color: #2f9e5f; }
+.dsg-approval-menu .act-btn.result-bad svg { color: #b04a2b; }
+.dsg-approval-menu .act-btn.result-hold svg { color: #d99a2b; }
 .dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #64748b; outline-offset: 2px; }
 .dsg-approval-menu .act-btn svg { color: #111827; }
 .dsg-approval-trigger-main {
@@ -9575,6 +9606,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .tds-q-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tds-q-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tds-q-acts { display: flex; gap: 8px; flex-shrink: 0; }
+.tds-q-acts .dsg-approval-menu { width: min(150px, 100%); flex: none; }
+.tds-q-acts .dsg-approval-menu .act-btn { width: 100%; min-width: 0; }
+.tds-q-result .tds-q-acts .act-btn { width: 150px; min-width: 0; cursor: default; opacity: 1; }
 .tds-queue-empty {
   display: flex; gap: 12px; align-items: flex-start;
   padding: 26px 20px; max-width: 720px;

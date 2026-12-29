@@ -125,6 +125,23 @@ console.log('\nthe reports page: five cards, then the book');
     /Client Summary/.test(kpiText[4]), 'the customer report is the one card that stands out', kpiText[4]);
   ok(kpis[4].querySelector('a.rk-link')?.getAttribute('href') === '#/report/full',
     'and its ledger link opens the full book');
+  const finish = { ...orders[0], id: 'ARS-2627-DONE', status: 'open',
+    a: Object.fromEntries(['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'].map((stage) => [stage, '2026-11-20'])),
+    live: { rag: 'GREEN' } };
+  window.eval(fixture({ orders: [orders[0], { ...orders[1], status: 'cancelled' }, finish] }));
+  const terminalHub = box(window.eval('viewReports()'));
+  ok(terminalHub.querySelector('.rep-kpi:first-child .rk-pill')?.textContent.trim() === '1 active',
+    'the Live count excludes cancelled and workflow-complete orders',
+    terminalHub.querySelector('.rep-kpi:first-child .rk-pill')?.textContent.trim());
+  const terminalSummary = box(window.eval("repSummarySec('01')"));
+  const summaryStat = terminalSummary.querySelector('.rep-stat')?.textContent.replace(/\s+/g, ' ').trim() || '';
+  ok(/0 past due/.test(summaryStat), 'the report summary excludes cancelled and completed orders from overdue counts', summaryStat);
+  const terminalBook = box(window.eval("repOrdersSec('02')"));
+  const footer = terminalBook.querySelector('tfoot')?.textContent.replace(/\s+/g, ' ').trim() || '';
+  ok(/0 past due/.test(footer), 'the order-register total uses live overdue orders only', footer);
+  const cancelledBadge = box(window.eval("repStatus(S.d.orders.find((o) => o.status === 'cancelled'))"));
+  ok(cancelledBadge.textContent.trim() === 'Cancelled', 'a cancelled red-RAG order is labelled Cancelled on paper');
+  window.eval(fixture());
 
   // One thing to narrow by, in one place: the tabs, the stage, the search.
   ok(hub.querySelectorAll('.rep-toolbar .set-tab').length === 2, 'the toolbar holds both tabs');
