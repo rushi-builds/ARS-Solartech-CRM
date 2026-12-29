@@ -242,6 +242,34 @@ try {
   const trail = activity.find((e) => /verified by/i.test(e.detail || ''));
   check(Boolean(trail), 'the audit trail names the verifier', trail ? trail.detail : '(no line)');
 
+  console.log('terminal orders keep files visible but remove workflow review actions');
+  const closed = await call('PATCH', `/api/orders/${encodeURIComponent(orderId)}`, { status: 'closed' });
+  check(closed.status === 200, 'the attachment fixture can be closed', `HTTP ${closed.status}`);
+  const closedList = await call('GET', `/api/attachments?order=${encodeURIComponent(orderId)}`);
+  const waitingClosed = (closedList.json.attachments || []).find((row) => row.id === att.first.id);
+  check(waitingClosed?.can_review === false, 'closed-order files no longer advertise review rights');
+  const reviewClosed = await review(att.first.id, { verdict: 'approved' });
+  check(reviewClosed.status === 409 && reviewClosed.json.error === 'order_closed',
+    'closed-order attachment review is rejected', `HTTP ${reviewClosed.status} ${reviewClosed.json.error || ''}`);
+
+  const completedOrder = await call('POST', '/api/orders', { customer: 'Finished Attach Co', conf_date: '2026-11-07', mt: 1 });
+  const completedId = completedOrder.json.id;
+  check(Boolean(completedId), 'a workflow-complete attachment fixture is created', completedId || 'none');
+  for (const stage of ['des', 'apr', 'mat', 'pf', 'qc', 'dsp']) {
+    const done = await call('POST', `/api/orders/${encodeURIComponent(completedId)}/stages/${stage}`,
+      { date: '2026-11-22', force: true });
+    check(done.status === 200, `${stage} is finished for the attachment fixture`, `HTTP ${done.status}`);
+  }
+  const completeUpload = await upload('finished-order.pdf', fixture, completedId);
+  check(completeUpload.status === 200 && completeUpload.first.can_review === false,
+    'new evidence on a complete order has no workflow review button', `HTTP ${completeUpload.status}`);
+  const completeReview = await review(completeUpload.first.id, { verdict: 'approved' });
+  check(completeReview.status === 409 && completeReview.json.error === 'order_closed',
+    'workflow-complete attachment review is rejected', `HTTP ${completeReview.status} ${completeReview.json.error || ''}`);
+  const deleteCompleteFile = await call('DELETE', `/api/attachments/${encodeURIComponent(completeUpload.first.id)}`, { password: 'TestPass123!' });
+  check(deleteCompleteFile.status === 200,
+    'the uploader can still remove an attachment record after completion', `HTTP ${deleteCompleteFile.status}`);
+
   console.log('the file list offers a look before a download, and the words match the job');
   const ui = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
   check(/\/file\?view=1"[^>]*target="_blank"/.test(ui), 'every row has a View that opens in a new tab');

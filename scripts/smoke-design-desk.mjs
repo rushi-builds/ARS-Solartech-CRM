@@ -155,8 +155,89 @@ const result = window.eval(`(() => {
   boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'das']);
   S.designTab = 'all';
   const fullAll = viewDesign();
+
+  // Decision feedback replaces only the chooser label and expires on the same
+  // short window as the TDS response row.
+  boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'hold']);
+  S.designTab = 'approve';
+  const feedbackKey = stageActionFeedbackKey('ARS-2627-012', 'apr');
+  S.actionFeedback = { [feedbackKey]: { label: 'Approved', tone: 'ok', icon: 'check', at: Date.now() } };
+  const chooserFeedback = viewDesign();
+  S.actionFeedback[feedbackKey].at = Date.now() - 15001;
+  const expiredChooserFeedback = viewDesign();
+
+  // Closed work can remain in the combined record even when Design was only
+  // partly complete; it must not retain the independent assignment picker.
+  const closedPartialOrder = { ...orders[0], id: 'ARS-2627-016', status: 'closed',
+    a: { des: '2026-12-01' }, apr: {},
+    asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } } };
+  boot({ sub: 'office-tl', role: 'manager', dept: 'Management' }, ['page_design', 'das']);
+  S.d.orders = [closedPartialOrder];
+  S.designTab = 'all';
+  const closedPartial = viewDesign();
+  const cancelledPartialOrder = { ...closedPartialOrder, id: 'ARS-2627-017', status: 'cancelled' };
+  S.d.orders = [cancelledPartialOrder];
+  const cancelledPartial = viewDesign();
+  const cancelledIncompleteOrder = { ...cancelledPartialOrder, a: {} };
+  S.d.orders = [cancelledIncompleteOrder];
+  cap = (key) => key === 'des';
+  const terminalBadge = designBadge();
+
+  // Record corrections remain available in the order editor, but a terminal
+  // order must not be offered the Design intake fields again.
+  const savedModal = modal;
+  let terminalEdit = null;
+  modal = (spec) => { terminalEdit = spec; };
+  S.d = {
+    me: { sub: 'owner', role: 'owner' }, capabilities: { order: true },
+    settings: { dur: { des: 7, pro: 7, prd: 7 }, tight: 3 },
+    users: [], deptPeople: [], orders: [closedPartialOrder],
+  };
+  cap = (key) => key === 'order';
+  orderModal({ ...closedPartialOrder, created_by: 'owner', design_ready: 'yes' });
+  const terminalEditBody = terminalEdit?.body || '';
+  modal = savedModal;
+
+  const notifList = document.createElement('div');
+  notifList.id = 'notifList';
+  document.body.appendChild(notifList);
+  const closedNotifOrder = { ...closedPartialOrder, status: 'closed', live: { rag: 'CLOSED', plan: {} }, asg: { des: { sub: 'owner', all: [{ sub: 'owner' }] } } };
+  const cancelledNotifOrder = { ...cancelledPartialOrder, live: { rag: 'CLOSED', plan: {} }, asg: { des: { sub: 'owner', all: [{ sub: 'owner' }] } } };
+  S.d = {
+    me: { sub: 'owner', role: 'owner' }, today: '2026-12-03', capabilities: { approve: true },
+    orders: [closedNotifOrder, cancelledNotifOrder],
+    stageRequests: [
+      { id: 'req-closed', order_id: closedNotifOrder.id, stage: 'des', to_sub: 'owner', status: 'pending' },
+      { id: 'req-cancelled', order_id: cancelledNotifOrder.id, stage: 'des', to_sub: 'owner', status: 'pending' },
+    ],
+    meta: { stages: [stage] }, dashboard: { kpis: {}, attention: [] },
+    accessRequests: [], alerts: [], notifications: [], escalations: [],
+  };
+  cap = (key) => key === 'approve';
+  renderNotifs();
+  const terminalNotifs = notifList.innerHTML;
+  const completedApprovalOrder = {
+    ...closedNotifOrder, id: 'ARS-2627-018', status: 'open', approval: 'pending',
+    a: { sal: '2026-11-20', des: '2026-11-21', apr: '2026-11-22', mat: '2026-11-23',
+      pf: '2026-11-24', qc: '2026-11-25', dsp: '2026-11-26' },
+  };
+  S.d.orders = [closedNotifOrder, cancelledNotifOrder, completedApprovalOrder];
+  S.d.stageRequests = [
+    { id: 'req-closed', order_id: closedNotifOrder.id, stage: 'des', to_sub: 'owner', status: 'pending' },
+    { id: 'req-cancelled', order_id: cancelledNotifOrder.id, stage: 'des', to_sub: 'owner', status: 'pending' },
+    { id: 'req-complete', order_id: completedApprovalOrder.id, stage: 'des', to_sub: 'owner', status: 'pending' },
+  ];
+  renderNotifs();
+  const completeApprovalNotifs = notifList.innerHTML;
+  S.d.orders = [{ ...completedApprovalOrder, approval: 'approved' }];
+  S.d.stageRequests = [];
+  renderNotifs();
+  const approvedNotifs = notifList.innerHTML;
+  notifList.remove();
   return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, omChanges, foreign, gates, badge,
-    tlLate, tlBulk, designerAll, crossDeptTl, fullQueue, fullAll };
+    tlLate, tlBulk, designerAll, crossDeptTl, fullQueue, fullAll, chooserFeedback, expiredChooserFeedback,
+    closedPartial, cancelledPartial, terminalBadge, terminalEditBody, terminalNotifs,
+    completeApprovalNotifs, approvedNotifs };
 })()`);
 
 const problems = [];
@@ -295,6 +376,17 @@ else {
   if (approvalStack.querySelectorAll('.act-menu').length !== 1 || approvalStack.querySelector('.order-hold .btn')) {
     problems.push('approval and order-level actions are still rendered as separate visible buttons');
   }
+  const feedbackMenu = parse(result.chooserFeedback).querySelector('.dsg-approval-menu');
+  const feedbackTrigger = feedbackMenu?.querySelector('.act-btn[data-act="act-menu-open"]');
+  if (!feedbackTrigger || !feedbackTrigger.classList.contains('result-ok')
+    || !(feedbackTrigger.textContent || '').includes('Approved')) {
+    problems.push('the chooser does not show short-lived green confirmation feedback');
+  }
+  const expiredTrigger = parse(result.expiredChooserFeedback).querySelector('.dsg-approval-menu .act-btn[data-act="act-menu-open"]');
+  if (!expiredTrigger || expiredTrigger.classList.contains('result-ok')
+    || !(expiredTrigger.textContent || '').includes('Choose action')) {
+    problems.push('expired chooser feedback does not return to its neutral action prompt');
+  }
   const chooserMarkup = JSON.stringify(menu?.outerHTML || '');
   const chooserClick = window.eval(`(() => {
     const host = document.createElement('div');
@@ -352,6 +444,42 @@ const approvedRow = [...tlAll.querySelectorAll('.dsg-row')].find((row) => (
 const approvedChip = approvedRow?.querySelector('.dsg-line .stage-chip.done');
 if (!approvedChip || (approvedChip.textContent || '').trim() !== 'Approved') {
   problems.push('an approved drawing does not show the green Approved state');
+}
+const closedPartial = parse(result.closedPartial);
+if (!closedPartial.querySelector('.dsg-id[data-id="ARS-2627-016"]')) {
+  problems.push('a partially completed Design record is missing from the closed-work view');
+}
+if (closedPartial.querySelector('.act-menu, [data-act^="stage-"], [data-act="assign-toggle"], [data-dsg-pick], [data-act^="tds-"]')) {
+  problems.push('a closed Design order still exposes workflow or assignment actions');
+}
+const cancelledPartial = parse(result.cancelledPartial);
+if (result.terminalBadge !== 0) {
+  problems.push('a cancelled partial Design order still counts as active work in the Design badge');
+}
+if (!cancelledPartial.querySelector('.dsg-id[data-id="ARS-2627-017"]')) {
+  problems.push('a partially completed Design record is missing from the cancelled-work view');
+}
+if (cancelledPartial.querySelector('.act-menu, [data-act^="stage-"], [data-act="assign-toggle"], [data-dsg-pick], [data-act^="tds-"]')) {
+  problems.push('a cancelled Design order still exposes workflow or assignment actions');
+}
+if (/data-pick="design_ready"|data-designers-field/.test(result.terminalEditBody)
+  || !/name="remarks"/.test(result.terminalEditBody)) {
+  problems.push('a terminal order correction form must keep Remarks while omitting Design intake controls');
+}
+if (!/if \(designReadyControl\)/.test(source)) {
+  problems.push('terminal order corrections still synthesize a Design write in the editor payload');
+}
+const terminalNotifs = parse(result.terminalNotifs);
+if (terminalNotifs.querySelector('[data-act="req-accept"], [data-act="req-decline"], [data-act="approve-order"]')
+  || /Work requests|Final approval/.test(terminalNotifs.textContent || '')) {
+  problems.push('closed/cancelled orders still expose work-request or final-approval controls in notifications');
+}
+const completeApprovalNotifs = parse(result.completeApprovalNotifs);
+if (!completeApprovalNotifs.querySelector('[data-act="approve-order"][data-id="ARS-2627-018"]')) {
+  problems.push('a completed workflow does not offer its first final sign-off in notifications');
+}
+if (parse(result.approvedNotifs).querySelector('[data-act="approve-order"]')) {
+  problems.push('an already approved complete order still offers another final sign-off');
 }
 if (!/toast\('Drawing approved', 'ok', 'Approved'\)/.test(source)
   || !/onApr \? 'bad' : 'ok'/.test(source)

@@ -205,6 +205,26 @@ ok((markup.match(/data-act="file-ok"/g) || []).length === 4,
 ok(!/data-act="file-ok"[^>]*data-id="f2"/.test(markup), 'a file already verified is not offered again');
 ok(!/Fill weight & grade|Fix & re-check|Check failed|DRAWING NO\./.test(markup),
   'no weight / grade / report wording is left on any row');
+const closedMarkup = w.eval(`(() => {
+  const before = S.d.orders[0];
+  S.d.orders[0] = { ...before, status: 'closed' };
+  const html = attachmentsHtml('KTM-1');
+  S.d.orders[0] = before;
+  return html;
+})()`);
+ok(!/data-act="file-ok"|data-act="file-no"/.test(closedMarkup),
+  'a closed order shows no file review actions');
+const completeMarkup = w.eval(`(() => {
+  const before = S.d.orders[0];
+  S.d.orders[0] = { ...before, a: { sal: '2026-11-20', des: '2026-11-21', apr: '2026-11-22',
+    mat: '2026-11-23', pf: '2026-11-24', qc: '2026-11-25', dsp: '2026-11-26' },
+    live: { ...before.live, rag: 'CLOSED' } };
+  const html = attachmentsHtml('KTM-1');
+  S.d.orders[0] = before;
+  return html;
+})()`);
+ok(!/data-act="file-ok"|data-act="file-no"/.test(completeMarkup),
+  'a workflow-complete order shows no file review actions');
 
 /* ── 2. one click: an upload, and then a file ──────────────────────────── */
 console.log('an upload is one click - a moving row while the bytes go, then a file');

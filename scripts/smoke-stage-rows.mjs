@@ -128,11 +128,18 @@ const result = window.eval(`(() => {
     { ...purchaseOrder, a: { ...purchaseOrder.a, mat: '2026-11-24' } });
   const withdrawMenu = menuFor('des', { sub: 'designer', role: 'editor', dept: 'Design' }, ['des'],
     completedOrder, { reopenOnly: true });
+  const closedMenu = menuFor('mat', { sub: 'buyer', role: 'editor', dept: 'Purchase' }, ['mat'],
+    { ...basePlant, id: 'CLOSED-PLANT', status: 'closed' });
+  const completeMenu = menuFor('mat', { sub: 'buyer', role: 'editor', dept: 'Purchase' }, ['mat'],
+    { ...basePlant, id: 'COMPLETE-PLANT', status: 'open',
+      a: { sal: '2026-11-01', des: '2026-11-05', apr: '2026-11-08', mat: '2026-11-10',
+        pf: '2026-11-24', qc: '2026-11-25', dsp: '2026-11-27' },
+      live: { ...basePlant.live, rag: 'CLOSED' } });
 
   cap = originalCap;
   return { head, row, done, designTeam, dispatchTeam, foreignCanAssign, foreignCanClaim,
     delegatedPicker, purchaseDesk, qcDesk, productionMenu, completionMenu, qcMenu, dispatchMenu,
-    resumeMenu, reopenMenu, withdrawMenu };
+    resumeMenu, reopenMenu, withdrawMenu, closedMenu, completeMenu };
 })()`);
 
 const parse = (html) => {
@@ -208,6 +215,8 @@ check(hasDeskAction(result.dispatchMenu, 'stage-set', 'dsp'), 'Dispatch has no M
 check(hasDeskAction(result.resumeMenu, 'stage-resume', 'mat'), 'a held Purchase step has no Resume action');
 check(hasDeskAction(result.reopenMenu, 'stage-reopen', 'mat'), 'a completed Purchase step has no Reopen action');
 check(hasDeskAction(result.withdrawMenu, 'stage-clear', 'des'), 'an unapproved Design drawing has no Withdraw action on the Design desk');
+check(result.closedMenu === '', 'a closed order still has a stage action menu');
+check(result.completeMenu === '', 'a fully completed order still has a stage action menu');
 check(!desk.querySelector('.stage-row .stage-act'), 'the department desk incorrectly reuses a Project Progress action column');
 
 /* ── QC inspection is inline on the QC desk, not on Progress ─── */

@@ -56,6 +56,12 @@ const result = window.eval(`(() => {
       a: { sal: '2026-11-01', des: '2026-11-10', apr: '2026-11-12' }, apr: {},
       asg: { mat: { sub: 'vp', name: 'Vishal Patil', all: [{ sub: 'vp', name: 'Vishal Patil' }] } },
       live: { stageNo: 3, countdown: { mat: -2 }, plan: { mat: '2026-12-01' }, dispatchedMt: 0, balanceMt: 9 } },
+    // Completed Purchase work assigned to another buyer, still visible to the desk.
+    { id: 'ARS-2627-110', customer: 'Other Buyer Co', status: 'open', kwp: 70, mt: 2.8, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-10', apr: '2026-11-12', mat: '2026-11-20' }, apr: {},
+      verif: { mat: { sub: 'other', name: 'Other Buyer' } },
+      asg: { mat: { sub: 'other', name: 'Other Buyer', all: [{ sub: 'other', name: 'Other Buyer' }] } },
+      live: { stageNo: 4, countdown: { mat: null }, plan: { mat: '2026-11-20' }, dispatchedMt: 0, balanceMt: 2.8 } },
     // Production running.
     { id: 'ARS-2627-103', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3, priority: 'Normal',
       a: { sal: '2026-11-01', des: '2026-11-05', apr: '2026-11-08', mat: '2026-11-20', ps: '2026-11-25' }, apr: {},
@@ -142,7 +148,7 @@ const result = window.eval(`(() => {
   const savedRender = render;
   render = () => { selectorHost.innerHTML = viewDesk('dispatch'); };
   out.dispatchClicks = [];
-  for (const tab of ['pool', 'mine', 'late', 'done', 'all']) {
+  for (const tab of ['pool', 'mine', 'late', 'all']) {
     const selector = '.dsg-head .set-tabs [data-act="desk-tab"][data-tab="' + tab + '"]';
     const button = selectorHost.querySelector(selector);
     if (button) button.click();
@@ -174,6 +180,17 @@ const result = window.eval(`(() => {
         .map((el) => (el.textContent || '').trim()).sort(),
     });
   }
+  // Browser state saved by the older release used the done value; it now opens
+  // the combined All Completed list without adding a second visible tab.
+  S.deskTab.dispatch = 'done';
+  render();
+  const legacyAll = selectorHost.querySelector('.dsg-head .set-tabs [data-act="desk-tab"][data-tab="all"]');
+  out.dispatchLegacyDone = {
+    storedTab: S.deskTab.dispatch,
+    selectedAll: legacyAll && legacyAll.getAttribute('aria-selected') === 'true',
+    orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+      .map((el) => (el.textContent || '').trim()).sort(),
+  };
   render = savedRender;
   selectorHost.remove();
 
@@ -203,14 +220,14 @@ const rowDefs = (source.match(/class="dsg-row/g) || []).length;
 ok(rowDefs === 3, 'expected both desks and the shared completion row (' + rowDefs + ')');
 
 /* ── every tab a floor has is a question it asks ─────────────── */
-ok(result.tabs.purchase.join(',') === 'pool,mine,late,all,done',
-  'the Purchase tabs are not To raise / My work / Late / All / Completed: ' + result.tabs.purchase.join(','));
-ok(result.tabs.production.join(',') === 'pool,mine,late,all,done',
-  'the Production tabs are wrong: ' + result.tabs.production.join(','));
-ok(result.tabs.qc.join(',') === 'pool,mine,late,all,done',
-  'the QC tabs are wrong: ' + result.tabs.qc.join(','));
-ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all,done',
-  'the Dispatch tabs are wrong: ' + result.tabs.dispatch.join(','));
+ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
+  'the Purchase desk does not use one combined All Completed list: ' + result.tabs.purchase.join(','));
+ok(result.tabs.production.join(',') === 'pool,mine,late,all',
+  'the Production desk tabs are wrong: ' + result.tabs.production.join(','));
+ok(result.tabs.qc.join(',') === 'pool,mine,late,all',
+  'the QC desk tabs are wrong: ' + result.tabs.qc.join(','));
+ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all',
+  'the Dispatch desk tabs are wrong: ' + result.tabs.dispatch.join(','));
 
 /* ── the pool, the desk, and what is late ───────────────────── */
 const pool = parse(result.purchasePool);
@@ -219,6 +236,7 @@ ok(/ARS-2627-101/.test(poolText), 'material nobody has taken is not in the Purch
 ok(!/ARS-2627-102/.test(poolText), 'material already with a buyer is still in the pool');
 ok(!/ARS-2627-103/.test(poolText), 'an order past Purchase is still in the Purchase pool');
 ok(!/ARS-2627-199/.test(poolText), 'a closed order is on a floor desk');
+ok(!/ARS-2627-110/.test(poolText), 'completed Purchase work is still in the To raise pool');
 ok(/120 kWp/.test(poolText), 'a desk row does not show its kWp');
 ok(/4\.2 MT/.test(poolText), 'a desk row does not show its weight');
 ok(/3d left/.test(poolText), 'a desk row does not say how long is left');
@@ -241,7 +259,8 @@ ok(/2d late/.test(late), 'a late row does not say by how much');
 
 const all = parse(result.purchaseAll).textContent || '';
 ok(/ARS-2627-101/.test(all) && /ARS-2627-102/.test(all), 'the all-purchase list is missing open material');
-ok(!/ARS-2627-103/.test(all), 'the all-purchase list carries another floor\'s order');
+ok(/ARS-2627-110/.test(all), 'the All Completed view hides work completed by another buyer');
+ok(/ARS-2627-103/.test(all), 'All Completed omits material completed before the order moved to Production');
 ok(/With the team/.test(all), 'the all list does not show who is carrying what');
 ok(/Vishal Patil/.test(all), 'the load list does not name the buyers');
 
@@ -277,8 +296,7 @@ const dispatchExpected = {
   pool: ['ARS-2627-105', 'ARS-2627-108'],
   mine: ['ARS-2627-107'],
   late: ['ARS-2627-108'],
-  done: ['ARS-2627-109'],
-  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108'],
+  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108', 'ARS-2627-109'],
 };
 for (const click of result.dispatchClicks) {
   const expected = dispatchExpected[click.tab] || [];
@@ -290,15 +308,18 @@ for (const click of result.dispatchClicks) {
   ok(click.orderIds.join(',') === expected.join(','),
     `${click.tab} shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
 }
-ok(result.dispatchClicks.length === 5, 'not all five Dispatch selectors were clicked');
+ok(result.dispatchClicks.length === 4, 'not all four visible Dispatch selectors were clicked');
+ok(result.dispatchLegacyDone.storedTab === 'done' && result.dispatchLegacyDone.selectedAll
+  && result.dispatchLegacyDone.orderIds.join(',') === dispatchExpected.all.join(','),
+  'the retired done value does not open the combined All Completed Dispatch list');
 const dispatchCardExpected = {
   pool: ['ARS-2627-105', 'ARS-2627-108'],
   mine: ['ARS-2627-107'],
   late: ['ARS-2627-108'],
-  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108'],
+  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108', 'ARS-2627-109'],
 };
 const dispatchCardLabels = {
-  pool: 'Show Ready to load', mine: 'Show Loading', late: 'Show Overdue', all: 'Show All dispatch',
+  pool: 'Show Ready to load', mine: 'Show Loading', late: 'Show Overdue', all: 'Show All Completed',
 };
 for (const click of result.dispatchCardClicks) {
   const expected = dispatchCardExpected[click.tab] || [];

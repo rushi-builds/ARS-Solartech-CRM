@@ -23,6 +23,8 @@ for (const [view, html] of Object.entries(result)) {
   assert.match(container.textContent, /Asha/, `${view}: sales owner shown`);
   assert(!container.querySelector('.set-tab[data-tab="recorded"]'), `${view}: no extra main tab`);
   assert(container.querySelector('[data-act="open-order"][data-id="CLOSED-1"]'), `${view}: order opens`);
+  assert(!container.querySelector('.act-menu, [data-act^="stage-"], [data-act="order-hold"], [data-act="order-hold-release"], [data-act^="tds-"]'),
+    `${view}: a closed completion still has workflow actions`);
 }
 dom.window.close();
 console.log('ok - all five desks show recorded completions under My Work without an extra main tab');
