@@ -60,7 +60,7 @@ const result = window.eval(`(() => {
       apr: { apr: { state: 'changes', note: 'Move the inverter clearance by 50 mm', by: 'office-tl', to: 'om', at: '2026-12-02T10:15:00Z' } },
       asg: { des: { sub: 'pratham', name: 'Pratham Tauta', all: [{ sub: 'pratham', name: 'Pratham Tauta' }] } },
       live: { stageNo: 2, countdown: { des: null }, plan: { des: '2026-11-29' } } },
-    // Fully completed design, with both action menus expected in All Completed.
+    // TL-approved Design: the terminal work item is the MF Drawing approval.
     { id: 'ARS-2627-015', customer: 'Green Energy Co', status: 'open', kwp: 45, mt: 1.5,
       priority: 'Normal', a: { des: '2026-12-01', apr: '2026-12-02' }, tds_state: 'passed', tds_revision: 2,
       apr: { apr: { state: 'approved', by: 'office-tl', at: '2026-12-02T11:00:00Z' } },
@@ -76,6 +76,7 @@ const result = window.eval(`(() => {
     S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
       meta: { stages: [stage, approvalStage] } };
     S.designTab = null;
+    S.designAllTab = 'open';
     cap = (k) => caps.includes(k);
   };
   const original = cap;
@@ -91,7 +92,10 @@ const result = window.eval(`(() => {
   boot({ sub: 'pratham', role: 'editor', dept: 'Design' }, ['apr', 'das']);
   const tl = viewDesign();
   S.designTab = 'all';
+  S.designAllTab = 'open';
   const tlAll = viewDesign();
+  S.designAllTab = 'completed';
+  const tlAllCompleted = viewDesign();
   S.designTab = 'approve';
   const tlQueue = viewDesign();
   S.designTab = 'changes';
@@ -154,7 +158,20 @@ const result = window.eval(`(() => {
   const fullQueue = viewDesign();
   boot({ sub: 'owner', role: 'owner', dept: 'Management' }, ['des', 'apr', 'das']);
   S.designTab = 'all';
+  S.designAllTab = 'completed';
   const fullAll = viewDesign();
+
+  // A nested click normalizes the retired parent-tab value; otherwise an old
+  // done selection would force Completed again after the user chose Open.
+  const savedRenderForLegacyTab = render;
+  render = () => {};
+  S.designTab = 'done';
+  S.designAllTab = 'open';
+  const designLegacyDone = viewDesign();
+  ACTIONS['all-tab']({ dataset: { view: 'design', tab: 'open' } });
+  const designLegacyOpen = viewDesign();
+  const designLegacyParent = S.designTab;
+  render = savedRenderForLegacyTab;
 
   // Decision feedback replaces only the chooser label and expires on the same
   // short window as the TDS response row.
@@ -174,6 +191,7 @@ const result = window.eval(`(() => {
   boot({ sub: 'office-tl', role: 'manager', dept: 'Management' }, ['page_design', 'das']);
   S.d.orders = [closedPartialOrder];
   S.designTab = 'all';
+  S.designAllTab = 'completed';
   const closedPartial = viewDesign();
   const cancelledPartialOrder = { ...closedPartialOrder, id: 'ARS-2627-017', status: 'cancelled' };
   S.d.orders = [cancelledPartialOrder];
@@ -234,8 +252,9 @@ const result = window.eval(`(() => {
   renderNotifs();
   const approvedNotifs = notifList.innerHTML;
   notifList.remove();
-  return { designer, designerPool, designerMine, tl, tlAll, tlQueue, tlChanges, omChanges, foreign, gates, badge,
-    tlLate, tlBulk, designerAll, crossDeptTl, fullQueue, fullAll, chooserFeedback, expiredChooserFeedback,
+  return { designer, designerPool, designerMine, tl, tlAll, tlAllCompleted, tlQueue, tlChanges, omChanges, foreign, gates, badge,
+    tlLate, tlBulk, designerAll, crossDeptTl, fullQueue, fullAll, designLegacyDone, designLegacyOpen, designLegacyParent,
+    chooserFeedback, expiredChooserFeedback,
     closedPartial, cancelledPartial, terminalBadge, terminalEditBody, terminalNotifs,
     completeApprovalNotifs, approvedNotifs };
 })()`);
@@ -299,10 +318,10 @@ const tl = parse(result.tl);
 const tlText = tl.textContent || '';
 if (!/Approvals/.test(tlText)) problems.push('the TL has no approval queue tab');
 if (!/Awaiting approval/.test(tlText)) problems.push('the TL is not shown what is waiting on them');
-if (!/All Completed/.test(tlText)) problems.push('the TL has no combined All Completed view');
+if (!/All/.test(tlText) || /All Completed/.test(tlText)) problems.push('the TL does not have the new All view label');
 const tabs = Array.from(tl.querySelectorAll('.set-tab[data-act="dsg-tab"]')).map((b) => b.getAttribute('data-tab'));
 if (tabs.join(',') !== 'pool,mine,submitted,approve,changes,all') problems.push('the TL tabs are wrong: ' + tabs.join(','));
-if (tabs.includes('done')) problems.push('Completed still has a separate tab instead of joining All Completed');
+if (tabs.includes('done')) problems.push('Completed still has a separate main tab instead of nesting under All');
 // Open orders first, and the desk opens there - the pool is what a TL looks at
 // before he starts handing work out.
 if (!tl.querySelector('[data-act="dsg-tab"][data-tab="pool"][aria-selected="true"]')) {
@@ -325,9 +344,38 @@ if (!crossDeptTl.querySelector('.pick-opt[data-sub="om"]')) problems.push('the M
 if (crossDeptTl.querySelector('.pick-opt[data-sub="vp"]')) problems.push('the cross-department Design TL is offered a Purchase member');
 if (/stage-claim/.test(result.crossDeptTl)) problems.push('a cross-department Design TL can accept work despite lacking Design membership');
 const tlAll = parse(result.tlAll);
-if (!/With the designers/.test(tlAll.textContent || '')) problems.push('the All Completed view does not show the load');
+if (!/With the designers/.test(tlAll.textContent || '')) problems.push('All / Open does not show the load');
 if (!/Pratham Tauta/.test(tlAll.textContent || '')) problems.push('the load list does not name the designers');
-// On every drawing, the names are his to move.
+if (!/ARS-2627-012/.test(tlAll.textContent || '')) problems.push('approval-waiting Design is not kept in All / Open');
+if (!/ARS-2627-013/.test(tlAll.textContent || '') || !/ARS-2627-014/.test(tlAll.textContent || '')) {
+  problems.push('Changes-needed drawings are not kept in All / Open');
+}
+if (/ARS-2627-015/.test(tlAll.textContent || '')) problems.push('TL-approved Design appears in All / Open');
+const designAllCount = Number(tlAll.querySelector('.dsg-head [data-tab="all"] .tab-n')?.textContent || 0);
+const designOpenCount = Number(tlAll.querySelector('.dsg-all-tabs [data-tab="open"] .tab-n')?.textContent || 0);
+const designCompletedCount = Number(tlAll.querySelector('.dsg-all-tabs [data-tab="completed"] .tab-n')?.textContent || 0);
+if (designAllCount !== designOpenCount + designCompletedCount) problems.push('Design All count does not reconcile with Open and Completed');
+const designLegacyDone = parse(result.designLegacyDone);
+if (designLegacyDone.querySelector('.dsg-all-tabs [data-tab="completed"]')?.getAttribute('aria-selected') !== 'true'
+  || !/ARS-2627-015/.test(designLegacyDone.textContent || '')) {
+  problems.push('the legacy Design done value does not open All / Completed');
+}
+const designLegacyOpen = parse(result.designLegacyOpen);
+if (result.designLegacyParent !== 'all'
+  || designLegacyOpen.querySelector('.dsg-all-tabs [data-tab="open"]')?.getAttribute('aria-selected') !== 'true'
+  || !/ARS-2627-009/.test(designLegacyOpen.textContent || '')
+  || /ARS-2627-015/.test(designLegacyOpen.textContent || '')) {
+  problems.push('a Design Open click cannot escape legacy All / Completed state');
+}
+const tlAllDone = parse(result.tlAllCompleted);
+if (!/ARS-2627-015/.test(tlAllDone.textContent || '')) problems.push('TL-approved Design is missing from All / Completed');
+if (/ARS-2627-009|ARS-2627-012|ARS-2627-013|ARS-2627-014/.test(tlAllDone.textContent || '')) {
+  problems.push('unfinished Design appears in All / Completed');
+}
+if (tlAllDone.querySelector('[data-act="assign-toggle"], [data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"]')) {
+  problems.push('All / Completed Design exposes assignment or ordinary workflow actions');
+}
+// On every drawing, the names are his to move in the open queue.
 if (!/assign-toggle/.test(result.tlAll)) problems.push('the TL cannot move a drawing between designers');
 // The queue is a decision: approve it, or send it back with the points.
 const queue = parse(result.tlQueue).querySelector('.dsg-list');
@@ -438,7 +486,7 @@ if (!styles.includes('width: 150px; max-width: 100%;')
   || !styles.includes('.toast.bad') || !styles.includes('.toast.info')) {
   problems.push('the compact white chooser, same-width menu, or requested action outcome colors are missing');
 }
-const approvedRow = [...tlAll.querySelectorAll('.dsg-row')].find((row) => (
+const approvedRow = [...tlAllDone.querySelectorAll('.dsg-row')].find((row) => (
   row.querySelector('.dsg-id')?.textContent || ''
 ).trim() === 'ARS-2627-015');
 const approvedChip = approvedRow?.querySelector('.dsg-line .stage-chip.done');
@@ -446,8 +494,8 @@ if (!approvedChip || (approvedChip.textContent || '').trim() !== 'Approved') {
   problems.push('an approved drawing does not show the green Approved state');
 }
 const closedPartial = parse(result.closedPartial);
-if (!closedPartial.querySelector('.dsg-id[data-id="ARS-2627-016"]')) {
-  problems.push('a partially completed Design record is missing from the closed-work view');
+if (closedPartial.querySelector('.dsg-id[data-id="ARS-2627-016"]')) {
+  problems.push('a partially completed Design order appears in All / Completed without TL approval');
 }
 if (closedPartial.querySelector('.act-menu, [data-act^="stage-"], [data-act="assign-toggle"], [data-dsg-pick], [data-act^="tds-"]')) {
   problems.push('a closed Design order still exposes workflow or assignment actions');
@@ -456,8 +504,8 @@ const cancelledPartial = parse(result.cancelledPartial);
 if (result.terminalBadge !== 0) {
   problems.push('a cancelled partial Design order still counts as active work in the Design badge');
 }
-if (!cancelledPartial.querySelector('.dsg-id[data-id="ARS-2627-017"]')) {
-  problems.push('a partially completed Design record is missing from the cancelled-work view');
+if (cancelledPartial.querySelector('.dsg-id[data-id="ARS-2627-017"]')) {
+  problems.push('a partially completed cancelled Design order appears in All / Completed without TL approval');
 }
 if (cancelledPartial.querySelector('.act-menu, [data-act^="stage-"], [data-act="assign-toggle"], [data-dsg-pick], [data-act^="tds-"]')) {
   problems.push('a cancelled Design order still exposes workflow or assignment actions');
@@ -487,8 +535,8 @@ if (!/toast\('Drawing approved', 'ok', 'Approved'\)/.test(source)
   || !/toast\('Completion undone - the reason is in Activity', 'info', 'Undo'\)/.test(source)) {
   problems.push('Approve, Need changes, Hold, and Undo do not confirm in their matching outcome colors');
 }
-if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All Completed');
-if (!/ARS-2627-015/.test(result.tlAll)) problems.push('a completed drawing is missing from All Completed');
+if (!/ARS-2627-009/.test(result.tlAll)) problems.push('a pool drawing is missing from All / Open');
+if (!/ARS-2627-015/.test(result.tlAllCompleted)) problems.push('a completed drawing is missing from All / Completed');
 
 /* ── sent back with points is a list of its own ──────────────── */
 const changes = parse(result.tlChanges);
@@ -515,22 +563,25 @@ if (omChangeRows.length !== 1 || !/ARS-2627-014/.test(omChangesText)) {
   problems.push('Om does not see the change request assigned to him');
 }
 if (/ARS-2627-013/.test(omChangesText)) problems.push("Om sees Pratham's assigned change request");
-// Full Design managers get one combined tab, not separate All design and Completed tabs.
+// Completed Design is the TL-approved MF Drawing only; its eligible Undo is
+// the approval stage, not the designer's submission or another work action.
 const allCompleted = parse(result.fullAll);
-const allCompletedTab = allCompleted.querySelector('.set-tab[data-tab="all"]');
-if (!allCompletedTab || !/All Completed/.test(allCompletedTab.textContent || '')) problems.push('the full Design view is not labelled All Completed');
-if (allCompleted.querySelector('.set-tab[data-tab="done"]')) problems.push('the full Design view still has a separate Completed tab');
+const allCompletedTab = allCompleted.querySelector('.dsg-head .set-tab[data-tab="all"]');
+if (!allCompletedTab || !/^All\b/.test(allCompletedTab.textContent || '')) problems.push('the full Design view is not labelled All');
+if (allCompleted.querySelector('.dsg-all-tabs [data-tab="completed"]')?.getAttribute('aria-selected') !== 'true') {
+  problems.push('the full Design view does not open its Completed sub-tab');
+}
+if (allCompleted.querySelector('.dsg-head .set-tab[data-tab="done"]')) problems.push('the full Design view still has a separate Completed tab');
 const completedRow = allCompleted.querySelector('.dsg-id[data-id="ARS-2627-015"]')?.closest('.dsg-row');
-if (!completedRow) problems.push('the completed project row is missing from All Completed');
+if (!completedRow) problems.push('the TL-approved project row is missing from All / Completed');
 else {
   const groups = [...completedRow.querySelectorAll('.dsg-completion-action')];
   const labels = groups.map((group) => group.querySelector('.dsg-completion-label')?.textContent.trim());
-  if (labels.join('|') !== 'TDS & BOM|MF Drawing') problems.push('each completed action is not labelled by design part: ' + labels.join('|'));
-  const tds = groups.find((group) => group.querySelector('.dsg-completion-label')?.textContent.trim() === 'TDS & BOM');
-  const mf = groups.find((group) => group.querySelector('.dsg-completion-label')?.textContent.trim() === 'MF Drawing');
-  for (const [group, stage, name] of [[tds, 'des', 'TDS & BOM'], [mf, 'apr', 'MF Drawing']]) {
-    if (!group?.querySelector(`[data-act="stage-reopen"][data-stage="${stage}"]`)) problems.push(`${name} has no Undo action`);
-    if (!group?.querySelector(`[data-act="stage-changes"][data-stage="${stage}"]`)) problems.push(`${name} has no Need Changes action`);
+  if (labels.join('|') !== 'MF Drawing') problems.push('Completed Design is not limited to the approved MF Drawing: ' + labels.join('|'));
+  if (!groups[0]?.querySelector('[data-act="stage-reopen"][data-stage="apr"]')) problems.push('the eligible approval completion has no Undo');
+  if (groups[0]?.querySelector('[data-act="stage-reopen"][data-stage="des"]')) problems.push('Undo is attached to Design submission instead of TL approval');
+  if (completedRow.querySelector('[data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"], [data-act="assign-toggle"]')) {
+    problems.push('Completed Design exposes ordinary work or assignment actions');
   }
 }
 if (!styles.includes('.dsg-design-completion-actions') || !styles.includes('.dsg-completion-label')) {

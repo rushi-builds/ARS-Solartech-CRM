@@ -1080,6 +1080,10 @@ const S = {
   // cannot throw away a selection the TL is halfway through making.
   dsgPicked: new Set(),
   designLate: false,
+  // The second level inside All is independent of the main desk tab, so a poll
+  // or a trip to My work does not reset the Open / Completed choice.
+  designAllTab: 'open',
+  deskAllTab: {},
   // "Who does what next" answers two questions with one list: what the plant has
   // to do, and what *I* have to do. The scope is the switch between them.
   todayScope: 'all',
@@ -6431,47 +6435,63 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
       separatorBefore: !!options.undoSeparator,
       extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` }
     : null;
+  const requestedDesigner = stage === 'des' ? designChangeRequest(o)?.to : null;
+  const mayCompleteRework = !requestedDesigner || requestedDesigner === me.sub || full;
 
   if (actual) {
-    if (options.undoFirst && undo) actions.push(undo);
-    actions.push(...prefixActions);
-    if (!options.undoFirst && undo) actions.push(undo);
-    const mayWithdraw = stage === 'des' && approval.state !== 'approved' && onIt && cap('des');
-    if (mayWithdraw) {
-      actions.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '',
-        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+    if (options.reworkOnly) {
+      if (cap(stage) && mayWork && mayCompleteRework) {
+        actions.push({ label: options.markLabel || 'Changes fixed - resubmit to TL', act: 'stage-set', icon: 'send', tone: 'ok',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+      }
+    } else if (options.undoOnly) {
+      if (undo) actions.push(undo);
+    } else {
+      if (options.undoFirst && undo) actions.push(undo);
+      actions.push(...prefixActions);
+      if (!options.undoFirst && undo) actions.push(undo);
+      const mayWithdraw = stage === 'des' && approval.state !== 'approved' && onIt && cap('des');
+      if (mayWithdraw) {
+        actions.push({ label: 'Withdraw', act: 'stage-clear', icon: 'withdraw', tone: '',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+      }
+      if (!options.reopenOnly && mayRequestChanges) {
+        actions.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+      }
     }
-    if (!options.reopenOnly && mayRequestChanges) {
-      actions.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
-        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
-    }
-  } else {
+  } else if (!options.undoOnly) {
     actions.push(...prefixActions);
-    const mayMark = cap(stage) && mayWork;
+    const mayMark = cap(stage) && mayWork && (!options.reworkOnly || mayCompleteRework);
     if (mayMark) {
       const idx = S.d.meta.stages.findIndex((s) => s.key === stage);
       const firstOpen = S.d.meta.stages.slice(0, Math.max(0, idx)).find((s) => !(o.a || {})[s.key]);
       const wait = firstOpen ? firstOpen.label || firstOpen.actual || 'the step above'
         : tdsBlocks ? 'the TDS & BOM' : '';
+      const markLabel = options.markLabel || (stage === 'apr' ? 'Approve' : 'Mark Done');
       actions.push(firstOpen || tdsBlocks
-        ? { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-blocked', icon: 'check', tone: 'ok blocked',
+        ? { label: stage === 'apr' ? 'Approve' : markLabel, act: 'stage-blocked', icon: 'check', tone: 'ok blocked',
           extra: `data-wait="${esc(wait)}" data-name="${esc(m.label)}"` }
-        : { label: stage === 'apr' ? 'Approve' : 'Mark Done', act: 'stage-set', icon: 'check', tone: 'ok',
+        : { label: stage === 'apr' ? 'Approve' : markLabel, act: 'stage-set', icon: 'check', tone: 'ok',
           extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
-      actions.push(hold
-        ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold',
-          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` }
-        : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold',
-          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+      if (!options.reworkOnly) {
+        actions.push(hold
+          ? { label: 'Resume', act: 'stage-resume', icon: 'play', tone: 'hold',
+            extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` }
+          : { label: 'On Hold', act: 'stage-hold', icon: 'pause', tone: 'hold',
+            extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
+      }
     }
-    if (mayRequestChanges) {
+    if (!options.reworkOnly && mayRequestChanges) {
       actions.push({ label: 'Need Changes', act: 'stage-changes', icon: 'reopen', tone: 'bad',
         extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}" data-name="${esc(m.label)}"` });
     }
-    const team = stageTeam(m);
-    if (!onStage.length && stageClaimRight(m, team)) {
-      actions.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take',
-        extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+    if (!options.reworkOnly) {
+      const team = stageTeam(m);
+      if (!onStage.length && stageClaimRight(m, team)) {
+        actions.push({ label: 'Accept', act: 'stage-claim', icon: 'user', tone: 'take',
+          extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
+      }
     }
   }
 
@@ -7752,6 +7772,19 @@ function myWorkFilter(view, completed, activeCount, completedCount) {
   </div>`;
 }
 
+/** The two mutually-exclusive lists inside a desk's all-work view. */
+function allWorkSubtabsHtml(view, label, openCount, completedCount, selected) {
+  const active = selected === 'completed' ? 'completed' : 'open';
+  return `<div class="dsg-all-tabs set-tabs" role="tablist" aria-label="${esc(label)}">
+    <button type="button" class="set-tab${active === 'open' ? ' on' : ''}" role="tab"
+      aria-selected="${active === 'open' ? 'true' : 'false'}"
+      data-act="all-tab" data-view="${esc(view)}" data-tab="open">Open <span class="tab-n">${openCount}</span></button>
+    <button type="button" class="set-tab${active === 'completed' ? ' on' : ''}" role="tab"
+      aria-selected="${active === 'completed' ? 'true' : 'false'}"
+      data-act="all-tab" data-view="${esc(view)}" data-tab="completed">Completed <span class="tab-n">${completedCount}</span></button>
+  </div>`;
+}
+
 function viewDesign() {
   const m = designStage();
   const team = stageTeam(m);
@@ -7761,15 +7794,16 @@ function viewDesign() {
   const mayAssign = stageAssignRight(m, false);
   const book = (S.d.orders || []).filter((o) => o);
   const activeOrders = book.filter((o) => !orderIsClosedOrComplete(o));
-  // Keep closed drawings in the combined view when the Design work itself has
-  // actual completion dates; closed orders are never offered for rework here.
-  const completedDesignOrders = book.filter((o) => orderIsClosedOrComplete(o)
-    && !!((o.a || {}).des || (o.a || {}).apr));
-  const orders = [...activeOrders, ...completedDesignOrders];
-  const open = activeOrders.filter((o) => !(o.a || {}).des);
-  const mine = open.filter((o) => designWorkAssignedTo(o, me));
+  // Design is complete only when the TL's approval is recorded. Approval-
+  // waiting drawings and every outstanding change request stay in Open.
+  const completedDesignOrders = book.filter(designStagesComplete);
+  const allOpenDesignOrders = activeOrders.filter((o) => !designStagesComplete(o));
+  // The designer's own queue is still only work whose drawing has not yet been
+  // submitted. The wider All/Open list also includes the TL's waiting queue.
+  const designerOpen = activeOrders.filter((o) => !(o.a || {}).des);
+  const mine = designerOpen.filter((o) => designWorkAssignedTo(o, me));
   const recorded = myRecordedCompletions(S.d.orders, ['des'], me);
-  const pool = open.filter((o) => !designPeople(o).length);
+  const pool = designerOpen.filter((o) => !designPeople(o).length);
   const withTl = activeOrders.filter(mfDrawingWaitingForApproval);
   const submittedMine = withTl.filter((o) => designPeople(o).some((p) => p.sub === me));
   const changes = activeOrders.filter((o) => {
@@ -7780,7 +7814,7 @@ function viewDesign() {
     // without a recipient stay visible to the current Design team.
     return request.to ? request.to === me : designPeople(o).some((p) => p.sub === me);
   });
-  const drawing = open.filter((o) => designPeople(o).length);
+  const drawing = designerOpen.filter((o) => designPeople(o).length);
 
   // The tabs, in the order the work arrives: the pool first (work nobody has
   // taken), then what is already yours, then the queue, then everything. The
@@ -7794,23 +7828,27 @@ function viewDesign() {
     // different card above it: these are drawings that need work doing, and a
     // figure that names a list has to open that list.
     { id: 'changes', label: 'Changes needed', count: changes.length, show: true },
-    // One combined view replaces the separate All design and Completed tabs.
-    // It includes every live order and any completed Design work, including
-    // completed drawings on orders that have since closed.
-    { id: 'all', label: 'All Completed', count: orders.length, show: mayAssign || mayApprove },
+    // One All view carries its own Open / Completed lists. The count is their
+    // sum, and Completed is deliberately based on the TL's approval, not only
+    // the designer's submission.
+    { id: 'all', label: 'All', count: allOpenDesignOrders.length + completedDesignOrders.length, show: mayAssign || mayApprove },
   ].filter((t) => t.show);
   // It opens on the pool, every time: the first question of a design floor is
   // "what is not taken yet". My work is one click away and still carries its
   // count, so nothing is hidden by the choice.
-  const wanted = S.designTab === 'done' ? 'all' : S.designTab || 'pool';
+  const legacyDone = S.designTab === 'done';
+  const wanted = legacyDone ? 'all' : S.designTab || 'pool';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
+  const allTab = legacyDone ? 'completed' : S.designAllTab === 'completed' ? 'completed' : 'open';
+  const isAllCompleted = tab === 'all' && allTab === 'completed';
   const isApproval = tab === 'approve';
   const isSubmitted = tab === 'submitted';
   const isRecorded = tab === 'mine' && (S.workFilter || {}).design === 'completed';
 
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
     : tab === 'approve' ? withTl : tab === 'submitted' ? submittedMine
-      : tab === 'changes' ? changes : orders;
+      : tab === 'changes' ? changes : tab === 'all'
+        ? (isAllCompleted ? completedDesignOrders : allOpenDesignOrders) : [];
   const urgency = (o) => {
     const d = (o.live && o.live.countdown || {}).des;
     return d === null || d === undefined ? 9999 : d;
@@ -7819,18 +7857,18 @@ function viewDesign() {
   // "Overdue only" is a switch on the list in front of you, not a fourth tab: the
   // same question is asked of the pool, of your own desk and of the TL's queue.
   const lateAll = ordered.filter((o) => urgency(o) < 0);
-  const late = !isRecorded && !!S.designLate;
+  const late = !isRecorded && !isAllCompleted && !!S.designLate;
   const shown = late ? lateAll : ordered;
   // The selection is a set of order ids that survives the poll, and it is read
   // back against the list on screen so a drawing that moved off this tab does
   // not stay ticked out of sight.
   const shownIds = new Set(shown.map((o) => o.id));
-  const picked = isRecorded ? [] : [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
+  const picked = (isRecorded || isAllCompleted) ? [] : [...(S.dsgPicked || [])].filter((id) => shownIds.has(id));
 
   // Who is carrying what, for the TL: the list is only useful if it says where
   // the work already sits.
   const load = new Map();
-  for (const o of open) {
+  for (const o of designerOpen) {
     for (const p of designPeople(o)) {
       const key = p.name || p.sub;
       load.set(key, (load.get(key) || 0) + 1);
@@ -7846,8 +7884,9 @@ function viewDesign() {
     submitted: ['Nothing is awaiting approval', 'A drawing you submitted appears here until the Design TL responds.'],
     approve: ['Nothing waiting for approval', 'A drawing shows up here the moment its designer submits it.'],
     changes: ['Nothing needs changes', 'A drawing sent back with points sits here until it is redrawn.'],
-    all: ['No design orders yet', 'Open design work and completed drawings will appear here.'],
-  }[isRecorded ? 'recorded' : tab];
+    allOpen: ['No open design work', 'Approval-waiting drawings and work still to finish appear here.'],
+    allCompleted: ['No completed drawings yet', 'A drawing appears here after the Design TL approves it.'],
+  }[isRecorded ? 'recorded' : tab === 'all' ? (isAllCompleted ? 'allCompleted' : 'allOpen') : tab];
 
   const rowHtml = (o) => {
     const st = designState(o);
@@ -7858,8 +7897,20 @@ function viewDesign() {
     const orderActionable = !orderIsClosedOrComplete(o);
     const assignRight = orderActionable && stageAssignRight(m, onIt);
     // Action controls stay on the Design desk. Submitted drawings retain only
-    // the designer's safe withdraw/reopen actions; approval decisions are below.
-    const workActions = stageDeskActionMenuHtml(o, m, { reopenOnly: isSubmitted });
+    // the designer's safe withdraw/reopen actions; a returned drawing has one
+    // explicit action that resubmits it to the TL after the assigned designer fixes it.
+    const designRework = !!designChangeRequest(o);
+    const workActions = stageDeskActionMenuHtml(o, m, {
+      ...(isSubmitted ? { reopenOnly: true } : {}),
+      ...(designRework ? {
+        reworkOnly: true,
+        markLabel: 'Changes fixed - resubmit to TL',
+        triggerLabel: 'Changes fixed - resubmit to TL',
+        triggerIcon: 'send',
+        triggerTone: 'neutral',
+        splitTrigger: true,
+      } : {}),
+    });
     const approvalActions = isApproval ? designApprovalActionMenuHtml(o, m) : '';
     const approvalHold = isApproval ? orderHoldBar(o, { actionInMenu: true }) : '';
     // Who made it, named on the queue rows: those rows carry the decision
@@ -7999,6 +8050,8 @@ function viewDesign() {
           data-act="dsg-tab" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
       </div>
     </div>
+    ${tab === 'all' ? allWorkSubtabsHtml('design', 'All Design work status', allOpenDesignOrders.length,
+      completedDesignOrders.length, allTab) : ''}
     <div class="dsg-bar">
       ${tab === 'mine' ? myWorkFilter('design', isRecorded, mine.length, recorded.length) : ''}
       ${picked.length ? `<div class="dsg-sel">
@@ -8012,21 +8065,22 @@ function viewDesign() {
         <button type="button" class="btn small primary" data-act="dsg-bulk">${icon('user')} Assign</button>
         <button type="button" class="btn small ghost" data-act="dsg-clear">Clear</button>
       </div>` : ''}
-      ${!isRecorded ? `<button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
+      ${!isRecorded && !isAllCompleted ? `<button type="button" class="dsg-filter${late ? ' on' : ''}" data-act="dsg-late"
         aria-pressed="${late ? 'true' : 'false'}"
         title="${late ? 'Show every drawing again' : 'Show only the drawings that are past their date'}">
         ${icon('clock')}<span>Overdue only</span><b>${lateAll.length}</b>
       </button>` : ''}
     </div>
-    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
+    ${tab === 'all' && !isAllCompleted && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the designers</span>${loadChips}</div>` : ''}
     ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${shown.length
       ? `<div class="dsg-list">${isRecorded
           ? recordedCompletionRows(shown, ['des'], 'des')
-          : tab === 'all' ? shown.map((o) => designStagesComplete(o)
-            ? recordedCompletionRows([o], ['des', 'apr'], 'des', true,
-              { des: 'TDS & BOM', apr: 'MF Drawing' }, { apr: 'Approved' })
-            : rowHtml(o)).join('')
+          : isAllCompleted
+            ? shown.map((o) => recordedCompletionRows([o], ['apr'], 'des', true,
+              { apr: 'MF Drawing' }, { apr: 'Approved' }, () => ({
+                undoOnly: true, splitTrigger: true, triggerLabel: 'Undo', triggerIcon: 'reopen', triggerTone: 'info',
+              }))).join('')
             : shown.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(late ? 'Nothing is overdue' : empty[0])}</strong><span>${esc(late ? 'Every drawing on this list is on time.' : empty[1])}</span></div>`}
   </div>`;
@@ -8092,9 +8146,10 @@ const DESK_PROFILES = {
       pool: ['Nothing to raise', 'New orders arrive here as soon as the drawing is done.'],
       mine: ['Nothing on your desk', 'Material you take lands here, with its planned date.'],
       late: ['Nothing is overdue', 'Every order on this desk is inside its date.'],
-      all: ['Nothing live or completed yet', 'Live purchase work and completed material steps appear here.'],
+      all: ['No open purchase work', 'Material waiting to be raised or still on its way appears here.'],
+      completed: ['No completed material yet', 'Material steps appear here after they are marked complete.'],
     },
-    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All Completed' },
+    labels: { pool: 'To raise', mine: 'My work', late: 'Overdue', all: 'All' },
     defaultTab: 'pool',
   },
   production: {
@@ -8113,9 +8168,10 @@ const DESK_PROFILES = {
       pool: ['Nothing to start', 'A batch arrives here when its drawing is approved and its material is in.'],
       mine: ['Nothing is running', 'A batch you start stays here until it is finished.'],
       late: ['Nothing is overdue', 'Every batch on this desk is inside its date.'],
-      all: ['Nothing live or completed yet', 'Live production work and completed batches appear here.'],
+      all: ['No open Production work', 'Batches still running or waiting to start appear here.'],
+      completed: ['No completed batches yet', 'Production appears here after Production completion.'],
     },
-    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All Completed' },
+    labels: { pool: 'To start', mine: 'Running', late: 'Overdue', all: 'All' },
     defaultTab: 'pool',
   },
   qc: {
@@ -8133,9 +8189,10 @@ const DESK_PROFILES = {
       pool: ['Nothing to inspect', 'A batch arrives here the moment Production finishes it.'],
       mine: ['Nothing on your desk', 'Assigned inspections appear here.'],
       late: ['Nothing is overdue', 'Every inspection on this desk is inside its date.'],
-      all: ['Nothing live or completed yet', 'Live inspections and completed QC steps appear here.'],
+      all: ['No open inspections', 'Inspections waiting to be completed appear here.'],
+      completed: ['No completed inspections yet', 'Inspections appear here after QC is complete.'],
     },
-    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All Completed' },
+    labels: { pool: 'To inspect', mine: 'My work', late: 'Overdue', all: 'All' },
     defaultTab: 'pool',
   },
   dispatch: {
@@ -8152,9 +8209,10 @@ const DESK_PROFILES = {
       pool: ['Nothing is ready', 'An order arrives here when QC clears it.'],
       mine: ['Nothing is being loaded', 'A load you take lands here until the lorry leaves.'],
       late: ['Nothing is overdue', 'Every load on this desk is inside its date.'],
-      all: ['Nothing live or completed yet', 'Live dispatch work and completed loads appear here.'],
+      all: ['No open dispatch work', 'Loads waiting to leave the yard appear here.'],
+      completed: ['No completed dispatches yet', 'Loads appear here after Dispatch is recorded.'],
     },
-    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All Completed' },
+    labels: { pool: 'Ready to load', mine: 'Loading', late: 'Overdue', all: 'All' },
     defaultTab: 'pool',
   },
 };
@@ -8209,8 +8267,8 @@ function viewDesk(view) {
   const activeOrders = book.filter((o) => !orderIsClosedOrComplete(o));
   const focusStage = (o) => view === 'production' && (o.a || {}).ps ? 'pf' : stage;
 
-  // Live work is what has arrived and is not finished; closed/completed orders
-  // are kept for the combined All Completed view, never for an active queue.
+  // Live work is what has arrived and is not finished; completed orders stay
+  // available under All / Completed, never in an active queue.
   const live = activeOrders.filter((o) => P.arrived(o) && P.open(o));
   const pool = live.filter((o) => !(o.a || {})[P.poolKey] && !deskPeople(o, P.poolKey).length);
   const mine = live.filter((o) => deskPeople(o, P.poolKey).some((p) => p.sub === me));
@@ -8221,27 +8279,36 @@ function viewDesk(view) {
   const changes = live.filter((o) => changeStages.some((key) => (((o.apr || {})[key]) || {}).state === 'changes'));
 
   const completionStages = view === 'production' ? ['pf'] : [stage];
-  const completed = book.filter((o) => completionStages.some((key) => (o.a || {})[key]));
-  const allCompleted = [...new Map([...live, ...completed].map((o) => [o.id, o])).values()];
+  const terminalStage = completionStages[completionStages.length - 1];
+  const completed = book.filter((o) => !!(o.a || {})[terminalStage]);
+  const allOpen = live;
+  const allCount = allOpen.length + completed.length;
   const recorded = myRecordedCompletions(S.d.orders, completionStages, me, P.poolKey);
   const requestedTab = (S.deskTab || {})[view];
-  const wanted = requestedTab === 'done' ? 'all' : requestedTab;
+  const legacyDone = requestedTab === 'done';
+  const wanted = legacyDone ? 'all' : requestedTab;
   const tabIds = ['pool', 'mine', 'late', 'changes', 'all']
     .filter((id) => P.labels[id]
       && !(id === 'changes' && !changes.length));
   const countOf = (id) => (id === 'pool' ? pool.length : id === 'mine' ? mine.length
-    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : allCompleted.length);
+    : id === 'late' ? lateAll.length : id === 'changes' ? changes.length : allCount);
   const tabs = tabIds.map((id) => ({ id, label: P.labels[id], count: countOf(id) }));
 
   const tab = tabs.some((t) => t.id === wanted) ? wanted : P.defaultTab;
+  const allTab = legacyDone ? 'completed' : ((S.deskAllTab || {})[view] === 'completed' ? 'completed' : 'open');
   const isRecorded = tab === 'mine' && (S.workFilter || {})[view] === 'completed';
-  const isAllCompleted = tab === 'all';
+  const isAllCompleted = tab === 'all' && allTab === 'completed';
   const list = isRecorded ? recorded : tab === 'mine' ? mine : tab === 'pool' ? pool
-    : tab === 'late' ? lateAll : tab === 'changes' ? changes : allCompleted;
+    : tab === 'late' ? lateAll : tab === 'changes' ? changes : tab === 'all'
+      ? (isAllCompleted ? completed : allOpen) : [];
   const ordered = list.slice().sort((a, b) =>
     deskDue(a, focusStage(a)).days - deskDue(b, focusStage(b)).days || String(a.id).localeCompare(String(b.id)));
 
-  const empty = isRecorded ? ['No recorded completions', 'Completed work recorded under your account appears here.'] : (P.empty[tab] || P.empty.all);
+  const empty = isRecorded ? ['No recorded completions', 'Completed work recorded under your account appears here.']
+    : tab === 'all' ? (isAllCompleted
+      ? (P.empty.completed || ['No completed work yet', 'Completed work on this desk appears here.'])
+      : P.empty.all)
+      : (P.empty[tab] || P.empty.all);
   const load = new Map();
   for (const o of live) {
     for (const p of deskPeople(o, stage)) {
@@ -8273,9 +8340,16 @@ function viewDesk(view) {
       : '';
     const actionStages = view === 'production' ? ((o.a || {}).ps ? ['ps', 'pf'] : ['ps']) : [stage];
     const workActions = actionStages
-      .map((key) => stageDeskActionMenuHtml(o, stageMetaFor(key), {
-        splitTrigger: true, triggerLabel: 'Choose action', triggerIcon: 'list', triggerTone: 'neutral',
-      }))
+      .map((key) => {
+        const actionLabel = view === 'production' ? stageMetaFor(key).label : 'Choose action';
+        return stageDeskActionMenuHtml(o, stageMetaFor(key), {
+          splitTrigger: true,
+          triggerLabel: actionLabel,
+          triggerIcon: 'list',
+          triggerTone: 'neutral',
+          ...(view === 'production' ? { markLabel: actionLabel } : {}),
+        });
+      })
       .filter(Boolean).join('');
     const qcSelected = view === 'qc' && S.qcDeskOrderId === o.id;
     const qcInspector = view === 'qc'
@@ -8329,7 +8403,7 @@ function viewDesk(view) {
     ${card('mine', kpiTile(P.labels.mine || 'My work', mine.length, mine.length === 1 ? 'order on your desk' : 'orders on your desk', 'accent'))}
     ${card('pool', kpiTile(P.labels.pool, pool.length, 'waiting to be taken', pool.length ? 'amber' : 'green'))}
     ${card('late', kpiTile('Overdue', lateAll.length, 'past their date', lateAll.length ? 'red' : 'green'))}
-    ${card('all', kpiTile(P.labels.all, allCompleted.length, 'live and completed on this desk', 'blue'))}
+    ${card('all', kpiTile(P.labels.all, allCount, 'open and completed on this desk', 'blue'))}
   </div>
 
   <div class="card" style="margin-top:14px">
@@ -8342,19 +8416,19 @@ function viewDesk(view) {
           data-act="desk-tab" data-view="${esc(view)}" data-tab="${esc(t.id)}">${esc(t.label)} <span class="tab-n">${t.count}</span></button>`).join('')}
       </div>
     </div>
-    ${tab === 'all' && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
+    ${tab === 'all' ? allWorkSubtabsHtml(view, `All ${P.title} status`, allOpen.length, completed.length, allTab) : ''}
+    ${tab === 'all' && !isAllCompleted && loadChips ? `<div class="dsg-loads"><span class="dsg-load-lbl">With the team</span>${loadChips}</div>` : ''}
     ${tab === 'mine' ? `<div class="dsg-bar">${myWorkFilter(view, isRecorded, mine.length, recorded.length)}</div>` : ''}
     ${isRecorded ? '<p class="work-history-note">Current completions you marked or are currently assigned to. Reopened work and earlier assignments may not appear.</p>' : ''}
     ${ordered.length
       ? `<div class="dsg-list">${isRecorded
           ? recordedCompletionRows(ordered, completionStages, P.poolKey)
           : isAllCompleted
-            ? ordered.map((o) => completionStages.some((key) => (o.a || {})[key])
-              ? recordedCompletionRows([o], view === 'production' ? ['ps', 'pf'] : [stage], P.poolKey,
-                true, null, null, () => ({
-                  splitTrigger: true, triggerLabel: 'Choose action', triggerIcon: 'list', triggerTone: 'neutral',
-                }))
-              : rowHtml(o)).join('')
+            ? ordered.map((o) => recordedCompletionRows([o], completionStages, P.poolKey, true,
+              view === 'production' ? { pf: 'Production completion' } : null,
+              null, () => ({
+                undoOnly: true, splitTrigger: true, triggerLabel: 'Undo', triggerIcon: 'reopen', triggerTone: 'info',
+              }))).join('')
             : ordered.map(rowHtml).join('')}</div>`
       : `<div class="dsg-empty"><strong>${esc(empty[0])}</strong><span>${esc(empty[1])}</span></div>`}
   </div>`;
@@ -25374,6 +25448,8 @@ const ACTIONS = {
   'stage-set': async (el) => {
     const id = el.dataset.id;
     const stage = el.dataset.stage;
+    const before = (S.d.orders || []).find((o) => o && String(o.id) === String(id));
+    const designResubmit = stage === 'des' && !!designChangeRequest(before || {});
     // The planned date is read-only and there is no second date box: the day a
     // step is signed off is the day the button is pressed.
     const date = S.d.today;
@@ -25383,9 +25459,10 @@ const ACTIONS = {
       const res = await apiWithDelta(`/api/orders/${encodeURIComponent(id)}/stages/${stage}`, 'POST', { date });
       preview.commit();
       apply(res);
-      writeActionFeedbackFromElement(el, stage === 'apr' ? 'Approved' : 'Marked done', 'ok', 'check');
+      writeActionFeedbackFromElement(el, stage === 'apr' ? 'Approved' : designResubmit ? 'Resubmitted' : 'Marked done', 'ok', 'check');
       render();
       if (stage === 'apr') toast('Drawing approved', 'ok', 'Approved');
+      else if (designResubmit) toast('Changes fixed - sent to the Design TL', 'ok', 'Resubmitted');
       else toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },
@@ -25431,6 +25508,21 @@ const ACTIONS = {
   // the first tab while they are reading the third.
   'dsg-tab': (el) => {
     S.designTab = el.dataset.tab || 'pool';
+    render();
+  },
+  'all-tab': (el) => {
+    const choice = el.dataset.tab === 'completed' ? 'completed' : 'open';
+    const view = el.dataset.view || '';
+    if (view === 'design') {
+      // Normalize the legacy `done` parent tab so the nested choice can change.
+      S.designTab = 'all';
+      S.designAllTab = choice;
+    } else if (DESK_PROFILES[view]) {
+      if (!S.deskAllTab) S.deskAllTab = {};
+      if (!S.deskTab) S.deskTab = {};
+      S.deskTab[view] = 'all';
+      S.deskAllTab[view] = choice;
+    } else return;
     render();
   },
   // One handler for every floor's desk, so choosing a list behaves the same

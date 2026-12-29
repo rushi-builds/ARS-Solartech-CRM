@@ -6338,6 +6338,9 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-head h3 { font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
 .dsg-head .h-eyebrow { margin-bottom: 2px; }
 .dsg-head .set-tabs { margin-bottom: 0; }
+.dsg-all-tabs { margin: 12px 0 0; }
+.dsg-all-tabs .set-tab { min-width: 104px; justify-content: center; }
+.dsg-all-tabs .set-tab span.tab-n { display: inline-flex; }
 /* The count rides inside the tab. It is the number the tab is for, so it stays
    legible on a phone while the label folds away. */
 .set-tabs .tab-n {

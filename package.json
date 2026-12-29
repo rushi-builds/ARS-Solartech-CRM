@@ -58,6 +58,7 @@
     "smoke:look": "node scripts/smoke-look.mjs",
     "smoke:card-links": "node scripts/smoke-card-links.mjs",
     "smoke:design-desk": "node scripts/smoke-design-desk.mjs",
+    "smoke:design-change-return": "node scripts/smoke-design-change-return.mjs",
     "smoke:desks": "node scripts/smoke-desks.mjs",
     "smoke:work-filters": "node scripts/smoke-work-filters.mjs",
     "smoke:bom": "node scripts/smoke-bom.mjs",
