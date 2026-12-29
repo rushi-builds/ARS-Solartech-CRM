@@ -1508,11 +1508,14 @@ function stageRequestFrom(
     : [...current];
 }
 
-/** Only an active, ordinary account on the step's own floor may hold the work. */
+/**
+ * Only an active account on the step's own floor may hold the work. Role is
+ * not the rule: an Owner or Admin given Purchase in Management works Purchase
+ * like anybody else there, multi-department people included. Who may *assign*
+ * is a separate question (mayAssignStage) and does not widen to everyone.
+ */
 function isEligibleStageAssignee(user: User | null | undefined, stage: StageKey): boolean {
   if (!user || !user.active || !user.sub) return false;
-  const role = String(user.role || '').toLowerCase().replace(/[\s_-]+/g, '');
-  if (role === 'owner' || role === 'admin' || role === 'superadmin') return false;
   const floor = STAGE_META.find((item) => item.key === stage)?.dept;
   return !!floor && departmentsOf(user).some((dept) => sameDept(dept, floor));
 }
@@ -1680,7 +1683,7 @@ export type RosterPerson = {
   phone: string | null;
   sub: string | null;
   account: boolean;
-  /** The account role keeps administrative accounts out of assignee pickers. */
+  /** The account role, for display; it never hides a name from a picker. */
   role?: string;
   /** Explicit for the browser's assignee lists; manual names are never active accounts. */
   active?: boolean;

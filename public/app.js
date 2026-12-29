@@ -6009,8 +6009,9 @@ function stageTeam(m) {
   const seen = new Set();
   return (((S.d || {}).deptPeople) || []).filter((p) => {
     if (!p.sub || p.account !== true || p.active !== true) return false;
-    const role = String(p.role || '').toLowerCase().replace(/[\s_-]+/g, '');
-    if (role === 'admin' || role === 'superadmin' || role === 'owner') return false;
+    // Role never hides a name here: an Owner or Admin who was given this floor
+    // in Management works it like anybody else on it, so they are offered too.
+    // Who may *assign* is decided separately (stageAssignRight).
     // Primary and additional departments are one membership list. The step's
     // own floor is the eligibility rule, not the manager's floor or a broad
     // stage permission granted to somebody elsewhere.
