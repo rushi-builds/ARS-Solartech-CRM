@@ -69,9 +69,9 @@ console.log('the toolbar is the mock: pills on the page, two colours on the righ
   ok(/Search customer, project, order no/.test(tool.querySelector('.ob-search input').placeholder),
     'and says what it searches');
   const sels = [...tool.querySelectorAll('select.ob-sel:not(#fSort)')];
-  ok(sels.length === 3, 'three filters', String(sels.length));
-  ok(sels.map((s) => s.options[0].textContent).join(' / ') === 'All status / Any timeline / Any stage',
-    'named the way the shop named them', sels.map((s) => s.options[0].textContent).join(' / '));
+  ok(sels.length === 1, 'one filter select beside the sorter', String(sels.length));
+  ok(sels[0].options[0].textContent === 'All status', 'named the way the shop named it', sels[0].options[0].textContent);
+  ok(sels[0].options.length === 4, 'with every status it had before', String(sels[0].options.length));
   ok(!/\bshown\b|Overdue step/.test(tool.textContent), 'the toolbar does not show the count or overdue-step control');
   const sorter = tool.querySelector('#fSort');
   ok(!!sorter && sorter.value === 'newest' && sorter.getAttribute('aria-label') === 'Sort orders', 'sorting is labelled and defaults to newest first');
@@ -189,6 +189,29 @@ console.log('\ncancelled work is terminal in the book, not overdue work');
   window.eval("S.rag = 'all'; S.status = 'all'");
 }
 
+console.log('\nthe Closed filter holds done work, including what waits for approval');
+{
+  const done = order({
+    id: 'ARS-2627-004', customer: 'Done Solar', status: 'open', approval: 'pending',
+    live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} },
+  });
+  const moving = order({ id: 'ARS-2627-001', customer: 'Moving Solar' });
+  window.eval(`S.d.today = '2026-12-18'; S.status = 'closed'; S.rag = 'all'; S.stage = 'all'; S.lateStep = false;
+    S.d.orders = ${JSON.stringify([moving, done])};`);
+  const closedBook = window.document.createElement('div');
+  closedBook.innerHTML = window.eval('viewOrders()');
+  const rows = [...closedBook.querySelectorAll('tbody tr')];
+  ok(rows.length === 1 && /ARS-2627-004/.test(rows[0].textContent), 'a completed order still marked open is in Closed', rows.map((r) => r.dataset.id).join(','));
+  ok(/approval pending/.test(rows[0].querySelector('[data-label="Status"]').textContent), 'and says approval pending under its status');
+  window.eval("S.status = 'open'");
+  const openBook = window.document.createElement('div');
+  openBook.innerHTML = window.eval('viewOrders()');
+  const openIds = [...openBook.querySelectorAll('tbody tr')].map((r) => r.dataset.id);
+  ok(openIds.length === 1 && openIds[0] === 'ARS-2627-001', 'and it is no longer listed as open work', openIds.join(','));
+  window.eval("S.status = 'all';");
+  window.eval(`S.d.orders = ${JSON.stringify([moving, done])};`);
+}
+
 console.log('\nthe layout holds on a phone');
 {
   ok(/#view table\.rows-as-cards td \{/.test(css), 'the rows still fold into cards');
@@ -216,6 +239,15 @@ console.log('\nCRM dates and dashboard overdue filter');
   ok(window.eval('S.lateStep') === false, 'clear filter removes the dashboard overdue restriction');
   window.eval('S.lateStep = true; ACTIONS["orders-clear"]()');
   ok(window.eval('S.lateStep') === false, 'show everything also clears the dashboard overdue restriction');
+  window.eval("S.rag = 'RED'; S.stage = '1'");
+  const narrowed = window.document.createElement('div');
+  narrowed.innerHTML = window.eval('viewOrders()');
+  ok(!!narrowed.querySelector('.ob-active-filter [data-act="ord-clear-filter"][data-field="rag"]'), 'a timeline filter set from a card is visible with its Clear');
+  ok(!!narrowed.querySelector('.ob-active-filter [data-act="ord-clear-filter"][data-field="stage"]'), 'and so is a stage filter');
+  window.eval('window.__savedRender2 = render; render = () => {}; ACTIONS["ord-clear-filter"]({ dataset: { field: "rag" } });');
+  ok(window.eval('S.rag') === 'all' && window.eval('S.stage') === '1', 'clearing the timeline keeps the stage');
+  window.eval('ACTIONS["ord-clear-filter"]({ dataset: { field: "stage" } }); render = window.__savedRender2;');
+  ok(window.eval('S.stage') === 'all', 'and clearing the stage restores every stage');
   window.eval('render = window.__savedRender');
 }
 
