@@ -6140,6 +6140,22 @@ function stageClaimRight(m, team = stageTeam(m)) {
  * system list over a dark panel, so the closed control and the list are both
  * ours. The value is applied on choose, exactly like the old select did.
  */
+/**
+ * The quiet warning on a name in the assign list: this account has not used
+ * the dashboard for two or more days, or never has. Somebody online right now
+ * with a tab in front is plainly not idle, whatever their last sign-in says.
+ * Returns [short label, full sentence] or null.
+ */
+function idleNoteOf(p) {
+  if (!p || p.account !== true) return null;
+  const here = ((typeof LIVE !== 'undefined' && LIVE.here) || [])
+    .find((h) => h && String(h.sub) === String(p.sub));
+  if (here && !here.away) return null;
+  if (p.never) return ['never opened', 'This person has never opened the dashboard'];
+  const days = Number(p.idle || 0);
+  return days >= 2 ? [`${days}d inactive`, `Has not opened the dashboard for ${days} days`] : null;
+}
+
 function stagePickHtml(o, m, team, asg, emptyLabel) {
   // The whole team on the step. A stage is worked by two or three people here, so
   // every name is kept and the button says how many more there are.
@@ -6170,11 +6186,14 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
         aria-selected="${all.length ? 'false' : 'true'}" data-act="assign-toggle" ${attr} data-sub="" data-clear="1">
         ${icon('user')}<span>Nobody yet</span>
       </button>` : ''}
-      ${team.map((p) => `
+      ${team.map((p) => {
+        const note = idleNoteOf(p);
+        return `
         <button type="button" class="pick-opt${isOn(p) ? ' on' : ''}" role="option"
           aria-selected="${isOn(p) ? 'true' : 'false'}" data-act="${act}" ${attr} data-sub="${esc(p.sub)}">
-          <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>
-        </button>`).join('')}
+          <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>${note ? `<span class="pick-idle" title="${esc(note[1])}">${icon('info')}<span>${esc(note[0])}</span></span>` : ''}
+        </button>`;
+      }).join('')}
       ${team.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
       ${canAssign ? '' : `<span class="pick-empty">${all.length ? 'Ask someone to join this step' : 'Ask someone to take this step'}</span>`}
     </div>

@@ -98,8 +98,21 @@ const result = window.eval(`(() => {
   );
   const purchaseTeam = stageTeam({ key: 'mat', dept: 'Purchase' }).map((p) => p.sub);
 
+  // The assign list's quiet warning: idle for days, or never opened it at all.
+  // Somebody online right now is not idle, whatever their last sign-in says.
+  S.d.deptPeople.push(
+    { dept: 'Purchase', sub: 'idle-buyer', name: 'Idle Buyer', account: true, active: true, role: 'editor', idle: 3 },
+    { dept: 'Purchase', sub: 'new-joiner', name: 'New Joiner', account: true, active: true, role: 'editor', never: true },
+  );
+  const matStage = { key: 'mat', dept: 'Purchase' };
+  const idlePick = stagePickHtml({ id: 'ARS-2627-010', asg: {} }, matStage, stageTeam(matStage), {});
+  const hereBefore = (LIVE.here || []).slice();
+  LIVE.here = [{ sub: 'idle-buyer', away: false }];
+  const idlePickOnline = stagePickHtml({ id: 'ARS-2627-010', asg: {} }, matStage, stageTeam(matStage), {});
+  LIVE.here = hereBefore;
+
   cap = original;
-  return { mine, shared, waiting, foreign, form: formHtml, before, after, chipOn: chip.classList.contains('on'), purchaseTeam };
+  return { mine, shared, waiting, foreign, form: formHtml, before, after, chipOn: chip.classList.contains('on'), purchaseTeam, idlePick, idlePickOnline };
 })()`);
 
 const problems = [];
@@ -168,6 +181,20 @@ if (!purchaseTeam.includes('tushar')) problems.push('an Admin in Purchase is kep
 if (purchaseTeam.includes('boss')) problems.push('an Owner with no Purchase department is offered Purchase work');
 if (!purchaseTeam.includes('vp')) problems.push('the ordinary Purchase editor dropped out of the Purchase assign list');
 if (/role === 'owner' \|\| role === 'admin' \|\| role === 'superadmin'/.test(worker)) problems.push('the server still refuses an Owner/Admin assignee by role');
+
+/* ── the idle warning in the assign list ─────────────────────── */
+const pickRow = (html, sub) => (String(html || '').match(new RegExp(`data-sub="${sub}"[\\s\\S]*?</button>`)) || [''])[0];
+const idleRow = pickRow(result.idlePick, 'idle-buyer');
+if (!/pick-idle/.test(idleRow) || !/3d inactive/.test(idleRow) || !/Has not opened the dashboard for 3 days/.test(idleRow)) {
+  problems.push('a buyer idle 3 days is offered without the inactive warning');
+}
+const neverRow = pickRow(result.idlePick, 'new-joiner');
+if (!/pick-idle/.test(neverRow) || !/never opened/.test(neverRow) || !/never opened the dashboard/.test(neverRow)) {
+  problems.push('somebody who never opened the dashboard is offered without a warning');
+}
+if (/pick-idle/.test(pickRow(result.idlePick, 'vp'))) problems.push('a buyer active today carries an idle warning');
+if (/pick-idle/.test(pickRow(result.idlePickOnline, 'idle-buyer'))) problems.push('somebody online right now still carries the idle warning');
+if (!/listActivityDays/.test(worker)) problems.push('the server never works out who has been idle');
 
 /* ── the server side of the same promise ─────────────────────── */
 if (!/app\.post\('\/api\/stage-requests\/:id\/accept'/.test(worker)) problems.push('there is no accept route');

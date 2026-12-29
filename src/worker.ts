@@ -262,6 +262,7 @@ import {
   revokeOtherSessions,
   touchSession,
   touchSignIn,
+  listActivityDays,
   queueNotification,
   saveDispatch,
   saveOrder,
@@ -1687,6 +1688,15 @@ export type RosterPerson = {
   role?: string;
   /** Explicit for the browser's assignee lists; manual names are never active accounts. */
   active?: boolean;
+  /**
+   * Whole days since this account last used the dashboard, present only when
+   * it is two or more: the assign picker warns with an ⓘ before work lands on
+   * somebody who has not opened it lately. Exact sign-in stamps stay behind
+   * the profile-activity permission; this is only the coarse gap.
+   */
+  idle?: number;
+  /** This account has never signed in at all (and never recorded activity). */
+  never?: boolean;
   /** The stages this account may work, from Access control. */
   can?: string[];
 };
@@ -1735,17 +1745,36 @@ async function resolveUserRef(db: D1Database, ref: unknown): Promise<User | null
 }
 
 /** Everyone in every department: accounts first, then names added by hand. */
-function rosterFrom(people: Awaited<ReturnType<typeof listDeptPeople>>, users: User[]): RosterPerson[] {
+function rosterFrom(
+  people: Awaited<ReturnType<typeof listDeptPeople>>,
+  users: User[],
+  activityDays?: Map<string, string>,
+  today?: string,
+): RosterPerson[] {
   const out: RosterPerson[] = [];
   for (const u of users) {
     if (!u.dept || !u.active) continue;
     const list = departmentsOf(u);
+    // The assign picker's quiet warning: two or more whole days since this
+    // account last used the dashboard, or never at all. Absent when the caller
+    // did not ask, so internal rosters (heads, digests) pay nothing for it.
+    let idle: number | undefined;
+    let never = false;
+    if (activityDays) {
+      const day = activityDays.get(u.sub);
+      if (!day) never = true;
+      else {
+        const gap = dayDiff(today || todayISO(), day);
+        if (gap >= 2) idle = gap;
+      }
+    }
     out.push({
       // `depts` only when there is more than one floor: a list of one is `dept`,
       // and repeating it on every row of every snapshot is weight for nothing.
       id: 'acct-' + u.sub, dept: u.dept, ...(list.length > 1 ? { depts: list } : {}),
       name: u.name, email: u.email, phone: u.phone || null, sub: u.sub, account: true,
       role: u.role, active: !!u.active,
+      ...(idle !== undefined ? { idle } : {}), ...(never ? { never: true } : {}),
     });
   }
   for (const p of people) {
@@ -1763,9 +1792,11 @@ function rosterFrom(people: Awaited<ReturnType<typeof listDeptPeople>>, users: U
   });
 }
 
-async function deptRoster(db: D1Database): Promise<RosterPerson[]> {
-  const [people, users] = await Promise.all([listDeptPeople(db), listUsers(db)]);
-  return rosterFrom(people, users);
+async function deptRoster(db: D1Database, withIdle = false): Promise<RosterPerson[]> {
+  const [people, users, activityDays] = await Promise.all([
+    listDeptPeople(db), listUsers(db), withIdle ? listActivityDays(db) : Promise.resolve(undefined),
+  ]);
+  return rosterFrom(people, users, activityDays);
 }
 
 /** First couple of names per department, for the pipeline labels. */
@@ -2173,12 +2204,12 @@ async function qcForOrders(db: D1Database, orders: Array<{ id: string }>) {
 
 /** The order-derived panels without loading the rest of the workspace snapshot. */
 async function derivedData(db: D1Database) {
-  const [settings, orders, stages, dispatches, peopleRows, users, lastActivity] = await Promise.all([
+  const [settings, orders, stages, dispatches, peopleRows, users, lastActivity, activityDays] = await Promise.all([
     getSettings(db), listOrderRows(db), listStageRows(db), listDispatchRows(db),
-    listDeptPeople(db), listUsers(db), lastActivityByOrder(db),
+    listDeptPeople(db), listUsers(db), lastActivityByOrder(db), listActivityDays(db),
   ]);
   const today = todayISO();
-  const roster = rosterFrom(peopleRows, users);
+  const roster = rosterFrom(peopleRows, users, activityDays, today);
   const enriched = enrich(orders, stages, dispatches, settings, headsFrom(roster), today);
   return {
     today,
@@ -2213,15 +2244,15 @@ async function snapshot(c: any) {
   // The rest of the workspace rides beside the audit-trail read. `deptRoster`
   // used to read `users` and `dept_people` on its own, so the roster is built
   // from the rows already in memory here.
-  const [peopleRows, tags, qc, lastActivity, bomConfigs, bomLines, bomOrders, shipLines, payments, allTags] = await Promise.all([
+  const [peopleRows, tags, qc, lastActivity, bomConfigs, bomLines, bomOrders, shipLines, payments, allTags, activityDays] = await Promise.all([
     listDeptPeople(db),
     listOrderTags(db),
     qcForOrders(db, orders),
     lastActivityByOrder(db),
     listBomConfigs(db), listBomLines(db), listOrderBom(db), listDispatchLines(db), listPayments(db),
-    listAllTags(db),
+    listAllTags(db), listActivityDays(db),
   ]);
-  const roster = rosterFrom(peopleRows, users);
+  const roster = rosterFrom(peopleRows, users, activityDays, todayISO());
   const heads = headsFrom(roster);
   // Said out loud rather than left to chance: the BOM and the manifests are two
   // dead weights on every poll when the shop has not started using them, and a
@@ -10844,7 +10875,7 @@ async function expandDelta(c: any, changes: Record<string, any>) {
     out.accessPersonCaps = managementAccessLists(await users(), settings);
   }
   if (changes.meta) out.meta = await snapshotMeta(c, await users(), settings);
-  if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db), await users(), settings);
+  if (changes.deptPeople) out.deptPeople = rosterWithCaps(await deptRoster(db, true), await users(), settings);
   if (changes.stakeholders) out.stakeholders = await listStakeholders(db);
   if (changes.accessRequests) {
     const caps = capsOf();
