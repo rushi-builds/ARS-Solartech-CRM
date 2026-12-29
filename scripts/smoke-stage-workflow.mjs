@@ -214,6 +214,8 @@ try {
     });
     check(unassigned.status === 400 && unassigned.json.error === 'recipient_not_assigned',
       'an active but unassigned designer cannot be selected', `HTTP ${unassigned.status} ${unassigned.json.error || ''}`);
+    const sharedTeam = await assign('des', [design1, design2]);
+    check(sharedTeam.status === 200, 'a second designer may join the shared Design team', `HTTP ${sharedTeam.status}`);
 
     const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, {
       note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote', to_sub: design1,
@@ -222,13 +224,27 @@ try {
     const o2 = await orderNow();
     check(o2.apr?.apr?.state === 'changes', 'the row says changes were asked for', JSON.stringify(o2.apr));
     check(o2.apr?.apr?.to === design1, 'the selected recipient is stored on the approval record', o2.apr?.apr?.to || 'missing');
-    check(teamOn(o2, 'des').join(',') === design1, 'the shared Design assignment list remains unchanged', teamOn(o2, 'des').join(','));
+    check(o2.apr?.apr?.rev === 1, 'the first Design return starts revision 1', String(o2.apr?.apr?.rev));
+    check(teamOn(o2, 'des').join(',') === [design1, design2].join(','), 'the shared Design assignment list remains unchanged', teamOn(o2, 'des').join(','));
     check(/purlins/.test(o2.apr?.apr?.note || ''), 'and the note is kept', o2.apr?.apr?.note || '');
     check(!o2.a?.des, 'Design is open again', JSON.stringify(o2.a || {}));
+
+    const wrongDesigner = await tick('design2', 'des');
+    check(wrongDesigner.status === 403 && wrongDesigner.json.error === 'not_change_recipient',
+      'another shared-team designer cannot resubmit a return addressed to their teammate',
+      `HTTP ${wrongDesigner.status} ${wrongDesigner.json.error || ''}`);
+    const stillReturned = await orderNow();
+    check(stillReturned.apr?.apr?.state === 'changes' && stillReturned.apr?.apr?.to === design1 && !stillReturned.a?.des,
+      'the rejected resubmission leaves the return assigned and open', JSON.stringify(stillReturned.apr?.apr || {}));
 
     await tick('design1', 'des');
     const o3 = await orderNow();
     check(o3.apr?.apr?.state === 'pending', 'resubmitting puts it back in front of the TL', JSON.stringify(o3.apr));
+    check(o3.apr?.apr?.rev === 1, 'resubmission keeps the prior revision number', String(o3.apr?.apr?.rev));
+    const changeHistory = await api('design1')('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+    const returnedNotes = (changeHistory.json.notes || []).filter((note) => note.kind === 'history');
+    check(returnedNotes.some((note) => /purlins/.test(note.body || '')),
+      'resubmitting preserves the complete change note in order history');
     const yes = await tick('tl', 'apr');
     check(yes.status === 200, 'the TL approves', `HTTP ${yes.status}`);
     const o4 = await orderNow();
@@ -261,8 +277,18 @@ try {
     check(still.live?.stage === 'des' || still.live?.dept === 'Design', 'the order waits on Design again',
       JSON.stringify(still.live || {}));
 
-    // Put the loop back where the next block expects it.
+    // Exercise legacy step-level Design rework too. Its note lives on `des`,
+    // and resubmitting must clear that active mark while retaining the event.
+    const directReturn = await api('owner')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des/rework`, {
+      note: 'Correct the revised panel orientation',
+    });
+    check(directReturn.status === 200, 'a direct Design rework request is recorded', `HTTP ${directReturn.status}`);
+    const sentBack = await orderNow();
+    check(sentBack.apr?.des?.state === 'changes', 'the direct Design return remains visible', JSON.stringify(sentBack.apr?.des || {}));
     await tick('design1', 'des');
+    const resubmitted = await orderNow();
+    check(resubmitted.apr?.apr?.state === 'pending' && resubmitted.apr?.des?.state !== 'changes',
+      'fixing direct Design rework returns it to the TL and clears the live changes state', JSON.stringify(resubmitted.apr || {}));
     await tick('tl', 'apr');
     const back = await orderNow();
     check(back.apr?.apr?.state === 'approved' && Boolean(back.a?.apr), 'and it can be approved again');
@@ -453,6 +479,215 @@ try {
     check(door.status === 403, 'another floor cannot bulk-assign drawings', `HTTP ${door.status}`);
     // The snapshot carries how many files sit behind each order.
     check((after.orders || []).every((o) => typeof o.files === 'number'), 'every order carries its file count');
+  }
+
+  console.log('closed orders refuse workflow changes through every action path');
+  {
+    const closed = await owner('POST', '/api/orders', {
+      customer: 'Closed Workflow Co', conf_date: '2026-11-17', mt: 1, design_ready: 'no',
+    });
+    const closedId = closed.json.id;
+    check(Boolean(closedId), 'a closed-order guard fixture is created', closedId || 'no id');
+
+    // Leave an offer pending before closing: accepting an old bell entry must
+    // not put somebody onto work the plant has already closed.
+    const offer = await owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/request`, { subs: [design1] });
+    check(offer.status === 200, 'a work offer is created before closure', `HTTP ${offer.status}`);
+    const offers = (await owner('GET', '/api/bootstrap')).json.stageRequests || [];
+    const pendingOffer = offers.find((item) => item.order_id === closedId && item.to_sub === design1 && item.status === 'pending');
+    check(Boolean(pendingOffer?.id), 'the pending offer remains identifiable after closure', pendingOffer?.id || 'missing');
+
+    const mixedPatch = await owner('PATCH', `/api/orders/${encodeURIComponent(closedId)}`,
+      { status: 'closed', design_ready: 'yes', designers: [design1] });
+    check(mixedPatch.status === 409 && mixedPatch.json.error === 'order_closed',
+      'closing and changing Design in one patch is refused', `HTTP ${mixedPatch.status} ${mixedPatch.json.error || ''}`);
+    const mixedAi = await owner('POST', '/api/ai/act', {
+      act: 'update_order', params: { id: closedId, status: 'closed', design_ready: 'yes', designers: [design1] },
+    });
+    check(mixedAi.status === 409 && mixedAi.json.error === 'order_closed',
+      'AI cannot combine closure with a Design change', `HTTP ${mixedAi.status} ${mixedAi.json.error || ''}`);
+    const beforeClose = ((await owner('GET', '/api/bootstrap')).json.orders || []).find((item) => item.id === closedId) || {};
+    check(beforeClose.status === 'open' && !beforeClose.a?.des,
+      'refused combined updates leave status and Design untouched', JSON.stringify({ status: beforeClose.status, des: beforeClose.a?.des || null }));
+
+    const close = await owner('PATCH', `/api/orders/${encodeURIComponent(closedId)}`, { status: 'closed' });
+    check(close.status === 200, 'the order can be closed', `HTTP ${close.status}`);
+    const expectClosed = (label, result) => check(result.status === 409 && result.json.error === 'order_closed',
+      `${label} is rejected on a closed order`, `HTTP ${result.status} ${result.json.error || ''}`);
+    const closedWrites = [
+      ['stage completion', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des`, { date: '2026-11-18' })],
+      ['stage reopen', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/sal`, { date: null, reason: 'correction' })],
+      ['stage hold', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/hold`, { hold: true, note: 'Waiting for review' })],
+      ['whole-order hold', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/hold`, { hold: true, note: 'Waiting for the customer' })],
+      ['stage claim', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/claim`, {})],
+      ['stage assignment', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/assign`, { subs: [design1] })],
+      ['work request', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/request`, { subs: [design2] })],
+      ['Design approval changes', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/apr/changes`, { note: 'Correct panel row', to_sub: design1 })],
+      ['stage rework', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/stages/des/rework`, { note: 'Correct panel row' })],
+      ['TDS start', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/tds/start`, { sub: design1 })],
+      ['TDS submit', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/tds/submit`, {})],
+      ['TDS verify', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/tds/verify`, {})],
+      ['TDS pass', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/tds/pass`, {})],
+      ['TDS changes', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/tds/changes`, { note: 'Correct panel row', days: 2 })],
+      ['late-change decision', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/late-change/decision`, { decision: 'accept' })],
+      ['final approval action', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/approval`, { decision: 'approve' })],
+      ['QC checklist update', () => owner('PUT', `/api/orders/${encodeURIComponent(closedId)}/qc`, { items: [], note: 'QC review' })],
+      ['bulk stage assignment', () => owner('POST', '/api/orders/bulk', { ids: [closedId], action: 'assign', stage: 'des', sub: design1 })],
+      ['bulk status reopen', () => owner('POST', '/api/orders/bulk', { ids: [closedId], action: 'status', value: 'open' })],
+      ['bulk status change to cancelled', () => owner('POST', '/api/orders/bulk', { ids: [closedId], action: 'status', value: 'cancelled' })],
+      ['order status reopen', () => owner('PATCH', `/api/orders/${encodeURIComponent(closedId)}`, { status: 'open' })],
+      ['Design edit on closed order', () => owner('PATCH', `/api/orders/${encodeURIComponent(closedId)}`, { design_ready: 'yes', designers: [design1] })],
+      ['BOM apply', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/bom`, { config_id: 'not-used' })],
+      ['BOM paste', () => owner('POST', `/api/orders/${encodeURIComponent(closedId)}/bom/paste`, { sheet: '' })],
+      ['BOM clear', () => owner('DELETE', `/api/orders/${encodeURIComponent(closedId)}/bom`)],
+      ['AI stage action', () => owner('POST', '/api/ai/act', { act: 'set_stage', params: { id: closedId, stage: 'des', date: '2026-11-18' } })],
+      ['AI assignment', () => owner('POST', '/api/ai/act', { act: 'assign_stage', params: { id: closedId, stage: 'des', subs: [design1] } })],
+      ['AI work request', () => owner('POST', '/api/ai/act', { act: 'request_stage', params: { id: closedId, stage: 'des', subs: [design1] } })],
+      ['AI status reopen', () => owner('POST', '/api/ai/act', { act: 'update_order', params: { id: closedId, status: 'open' } })],
+      ['AI status change to cancelled', () => owner('POST', '/api/ai/act', { act: 'update_order', params: { id: closedId, status: 'cancelled' } })],
+      ['AI Design edit on closed order', () => owner('POST', '/api/ai/act', { act: 'update_order', params: { id: closedId, design_ready: 'yes', designers: [design1] } })],
+    ];
+    for (const [label, call] of closedWrites) expectClosed(label, await call());
+    if (pendingOffer?.id) {
+      const accept = await api('design1')('POST', `/api/stage-requests/${encodeURIComponent(pendingOffer.id)}/accept`, {});
+      expectClosed('accepting a pending work offer', accept);
+    }
+    const metadata = await owner('PATCH', `/api/orders/${encodeURIComponent(closedId)}`, { remarks: 'Post-close archive correction' });
+    check(metadata.status === 200, 'closed orders still accept non-workflow record corrections', `HTTP ${metadata.status}`);
+    const aiMetadata = await owner('POST', '/api/ai/act', {
+      act: 'update_order', params: { id: closedId, remarks: 'AI post-close correction' },
+    });
+    check(aiMetadata.status === 200, 'AI can apply a non-workflow correction to a closed order', `HTTP ${aiMetadata.status}`);
+    const priority = await owner('POST', '/api/orders/bulk', { ids: [closedId], action: 'priority', value: 'High' });
+    check(priority.status === 200, 'bulk priority corrections remain available on a closed order', `HTTP ${priority.status}`);
+  }
+
+  console.log('workflow-complete orders block rework but retain their first final sign-off');
+  {
+    const made = await owner('POST', '/api/orders', {
+      customer: 'Complete Workflow Co', conf_date: '2026-11-17', mt: 1, design_ready: 'no',
+    });
+    const completeId = made.json.id;
+    check(Boolean(completeId), 'a completion-guard fixture is created', completeId || 'no id');
+    const completeOffer = await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/des/request`, { subs: [design1] });
+    check(completeOffer.status === 200, 'a pending work offer is created before completion', `HTTP ${completeOffer.status}`);
+    const completeOffers = (await owner('GET', '/api/bootstrap')).json.stageRequests || [];
+    const completePending = completeOffers.find((item) => item.order_id === completeId && item.to_sub === design1 && item.status === 'pending');
+    check(Boolean(completePending?.id), 'the completion offer remains identifiable', completePending?.id || 'missing');
+    for (const stage of ['des', 'apr', 'mat', 'pf', 'qc', 'dsp']) {
+      const done = await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/${stage}`,
+        { date: '2026-11-22', force: true });
+      check(done.status === 200, `${stage} can be completed while the order is still in workflow`, `HTTP ${done.status}`);
+    }
+    const finished = ((await owner('GET', '/api/bootstrap')).json.orders || []).find((item) => item.id === completeId) || {};
+    check(finished.status === 'open' && finished.live?.rag === 'CLOSED',
+      'the fixture is complete by its finishing stages, even without Production start', JSON.stringify({ status: finished.status, rag: finished.live?.rag }));
+    const expectClosed = (label, result) => check(result.status === 409 && result.json.error === 'order_closed',
+      `${label} is rejected on a completed order`, `HTTP ${result.status} ${result.json.error || ''}`);
+    expectClosed('completed-stage mutation', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/dsp`, { date: '2026-11-23' }));
+    expectClosed('completed-stage rework', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/pf/rework`, { note: 'Correct the weld' }));
+    expectClosed('completed-stage assignment', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/des/assign`, { subs: [design1] }));
+    expectClosed('completed-stage claim', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/dsp/claim`, {}));
+    expectClosed('completed-stage request', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/stages/des/request`, { subs: [design1] }));
+    expectClosed('completed bulk stage assignment', await owner('POST', '/api/orders/bulk', {
+      ids: [completeId], action: 'assign', stage: 'des', sub: design1,
+    }));
+    if (completePending?.id) {
+      expectClosed('accepting a pending offer on a complete order', await api('design1')(
+        'POST', `/api/stage-requests/${encodeURIComponent(completePending.id)}/accept`, {},
+      ));
+    }
+    expectClosed('completed TDS start', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/tds/start`, { sub: design1 }));
+    expectClosed('completed TDS submit', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/tds/submit`, {}));
+    expectClosed('completed TDS verify', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/tds/verify`, {}));
+    expectClosed('completed TDS pass', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/tds/pass`, {}));
+    expectClosed('completed TDS changes', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/tds/changes`, { note: 'Correction', days: 1 }));
+    expectClosed('completed late-change decision', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/late-change/decision`, { decision: 'accept' }));
+    expectClosed('completed QC checklist', await owner('PUT', `/api/orders/${encodeURIComponent(completeId)}/qc`, { items: [], note: 'Should not write' }));
+    expectClosed('completed Design edit', await owner('PATCH', `/api/orders/${encodeURIComponent(completeId)}`, { design_ready: 'yes', designers: [design1] }));
+    expectClosed('completed-order BOM apply', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/bom`, { config_id: 'not-used' }));
+    expectClosed('completed-order BOM paste', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/bom/paste`, { sheet: '' }));
+    expectClosed('completed-order BOM clear', await owner('DELETE', `/api/orders/${encodeURIComponent(completeId)}/bom`));
+    expectClosed('completed-order hold', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/hold`, { hold: true, note: 'Waiting for sign-off' }));
+    const finalApproval = await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/approval`, { decision: 'approve' });
+    check(finalApproval.status === 200, 'the first final sign-off is still available after work is complete', `HTTP ${finalApproval.status}`);
+    expectClosed('repeating completed final approval', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/approval`, { decision: 'approve' }));
+    expectClosed('resetting completed final approval', await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/approval`, { decision: 'reset' }));
+    const metadata = await owner('PATCH', `/api/orders/${encodeURIComponent(completeId)}`, { remarks: 'Post-completion archive correction' });
+    check(metadata.status === 200, 'complete orders still accept non-workflow record corrections', `HTTP ${metadata.status}`);
+    const aiMetadata = await owner('POST', '/api/ai/act', {
+      act: 'update_order', params: { id: completeId, remarks: 'AI post-completion correction' },
+    });
+    check(aiMetadata.status === 200, 'AI can correct non-workflow order metadata after completion', `HTTP ${aiMetadata.status}`);
+
+    const terms = await owner('PUT', `/api/orders/${encodeURIComponent(completeId)}/pay/terms`, {
+      terms: { advance: 20, before_dispatch: 30, after_delivery: 50 },
+    });
+    check(terms.status === 200, 'payment terms remain editable after completion', `HTTP ${terms.status}`);
+    const payment = await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/payments`, {
+      amount: 1, kind: 'advance', paid_on: '2026-11-25', ref: 'TERMINAL-RECORD',
+    });
+    check(payment.status === 200 && Boolean(payment.json.id), 'a payment receipt remains recordable after completion', `HTTP ${payment.status}`);
+    if (payment.json.id) {
+      const removedPayment = await owner('DELETE', `/api/orders/${encodeURIComponent(completeId)}/payments/${encodeURIComponent(payment.json.id)}`);
+      check(removedPayment.status === 200, 'a payment record can still be corrected after completion', `HTTP ${removedPayment.status}`);
+    }
+
+    const note = await owner('POST', `/api/orders/${encodeURIComponent(completeId)}/notes`, { body: 'Post-completion record note' });
+    check(note.status === 200 && Boolean(note.json.id), 'shared notes remain writable after completion', `HTTP ${note.status}`);
+    if (note.json.id) {
+      const removedNote = await owner('DELETE', `/api/orders/${encodeURIComponent(completeId)}/notes/${encodeURIComponent(note.json.id)}`);
+      check(removedNote.status === 200, 'the note author can correct a note after completion', `HTTP ${removedNote.status}`);
+    }
+    const tags = await owner('PUT', `/api/orders/${encodeURIComponent(completeId)}/tags`, { tags: ['archive-correction'] });
+    check(tags.status === 200 && (tags.json.tags || []).includes('archive-correction'), 'order tags remain editable after completion', `HTTP ${tags.status}`);
+
+    const document = await owner('PUT', `/api/docs/order/${encodeURIComponent(completeId)}/edits`, {
+      fields: { notes: 'Document correction after completion' },
+    });
+    check(document.status === 200, 'document corrections remain available after completion', `HTTP ${document.status}`);
+
+    const dispatch = await owner('POST', '/api/dispatches', { order_id: completeId, qty: 0.5, invoice: 'POST-COMPLETE' });
+    check(dispatch.status === 200 && Boolean(dispatch.json.id), 'dispatch records remain writable after completion', `HTTP ${dispatch.status}`);
+    if (dispatch.json.id) {
+      const manifest = await owner('PUT', `/api/dispatches/${encodeURIComponent(dispatch.json.id)}/lines`, {
+        lines: [{ component: 'Correction plate', qty: 1, unit: 'Nos', remark: 'paper-trail test' }],
+      });
+      check(manifest.status === 200, 'dispatch manifests remain correctable after completion', `HTTP ${manifest.status}`);
+      const pod = await owner('POST', `/api/dispatches/${encodeURIComponent(dispatch.json.id)}/pod`, {
+        pod_by: 'Gate record', pod_date: '2026-11-26', pod_no: 'POD-TERMINAL',
+      });
+      check(pod.status === 200, 'proof-of-delivery remains recordable after completion', `HTTP ${pod.status}`);
+      const dispatchCorrection = await owner('PATCH', `/api/dispatches/${encodeURIComponent(dispatch.json.id)}`, { remarks: 'Corrected dispatch note' });
+      check(dispatchCorrection.status === 200, 'dispatch corrections remain available after completion', `HTTP ${dispatchCorrection.status}`);
+      const dispatchDelete = await owner('DELETE', `/api/dispatches/${encodeURIComponent(dispatch.json.id)}`);
+      check(dispatchDelete.status === 200, 'dispatch removal remains under the separate delete permission', `HTTP ${dispatchDelete.status}`);
+    }
+  }
+
+  console.log('cancelled orders are terminal too, while their record corrections remain available');
+  {
+    const made = await owner('POST', '/api/orders', {
+      customer: 'Cancelled Workflow Co', conf_date: '2026-11-27', mt: 1, status: 'cancelled',
+    });
+    const cancelledId = made.json.id;
+    check(Boolean(cancelledId), 'a cancelled-order fixture is created', cancelledId || 'no id');
+    const expectClosed = (label, result) => check(result.status === 409 && result.json.error === 'order_closed',
+      `${label} is rejected on a cancelled order`, `HTTP ${result.status} ${result.json.error || ''}`);
+    expectClosed('stage completion', await owner('POST', `/api/orders/${encodeURIComponent(cancelledId)}/stages/des`, { date: '2026-11-28' }));
+    expectClosed('final approval', await owner('POST', `/api/orders/${encodeURIComponent(cancelledId)}/approval`, { decision: 'approve' }));
+    expectClosed('bulk assignment', await owner('POST', '/api/orders/bulk', {
+      ids: [cancelledId], action: 'assign', stage: 'des', sub: design1,
+    }));
+    expectClosed('direct status reopen', await owner('PATCH', `/api/orders/${encodeURIComponent(cancelledId)}`, { status: 'open' }));
+    expectClosed('bulk status reopen', await owner('POST', '/api/orders/bulk', { ids: [cancelledId], action: 'status', value: 'open' }));
+    expectClosed('AI status reopen', await owner('POST', '/api/ai/act', {
+      act: 'update_order', params: { id: cancelledId, status: 'open' },
+    }));
+    const correction = await owner('PATCH', `/api/orders/${encodeURIComponent(cancelledId)}`, { remarks: 'Cancelled-file correction' });
+    check(correction.status === 200, 'cancelled orders still accept non-workflow record corrections', `HTTP ${correction.status}`);
+    const deletion = await owner('DELETE', `/api/orders/${encodeURIComponent(cancelledId)}`);
+    check(deletion.status === 200, 'terminal order removal remains under the separate delete permission', `HTTP ${deletion.status}`);
   }
 
   console.log('the two Design ticks are separate');

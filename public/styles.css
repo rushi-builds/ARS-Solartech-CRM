@@ -1929,6 +1929,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .act-btn.blocked svg { color: #b4bdb8; }
 .act-btn.blocked:hover { background: var(--surface-2); border-color: #d6ded9; }
 .act-btn.warn { border-color: var(--warn-line, #efd9a8); color: var(--warn-ink, #8a5b0a); }
+.act-btn.neutral,
+.act-btn.neutral:hover {
+  border-color: var(--line-2); color: var(--text-2); background: var(--surface);
+}
+.act-btn.neutral:hover { background: var(--surface-2); }
+.act-btn.result-ok { border-color: #cbe7d6; color: #1a7a4c; background: #f1faf4; }
+.act-btn.result-ok:hover { border-color: #b6ddc6; background: #e6f6ec; }
+.act-btn.result-ok svg { color: #2f9e5f; }
+.act-btn.result-bad { border-color: #f2d4ce; color: #a33f32; background: #fdf0ee; }
+.act-btn.result-bad:hover { background: #fae7e3; }
+.act-btn.result-bad svg { color: #b04a2b; }
+.act-btn.result-hold { border-color: #f4e3bd; color: #8a5a06; background: #fdf6e6; }
+.act-btn.result-hold:hover { background: #fbf0d6; }
+.act-btn.result-hold svg { color: #d99a2b; }
 
 /* ── One width, one middle ─────────────────────────────────────
    Status, the two dates, the name, the bar and the action are all the same box
@@ -2398,7 +2412,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .toast.ok { --tone: var(--ok); --tone-soft: var(--ok-soft); --tone-line: var(--ok-line); --tone-ink: var(--ok-ink); }
 .toast.err { --tone: var(--bad); --tone-soft: var(--bad-soft); --tone-line: var(--bad-line); --tone-ink: var(--bad-ink); }
+.toast.bad { --tone: var(--bad); --tone-soft: var(--bad-soft); --tone-line: var(--bad-line); --tone-ink: var(--bad-ink); }
 .toast.warn { --tone: var(--warn); --tone-soft: var(--warn-soft); --tone-line: var(--warn-line); --tone-ink: var(--warn-ink); }
+.toast.info { --tone: var(--info); --tone-soft: var(--info-soft); --tone-line: var(--info-line); --tone-ink: var(--info-ink); }
 .toast-mark {
   width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
   font-size: 13px; font-weight: 800; line-height: 1; margin-top: -1px;
@@ -4110,6 +4126,7 @@ input::-webkit-calendar-picker-indicator { cursor: pointer; }
 .qc-item.is-review .qc-label { color: var(--amber-ink, #8a5a00); }
 
 .qc-seg { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); }
+.qc-static-verdict { flex: none; min-width: 76px; color: var(--text-3); font-size: 11px; text-align: right; }
 
 /* Three words that set the whole sheet. Above the lines, quiet until hovered:
    a lot that arrives right is twelve clicks otherwise, and the twelfth is the
@@ -5173,6 +5190,7 @@ button.rep-doc { width: 100%; font: inherit; color: var(--text); text-align: lef
 .rr-status.green { color: #1f8a5b; background: rgba(31, 138, 91, .1); border-color: rgba(31, 138, 91, .25); }
 .rr-status.amber { color: #a4661a; background: rgba(196, 124, 26, .12); border-color: rgba(196, 124, 26, .28); }
 .rr-status.red { color: #b4402f; background: rgba(180, 64, 47, .12); border-color: rgba(180, 64, 47, .28); }
+.rr-status.grey { color: var(--text-3); background: rgba(127, 145, 166, .1); border-color: rgba(127, 145, 166, .24); }
 
 @media (max-width: 1180px) {
   .rep-row { grid-template-columns: 100px minmax(0, 1fr) 140px 76px auto auto; }
@@ -6320,6 +6338,9 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-head h3 { font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
 .dsg-head .h-eyebrow { margin-bottom: 2px; }
 .dsg-head .set-tabs { margin-bottom: 0; }
+.dsg-all-tabs { margin: 12px 0 0; }
+.dsg-all-tabs .set-tab { min-width: 104px; justify-content: center; }
+.dsg-all-tabs .set-tab span.tab-n { display: inline-flex; }
 /* The count rides inside the tab. It is the number the tab is for, so it stays
    legible on a phone while the label folds away. */
 .set-tabs .tab-n {
@@ -6421,24 +6442,86 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
 .dsg-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dsg-kpi.flat { cursor: default; }
 
-/* The TL's approval actions share one vertical column, in decision order. */
+/* One compact chooser: the trigger stays neutral; decisions carry their own color. */
 .dsg-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dsg-acts .btn { margin: 0; }
 .dsg-approval-tools {
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  width: 208px; max-width: 100%;
+  width: 150px; max-width: 100%;
 }
-.dsg-approval-tools .dsg-acts {
-  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
-  width: 100%; gap: 7px;
+.dsg-approval-tools .dsg-approval-menu { width: 100%; }
+.dsg-approval-menu .act-btn {
+  justify-content: space-between; gap: 0; min-height: 30px; padding: 0;
+  border: 1px solid #cbd5e1; border-radius: 8px;
+  background: #fff; color: #111827; font-size: 12px; font-weight: 700;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
-.dsg-approval-tools .dsg-acts > .btn,
-.dsg-approval-tools .dsg-acts .act-menu,
-.dsg-approval-tools .dsg-acts .act-menu .act-btn {
-  width: 100%; min-width: 0;
+.dsg-approval-menu .act-btn:hover,
+.dsg-approval-menu.open .act-btn,
+.dsg-approval-menu .act-btn:active {
+  background: #fff; border-color: #94a3b8; color: #111827; filter: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
-.dsg-approval-tools .dsg-acts > .btn,
-.dsg-approval-tools .dsg-acts .act-menu .act-btn { justify-content: center; }
+.dsg-approval-menu .act-btn.result-ok,
+.dsg-approval-menu .act-btn.result-ok:hover {
+  border-color: #cbe7d6; color: #1a7a4c; background: #f1faf4;
+}
+.dsg-approval-menu .act-btn.result-bad,
+.dsg-approval-menu .act-btn.result-bad:hover {
+  border-color: #f2d4ce; color: #a33f32; background: #fdf0ee;
+}
+.dsg-approval-menu .act-btn.result-hold,
+.dsg-approval-menu .act-btn.result-hold:hover {
+  border-color: #f4e3bd; color: #8a5a06; background: #fdf6e6;
+}
+.dsg-approval-menu .act-btn.result-ok svg { color: #2f9e5f; }
+.dsg-approval-menu .act-btn.result-bad svg { color: #b04a2b; }
+.dsg-approval-menu .act-btn.result-hold svg { color: #d99a2b; }
+.dsg-approval-menu .act-btn:focus-visible { outline: 2px solid #64748b; outline-offset: 2px; }
+.dsg-approval-menu .act-btn svg { color: #111827; }
+.dsg-approval-trigger-main {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.dsg-approval-trigger-main svg { width: 14px; height: 14px; }
+.dsg-approval-trigger-caret {
+  align-self: stretch; display: grid; place-items: center; width: 26px; flex: none;
+  border-left: 1px solid rgba(17, 24, 39, .18);
+}
+.dsg-approval-trigger-caret svg { width: 13px; height: 13px; }
+.dsg-approval-menu .act-list {
+  width: 100%; min-width: 100%; max-width: 100%; margin-top: 5px; padding: 6px; gap: 2px;
+}
+.dsg-approval-options { display: grid; gap: 2px; }
+.dsg-approval-menu .act-opt.dsg-approval-detailed {
+  display: flex; align-items: center; gap: 9px; min-height: 48px; width: 100%;
+  padding: 6px 7px; border-radius: 9px; white-space: normal; text-align: left;
+}
+.dsg-approval-option-icon {
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center;
+  border-radius: 9px; background: var(--surface-2); color: var(--text-2);
+}
+.dsg-approval-option-icon svg { width: 18px; height: 18px; }
+.dsg-approval-option-copy { min-width: 0; display: grid; gap: 2px; }
+.dsg-approval-option-copy b { color: inherit; font-size: 12px; font-weight: 700; line-height: 1.2; }
+.dsg-approval-option-copy small { color: var(--text-2); font-size: 10.5px; font-weight: 450; line-height: 1.3; }
+.dsg-approval-menu .act-opt.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.ok svg { color: var(--ok-ink); }
+.dsg-approval-menu .act-opt.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.dsg-approval-menu .act-opt.bad svg { color: var(--bad-ink); }
+.dsg-approval-menu .act-opt.hold { background: var(--warn-soft); color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.hold svg { color: var(--warn-ink); }
+.dsg-approval-menu .act-opt.info { background: var(--info-soft); color: var(--info-ink); }
+.dsg-approval-menu .act-opt.info svg { color: var(--info-ink); }
+.dsg-approval-menu .act-opt.ok:hover,
+.dsg-approval-menu .act-opt.bad:hover,
+.dsg-approval-menu .act-opt.hold:hover,
+.dsg-approval-menu .act-opt.info:hover { filter: brightness(.97); }
+.dsg-approval-menu .act-opt-separator { height: 1px; margin: 3px 5px; background: var(--line-2); }
+.dsg-approval-note {
+  display: flex; align-items: flex-start; gap: 7px; margin-top: 4px; padding: 7px 8px;
+  border-radius: 8px; background: var(--info-soft); color: var(--info-ink); font-size: 10.5px; line-height: 1.35;
+}
+.dsg-approval-note svg { width: 14px; height: 14px; flex: none; color: var(--info); }
 .dsg-approval-tools .order-hold {
   display: flex; flex-direction: column; align-items: stretch; gap: 7px;
   width: 100%; max-width: none; margin: 0; padding: 7px 9px; font-size: 11.5px;
@@ -6449,7 +6532,7 @@ button.rep-chip { cursor: pointer; font-family: var(--mono); }
   min-height: 30px; width: 100%; margin-left: 0; justify-content: center;
 }
 @media (max-width: 720px) {
-  .dsg-approval-tools { width: 100%; }
+  .dsg-approval-tools { width: min(150px, 100%); }
 }
 .qc-desk-panel {
   margin: 0 0 12px; padding: 15px; border: 1px solid var(--line-2); border-radius: 13px;
@@ -9526,6 +9609,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .tds-q-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tds-q-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tds-q-acts { display: flex; gap: 8px; flex-shrink: 0; }
+.tds-q-acts .dsg-approval-menu { width: min(150px, 100%); flex: none; }
+.tds-q-acts .dsg-approval-menu .act-btn { width: 100%; min-width: 0; }
+.tds-q-result .tds-q-acts .act-btn { width: 150px; min-width: 0; cursor: default; opacity: 1; }
 .tds-queue-empty {
   display: flex; gap: 12px; align-items: flex-start;
   padding: 26px 20px; max-width: 720px;

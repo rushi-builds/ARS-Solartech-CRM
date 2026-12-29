@@ -50,6 +50,59 @@ console.log('\nthe dispatch page offers a way in');
   ok(/Import/.test(btn.textContent), 'named for what it does');
 }
 
+console.log('\nterminal orders leave live dispatch work, but their lorry records remain correctable');
+{
+  const result = window.eval(`(() => {
+    const base = {
+      customer: 'Dispatch fixture', mt: 1, kwp: 10, status: 'open', asg: {}, apr: {}, hold: {}, verif: {},
+      a: { qc: '2026-12-10' },
+      live: { rag: 'GREEN', countdown: { dsp: 0 }, plan: { dsp: '2026-12-18' }, dispatchedMt: 0, balanceMt: 1 },
+    };
+    const ready = { ...base, id: 'READY-1' };
+    const partly = { ...base, id: 'PARTLY-1', live: { ...base.live, dispatchedMt: 0.75, balanceMt: 0.25 } };
+    const cancelled = { ...base, id: 'CANCELLED-1', status: 'cancelled', live: { ...base.live, dispatchedMt: 0.5 } };
+    const closed = { ...base, id: 'CLOSED-1', status: 'closed', live: { ...base.live, dispatchedMt: 0.5 } };
+    const finished = {
+      sal: '2026-12-01', des: '2026-12-02', apr: '2026-12-03', mat: '2026-12-04',
+      pf: '2026-12-05', qc: '2026-12-06', dsp: '2026-12-07',
+    };
+    const complete = {
+      ...base, id: 'COMPLETE-RECORD-1', a: finished,
+      live: { ...base.live, rag: 'CLOSED', dispatchedMt: 0.75, balanceMt: 0.25 },
+    };
+    const cancelledComplete = { ...complete, id: 'CANCELLED-COMPLETE-1', status: 'cancelled' };
+    const closedComplete = { ...complete, id: 'CLOSED-COMPLETE-1', status: 'closed' };
+    S.d = {
+      me: { sub: 'dispatcher', name: 'Asha', role: 'editor', dept: 'Dispatch' }, today: '2026-12-18',
+      settings: {}, orders: [ready, partly, cancelled, closed, complete, cancelledComplete, closedComplete],
+      dispatches: [], users: [], deptPeople: [], meta: { stages: [], depts: [] },
+    };
+    cap = (key) => key === 'disp' || key === 'dsp';
+    const queue = dispatchQueue().map((o) => o.id);
+    const partLoads = dispatchPartly().map((o) => o.id);
+    const desk = viewDesk('dispatch');
+    dispatchModal(null);
+    const picker = [...document.querySelectorAll('#modalForm select[name="order_id"] option')].map((o) => o.value);
+    return { queue, partLoads, desk, picker };
+  })()`);
+  const desk = window.document.createElement('div');
+  desk.innerHTML = result.desk;
+  ok(result.queue.includes('READY-1') && result.queue.includes('PARTLY-1'),
+    'QC-cleared live orders stay in the dispatch queue', result.queue.join(', '));
+  ok(!result.queue.some((id) => id.startsWith('CANCELLED') || id.startsWith('CLOSED') || id === 'COMPLETE-RECORD-1'),
+    'cancelled, closed and workflow-complete orders are not live dispatch work', result.queue.join(', '));
+  ok(result.partLoads.length === 1 && result.partLoads[0] === 'PARTLY-1',
+    'part-load list excludes cancelled and workflow-complete orders with leftover balance', result.partLoads.join(', '));
+  ok(!!desk.querySelector('[data-act="open-order"][data-id="READY-1"]')
+      && !desk.querySelector('[data-id="CANCELLED-1"], [data-id="CLOSED-1"], [data-id="COMPLETE-RECORD-1"]'),
+    'the active dispatch desk only paints live orders');
+  ok(result.picker.includes('READY-1') && result.picker.includes('COMPLETE-RECORD-1')
+      && result.picker.includes('CANCELLED-1') && result.picker.includes('CLOSED-1'),
+    'the entry picker keeps terminal orders available for lorry-record reconciliation', result.picker.join(', '));
+  ok(!result.picker.includes('CANCELLED-COMPLETE-1') && !result.picker.includes('CLOSED-COMPLETE-1'),
+    'the picker still suppresses fully completed orders that were also explicitly closed', result.picker.join(', '));
+}
+
 console.log('\nthe office sheet is read as it is');
 {
   const rows = window.eval(`parseDispatchCsv(${JSON.stringify(

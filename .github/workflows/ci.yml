@@ -40,6 +40,14 @@ jobs:
         run: npm run smoke:person-card
       - name: Work assignment and completion history in the real Worker
         run: node scripts/smoke-order-change-history.mjs
+      - name: Design and department desk UI regressions
+        run: |
+          npm run smoke:design-desk
+          npm run smoke:design-change-return
+          npm run smoke:desks
+          npm run smoke:work-filters
+      - name: Design resubmission permissions and workflow
+        run: npm run smoke:stage-workflow
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
       - name: Auto-fill reads English, Hindi and Marathi, and hides contacts from the assistant

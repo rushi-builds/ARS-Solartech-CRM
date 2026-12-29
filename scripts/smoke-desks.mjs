@@ -11,7 +11,8 @@
  * What it pins:
  *   - every floor has a profile, a page tick and a tab set that answers its own
  *     questions (QC has no "mine" because an inspection is a pool, not a desk);
- *   - a desk only ever lists orders whose step on that floor is unfinished;
+ *   - active desk queues only list unfinished floor work, while All / Completed
+ *     uses that floor's terminal step;
  *   - a desk never invents a permission: Accept appears only where the account
  *     holds the stage tick;
  *   - a desk cannot drift from the drawer: it draws the same data-act the stage
@@ -56,6 +57,12 @@ const result = window.eval(`(() => {
       a: { sal: '2026-11-01', des: '2026-11-10', apr: '2026-11-12' }, apr: {},
       asg: { mat: { sub: 'vp', name: 'Vishal Patil', all: [{ sub: 'vp', name: 'Vishal Patil' }] } },
       live: { stageNo: 3, countdown: { mat: -2 }, plan: { mat: '2026-12-01' }, dispatchedMt: 0, balanceMt: 9 } },
+    // Completed Purchase work assigned to another buyer, still visible to the desk.
+    { id: 'ARS-2627-110', customer: 'Other Buyer Co', status: 'open', kwp: 70, mt: 2.8, priority: 'Normal',
+      a: { sal: '2026-11-01', des: '2026-11-10', apr: '2026-11-12', mat: '2026-11-20' }, apr: {},
+      verif: { mat: { sub: 'other', name: 'Other Buyer' } },
+      asg: { mat: { sub: 'other', name: 'Other Buyer', all: [{ sub: 'other', name: 'Other Buyer' }] } },
+      live: { stageNo: 4, countdown: { mat: null }, plan: { mat: '2026-11-20' }, dispatchedMt: 0, balanceMt: 2.8 } },
     // Production running.
     { id: 'ARS-2627-103', customer: 'Tata Motors', status: 'open', kwp: 90, mt: 3, priority: 'Normal',
       a: { sal: '2026-11-01', des: '2026-11-05', apr: '2026-11-08', mat: '2026-11-20', ps: '2026-11-25' }, apr: {},
@@ -85,10 +92,11 @@ const result = window.eval(`(() => {
     { dept: 'QA / QC', sub: 'qa', name: 'Sneha Rao', account: true, active: true, role: 'editor' },
     { dept: 'Dispatch', sub: 'dp', name: 'Amit Jadhav', account: true, active: true, role: 'editor' },
   ];
-  const boot = (me, caps) => {
-    S.d = { me, today: '2026-12-03', deptPeople: people, orders, stageRequests: [],
+  const boot = (me, caps, orderList = orders) => {
+    S.d = { me, today: '2026-12-03', deptPeople: people, orders: orderList, stageRequests: [],
       meta: { stages, depts: ['Purchase', 'Production', 'QA / QC', 'Dispatch'] } };
     S.deskTab = {};
+    S.deskAllTab = {};
     cap = (k) => caps.includes(k);
   };
   const view = (name) => { S.view = name; return viewDesk(name); };
@@ -102,7 +110,16 @@ const result = window.eval(`(() => {
   S.deskTab.purchase = 'late';
   out.purchaseLate = view('purchase');
   S.deskTab.purchase = 'all';
-  out.purchaseAll = view('purchase');
+  out.purchaseAllOpen = view('purchase');
+  S.deskAllTab.purchase = 'completed';
+  out.purchaseAllCompleted = view('purchase');
+
+  // A manager can undo a completed, still-reopenable Material stage, but not
+  // any ordinary action from the Completed list.
+  boot({ sub: 'purchase-manager', role: 'manager', dept: 'Management' }, ['mat']);
+  S.deskTab.purchase = 'all';
+  S.deskAllTab.purchase = 'completed';
+  out.purchaseAllManager = view('purchase');
 
   // A Purchase viewer: may look, may not take.
   boot({ sub: 'vp2', role: 'viewer', dept: 'Purchase' }, []);
@@ -112,13 +129,126 @@ const result = window.eval(`(() => {
   S.deskTab.production = 'mine';
   out.production = view('production');
   out.productionTabs = (out.production.match(/data-tab="(\w+)"/g) || []).join(',');
+  S.deskTab.production = 'all';
+  S.deskAllTab.production = 'open';
+  out.productionAllOpen = view('production');
+  S.deskAllTab.production = 'completed';
+  out.productionAllCompleted = view('production');
+  boot({ sub: 'production-manager', role: 'manager', dept: 'Management' }, ['pf']);
+  S.deskTab.production = 'all';
+  S.deskAllTab.production = 'completed';
+  out.productionAllManager = view('production');
 
   boot({ sub: 'qa', role: 'editor', dept: 'QA / QC' }, ['qc']);
   out.qc = view('qc');
+  S.deskTab.qc = 'all';
+  S.deskAllTab.qc = 'open';
+  out.qcAllOpen = view('qc');
+  S.deskAllTab.qc = 'completed';
+  out.qcAllCompleted = view('qc');
+  boot({ sub: 'qc-manager', role: 'manager', dept: 'Management' }, ['qc']);
+  S.deskTab.qc = 'all';
+  S.deskAllTab.qc = 'completed';
+  out.qcAllManager = view('qc');
 
   boot({ sub: 'dp', role: 'editor', dept: 'Dispatch' }, ['dsp']);
   S.deskTab.dispatch = 'all';
   out.dispatch = view('dispatch');
+
+  // Exercise every visible Dispatch selector through the document click path.
+  // The live route is dispatchdesk, while the shared desk profile is dispatch.
+  const ready = orders.find((o) => o.id === 'ARS-2627-105');
+  const selectorOrders = [
+    { ...ready, live: { ...ready.live, countdown: { dsp: 1 } } },
+    { ...ready, id: 'ARS-2627-107', customer: 'Loading Co',
+      asg: { dsp: { sub: 'dp', name: 'Amit Jadhav', all: [{ sub: 'dp', name: 'Amit Jadhav' }] } },
+      live: { ...ready.live, countdown: { dsp: 2 }, plan: { dsp: '2026-12-05' } } },
+    { ...ready, id: 'ARS-2627-108', customer: 'Overdue Co', asg: {},
+      live: { ...ready.live, countdown: { dsp: -3 }, plan: { dsp: '2026-11-30' } } },
+    { ...ready, id: 'ARS-2627-109', customer: 'Completed Co',
+      a: { ...ready.a, dsp: '2026-12-02' }, asg: {},
+      live: { ...ready.live, countdown: { dsp: null }, plan: { dsp: '2026-12-02' } } },
+  ];
+  boot({ sub: 'dp', role: 'owner', dept: 'Dispatch' }, ['dsp'], selectorOrders);
+  S.view = 'dispatchdesk';
+  const selectorHost = document.createElement('div');
+  selectorHost.innerHTML = viewDesk('dispatch');
+  document.body.appendChild(selectorHost);
+  const savedRender = render;
+  render = () => { selectorHost.innerHTML = viewDesk('dispatch'); };
+  out.dispatchClicks = [];
+  for (const tab of ['pool', 'mine', 'late', 'all']) {
+    const selector = '.dsg-head .set-tabs [data-act="desk-tab"][data-tab="' + tab + '"]';
+    const button = selectorHost.querySelector(selector);
+    if (button) button.click();
+    const selected = selectorHost.querySelector(selector);
+    out.dispatchClicks.push({
+      tab,
+      route: S.view,
+      controlView: button && button.dataset.view,
+      storedTab: S.deskTab.dispatch,
+      wrongRouteTab: S.deskTab.dispatchdesk || '',
+      selected: selected && selected.getAttribute('aria-selected') === 'true',
+      orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+        .map((el) => (el.textContent || '').trim()).sort(),
+    });
+  }
+  out.dispatchAllClicks = [];
+  for (const subtab of ['open', 'completed']) {
+    const selector = '.dsg-all-tabs [data-act="all-tab"][data-tab="' + subtab + '"]';
+    const button = selectorHost.querySelector(selector);
+    if (button) button.click();
+    out.dispatchAllClicks.push({
+      subtab,
+      parentTab: S.deskTab.dispatch,
+      selected: selectorHost.querySelector(selector)?.getAttribute('aria-selected') === 'true',
+      openCount: Number(selectorHost.querySelector('.dsg-all-tabs [data-tab="open"] .tab-n')?.textContent || 0),
+      completedCount: Number(selectorHost.querySelector('.dsg-all-tabs [data-tab="completed"] .tab-n')?.textContent || 0),
+      allCount: Number(selectorHost.querySelector('.dsg-head [data-tab="all"] .tab-n')?.textContent || 0),
+      orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+        .map((el) => (el.textContent || '').trim()).sort(),
+    });
+  }
+  S.deskAllTab.dispatch = 'open';
+  render();
+  out.dispatchCardClicks = [];
+  for (const tab of ['pool', 'mine', 'late', 'all']) {
+    const selector = '.dsg-kpi[data-act="desk-tab"][data-tab="' + tab + '"]';
+    const button = selectorHost.querySelector(selector);
+    if (button) button.click();
+    out.dispatchCardClicks.push({
+      tab,
+      route: S.view,
+      controlView: button && button.dataset.view,
+      title: button && button.title,
+      storedTab: S.deskTab.dispatch,
+      wrongRouteTab: S.deskTab.dispatchdesk || '',
+      orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+        .map((el) => (el.textContent || '').trim()).sort(),
+    });
+  }
+  // Browser state saved by the older release used the done value; it now opens
+  // All / Completed without adding a second visible main tab.
+  S.deskTab.dispatch = 'done';
+  render();
+  const legacyAll = selectorHost.querySelector('.dsg-head .set-tabs [data-act="desk-tab"][data-tab="all"]');
+  out.dispatchLegacyDone = {
+    storedTab: S.deskTab.dispatch,
+    selectedAll: legacyAll && legacyAll.getAttribute('aria-selected') === 'true',
+    selectedCompleted: selectorHost.querySelector('.dsg-all-tabs [data-tab="completed"]')?.getAttribute('aria-selected') === 'true',
+    orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+      .map((el) => (el.textContent || '').trim()).sort(),
+  };
+  selectorHost.querySelector('.dsg-all-tabs [data-act="all-tab"][data-tab="open"]')?.click();
+  out.dispatchLegacyOpen = {
+    storedTab: S.deskTab.dispatch,
+    selectedAll: selectorHost.querySelector('.dsg-head .set-tabs [data-act="desk-tab"][data-tab="all"]')?.getAttribute('aria-selected') === 'true',
+    selectedOpen: selectorHost.querySelector('.dsg-all-tabs [data-tab="open"]')?.getAttribute('aria-selected') === 'true',
+    orderIds: [...selectorHost.querySelectorAll('.dsg-list .dsg-row .dsg-id')]
+      .map((el) => (el.textContent || '').trim()).sort(),
+  };
+  render = savedRender;
+  selectorHost.remove();
 
   // The desks with a number on them, and the two hand-built lists.
   boot({ sub: 'rk', role: 'editor', dept: 'Production' }, ['ps', 'pf']);
@@ -146,14 +276,14 @@ const rowDefs = (source.match(/class="dsg-row/g) || []).length;
 ok(rowDefs === 3, 'expected both desks and the shared completion row (' + rowDefs + ')');
 
 /* ── every tab a floor has is a question it asks ─────────────── */
-ok(result.tabs.purchase.join(',') === 'pool,mine,late,all,done',
-  'the Purchase tabs are not To raise / My work / Late / All / Completed: ' + result.tabs.purchase.join(','));
-ok(result.tabs.production.join(',') === 'pool,mine,late,all,done',
-  'the Production tabs are wrong: ' + result.tabs.production.join(','));
-ok(result.tabs.qc.join(',') === 'pool,mine,late,all,done',
-  'the QC tabs are wrong: ' + result.tabs.qc.join(','));
-ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all,done',
-  'the Dispatch tabs are wrong: ' + result.tabs.dispatch.join(','));
+ok(result.tabs.purchase.join(',') === 'pool,mine,late,all',
+  'the Purchase desk main tabs are wrong: ' + result.tabs.purchase.join(','));
+ok(result.tabs.production.join(',') === 'pool,mine,late,all',
+  'the Production desk tabs are wrong: ' + result.tabs.production.join(','));
+ok(result.tabs.qc.join(',') === 'pool,mine,late,all',
+  'the QC desk tabs are wrong: ' + result.tabs.qc.join(','));
+ok(result.tabs.dispatch.join(',') === 'pool,mine,late,all',
+  'the Dispatch desk tabs are wrong: ' + result.tabs.dispatch.join(','));
 
 /* ── the pool, the desk, and what is late ───────────────────── */
 const pool = parse(result.purchasePool);
@@ -162,6 +292,7 @@ ok(/ARS-2627-101/.test(poolText), 'material nobody has taken is not in the Purch
 ok(!/ARS-2627-102/.test(poolText), 'material already with a buyer is still in the pool');
 ok(!/ARS-2627-103/.test(poolText), 'an order past Purchase is still in the Purchase pool');
 ok(!/ARS-2627-199/.test(poolText), 'a closed order is on a floor desk');
+ok(!/ARS-2627-110/.test(poolText), 'completed Purchase work is still in the To raise pool');
 ok(/120 kWp/.test(poolText), 'a desk row does not show its kWp');
 ok(/4\.2 MT/.test(poolText), 'a desk row does not show its weight');
 ok(/3d left/.test(poolText), 'a desk row does not say how long is left');
@@ -182,11 +313,25 @@ ok(/ARS-2627-102/.test(late), '"Late" hides the order that is late');
 ok(!/ARS-2627-101/.test(late), '"Late" shows an order that is inside its date');
 ok(/2d late/.test(late), 'a late row does not say by how much');
 
-const all = parse(result.purchaseAll).textContent || '';
-ok(/ARS-2627-101/.test(all) && /ARS-2627-102/.test(all), 'the all-purchase list is missing open material');
-ok(!/ARS-2627-103/.test(all), 'the all-purchase list carries another floor\'s order');
-ok(/With the team/.test(all), 'the all list does not show who is carrying what');
-ok(/Vishal Patil/.test(all), 'the load list does not name the buyers');
+const purchaseOpen = parse(result.purchaseAllOpen);
+const purchaseOpenText = purchaseOpen.textContent || '';
+ok(/ARS-2627-101/.test(purchaseOpenText) && /ARS-2627-102/.test(purchaseOpenText), 'All / Open is missing unfinished Purchase work');
+ok(!/ARS-2627-110|ARS-2627-103/.test(purchaseOpenText), 'completed material leaked into All / Open');
+ok(/With the team/.test(purchaseOpenText), 'All / Open does not show who is carrying what');
+ok(/Vishal Patil/.test(purchaseOpenText), 'the load list does not name the buyers');
+const purchaseCompleted = parse(result.purchaseAllCompleted);
+const purchaseCompletedText = purchaseCompleted.textContent || '';
+ok(!/ARS-2627-101|ARS-2627-102/.test(purchaseCompletedText), 'unfinished material leaked into All / Completed');
+ok(/ARS-2627-110/.test(purchaseCompletedText), 'All / Completed hides material completed by another buyer');
+ok(/ARS-2627-103/.test(purchaseCompletedText), 'All / Completed omits material completed before Production');
+ok(/ARS-2627-199/.test(purchaseCompletedText), 'completed material on a closed order is missing');
+ok(!purchaseCompleted.querySelector('[data-act="assign-toggle"], [data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"]'),
+  'All / Completed exposes assignment or ordinary workflow actions');
+const managerMaterial = parse(result.purchaseAllManager);
+const undoMaterial = managerMaterial.querySelector('[data-act="stage-reopen"][data-stage="mat"][data-id="ARS-2627-110"]');
+ok(!!undoMaterial, 'a manager with Material access can Undo eligible completed material');
+ok(!managerMaterial.querySelector('[data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"], [data-act="assign-toggle"]'),
+  'the manager sees ordinary actions in All / Completed');
 
 /* ── a desk never invents a permission ──────────────────────── */
 const viewer = parse(result.purchaseViewer).textContent || '';
@@ -197,10 +342,33 @@ ok(!/assign-toggle/.test(result.purchaseViewer),
   'a viewer without the tick can put a name on somebody else');
 
 /* ── the other three floors ─────────────────────────────────── */
-const prod = parse(result.production).textContent || '';
+const prodRoot = parse(result.production);
+const prod = prodRoot.textContent || '';
 ok(/ARS-2627-103/.test(prod), 'a running batch is not on the Production floor');
 ok(!/ARS-2627-104/.test(prod), 'a batch past Production is still on the Production floor');
 ok(/Rahul Kale/.test(prod), 'the production floor does not name who is on the batch');
+const productionControls = [...prodRoot.querySelectorAll('.act-btn')].map((button) => (button.textContent || '').trim());
+ok(productionControls.includes('Production start') && productionControls.includes('Production completion'),
+  'the two Production controls are not labelled distinctly: ' + productionControls.join('|'));
+const productionOpen = parse(result.productionAllOpen);
+ok(/ARS-2627-103/.test(productionOpen.textContent || ''), 'Production / Open hides a running batch after Production start');
+ok(!/ARS-2627-104/.test(productionOpen.textContent || ''), 'a completed batch remains in Production / Open');
+const productionCompleted = parse(result.productionAllCompleted);
+ok(!/ARS-2627-103/.test(productionCompleted.textContent || ''), 'Production start alone is counted as completed Production');
+ok(/ARS-2627-104/.test(productionCompleted.textContent || ''), 'Production / Completed hides a finished batch');
+ok(!!productionCompleted.querySelector('[data-act="stage-reopen"][data-stage="pf"][data-id="ARS-2627-104"]') === false,
+  'an editor without full role does not see Undo for Production completion');
+ok(!productionCompleted.querySelector('[data-act="stage-reopen"][data-stage="ps"]'),
+  'Production / Completed offers Undo for Production start instead of its terminal completion');
+ok(!productionCompleted.querySelector('[data-act="assign-toggle"], [data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"]'),
+  'Production / Completed exposes assignment or ordinary workflow actions');
+const productionManager = parse(result.productionAllManager);
+ok(!!productionManager.querySelector('[data-act="stage-reopen"][data-stage="pf"][data-id="ARS-2627-104"]'),
+  'a manager with Production completion access can Undo eligible finished Production');
+ok(!productionManager.querySelector('[data-act="stage-reopen"][data-stage="ps"]'),
+  'Production completion Undo is attached to Production start');
+ok(!productionManager.querySelector('[data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"], [data-act="assign-toggle"]'),
+  'a manager sees ordinary actions in Production / Completed');
 
 const qc = parse(result.qc);
 const qcText = qc.textContent || '';
@@ -210,10 +378,86 @@ ok(!!qc.querySelector('[data-act="stage-claim"][data-stage="qc"][data-id="ARS-26
   'QC has no way to take an inspection');
 ok(!!qc.querySelector('.dsg-files'), 'the QC row does not say how many files it has to read');
 ok(/due today/.test(qcText), 'a QC row due today does not say so');
+const qcAllOpen = parse(result.qcAllOpen);
+const qcAllCompleted = parse(result.qcAllCompleted);
+const qcAllCount = Number(qcAllOpen.querySelector('.dsg-head [data-tab="all"] .tab-n')?.textContent || 0);
+const qcOpenCount = Number(qcAllOpen.querySelector('.dsg-all-tabs [data-tab="open"] .tab-n')?.textContent || 0);
+const qcCompletedCount = Number(qcAllOpen.querySelector('.dsg-all-tabs [data-tab="completed"] .tab-n')?.textContent || 0);
+ok(/ARS-2627-104|ARS-2627-106/.test(qcAllOpen.textContent || '')
+  && !/ARS-2627-105/.test(qcAllOpen.textContent || ''), 'QC / Open does not show only unfinished inspections');
+ok(/ARS-2627-105/.test(qcAllCompleted.textContent || '')
+  && /ARS-2627-199/.test(qcAllCompleted.textContent || '')
+  && !/ARS-2627-104|ARS-2627-106/.test(qcAllCompleted.textContent || ''),
+  'QC / Completed is not based on the terminal QC stage');
+ok(qcAllCount === qcOpenCount + qcCompletedCount, 'the QC All count does not reconcile with Open plus Completed');
+const qcManager = parse(result.qcAllManager);
+ok(!!qcManager.querySelector('[data-act="stage-reopen"][data-stage="qc"][data-id="ARS-2627-105"]'),
+  'a manager with QC access can Undo eligible completed inspection');
+ok(!qcManager.querySelector('[data-act="stage-reopen"][data-stage="qc"][data-id="ARS-2627-199"]'),
+  'a closed QC order still offers an Undo action');
+ok(!qcManager.querySelector('[data-act="stage-set"], [data-act="stage-changes"], [data-act="stage-hold"], [data-act="stage-claim"], [data-act="assign-toggle"]'),
+  'QC / Completed exposes ordinary work or assignment actions');
 
 const dsp = parse(result.dispatch).textContent || '';
 ok(/ARS-2627-105/.test(dsp), 'a cleared order waiting for the lorry is not on the Dispatch desk');
 ok(!/ARS-2627-104/.test(dsp), 'an order still in QC is on the Dispatch desk');
+
+/* ── Dispatch selector clicks open the matching list on its route ── */
+const dispatchExpected = {
+  pool: ['ARS-2627-105', 'ARS-2627-108'],
+  mine: ['ARS-2627-107'],
+  late: ['ARS-2627-108'],
+  all: ['ARS-2627-105', 'ARS-2627-107', 'ARS-2627-108'],
+};
+for (const click of result.dispatchClicks) {
+  const expected = dispatchExpected[click.tab] || [];
+  ok(click.route === 'dispatchdesk', `${click.tab} selector test left the Dispatch route`);
+  ok(click.controlView === 'dispatch', `${click.tab} control does not identify the shared Dispatch profile`);
+  ok(click.storedTab === click.tab && !click.wrongRouteTab,
+    `${click.tab} click was not saved under S.deskTab.dispatch`);
+  ok(click.selected, `${click.tab} click did not select its tab`);
+  ok(click.orderIds.join(',') === expected.join(','),
+    `${click.tab} shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
+}
+ok(result.dispatchClicks.length === 4, 'not all four visible Dispatch selectors were clicked');
+const dispatchCompleted = ['ARS-2627-109'];
+for (const click of result.dispatchAllClicks) {
+  const expected = click.subtab === 'completed' ? dispatchCompleted : dispatchExpected.all;
+  ok(click.parentTab === 'all' && click.selected, `All / ${click.subtab} did not stay selected`);
+  ok(click.openCount === dispatchExpected.all.length && click.completedCount === dispatchCompleted.length
+    && click.allCount === click.openCount + click.completedCount,
+  'the All count does not reconcile with its Open and Completed sub-tabs');
+  ok(click.orderIds.join(',') === expected.join(','),
+    `All / ${click.subtab} shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
+}
+ok(result.dispatchLegacyDone.storedTab === 'done' && result.dispatchLegacyDone.selectedAll
+  && result.dispatchLegacyDone.selectedCompleted
+  && result.dispatchLegacyDone.orderIds.join(',') === dispatchCompleted.join(','),
+  'the retired done value does not open All / Completed');
+ok(result.dispatchLegacyOpen.storedTab === 'all' && result.dispatchLegacyOpen.selectedAll
+  && result.dispatchLegacyOpen.selectedOpen
+  && result.dispatchLegacyOpen.orderIds.join(',') === dispatchExpected.all.join(','),
+  'an Open click cannot escape legacy All / Completed state');
+const dispatchCardExpected = {
+  pool: ['ARS-2627-105', 'ARS-2627-108'],
+  mine: ['ARS-2627-107'],
+  late: ['ARS-2627-108'],
+  all: dispatchExpected.all,
+};
+const dispatchCardLabels = {
+  pool: 'Show Ready to load', mine: 'Show Loading', late: 'Show Overdue', all: 'Show All',
+};
+for (const click of result.dispatchCardClicks) {
+  const expected = dispatchCardExpected[click.tab] || [];
+  ok(click.route === 'dispatchdesk' && click.controlView === 'dispatch',
+    `${click.tab} Dispatch card is not wired to the dispatch route/profile`);
+  ok(click.storedTab === click.tab && !click.wrongRouteTab,
+    `${click.tab} Dispatch card did not update S.deskTab.dispatch`);
+  ok(click.title === dispatchCardLabels[click.tab],
+    `${click.tab} Dispatch card label is not ${dispatchCardLabels[click.tab]}`);
+  ok(click.orderIds.join(',') === expected.join(','),
+    `${click.tab} card shows [${click.orderIds.join(',')}] instead of [${expected.join(',')}]`);
+}
 
 /* ── the two hand-built lists behind the lorry ──────────────── */
 ok(result.queue.join(',') === 'ARS-2627-105',
@@ -247,6 +491,7 @@ ok(/give\('pf', 'page_production'\)/.test(planSrc), 'the Production floor does n
 ok(styles.includes('.dsg-row'), 'the desk row has no style');
 ok(styles.includes('.dsg-kpi'), 'the desk cards are not styled');
 ok(styles.includes('.dsg-empty'), 'the empty list has no style');
+ok(styles.includes('.dsg-all-tabs'), 'the nested Open / Completed tabs have no style');
 
 if (problems.length) {
   console.error('FAIL - floor desks smoke test:');

@@ -70,6 +70,15 @@ const ctx = window.eval(`(() => {
   out.noSheet = bomHtml('ARS-2627-202');
   out.weigh = bomWeigh(S.d.bom.orders['ARS-2627-201'], 1);
   out.weighTimesTwo = bomWeigh(S.d.bom.orders['ARS-2627-201'], 2);
+  const openOrder = S.d.orders[0];
+  S.d.orders[0] = { ...openOrder, status: 'closed' };
+  out.closedBom = bomHtml('ARS-2627-201');
+  S.d.orders[0] = { ...openOrder, a: { sal: '2026-12-01', des: '2026-12-02', apr: '2026-12-03',
+    mat: '2026-12-04', pf: '2026-12-05', qc: '2026-12-06', dsp: '2026-12-07' } };
+  out.completeBom = bomHtml('ARS-2627-201');
+  S.d.orders[0] = { ...openOrder, status: 'cancelled' };
+  out.cancelledBom = bomHtml('ARS-2627-201');
+  S.d.orders[0] = openOrder;
 
   S.d.dispatches = [
     { id: 'DSP-433', adate: '2026-12-04', mt: 4.2, pod_date: '', pod_by: '', pod_no: '' },
@@ -114,6 +123,12 @@ ok(ctx.withSheet.includes('FRONT COLUMN'), 'row by row, part name');
 ok(ctx.withSheet.includes('CLS 100X50X15 THK2.0'), 'row by row, section');
 ok((ctx.withSheet.match(/class="bom-row"/g) || []).length === 4, 'one row per part, and no invented rows');
 ok(ctx.withSheet.includes('fin hdg') && ctx.withSheet.includes('fin gp'), 'the finish is a tag, and each part keeps its own');
+ok(/FRONT COLUMN/.test(ctx.closedBom) && !/data-act="bom-(?:pick|paste|clear)"/.test(ctx.closedBom),
+  'a closed order keeps its BOM visible but offers no edit controls');
+ok(/FRONT COLUMN/.test(ctx.completeBom) && !/data-act="bom-(?:pick|paste|clear)"/.test(ctx.completeBom),
+  'a workflow-complete order keeps its BOM visible but offers no edit controls');
+ok(/FRONT COLUMN/.test(ctx.cancelledBom) && !/data-act="bom-(?:pick|paste|clear)"/.test(ctx.cancelledBom),
+  'a cancelled order keeps its BOM visible but offers no edit controls');
 
 /* hardware does not weigh the structure, but it is still a piece */
 ok(ctx.weigh.kg === totalKg, 'the on-screen weight excludes hardware', `got ${ctx.weigh.kg}`);

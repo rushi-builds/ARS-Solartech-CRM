@@ -1508,11 +1508,14 @@ function stageRequestFrom(
     : [...current];
 }
 
-/** Only an active, ordinary account on the step's own floor may hold the work. */
+/**
+ * Only an active account on the step's own floor may hold the work. Role is
+ * not the rule: an Owner or Admin given Purchase in Management works Purchase
+ * like anybody else there, multi-department people included. Who may *assign*
+ * is a separate question (mayAssignStage) and does not widen to everyone.
+ */
 function isEligibleStageAssignee(user: User | null | undefined, stage: StageKey): boolean {
   if (!user || !user.active || !user.sub) return false;
-  const role = String(user.role || '').toLowerCase().replace(/[\s_-]+/g, '');
-  if (role === 'owner' || role === 'admin' || role === 'superadmin') return false;
   const floor = STAGE_META.find((item) => item.key === stage)?.dept;
   return !!floor && departmentsOf(user).some((dept) => sameDept(dept, floor));
 }
@@ -1680,7 +1683,7 @@ export type RosterPerson = {
   phone: string | null;
   sub: string | null;
   account: boolean;
-  /** The account role keeps administrative accounts out of assignee pickers. */
+  /** The account role, for display; it never hides a name from a picker. */
   role?: string;
   /** Explicit for the browser's assignee lists; manual names are never active accounts. */
   active?: boolean;
@@ -2852,13 +2855,26 @@ app.patch('/api/orders/:id', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT created_by FROM orders WHERE id = ?').bind(id).first<{ created_by: string | null }>();
+  const order = await c.env.DB.prepare('SELECT created_by, status FROM orders WHERE id = ?').bind(id).first<{ created_by: string | null; status: string | null }>();
   if (!order) return c.json({ error: 'not_found' }, 404);
   const u: User = c.get('user');
   if (!order.created_by || order.created_by !== u.sub) {
     return c.json({ error: 'creator_only', message: 'Only the person who created this order can edit it.' }, 403);
   }
   const body = await jsonBody(c);
+  const currentStatus = String(order.status || '').trim().toLowerCase();
+  const requestedStatus = body.status === undefined ? null : String(body.status || '').trim().toLowerCase();
+  if (orderStatusStopsWorkflow(order) && requestedStatus !== null && requestedStatus !== currentStatus) {
+    return rejectClosedOrderAction(c);
+  }
+  const changesDesign = body.design_ready !== undefined || body.designers !== undefined;
+  if (changesDesign) {
+    // A single patch must not close/cancel the order and then write a Design
+    // deliverable under the still-open state read above.
+    if (requestedStatus !== null && orderStatusStopsWorkflow({ status: requestedStatus })) return rejectClosedOrderAction(c);
+    const { response } = await workflowOrderForAction(c, id);
+    if (response) return response;
+  }
   const designDone = String(body.design_ready || '') === 'yes';
   const wanted = designDone && Array.isArray(body.designers)
     ? await resolveStageTeam(c.env.DB, 'des', body.designers) : [];
@@ -2901,6 +2917,81 @@ app.delete('/api/orders/:id', async (c) => {
   return c.json({ ok: true, ...await receipt(c) });
 });
 
+// `ps` records the start of a production run, not a required completion. Match
+// liveStatus: once every finishing step is done (sal, des, apr, mat, pf, qc, dsp),
+// the order is complete even on legacy orders without a separate start date.
+const ORDER_COMPLETION_STAGES: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+
+function orderStatusStopsWorkflow(order: any): boolean {
+  return ['closed', 'cancelled'].includes(String(order?.status || '').trim().toLowerCase());
+}
+
+/** Whether an order has left the workflow, by status or by its final stage. */
+function orderIsClosedOrComplete(order: any, stageRows: any[]): boolean {
+  if (!order || orderStatusStopsWorkflow(order)) return true;
+  const done = new Set((stageRows || []).filter((row) => row && row.actual_date).map((row) => String(row.stage)));
+  return ORDER_COMPLETION_STAGES.every((stage) => done.has(stage));
+}
+
+function rejectClosedOrderAction(c: any) {
+  return c.json({
+    error: 'order_closed',
+    message: 'This order is closed, cancelled, or complete and no longer accepts workflow actions.',
+  }, 409);
+}
+
+/**
+ * Classification for the terminal-order guard:
+ *
+ * - Workflow / Design-deliverable writes are locked: `/stages/*` (actuals,
+ *   rework, holds, claims, assignment and requests), `/hold`, stage-request
+ *   accept/decline, TDS, late-change decisions, QC checklist changes, order BOM,
+ *   Design intake fields on order edits, and attachment review. Final sign-off is
+ *   the one exception: the first approval after all finishing stages is allowed;
+ *   repeats and resets are not.
+ * - Record and correction writes retain their route-specific permissions:
+ *   creator-owned commercial/order corrections (and the matching AI update),
+ *   payment terms/receipts, notes/tags, document edits/numbers/sends/links,
+ *   attachment upload/removal, dispatch entries/import/manifests/POD, bulk
+ *   priority, and deletion under its separate capability. These keep the accounts
+ *   and audit trail usable after work finishes; attachment review is not included.
+ * - Status may move into a terminal value; reopening a closed/cancelled status is
+ *   rejected. Bulk stage assignment is guarded as workflow, not record metadata.
+ */
+/** Read terminal state once; shared by workflow writes and their UI rights. */
+async function workflowOrderState(db: D1Database, id: string) {
+  const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+  if (!order) return { order: null, stageRows: [], closed: true };
+  if (orderStatusStopsWorkflow(order)) return { order, stageRows: [], closed: true };
+  const stageRows = (await db
+    .prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?').bind(id).all<any>()).results || [];
+  return { order, stageRows, closed: orderIsClosedOrComplete(order, stageRows) };
+}
+
+/** Load the order and refuse work actions against a closed or finished workflow. */
+async function workflowOrderForAction(c: any, id: string) {
+  const state = await workflowOrderState(c.env.DB, id);
+  if (!state.order) return { ...state, response: c.json({ error: 'not_found' }, 404) };
+  if (state.closed) return { ...state, response: rejectClosedOrderAction(c) };
+  return { ...state, response: null };
+}
+
+/** Batched terminal-state check for multi-order stage assignment. */
+async function closedWorkflowOrderIds(db: D1Database, ids: string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Set();
+  const stageMarks = ORDER_COMPLETION_STAGES.map(() => '?').join(', ');
+  const idMarks = unique.map(() => '?').join(', ');
+  const rows = await db.prepare(`SELECT o.id, o.status,
+      COUNT(DISTINCT CASE WHEN s.actual_date IS NOT NULL AND s.stage IN (${stageMarks}) THEN s.stage END) AS completed
+    FROM orders o LEFT JOIN order_stages s ON s.order_id = o.id
+    WHERE o.id IN (${idMarks}) GROUP BY o.id, o.status`)
+    .bind(...ORDER_COMPLETION_STAGES, ...unique).all<any>();
+  return new Set((rows.results || [])
+    .filter((row) => orderStatusStopsWorkflow(row) || Number(row.completed) >= ORDER_COMPLETION_STAGES.length)
+    .map((row) => String(row.id)));
+}
+
 // Mark / clear a stage actual date.
 app.post('/api/orders/:id/stages/:stage', async (c) => {
   const stage = c.req.param('stage') as StageKey;
@@ -2909,16 +3000,15 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   if (denied) return denied;
 
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, stageRows, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const d = body.date === null || body.date === '' ? null : date(body.date) || todayISO();
 
   const settings = await getSettings(c.env.DB);
-  const stageRows = await c.env.DB.prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?').bind(id).all<any>();
   const actuals: any = {};
-  for (const r of stageRows.results || []) if (r.actual_date) actuals[r.stage] = r.actual_date;
+  for (const r of stageRows) if (r.actual_date) actuals[r.stage] = r.actual_date;
   const enriched = enrich([order], [{ order_id: id, stage, actual_date: d } as any], [], settings, {})[0];
   const plan: any = enriched.live.plan;
   const planned = plan ? plan[stage] : null;
@@ -2926,10 +3016,23 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   const u: User = c.get('user');
   const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
   const assignedRow = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list, approval_state FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, stage)
     .first<any>();
   const onStage = readAssignees(assignedRow);
+  // A TL's named Design change request is assigned to one designer, even when
+  // the shared Design step has several members. Keep that recipient boundary on
+  // the server as well as in the desk UI; full-role overrides remain unchanged.
+  if (stage === 'des' && d) {
+    const returned = await c.env.DB
+      .prepare('SELECT approval_state, changes_to FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(id, 'apr')
+      .first<any>();
+    if (String(returned?.approval_state || '') === 'changes'
+      && returned?.changes_to && String(returned.changes_to) !== u.sub && !full) {
+      return c.json({ error: 'not_change_recipient', message: 'This change request was assigned to another designer.' }, 403);
+    }
+  }
   // Anybody on the step may close it; the list is the team, not a queue.
   if (d && onStage.length && !onStage.some((p) => p.sub === u.sub) && !full) {
     const who = onStage.map((p) => p.name || p.sub).join(', ');
@@ -3054,6 +3157,12 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   }
   if (stage === 'des') {
     if (d) {
+      // Generic Design rework stores its note on `des`; a TL approval return
+      // stores it on `apr`. Marking the drawing fixed closes either active state
+      // without touching the append-only change note/revision history.
+      if (String(assignedRow?.approval_state || '') === 'changes') {
+        await setStageApproval(c.env.DB, id, 'des', null, null, u.sub);
+      }
       await setStageApproval(c.env.DB, id, 'apr', 'pending', null, u.sub);
       await tellApprovers(c, id, order, u).catch(() => {});
     } else {
@@ -3120,8 +3229,8 @@ app.post('/api/orders/:id/stages/:stage/hold', async (c) => {
   if (denied) return denied;
 
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const on = body.hold !== false;
@@ -3173,8 +3282,8 @@ app.post('/api/orders/:id/hold', async (c) => {
   if (denied) return denied;
 
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const on = body.hold !== false;
@@ -3237,8 +3346,8 @@ app.post('/api/orders/:id/stages/:stage/claim', async (c) => {
     if (denied) return denied;
   }
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   const u: User = c.get('user');
   if (!isEligibleStageAssignee(u, stage)) {
     return c.json({ error: 'wrong_dept', message: 'Only an active member of this stage’s department can accept it' }, 403);
@@ -3268,8 +3377,8 @@ app.post('/api/orders/:id/stages/apr/changes', async (c) => {
   const denied = guard(c, 'apr');
   if (denied) return denied;
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   const body = await jsonBody(c);
   const note = str(body.note, 1200);
   if (!note || note.trim().length < 3) {
@@ -3339,8 +3448,8 @@ app.post('/api/orders/:id/stages/:stage/rework', async (c) => {
     return c.json({ error: 'forbidden', message: 'You cannot send this step back' }, 403);
   }
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const note = str(body.note, 1200);
@@ -3407,8 +3516,8 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
     }
   }
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const me: User = c.get('user');
   const body = await jsonBody(c);
@@ -3492,8 +3601,8 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
     return c.json({ error: 'forbidden', message: 'You cannot ask for this stage' }, 403);
   }
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const kind: StageRequestKind = body.kind === 'transfer' ? 'transfer' : 'assign';
@@ -3554,6 +3663,8 @@ async function answerStageRequest(c: any, yes: boolean) {
   if (req.to_sub !== me.sub && !full) {
     return c.json({ error: 'not_yours', message: 'This request is not addressed to you' }, 403);
   }
+  const { response } = await workflowOrderForAction(c, req.order_id);
+  if (response) return response;
   const label = STAGE_META.find((m) => m.key === req.stage)?.label || req.stage;
 
   if (yes) {
@@ -3644,8 +3755,8 @@ function tdsHistory(raw: unknown, entry: TdsEntry): string {
 app.post('/api/orders/:id/tds/start', async (c) => {
   const id = c.req.param('id');
   if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales starts the TDS & BOM phase' }, 403);
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   if (order.tds_state && order.tds_state !== 'passed') {
     return c.json({ error: 'tds_active', message: `TDS & BOM is already ${TDS_HUMAN[order.tds_state] || order.tds_state} on this order` }, 409);
   }
@@ -3687,8 +3798,8 @@ app.post('/api/orders/:id/tds/start', async (c) => {
 /** The designer (or the Design TL) hands the finished TDS & BOM to sales. */
 app.post('/api/orders/:id/tds/submit', async (c) => {
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   if (!order.tds_state) return c.json({ error: 'tds_not_started', message: 'Sales has not started the TDS & BOM phase on this order' }, 409);
   if (order.tds_state !== 'building' && order.tds_state !== 'changes') {
     return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || order.tds_state} - it is not being made right now` }, 409);
@@ -3733,8 +3844,8 @@ app.post('/api/orders/:id/tds/submit', async (c) => {
 app.post('/api/orders/:id/tds/verify', async (c) => {
   const id = c.req.param('id');
   if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales sends the TDS & BOM to the customer' }, 403);
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   if (order.tds_state !== 'sales') {
     return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || 'not with Sales'} - submit it first` }, 409);
   }
@@ -3762,8 +3873,8 @@ app.post('/api/orders/:id/tds/verify', async (c) => {
 app.post('/api/orders/:id/tds/pass', async (c) => {
   const id = c.req.param('id');
   if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales records the customer’s verdict' }, 403);
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   if (order.tds_state !== 'customer') {
     return c.json({ error: 'tds_wrong_state', message: `The TDS & BOM is ${TDS_HUMAN[order.tds_state] || 'not with the customer'} - it can only be passed from there` }, 409);
   }
@@ -3798,8 +3909,8 @@ app.post('/api/orders/:id/tds/pass', async (c) => {
 app.post('/api/orders/:id/tds/changes', async (c) => {
   const id = c.req.param('id');
   if (!salesCap(c)) return c.json({ error: 'forbidden', message: 'Only Sales marks need-changes on a TDS & BOM' }, 403);
-  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   if (order.tds_state !== 'sales' && order.tds_state !== 'customer') {
     return c.json({ error: 'tds_wrong_state', message: `Changes are marked while the TDS & BOM is with Sales or the customer - it is ${TDS_HUMAN[order.tds_state] || 'not started'}` }, 409);
   }
@@ -3892,8 +4003,8 @@ app.post('/api/orders/:id/late-change/decision', async (c) => {
   const caps: Record<string, boolean> = c.get('caps') || {};
   const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
   if (!full && !caps.ps) return c.json({ error: 'forbidden', message: 'Only Production decides this' }, 403);
-  const order = await c.env.DB.prepare('SELECT id, customer, late_change FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   let current: any = null;
   try { current = order.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
   if (!current || current.state !== 'pending') {
@@ -3953,17 +4064,23 @@ app.post('/api/orders/:id/approval', async (c) => {
   if (denied) return denied;
   const me: User = c.get('user');
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+  const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);
   const body = await jsonBody(c);
   const approve = body.decision !== 'reset';
+  const stageRows = (await c.env.DB
+    .prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?')
+    .bind(id)
+    .all<any>()).results || [];
+  const complete = orderIsClosedOrComplete(order, stageRows);
+  // The first final approval is the intended last step after all work is done.
+  // Once given, neither a second sign-off nor a reset may rewrite that record.
+  if (orderStatusStopsWorkflow(order) || (complete && (!approve || order.approval === 'approved'))) {
+    return rejectClosedOrderAction(c);
+  }
 
   if (approve) {
-    const { results } = await c.env.DB
-      .prepare('SELECT stage FROM order_stages WHERE order_id = ? AND actual_date IS NOT NULL')
-      .bind(id)
-      .all<{ stage: string }>();
-    const done = new Set((results || []).map((r) => r.stage));
+    const done = new Set(stageRows.filter((row) => row.actual_date).map((row) => row.stage));
     // 'ps' is a start marker, not a finishing one: an old order can legitimately
     // jump from Production started straight to Production done, so it is not
     // required for sign-off. Everything else is.
@@ -4068,13 +4185,13 @@ app.post('/api/bom/configs', async (c) => {
   });
 });
 
-/** Put a configuration on an order, as a copy the order keeps for good. */
+/** Put a configuration on an open order, as a copy the order keeps for good. */
 app.post('/api/orders/:id/bom', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id, mt FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   const body = await jsonBody(c);
   const cfgId = str(body.config_id, 60);
   if (!cfgId) return c.json({ error: 'config_required' }, 400);
@@ -4100,8 +4217,8 @@ app.post('/api/orders/:id/bom/paste', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   const body = await jsonBody(c);
   const parsed = parseBomSheet(str(body.sheet, 40000) || '');
   const good = parsed.filter((p) => p.ok) as { ok: true; line: BomLine; claimedKg: number | null }[];
@@ -4147,6 +4264,8 @@ app.delete('/api/orders/:id/bom', async (c) => {
   const denied = guard(c, 'order');
   if (denied) return denied;
   const id = c.req.param('id');
+  const { response } = await workflowOrderForAction(c, id);
+  if (response) return response;
   const me: User = c.get('user');
   await clearOrderBom(c.env.DB, id);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'bom', `BOM cleared from ${id}`);
@@ -11712,6 +11831,14 @@ app.post('/api/ai/act', async (c) => {
   if (!act) return c.json({ error: 'bad_request', message: 'No action specified' }, 400);
 
   const run = async (): Promise<{ ok: boolean; id?: string; snapshot?: any }> => {
+    const openWorkflowOrder = async (id: string) => {
+      const state = await workflowOrderForAction(c, id);
+      if (!state.order) return null;
+      if (state.response) {
+        throw new Error('ORDER_CLOSED: This order is closed or complete and no longer accepts workflow actions.');
+      }
+      return state.order;
+    };
     switch (act) {
       case 'create_order': {
         if (!caps.order) throw new Error('You cannot create orders');
@@ -11737,9 +11864,21 @@ app.post('/api/ai/act', async (c) => {
         if (!caps.order) throw new Error('You cannot update orders');
         const id = str(p.id, 40);
         if (!id) throw new Error('Order id required');
-        const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
-        if (!exists) return { ok: false, id };
+        const existing = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
+        if (!existing) return { ok: false, id };
         const { id: _, ...fields } = p;
+        const currentStatus = String(existing.status || '').trim().toLowerCase();
+        const requestedStatus = fields.status === undefined ? null : String(fields.status || '').trim().toLowerCase();
+        if (orderStatusStopsWorkflow(existing) && requestedStatus !== null && requestedStatus !== currentStatus) {
+          throw new Error('ORDER_CLOSED: This order is closed or cancelled and cannot be reopened.');
+        }
+        const changesDesign = fields.design_ready !== undefined || fields.designers !== undefined;
+        if (changesDesign) {
+          if (requestedStatus !== null && orderStatusStopsWorkflow({ status: requestedStatus })) {
+            throw new Error('ORDER_CLOSED: A closed or cancelled order cannot receive a Design change.');
+          }
+          await openWorkflowOrder(id);
+        }
         await saveOrder(c.env.DB, id, fields, me.sub, false);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'update', desc || `AI updated order ${id}`);
         return { ok: true, id };
@@ -11755,6 +11894,9 @@ app.post('/api/ai/act', async (c) => {
         const d = p.date === null || p.date === '' ? null : validDate(p.date) || todayISO();
         const settings = await getSettings(c.env.DB);
         const stageRows = await c.env.DB.prepare('SELECT stage, actual_date FROM order_stages WHERE order_id = ?').bind(id).all<any>();
+        if (orderIsClosedOrComplete(order, stageRows.results || [])) {
+          throw new Error('ORDER_CLOSED: This order is closed or complete and no longer accepts workflow actions.');
+        }
         const actuals: any = {};
         for (const r of stageRows.results || []) if (r.actual_date) actuals[r.stage] = r.actual_date;
         const enriched = enrich([order], [{ order_id: id, stage, actual_date: d } as any], [], settings, {})[0];
@@ -11779,7 +11921,7 @@ app.post('/api/ai/act', async (c) => {
         if (!(STAGES as readonly string[]).includes(stage)) throw new Error('Bad stage');
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
-        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        const order = await openWorkflowOrder(id);
         if (!order) return { ok: false, id };
         const hadRow = await c.env.DB
           .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
@@ -11828,7 +11970,7 @@ app.post('/api/ai/act', async (c) => {
           && !(stage === 'des' && designDelegationGrant(me, caps))) throw new Error(`You cannot ask for ${stage}`);
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
-        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        const order = await openWorkflowOrder(id);
         if (!order) return { ok: false, id };
         const row = await c.env.DB
           .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
@@ -12005,6 +12147,9 @@ app.post('/api/ai/act', async (c) => {
     // Every action throws "You cannot …" when the account lacks the power. That
     // is a refusal, and a refusal is a 403 - a 400 sends whoever is debugging
     // looking for a malformed request that was never malformed.
+    if (why.startsWith('ORDER_CLOSED:')) {
+      return c.json({ ok: false, error: 'order_closed', message: why.slice('ORDER_CLOSED:'.length).trim() }, 409);
+    }
     const refused = /^You cannot/i.test(why);
     return c.json({ ok: false, error: why }, refused ? 403 : 400);
   }
@@ -12433,12 +12578,19 @@ async function handoffAlert(db: D1Database, orderId: string, by: User) {
  */
 async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Record<string, boolean>) {
   const seen = new Map<string, string | null>();
+  const locked = new Map<string, boolean>();
   const out: any[] = [];
   for (const r of rows) {
     let dept: string | null = null;
+    let orderLocked = false;
     if (r.order_id) {
       if (!seen.has(r.order_id)) seen.set(r.order_id, await nextDeptForOrder(db, r.order_id));
+      if (!locked.has(r.order_id)) {
+        const state = await workflowOrderState(db, r.order_id);
+        locked.set(r.order_id, !state.order || state.closed);
+      }
       dept = seen.get(r.order_id) ?? null;
+      orderLocked = locked.get(r.order_id) === true;
     }
     out.push({
       ...r,
@@ -12446,8 +12598,8 @@ async function withReviewRights(db: D1Database, rows: any[], u: User, caps: Reco
       // One decision per file, and the team the order is waiting on owns it.
       // `uploaded` is what a new file is written as; the three older states are
       // the same thing by another name, so they stay verifiable rather than
-      // being stranded by a rename.
-      can_review: AWAITING_VERIFY.has(String(r.status || ''))
+      // being stranded by a rename. Terminal orders have no live review action.
+      can_review: !orderLocked && AWAITING_VERIFY.has(String(r.status || ''))
         && (!!caps.approve || (!!dept && departmentsOf(u).some((d) => sameDept(dept, d)))),
     });
   }
@@ -12762,6 +12914,10 @@ app.post('/api/attachments/:id/review', async (c) => {
       },
       403,
     );
+  }
+  if (row.order_id) {
+    const { response } = await workflowOrderForAction(c, row.order_id);
+    if (response) return response;
   }
 
   await reviewAttachment(c.env.DB, row.id, verdict, u.sub, u.name || u.email || '', note);
@@ -13078,8 +13234,8 @@ app.put('/api/orders/:id/qc', async (c) => {
   const denied = guard(c, 'qc');
   if (denied) return denied;
   const id = c.req.param('id');
-  const order = await c.env.DB.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
-  if (!order) return c.json({ error: 'not_found' }, 404);
+  const { order, response } = await workflowOrderForAction(c, id);
+  if (response) return response;
 
   const body = await jsonBody(c);
   const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
@@ -13152,6 +13308,9 @@ app.post('/api/orders/bulk', async (c) => {
     if (denied) return denied;
     const status = String(body.value || '');
     if (!['open', 'closed', 'cancelled'].includes(status)) return c.json({ error: 'bad_value' }, 400);
+    const selected = await c.env.DB.prepare(`SELECT status FROM orders WHERE id IN (${marks})`).bind(...ids).all<any>();
+    if ((selected.results || []).some((row) => orderStatusStopsWorkflow(row)
+      && String(row.status || '').trim().toLowerCase() !== status)) return rejectClosedOrderAction(c);
     const res = await c.env.DB
       .prepare(`UPDATE orders SET status = ?, updated_at = ?, updated_by = ? WHERE id IN (${marks})`)
       .bind(status, nowISO(), u.sub, ...ids)
@@ -13211,6 +13370,7 @@ app.post('/api/orders/bulk', async (c) => {
     }
     const label = STAGE_META.find((m) => m.key === stage)?.label || stage;
     const who = { sub: target.sub, name: target.name || target.email || null };
+    if ((await closedWorkflowOrderIds(c.env.DB, ids)).size) return rejectClosedOrderAction(c);
     // Check every selected order before changing any of them. Ordinary stage
     // members may bulk-move the work already on their own desk, but one foreign
     // or unclaimed row must not turn the same request into a partial write.

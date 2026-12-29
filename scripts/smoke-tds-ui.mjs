@@ -308,6 +308,43 @@ console.log('\nstart names the designer who carries both parts');
     post && JSON.stringify(post.body));
 }
 
+console.log('\na recent Sales decision is visible briefly, and terminal work has no TDS actions');
+{
+  render({ tds: 'passed' });
+  const response = window.eval(`(() => {
+    S.actionFeedback = { 'tds-approval:A-1': { label: 'Approved', tone: 'ok', icon: 'check', at: Date.now() } };
+    return dashTdsPage();
+  })()`);
+  const responseRow = window.document.createElement('div');
+  responseRow.innerHTML = response;
+  const latest = responseRow.querySelector('.tds-q-result');
+  ok(!!latest && /Latest response/.test(response), 'the latest TDS answer is shown in a result row');
+  ok(latest?.querySelector('.act-btn.result-ok[disabled]')?.textContent.includes('Approved'),
+    'the recent result keeps its green Approved feedback');
+
+  const expired = window.eval(`(() => {
+    S.actionFeedback['tds-approval:A-1'].at = Date.now() - 15001;
+    return dashTdsPage();
+  })()`);
+  ok(!/Latest response|tds-q-result/.test(expired), 'the TDS response row expires after its short display window');
+
+  const closedQueue = window.eval(`(() => {
+    S.d.orders = [{ ...S.d.orders[0], status: 'open', tds_state: 'sales',
+      a: { sal: '2026-11-10', des: '2026-11-12', apr: '2026-11-13', mat: '2026-11-14',
+        pf: '2026-11-18', qc: '2026-11-19', dsp: '2026-11-20' },
+      live: { rag: 'CLOSED' } }];
+    return { page: dashTdsPage(), menu: tdsApprovalActionMenuHtml(S.d.orders[0]) };
+  })()`);
+  ok(!/data-act="tds-approve"|data-act="tds-changes"/.test(closedQueue.page + closedQueue.menu),
+    'a completed order has no Sales TDS action');
+  const cancelledQueue = window.eval(`(() => {
+    S.d.orders = [{ ...S.d.orders[0], status: 'cancelled', tds_state: 'sales', a: {}, live: { rag: 'AMBER' } }];
+    return { page: dashTdsPage(), menu: tdsApprovalActionMenuHtml(S.d.orders[0]) };
+  })()`);
+  ok(!/data-act="tds-approve"|data-act="tds-changes"/.test(cancelledQueue.page + cancelledQueue.menu),
+    'a cancelled order has no Sales TDS action');
+}
+
 console.log('\nand it is styled');
 {
   ok(css.includes('.tds-actions'), '.tds-actions has a rule');

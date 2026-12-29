@@ -158,6 +158,37 @@ console.log('\nthe closed order reads as closed, not as a late one');
   ok(!closed.querySelector('.dleft'), 'and no days-left chip on a finished order');
 }
 
+console.log('\ncancelled work is terminal in the book, not overdue work');
+{
+  const cancelled = order({
+    id: 'ARS-2627-CAN', customer: 'Cancelled Solar', status: 'cancelled', a: {},
+    live: {
+      rag: 'RED', stage: 'Design & BOM', dept: 'Design', stageNo: 1, progress: 12,
+      daysLeft: -9, daysOverdue: 9, bufferDays: -6, forecastDispatch: '2026-12-17',
+      plan: { pf: '2026-12-01' },
+    },
+  });
+  window.eval(`S.d.today = '2026-12-18'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.lateStep = false; S.d.orders = ${JSON.stringify([cancelled])};`);
+  const book = window.document.createElement('div');
+  book.innerHTML = window.eval('viewOrders()');
+  const row = book.querySelector('tbody tr');
+  ok(!!row && /Cancelled/.test(row.querySelector('[data-label="Status"]').textContent)
+    && !/Misses date/.test(row.querySelector('[data-label="Status"]').textContent),
+    'the status says Cancelled, not a live RAG warning');
+  ok(!row.querySelector('.dleft') && !row.querySelector('.late-production-tag'),
+    'no days-left or Production overdue warnings remain');
+  ok(/Cancelled/.test(row.querySelector('[data-label="Buffer"]').textContent),
+    'the buffer cell says Cancelled instead of showing a stale number');
+  ok([...book.querySelectorAll('.ob-head .stat')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | ')
+    === '0MT to dispatch | 0open | 0past due',
+    'book totals exclude cancelled tonnes and lateness', [...book.querySelectorAll('.ob-head .stat')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  window.eval("S.rag = 'CLOSED'");
+  ok(window.eval('filteredOrders().length') === 1, 'the Closed timeline filter includes terminal cancelled orders');
+  window.eval("S.rag = 'RED'");
+  ok(window.eval('filteredOrders().length') === 0, 'a cancelled order cannot be filtered in as live past-due work');
+  window.eval("S.rag = 'all'; S.status = 'all'");
+}
+
 console.log('\nthe layout holds on a phone');
 {
   ok(/#view table\.rows-as-cards td \{/.test(css), 'the rows still fold into cards');

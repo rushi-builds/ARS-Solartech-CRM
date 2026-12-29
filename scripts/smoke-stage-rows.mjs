@@ -128,11 +128,18 @@ const result = window.eval(`(() => {
     { ...purchaseOrder, a: { ...purchaseOrder.a, mat: '2026-11-24' } });
   const withdrawMenu = menuFor('des', { sub: 'designer', role: 'editor', dept: 'Design' }, ['des'],
     completedOrder, { reopenOnly: true });
+  const closedMenu = menuFor('mat', { sub: 'buyer', role: 'editor', dept: 'Purchase' }, ['mat'],
+    { ...basePlant, id: 'CLOSED-PLANT', status: 'closed' });
+  const completeMenu = menuFor('mat', { sub: 'buyer', role: 'editor', dept: 'Purchase' }, ['mat'],
+    { ...basePlant, id: 'COMPLETE-PLANT', status: 'open',
+      a: { sal: '2026-11-01', des: '2026-11-05', apr: '2026-11-08', mat: '2026-11-10',
+        pf: '2026-11-24', qc: '2026-11-25', dsp: '2026-11-27' },
+      live: { ...basePlant.live, rag: 'CLOSED' } });
 
   cap = originalCap;
   return { head, row, done, designTeam, dispatchTeam, foreignCanAssign, foreignCanClaim,
     delegatedPicker, purchaseDesk, qcDesk, productionMenu, completionMenu, qcMenu, dispatchMenu,
-    resumeMenu, reopenMenu, withdrawMenu };
+    resumeMenu, reopenMenu, withdrawMenu, closedMenu, completeMenu };
 })()`);
 
 const parse = (html) => {
@@ -176,8 +183,8 @@ check(!done?.querySelector('button, input, select, .pick, .act-menu, [data-act]'
   'a completed Project Progress row still has a reopen/action control');
 
 /* ── Active membership, including secondary floors and Design TLs ── */
-check(result.designTeam.join(',') === 'designer,design-tl',
-  `Design assignee choices are not limited to active Design accounts (${result.designTeam.join(', ')})`);
+check(result.designTeam.join(',') === 'designer,design-tl,owner,admin,root',
+  `Design assignee choices are not the active Design accounts (${result.designTeam.join(', ')})`);
 check(result.dispatchTeam.join(',') === 'dispatcher',
   `Dispatch contains somebody outside the Dispatch floor (${result.dispatchTeam.join(', ')})`);
 check(result.foreignCanAssign, 'a scoped Design assignment manager from another department cannot delegate');
@@ -186,9 +193,11 @@ const delegated = parse(result.delegatedPicker);
 check(!!delegated.querySelector('.pick-opt[data-sub="design-tl"]'), 'a multi-department Design TL is missing from the picker');
 check(!delegated.querySelector('.pick-opt[data-sub="buyer"]'), 'a Purchase member appears in Design assignee choices');
 check(!delegated.querySelector('.pick-opt[data-sub="inactive"]'), 'an inactive designer appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="owner"]'), 'an owner appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="admin"]'), 'an admin appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="root"]'), 'a super-admin appears in assignee choices');
+// Role never hides a name: an Owner/Admin given a floor in Management works
+// that floor, so they are offered work there like anybody else on it.
+check(!!delegated.querySelector('.pick-opt[data-sub="owner"]'), 'an owner in Design is missing from assignee choices');
+check(!!delegated.querySelector('.pick-opt[data-sub="admin"]'), 'an admin in Design is missing from assignee choices');
+check(!!delegated.querySelector('.pick-opt[data-sub="root"]'), 'a super-admin in Design is missing from assignee choices');
 check(!delegated.querySelector('.pick-opt[data-sub="manual"]'), 'a manually entered name appears in assignee choices');
 
 /* ── Work controls are rendered on the department desk instead ── */
@@ -208,6 +217,8 @@ check(hasDeskAction(result.dispatchMenu, 'stage-set', 'dsp'), 'Dispatch has no M
 check(hasDeskAction(result.resumeMenu, 'stage-resume', 'mat'), 'a held Purchase step has no Resume action');
 check(hasDeskAction(result.reopenMenu, 'stage-reopen', 'mat'), 'a completed Purchase step has no Reopen action');
 check(hasDeskAction(result.withdrawMenu, 'stage-clear', 'des'), 'an unapproved Design drawing has no Withdraw action on the Design desk');
+check(result.closedMenu === '', 'a closed order still has a stage action menu');
+check(result.completeMenu === '', 'a fully completed order still has a stage action menu');
 check(!desk.querySelector('.stage-row .stage-act'), 'the department desk incorrectly reuses a Project Progress action column');
 
 /* ── QC inspection is inline on the QC desk, not on Progress ─── */
