@@ -1134,7 +1134,7 @@ const S = {
     // has something in it. A brand-new enquiry has no follow-up date, so it lands
     // under No date - opening on Today showed an empty table to somebody whose
     // enquiries were all there, which reads as a CRM with nothing in it.
-    filter: '', owner: '', q: '',
+    filter: '', owner: '', q: '', stage: '',
   },
   /**
    * The dashboard above the desk, and the team beside it.
@@ -4086,7 +4086,26 @@ function kpiTile(label, value, foot, tone, hint, go) {
  * list is drawn with them the first time and never flashes the whole book.
  */
 function goWhere(go) {
-  if (!go || !go.view) return;
+  if (!go) return;
+  // A card on the Sales & CRM page opens what it counts, on that same page: a
+  // tab of the page, or the enquiry list already narrowed to what was counted.
+  if (go.dashTab) {
+    S.dash = { ...S.dash, tab: go.dashTab, member: '' };
+    S.lead = eqNone();
+    location.hash = '#/sales';
+    render();
+    return;
+  }
+  if (go.salesTab) {
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = eqNone();
+    S.sales = { ...S.sales, filter: go.salesTab, stage: '', limit: 0 };
+    location.hash = '#/sales';
+    render();
+    if (!(S.sales && S.sales.fresh)) loadSales();
+    return;
+  }
+  if (!go.view) return;
   if (go.view === 'orders') {
     S.status = go.status || 'open';
     S.rag = go.rag || 'all';
@@ -4200,8 +4219,17 @@ function compareOrderList(a, b, sort) {
 function filteredOrders() {
   const q = S.q.trim().toLowerCase();
   return S.d.orders.filter((o) => {
-    if (S.status !== 'all' && (o.status || 'open') !== S.status) return false;
+    const st = String(o.status || 'open').trim().toLowerCase();
     const terminal = orderIsClosedOrComplete(o);
+    // Closed is a state, not only a column: an order whose every stage is done
+    // (or that somebody closed by hand) is closed even while status still says
+    // open, and one waiting for final approval is closed work too. Cancelled has
+    // its own tab. Open is the work that is still moving.
+    if (S.status === 'closed') {
+      if (st === 'cancelled' || !(st === 'closed' || terminal)) return false;
+    } else if (S.status === 'open') {
+      if (!(st === 'open' && !terminal)) return false;
+    } else if (S.status !== 'all' && st !== S.status) return false;
     if (S.rag !== 'all' && (terminal ? S.rag !== 'CLOSED' : o.live.rag !== S.rag)) return false;
     if (S.stage !== 'all' && String(o.live.stageNo) !== S.stage) return false;
     // A step that is past its planned date. Not the rag colour - that is the
@@ -4211,6 +4239,27 @@ function filteredOrders() {
     if (!q) return true;
     return [o.id, o.ref, o.customer, o.project, o.sales_owner, o.remarks].filter(Boolean).join(' ').toLowerCase().includes(q);
   }).sort((a, b) => compareOrderList(a, b, S.orderListSort));
+}
+
+/**
+ * Filters that were set from somewhere else (a dashboard card, a stage bar)
+ * stay visible above the book, each with its own Clear, because a narrowed list
+ * that reads as an empty book is the same bug as a missing number.
+ */
+function ordersActiveFilters() {
+  const bits = [];
+  if (S.lateStep) bits.push('<span class="ob-af">Showing orders with an overdue step <button type="button" class="link-btn small" data-act="ord-late-step">Clear filter</button></span>');
+  if (S.rag && S.rag !== 'all') {
+    const label = { RED: 'Will miss due date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed' }[S.rag] || S.rag;
+    bits.push(`<span class="ob-af">Timeline: ${esc(label)} <button type="button" class="link-btn small" data-act="ord-clear-filter" data-field="rag">Clear filter</button></span>`);
+  }
+  if (S.stage && S.stage !== 'all') {
+    const found = ((S.d.meta && S.d.meta.stages) || []).find((s) => String(s.no) === String(S.stage));
+    const label = found ? ((found.no === 0 ? '0 · ' : found.no + ' · ') + (found.label || found.actual || '')) : ('Stage ' + S.stage);
+    bits.push(`<span class="ob-af">Stage: ${esc(label)} <button type="button" class="link-btn small" data-act="ord-clear-filter" data-field="stage">Clear filter</button></span>`);
+  }
+  if (!bits.length) return '';
+  return `<div class="ob-active-filter">${bits.join('<span class="ob-af-sep">·</span>')}</div>`;
 }
 
 function viewOrders() {
@@ -4232,16 +4281,8 @@ function viewOrders() {
       ${icon('search')}
       <input class="search" id="q" placeholder="Search customer, project, order no…" value="${esc(S.q)}" />
     </label>
-    <select id="fStatus" class="ob-sel">
+    <select id="fStatus" class="ob-sel" aria-label="Status">
       ${opt('all', 'All status', S.status)}${opt('open', 'Open', S.status)}${opt('closed', 'Closed', S.status)}${opt('cancelled', 'Cancelled', S.status)}
-    </select>
-    <select id="fRag" class="ob-sel">
-      ${opt('all', 'Any timeline', S.rag)}${opt('RED', 'Will miss due date', S.rag)}${opt('AMBER', 'At risk', S.rag)}${opt('GREEN', 'On track', S.rag)}${opt('CLOSED', 'Closed', S.rag)}
-    </select>
-    <select id="fStage" class="ob-sel">
-      ${opt('all', 'Any stage', S.stage)}
-      ${S.d.meta.stages.filter((s, i, a) => a.findIndex((x) => x.no === s.no) === i)
-        .map((s) => opt(String(s.no), (s.no === 0 ? '0 · ' : s.no + ' · ') + (s.label || s.actual || ''), S.stage)).join('')}
     </select>
     <label class="ob-sort"><span>Sort by</span><select id="fSort" class="ob-sel" aria-label="Sort orders">
       ${opt('newest', 'Newest first', S.orderListSort)}${opt('oldest', 'Oldest first', S.orderListSort)}${opt('due', 'Due date (soonest)', S.orderListSort)}${opt('customer', 'Customer A-Z', S.orderListSort)}
@@ -4268,7 +4309,7 @@ function viewOrders() {
     </div>
   </div>
 
-  ${S.lateStep ? `<div class="ob-active-filter">Showing orders with an overdue step <button type="button" class="link-btn small" data-act="ord-late-step">Clear filter</button></div>` : ''}
+  ${ordersActiveFilters()}
   ${viewChips()}
   <div class="card flush order-book">
     <div class="card-head ob-head">
@@ -9713,7 +9754,8 @@ function viewSales() {
   // The person filter is about whose work this is, so the figures above follow it.
   // The search is about finding one row, so they do not.
   const mine = (D.rows || []).filter((l) => !D.owner || String(l.owner_sub || 'none') === D.owner);
-  const rows = mine.filter((l) => salesFound(l, D.q));
+  const stageKey = D.stage || '';
+  const rows = mine.filter((l) => salesFound(l, D.q) && (!stageKey || l.stage === stageKey));
 
   // Every open enquiry is in exactly one of the first four, so nobody is missed.
   const by = (key) => salesFiltered(rows, key).length;
@@ -9750,15 +9792,18 @@ function viewSales() {
         // priced it yet. Saying so is the difference between a quiet month and a
         // pipeline nobody has quoted.
         : (fn.inPlayAmount ? `${inrShort(fn.inPlayAmount)} in open value${fn.guessed ? `, ${fn.guessed} estimated` : ''}` : 'value not quoted yet'),
-      'accent')}
+      'accent', undefined, { salesTab: 'open' })}
     ${kpiTile('Won', fn.won,
-      fn.won ? `${inrShort(fn.wonAmount)}, ${fn.ordered} with an order` : 'no enquiries won yet', 'green')}
+      fn.won ? `${inrShort(fn.wonAmount)}, ${fn.ordered} with an order` : 'no enquiries won yet', 'green',
+      undefined, { salesTab: 'won' })}
     ${kpiTile('Follow-ups due', calls,
       fn.overdue ? `${fn.overdue} overdue, ${fn.dueToday || 0} due today` : (calls ? 'all due today' : 'nothing due today'),
-      fn.overdue ? 'amber' : 'blue')}
+      fn.overdue ? 'amber' : 'blue',
+      undefined, { salesTab: fn.overdue ? 'overdue' : 'today' })}
     ${kpiTile('Win rate', fn.winRate === null || fn.winRate === undefined ? '-' : `${fn.winRate}%`,
       fn.decided ? `from ${fn.decided} won or lost` : 'nothing won or lost yet',
-      fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'))}
+      fn.winRate === null || fn.winRate === undefined ? 'blue' : (fn.winRate >= 50 ? 'green' : 'amber'),
+      undefined, { salesTab: 'all' })}
   </div>
 
   ${salesTargetBand(D, today)}
@@ -9770,6 +9815,7 @@ function viewSales() {
         <div><p class="h-eyebrow">Enquiries</p><h3>${shown.length} enquir${shown.length === 1 ? 'y' : 'ies'}</h3></div>
       </div>
       <div class="inline">
+        ${stageKey ? `<button type="button" class="sales-stage-chip" data-act="sales-stage-clear" title="Clear this stage filter">Stage: ${esc(((D.stages || []).find((s) => s.key === stageKey) || {}).label || stageKey)} ×</button>` : ''}
         <label class="search-wrap">${icon('search')}
           <input class="search" id="salesQ" placeholder="Search name, phone, city, LD no…" value="${esc(D.q || '')}" />
         </label>
@@ -10219,24 +10265,28 @@ function dashTiles(D) {
       foot: bookedDelta && bookedDelta.pct !== null
         ? `${bookedDelta.pct > 0 ? '+' : ''}${bookedDelta.pct}% against before` : 'no earlier period',
       delta: bookedDelta,
+      go: { view: 'orders', status: 'all' },
     })}
     ${dashTile({
       key: 'pipeline', icon: 'layers', tone: 'blue', label: 'Enquiries in play',
       value: String(fn ? fn.openCount : 0),
       note: fn ? `${inrShort(fn.openValue)} open pipeline` : 'nothing open',
       foot: fn && fn.decided ? `${fn.decided} decided so far` : 'nothing closed yet',
+      go: { salesTab: 'open' },
     })}
     ${dashTile({
       key: 'win', icon: 'target', tone: 'violet', label: 'Win rate',
       value: fn && fn.winRate !== null ? fn.winRate + '%' : '-',
       note: fn ? `${fn.decided} enquiries decided` : 'nothing decided yet',
       foot: fn && fn.lost ? `${fn.lost} lost · ${inrShort(fn.lostAmount)}` : 'nothing lost yet',
+      go: { dashTab: 'pipeline' },
     })}
     ${dashTile({
       key: 'orders', icon: 'check', tone: 'green', label: 'Orders won',
       value: String(t.count),
       note: `${n1(t.tons)} MT · ${n1(t.kwp)} kWp`,
       foot: `avg ${inrShort(d.average || 0)} an order`,
+      go: { view: 'orders', status: 'all' },
     })}
   </div>`;
 }
@@ -10244,7 +10294,7 @@ function dashTiles(D) {
 /** One tile. The tone names a colour role; the stylesheet holds the values. */
 function dashTile(o) {
   const dir = o.delta && o.delta.pct !== null ? (o.delta.pct > 0 ? 'up' : (o.delta.pct < 0 ? 'down' : 'flat')) : 'none';
-  return `<div class="sc-tile ${esc(o.tone)}" data-tile="${esc(o.key)}">
+  const tile = `<div class="sc-tile ${esc(o.tone)}" data-tile="${esc(o.key)}">
     <div class="sc-tile-top">
       <span class="sc-tile-label">${esc(o.label)}</span>
       <span class="sc-tile-ico">${icon(o.icon)}</span>
@@ -10255,6 +10305,9 @@ function dashTile(o) {
       <span class="sc-tile-delta ${dir}">${esc(o.foot)}</span>
     </div>
   </div>`;
+  if (!o.go) return tile;
+  return `<button type="button" class="sc-tile-go" data-act="kpi-go" data-go="${esc(JSON.stringify(o.go))}"
+    title="Show ${esc(o.label)}">${tile}</button>`;
 }
 
 /**
@@ -10800,7 +10853,7 @@ function dashFunnel(fn) {
       <small class="sc-hint">${fn.openCount} open · ${esc(inrShort(fn.openValue))}</small>
     </div>
     <div class="funnel-rows">
-      ${steps.map((f, i) => `<button class="funnel-row" data-act="dash-funnel-tab" data-tab="open">
+      ${steps.map((f, i) => `<button class="funnel-row" data-act="dash-funnel-tab" data-tab="open" data-stage="${esc(f.key)}">
         <span class="funnel-name">${esc(f.label)}</span>
         <span class="funnel-track"><i style="width:${Math.max(6, Math.round((f.reached / top) * 100))}%"></i></span>
         <span class="funnel-num">${f.reached}</span>
@@ -10925,12 +10978,12 @@ function dashQuality(D) {
         <div><p class="sc-eyebrow">Losses</p><h3>Why enquiries were lost</h3></div></div>
         <small class="sc-hint">${losses.reduce((s2, l) => s2 + l.count, 0)} lost</small></div>
       <div class="quality-rows">
-        ${losses.length ? losses.map((l) => `<div class="quality-row">
+        ${losses.length ? losses.map((l) => `<button type="button" class="quality-row" data-act="sales-lost-tab" title="Show the lost enquiries">
           <span class="q-name">${esc(l.label)}</span>
           <span class="q-bar"><i style="width:${Math.round((l.count / losses[0].count) * 100)}%"></i></span>
           <span class="q-num">${l.count}</span>
           <span class="q-val">${esc(inrShort(l.value))}</span>
-        </div>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
+        </button>`).join('') : '<p class="pipe-empty">Nothing has been lost.</p>'}
       </div>
     </div>
     <div class="card">
@@ -11099,11 +11152,12 @@ function salesFunnelCard(D, fn) {
     <div class="sales-funnel">
       ${stages.map((s) => {
         const c = fn.by[s.key] || { count: 0, amount: 0 };
-        return `<div class="sales-step">
-          <div class="sales-step-label">${esc(s.label)}</div>
-          <div class="sales-step-bar"><i style="width:${Math.round((c.count / total) * 100)}%"></i></div>
-          <div class="sales-step-num"><b>${c.count}</b><small>${inrShort(c.amount)}</small></div>
-        </div>`;
+        return `<button type="button" class="sales-step${S.sales.stage === s.key ? ' on' : ''}" data-act="sales-stage" data-stage="${esc(s.key)}"
+          title="Show ${esc(s.label)} enquiries">
+          <span class="sales-step-label">${esc(s.label)}</span>
+          <span class="sales-step-bar"><i style="width:${Math.round((c.count / total) * 100)}%"></i></span>
+          <span class="sales-step-num"><b>${c.count}</b><small>${inrShort(c.amount)}</small></span>
+        </button>`;
       }).join('')}
     </div>
     ${fn.decided && fn.decided < 5 ? `<p class="hint" style="margin-top:10px">Only ${fn.decided} decided deal${fn.decided === 1 ? '' : 's'} so far - the win rate will move a lot for a while.</p>` : ''}
@@ -11122,12 +11176,13 @@ function salesLostCard(D) {
         <div><p class="h-eyebrow">What went wrong</p><h3>${total} lost, by reason</h3></div></div>
     </div>
     <div class="sales-lost">
-      ${reasons.filter((r) => lost[r.key]).map((r) => `<div class="sales-lost-row">
+      ${reasons.filter((r) => lost[r.key]).map((r) => `<button type="button" class="sales-lost-row" data-act="sales-lost-tab"
+        title="Show the lost enquiries">
         <span>${esc(r.label)}</span>
-        <div class="sales-lost-bar"><i style="width:${Math.round(((lost[r.key] || 0) / total) * 100)}%"></i></div>
+        <span class="sales-lost-bar"><i style="width:${Math.round(((lost[r.key] || 0) / total) * 100)}%"></i></span>
         <b>${lost[r.key]}</b>
         <small class="hint">${esc(r.fixes)}</small>
-      </div>`).join('')}
+      </button>`).join('')}
     </div>
   </div>`;
 }
@@ -25746,8 +25801,27 @@ const ACTIONS = {
   /* ── the sales desk ───────────────────────────────────────── */
   'sales-reload': () => loadSales(true),
   'sales-tab': (el) => {
-    S.sales = { ...S.sales, filter: el.dataset.tab || '', limit: 0 };
+    S.sales = { ...S.sales, filter: el.dataset.tab || '', stage: '', limit: 0 };
     render();
+  },
+  // A funnel row narrows the list to that stage; the chip in the list head
+  // clears it, and choosing any tab clears it as well.
+  'sales-stage': (el) => {
+    const key = el.dataset.stage || '';
+    S.sales = { ...S.sales, filter: 'all', stage: S.sales.stage === key ? '' : key, limit: 0 };
+    render();
+  },
+  'sales-stage-clear': () => {
+    S.sales = { ...S.sales, stage: '', limit: 0 };
+    render();
+  },
+  // A lost reason or a loss bar opens the Lost enquiries on this same page.
+  'sales-lost-tab': () => {
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = eqNone();
+    S.sales = { ...S.sales, filter: 'lost', stage: '', limit: 0 };
+    render();
+    if (!(S.sales && S.sales.fresh)) loadSales();
   },
   'sales-more': () => { S.sales = { ...S.sales, limit: (S.sales.limit || 100) + 100 }; render(); },
   // The list is its own dataset, loaded on demand: opening it is a request, not
@@ -25778,9 +25852,11 @@ const ACTIONS = {
   // Enquiries tab, filtered to what is still in play, rather than a dashboard
   // that filters itself into a shape nobody can read.
   'dash-funnel-tab': (el) => {
-    S.dash = { ...S.dash, tab: 'desk' };
-    S.sales = { ...S.sales, filter: el.dataset.tab || 'open' };
+    S.dash = { ...S.dash, tab: 'desk', member: '' };
+    S.lead = eqNone();
+    S.sales = { ...S.sales, filter: 'all', stage: el.dataset.stage || '', limit: 0 };
     render();
+    if (!(S.sales && S.sales.fresh)) loadSales();
   },
   'dash-period-pick': (el) => {
     const period = el.dataset.period || el.value || 'all';
@@ -27696,6 +27772,14 @@ const ACTIONS = {
     S.lateStep = !S.lateStep;
     render();
   },
+  // Timeline and stage filters opened from a card stay visible above the book
+  // with their own Clear, so a narrowed list never reads as an empty one.
+  'ord-clear-filter': (el) => {
+    const field = el.dataset.field;
+    if (field === 'rag') S.rag = 'all';
+    if (field === 'stage') S.stage = 'all';
+    render();
+  },
   // Any card that names a list: set the filters, then go there.
   'kpi-go': (el) => {
     let go = {};
@@ -28536,8 +28620,6 @@ document.addEventListener('input', (ev) => {
     return;
   }
   if (ev.target.id === 'fStatus') { S.status = ev.target.value; render(); }
-  if (ev.target.id === 'fRag') { S.rag = ev.target.value; render(); }
-  if (ev.target.id === 'fStage') { S.stage = ev.target.value; render(); }
   if (ev.target.id === 'fSort') { S.orderListSort = ev.target.value; render(); }
 });
 
