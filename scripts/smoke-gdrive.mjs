@@ -322,7 +322,7 @@ try {
   const archived = files.get(saved.json.fileId);
   check(saved.status === 200 && saved.json.storage === 'gdrive' && !!archived, 'original receives a confirmed Drive file id');
   check(archived?.folder === 'ARS Software Cloud Data/OC and Imported Orders' && sha(Buffer.from(archived.base64, 'base64')) === sha(original), 'correct folder and original bytes');
-  check(/^OC-26-27-221_\d{4}-\d{2}-\d{2}\.pdf$/.test(archived?.name || '') && archived?.dedupeScope === 'import-original', 'OC number, local date and dedupe scope are sent');
+  check(/^001_OC-26-27-221_\d{4}-\d{2}-\d{2}\.pdf$/.test(archived?.name || '') && archived?.dedupeScope === 'import-original', 'OC number, local date and dedupe scope are sent');
   const otherOriginal = pdf(2001);
   const quoteOriginal = await importFile('source-quotation.pdf', otherOriginal, 'QT/26-27/532');
   check(files.get(quoteOriginal.json.fileId)?.name.startsWith('source-quotation_'), 'a quotation reference is not relabelled as an OC');
