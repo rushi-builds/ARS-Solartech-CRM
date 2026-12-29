@@ -3242,51 +3242,50 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 
 /* ── floating AI assistant ────────────────────────────────── */
 .ai-widget { position: fixed; right: 22px; bottom: 22px; z-index: 70; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-/* The assistant: a floating gold button, the word on hover or focus. It breathes slowly while idle so it is found
- * without a label sitting on the page, and holds still the moment a pointer is on it or the panel is open. The dot is
- * "answers from live data". Motion is `translate` and a ring, so the hover lift (`transform`) never fights the float. */
+/* The assistant's own palette, kept here so nothing else in the app changes: graphite and ink, with champagne used only as
+ * a line, a ring and an icon - never as a fill. (The app's bright orange is for the buttons that do things.) */
+.ai-widget { --ai-ink: #141b2b; --ai-ink-2: #212c46; --ai-gold: #cfb27c; --ai-gold-2: #b08d52; --ai-ring: rgba(207, 178, 124, .55); }
+html[data-theme="dark"] .ai-widget { --ai-ink: #151821; --ai-ink-2: #232836; --ai-gold: #d6bb86; --ai-gold-2: #b99a5f; --ai-ring: rgba(214, 187, 134, .42); }
+
+/* The button: a small dark seal with a thin champagne ring. It breathes slowly while idle so it is found without a label
+ * sitting on the page, and holds still when a pointer is on it or the panel is open. The dot is "answers from live data".
+ * Motion is `translate` and a ring, so the hover lift (`transform`) never fights the float. */
 .ai-fab {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0;
-  min-width: 56px; height: 56px; padding: 0; border-radius: 999px; border: 1px solid rgba(0, 0, 0, .08);   /* the width only ever grows, so the pointer never ends up outside it */
-  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: var(--accent-ink);
-  font-weight: 650; font-size: 13px; letter-spacing: .01em; cursor: pointer;
-  box-shadow: 0 16px 34px -12px rgba(245, 165, 36, .75), 0 6px 14px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .45);
-  transition: transform .18s ease, box-shadow .18s ease, padding .22s ease, gap .22s ease;
+  min-width: 56px; height: 56px; padding: 0; border-radius: 999px; cursor: pointer;   /* the width only ever grows, so the pointer never ends up outside it */
+  background: radial-gradient(120% 120% at 30% 18%, var(--ai-ink-2), var(--ai-ink)); color: var(--ai-gold);
+  border: 1px solid var(--ai-ring); font-weight: 600; font-size: 13px; letter-spacing: .02em;
+  box-shadow: 0 18px 34px -14px rgba(0, 0, 0, .65), 0 4px 12px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .09);
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, padding .22s ease, gap .22s ease;
   animation: ai-float 5.5s ease-in-out infinite;
 }
-.ai-fab::before {
-  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
-  animation: ai-halo 3.6s ease-out infinite;
-}
+.ai-fab::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; animation: ai-halo 3.6s ease-out infinite; }
 .ai-fab::after {
   content: ""; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%;
-  background: var(--ok); border: 2px solid var(--surface); box-shadow: 0 0 0 1px rgba(0, 0, 0, .1);
+  background: var(--ok); border: 2px solid var(--ai-ink); box-shadow: 0 0 0 1px rgba(255, 255, 255, .1);
 }
 .ai-fab svg { width: 22px; height: 22px; flex: none; }
 .ai-fab span { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .22s ease, opacity .15s ease; }
-.ai-fab:focus-visible { padding: 0 22px 0 18px; gap: 9px; animation-play-state: paused; }
+.ai-fab:focus-visible { padding: 0 22px 0 18px; gap: 9px; animation-play-state: paused; border-color: var(--ai-gold); outline: 2px solid var(--ai-gold); outline-offset: 3px; }
 .ai-fab:focus-visible span { max-width: 84px; opacity: 1; }
 /* A thumb has no hover, and a tap would leave it "hovered": the lift and the word are for a pointer. */
 @media (hover: hover) {
   .ai-fab:hover {
-    padding: 0 22px 0 18px; gap: 9px; transform: translateY(-2px); animation-play-state: paused;
-    box-shadow: 0 22px 40px -12px rgba(245, 165, 36, .85), 0 8px 18px rgba(0, 0, 0, .26), inset 0 1px 0 rgba(255, 255, 255, .5);
+    padding: 0 22px 0 18px; gap: 9px; transform: translateY(-2px); animation-play-state: paused; border-color: var(--ai-gold);
+    box-shadow: 0 22px 40px -14px rgba(0, 0, 0, .7), 0 0 0 4px rgba(207, 178, 124, .14), inset 0 1px 0 rgba(255, 255, 255, .12);
   }
   .ai-fab:hover span { max-width: 84px; opacity: 1; }
 }
 .ai-fab:active { transform: translateY(0) scale(.97); }
-.ai-fab:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
-.ai-panel:not([hidden]) ~ .ai-fab { animation: none; }
-.ai-panel:not([hidden]) ~ .ai-fab::before { animation: none; }
+.ai-panel:not([hidden]) ~ .ai-fab, .ai-panel:not([hidden]) ~ .ai-fab::before { animation: none; }
 @keyframes ai-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
-@keyframes ai-halo { 0% { box-shadow: 0 0 0 0 rgba(245, 165, 36, .42); } 70%, 100% { box-shadow: 0 0 0 16px rgba(245, 165, 36, 0); } }
-
+@keyframes ai-halo { 0% { box-shadow: 0 0 0 0 rgba(207, 178, 124, .3); } 70%, 100% { box-shadow: 0 0 0 14px rgba(207, 178, 124, 0); } }
 .ai-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
 .ai-chip {
-  min-height: 40px; padding: 0 14px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft);
-  color: var(--accent-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color .15s, transform .1s;
+  min-height: 40px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface);
+  color: var(--text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color .15s, color .15s, transform .1s;
 }
-.ai-chip:hover { border-color: var(--accent); }
+.ai-chip:hover { border-color: var(--ai-gold-2); color: var(--text); }
 .ai-chip:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .ai-fab, .ai-fab::before { animation: none; } .ai-fab, .ai-fab span, .ai-chip { transition: none; } }
 /* The assistant's panel: opens from the button, a gold hairline and a gold seal like the sheet, bubbles that read like a
@@ -3302,13 +3301,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   transform-origin: 100% 100%; animation: ai-pop .26s cubic-bezier(.2, .8, .2, 1) both;
 }
 .ai-panel[hidden] { display: none; }
-.ai-panel::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 1; background: linear-gradient(90deg, var(--accent), transparent 70%); }
+.ai-panel::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 1; background: linear-gradient(90deg, var(--ai-gold), transparent 70%); }
 @keyframes ai-pop { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 .ai-head { display: flex; align-items: center; gap: 12px; padding: 18px 16px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .ai-spark {
   flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; font-size: 17px;
-  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: var(--accent-ink);
-  box-shadow: 0 8px 18px -8px rgba(245, 165, 36, .8), inset 0 1px 0 rgba(255, 255, 255, .45);
+  background: radial-gradient(120% 120% at 30% 18%, var(--ai-ink-2), var(--ai-ink)); color: var(--ai-gold);
+  border: 1px solid var(--ai-ring); box-shadow: 0 8px 18px -10px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .09);
 }
 .ai-head-txt { flex: 1; min-width: 0; }
 .ai-head-txt strong { display: block; font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3321,8 +3320,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
 }
 .ai-msg.user {
-  align-self: flex-end; border-radius: 18px 18px 6px 18px; color: var(--accent-ink); border-color: rgba(0, 0, 0, .08);
-  background: linear-gradient(180deg, var(--accent-2), var(--accent)); box-shadow: 0 8px 18px -10px rgba(245, 165, 36, .8);
+  align-self: flex-end; border-radius: 18px 18px 6px 18px; color: #f4f1ea; border-color: var(--ai-ring);
+  background: linear-gradient(180deg, var(--ai-ink-2), var(--ai-ink)); box-shadow: 0 8px 18px -12px rgba(0, 0, 0, .7);
 }
 .ai-msg.err { background: var(--bad-soft); border-color: var(--bad); color: var(--bad-ink); }
 .ai-msg.typing { display: flex; align-items: center; gap: 10px; color: var(--text-3); }
@@ -3337,15 +3336,17 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
   background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px; transition: border-color .15s, box-shadow .15s, background-color .15s;
 }
 .ai-form input::placeholder { color: var(--text-3); }
-.ai-form input:focus { outline: none; border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ai-form input:focus { outline: none; border-color: var(--ai-gold-2); background: var(--surface); box-shadow: 0 0 0 3px rgba(207, 178, 124, .26); }
 .ai-send {
-  flex: none; width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(0, 0, 0, .08); border-radius: 50%; cursor: pointer;
-  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: var(--accent-ink);
-  box-shadow: 0 10px 20px -10px rgba(245, 165, 36, .85), inset 0 1px 0 rgba(255, 255, 255, .45); transition: transform .15s ease;
+  flex: none; width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(0, 0, 0, .12); border-radius: 50%; cursor: pointer;
+  background: linear-gradient(180deg, var(--ai-gold), var(--ai-gold-2)); color: var(--ai-ink);
+  box-shadow: 0 10px 20px -12px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .45); transition: transform .15s ease;
 }
 .ai-send:hover { transform: translateY(-1px); }
 .ai-send:active { transform: scale(.94); }
-.ai-send:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+.ai-send:focus-visible { outline: 2px solid var(--ai-gold); outline-offset: 3px; }
+/* the assistant's own Yes / Cancel are the same champagne, not the app's orange */
+.ai-panel .btn.primary { background: linear-gradient(180deg, var(--ai-gold), var(--ai-gold-2)); color: var(--ai-ink); border-color: rgba(0, 0, 0, .12); box-shadow: none; }
 .ai-send svg { width: 18px; height: 18px; }
 @media (prefers-reduced-motion: reduce) { .ai-panel, .ai-dots i { animation: none; } .ai-send, .ai-form input { transition: none; } }
 @media (max-width: 640px) {
