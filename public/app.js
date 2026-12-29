@@ -4200,20 +4200,26 @@ function orderDueTime(order) {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? time : null;
 }
 /**
- * Where open work is waiting, department by department, in the order a job
- * moves through the shop. The Department wise sort lists these in its second
- * dropdown, with how many orders are stuck at each department right now.
+ * The floors a job passes through, in shop order - the same department names
+ * the server's stage table uses. The Department wise sort lists every one of
+ * them in its second dropdown, even when nothing is waiting there, with how
+ * many open orders are stuck at each right now.
  */
-function orderDeptChoices(orders) {
+const ORDER_DEPTS = ['Sales', 'Design', 'Purchase', 'Production', 'QA / QC', 'Dispatch'];
+
+function orderDeptChoices(orders, stages) {
   const map = new Map();
+  ORDER_DEPTS.forEach((dept, i) => map.set(dept, { dept, count: 0, stage: i }));
+  for (const s of stages || []) {
+    const dept = String((s && s.dept) || '').trim();
+    if (dept && !map.has(dept)) map.set(dept, { dept, count: 0, stage: Number.isFinite(Number(s.no)) ? Number(s.no) : 98 });
+  }
   for (const o of orders || []) {
     if (!o || orderIsClosedOrComplete(o)) continue;
     const dept = String((o.live && o.live.dept) || '').trim();
     if (!dept) continue;
-    const no = Number(o.live.stageNo);
-    const row = map.get(dept) || { dept, count: 0, stage: Number.isFinite(no) ? no : 99 };
+    const row = map.get(dept) || { dept, count: 0, stage: 99 };
     row.count += 1;
-    if (Number.isFinite(no) && no < row.stage) row.stage = no;
     map.set(dept, row);
   }
   return [...map.values()].sort((a, b) => a.stage - b.stage || a.dept.localeCompare(b.dept));
@@ -4307,7 +4313,7 @@ function viewOrders() {
     : `No orders match this filter - ${total} order${total === 1 ? '' : 's'} in the book.`;
   const open = rows.filter((o) => !orderIsClosedOrComplete(o));
   const mt = open.reduce((s, o) => s + (o.mt || 0), 0);
-  const depts = orderDeptChoices(S.d.orders);
+  const depts = orderDeptChoices(S.d.orders, S.d.meta && S.d.meta.stages);
   if (S.orderDept && !depts.some((d) => d.dept === S.orderDept)) depts.push({ dept: S.orderDept, count: 0, stage: 99 });
 
   return `

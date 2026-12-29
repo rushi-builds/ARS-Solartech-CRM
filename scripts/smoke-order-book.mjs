@@ -223,7 +223,7 @@ console.log('\ndepartment wise shows where open work is stuck');
   host.innerHTML = window.eval('viewOrders()');
   const deptSel = host.querySelector('#fDept');
   ok(!!deptSel, 'choosing Department wise opens the department dropdown');
-  ok([...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | ') === 'All departments | Design (1) | Dispatch (1)', 'each department with how many orders wait there', [...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  ok([...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | ') === 'All departments | Sales (0) | Design (1) | Purchase (0) | Production (0) | QA / QC (0) | Dispatch (1)', 'every department is listed, in shop order, with how many orders wait there', [...deptSel.options].map((o) => o.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
   window.eval("S.orderDept = 'Design'");
   ok(window.eval('filteredOrders().map((o) => o.id).join(",")') === 'ARS-2627-011', 'picking a department shows only orders stuck there', window.eval('filteredOrders().map((o) => o.id).join(",")'));
   window.eval("S.orderListSort = 'newest'; S.orderDept = '';");
