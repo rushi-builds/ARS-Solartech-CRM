@@ -8747,10 +8747,22 @@ app.post('/api/import-files', async (c) => {
   }
   const mime = seen.mime;
 
+  // Look up the system order number from the OC reference, so the file name
+  // carries the order id (e.g. 001, 024) before the OC reference.
+  const ocRef = String(form.get('oc_ref') || '').trim();
+  let orderNum = String(form.get('order_num') || '').trim();
+  if (!orderNum && ocRef) {
+    try {
+      const row = await c.env.DB.prepare('SELECT id FROM orders WHERE ref = ?').bind(ocRef).first<{ id: string | null }>();
+      const m = String(row?.id || '').match(/ARS-\d+-(\d+)/);
+      if (m) orderNum = m[1];
+    } catch {}
+  }
+
   // The bridge must support slash-separated paths (see README) before this is deployed.
   const sent = await driveUpload(c.env, {
     base64: base64Of(bytes),
-    fileName: archiveOriginalName(filename, String(form.get('oc_ref') || '')),
+    fileName: archiveOriginalName(filename, ocRef, orderNum),
     mimeType: mime,
     folder: 'ARS Software Cloud Data/OC and Imported Orders',
     dedupeScope: 'import-original',
@@ -12234,12 +12246,13 @@ async function archiveOrderOcRef(db: D1Database, orderId: string | null | undefi
 function archiveLabel(value: string | null | undefined): string {
   return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
 }
-function archiveOriginalName(filename: string, ocRef?: string | null): string {
+function archiveOriginalName(filename: string, ocRef?: string | null, orderNum?: string | null): string {
   const clean = safeName(filename);
   const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
-  // If a document has no single known OC number (e.g. a mixed spreadsheet),
-  // keep its original name instead of inventing a number.
-  return `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
+  const base = `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
+  // Prepend the system order number (e.g. 001, 024) when available.
+  const prefix = String(orderNum || '').trim();
+  return prefix ? `${prefix}_${base}` : base;
 }
 function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
   return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
