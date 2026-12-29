@@ -3013,10 +3013,23 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   const u: User = c.get('user');
   const full = u.role === 'owner' || u.role === 'admin' || u.role === 'manager';
   const assignedRow = await c.env.DB
-    .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
+    .prepare('SELECT assigned_sub, assigned_name, assigned_list, approval_state FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, stage)
     .first<any>();
   const onStage = readAssignees(assignedRow);
+  // A TL's named Design change request is assigned to one designer, even when
+  // the shared Design step has several members. Keep that recipient boundary on
+  // the server as well as in the desk UI; full-role overrides remain unchanged.
+  if (stage === 'des' && d) {
+    const returned = await c.env.DB
+      .prepare('SELECT approval_state, changes_to FROM order_stages WHERE order_id = ? AND stage = ?')
+      .bind(id, 'apr')
+      .first<any>();
+    if (String(returned?.approval_state || '') === 'changes'
+      && returned?.changes_to && String(returned.changes_to) !== u.sub && !full) {
+      return c.json({ error: 'not_change_recipient', message: 'This change request was assigned to another designer.' }, 403);
+    }
+  }
   // Anybody on the step may close it; the list is the team, not a queue.
   if (d && onStage.length && !onStage.some((p) => p.sub === u.sub) && !full) {
     const who = onStage.map((p) => p.name || p.sub).join(', ');
@@ -3141,6 +3154,12 @@ app.post('/api/orders/:id/stages/:stage', async (c) => {
   }
   if (stage === 'des') {
     if (d) {
+      // Generic Design rework stores its note on `des`; a TL approval return
+      // stores it on `apr`. Marking the drawing fixed closes either active state
+      // without touching the append-only change note/revision history.
+      if (String(assignedRow?.approval_state || '') === 'changes') {
+        await setStageApproval(c.env.DB, id, 'des', null, null, u.sub);
+      }
       await setStageApproval(c.env.DB, id, 'apr', 'pending', null, u.sub);
       await tellApprovers(c, id, order, u).catch(() => {});
     } else {

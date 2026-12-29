@@ -10,7 +10,7 @@ w.document.body.appendChild(script);
 const result = w.eval(`(() => {
   const base = { id:'ORDER-1', customer:'Client', status:'open', kwp:10, mt:1, a:{},
     asg:{des:{all:[{sub:'me',name:'Designer'}]}},
-    apr:{apr:{state:'changes',note:'Correct the row',by:'tl',at:'2026-12-05T09:00:00Z'}},
+    apr:{apr:{state:'changes',note:'Correct the row',by:'tl',to:'me',rev:2,at:'2026-12-05T09:00:00Z'}},
     live:{countdown:{},plan:{}} };
   S.d = { me:{sub:'me',role:'editor'}, orders:[base], deptPeople:[{sub:'tl',name:'Reviewer'}], users:[], meta:{stages:[]}, stageRequests:[] };
   cap = (key) => key === 'des'; S.dsgPicked = new Set(); S.designLate = false;
@@ -27,6 +27,12 @@ for (const html of [result.mine, result.changes]) {
   assert.match(root.textContent, /Changes needed/);
   assert.match(root.textContent, /Correct the row/);
   assert.match(root.textContent, /Reviewer/);
+  const fixed = root.querySelector('[data-act="stage-set"][data-stage="des"]');
+  assert.equal((fixed?.textContent || '').trim(), 'Changes fixed — resubmit to TL');
+  assert.equal(root.querySelector('[data-act="stage-reopen"][data-stage="des"]'), null,
+    'resubmission is distinct from Undo');
+  assert.equal(root.querySelector('[data-act="stage-changes"][data-stage="des"]'), null,
+    'the designer is not offered the ordinary Need Changes action while fixing a return');
 }
 assert.equal(result.oldNote, 'Older rework');
 assert.equal(result.resubmitted, null);

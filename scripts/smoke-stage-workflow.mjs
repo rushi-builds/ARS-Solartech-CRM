@@ -214,6 +214,8 @@ try {
     });
     check(unassigned.status === 400 && unassigned.json.error === 'recipient_not_assigned',
       'an active but unassigned designer cannot be selected', `HTTP ${unassigned.status} ${unassigned.json.error || ''}`);
+    const sharedTeam = await assign('des', [design1, design2]);
+    check(sharedTeam.status === 200, 'a second designer may join the shared Design team', `HTTP ${sharedTeam.status}`);
 
     const back = await api('tl')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/apr/changes`, {
       note: 'BOM row 3 missing; 6 purlins in drawing, 7 in quote', to_sub: design1,
@@ -222,13 +224,27 @@ try {
     const o2 = await orderNow();
     check(o2.apr?.apr?.state === 'changes', 'the row says changes were asked for', JSON.stringify(o2.apr));
     check(o2.apr?.apr?.to === design1, 'the selected recipient is stored on the approval record', o2.apr?.apr?.to || 'missing');
-    check(teamOn(o2, 'des').join(',') === design1, 'the shared Design assignment list remains unchanged', teamOn(o2, 'des').join(','));
+    check(o2.apr?.apr?.rev === 1, 'the first Design return starts revision 1', String(o2.apr?.apr?.rev));
+    check(teamOn(o2, 'des').join(',') === [design1, design2].join(','), 'the shared Design assignment list remains unchanged', teamOn(o2, 'des').join(','));
     check(/purlins/.test(o2.apr?.apr?.note || ''), 'and the note is kept', o2.apr?.apr?.note || '');
     check(!o2.a?.des, 'Design is open again', JSON.stringify(o2.a || {}));
+
+    const wrongDesigner = await tick('design2', 'des');
+    check(wrongDesigner.status === 403 && wrongDesigner.json.error === 'not_change_recipient',
+      'another shared-team designer cannot resubmit a return addressed to their teammate',
+      `HTTP ${wrongDesigner.status} ${wrongDesigner.json.error || ''}`);
+    const stillReturned = await orderNow();
+    check(stillReturned.apr?.apr?.state === 'changes' && stillReturned.apr?.apr?.to === design1 && !stillReturned.a?.des,
+      'the rejected resubmission leaves the return assigned and open', JSON.stringify(stillReturned.apr?.apr || {}));
 
     await tick('design1', 'des');
     const o3 = await orderNow();
     check(o3.apr?.apr?.state === 'pending', 'resubmitting puts it back in front of the TL', JSON.stringify(o3.apr));
+    check(o3.apr?.apr?.rev === 1, 'resubmission keeps the prior revision number', String(o3.apr?.apr?.rev));
+    const changeHistory = await api('design1')('GET', `/api/orders/${encodeURIComponent(orderId)}/notes`);
+    const returnedNotes = (changeHistory.json.notes || []).filter((note) => note.kind === 'history');
+    check(returnedNotes.some((note) => /purlins/.test(note.body || '')),
+      'resubmitting preserves the complete change note in order history');
     const yes = await tick('tl', 'apr');
     check(yes.status === 200, 'the TL approves', `HTTP ${yes.status}`);
     const o4 = await orderNow();
@@ -261,8 +277,18 @@ try {
     check(still.live?.stage === 'des' || still.live?.dept === 'Design', 'the order waits on Design again',
       JSON.stringify(still.live || {}));
 
-    // Put the loop back where the next block expects it.
+    // Exercise legacy step-level Design rework too. Its note lives on `des`,
+    // and resubmitting must clear that active mark while retaining the event.
+    const directReturn = await api('owner')('POST', `/api/orders/${encodeURIComponent(orderId)}/stages/des/rework`, {
+      note: 'Correct the revised panel orientation',
+    });
+    check(directReturn.status === 200, 'a direct Design rework request is recorded', `HTTP ${directReturn.status}`);
+    const sentBack = await orderNow();
+    check(sentBack.apr?.des?.state === 'changes', 'the direct Design return remains visible', JSON.stringify(sentBack.apr?.des || {}));
     await tick('design1', 'des');
+    const resubmitted = await orderNow();
+    check(resubmitted.apr?.apr?.state === 'pending' && resubmitted.apr?.des?.state !== 'changes',
+      'fixing direct Design rework returns it to the TL and clears the live changes state', JSON.stringify(resubmitted.apr || {}));
     await tick('tl', 'apr');
     const back = await orderNow();
     check(back.apr?.apr?.state === 'approved' && Boolean(back.a?.apr), 'and it can be approved again');
