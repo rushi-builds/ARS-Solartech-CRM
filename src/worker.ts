@@ -4810,6 +4810,27 @@ function shopRatePerKwp(settings: any): number {
   return 0;
 }
 
+/** The rate the shop sells at. Settings first; when nobody has set it, the order
+ *  book is the better answer than zero - an enquiry with 150 kWp and no typed
+ *  value is worth something, and showing the whole pipeline as Rs 0 because a
+ *  setting was left blank is the kind of number people stop believing. Both the
+ *  sales desk and the board use this, so the two agree on what an enquiry is
+ *  worth. */
+async function resolveShopRatePerKwp(db: any, settings: any, orderRows?: any[]): Promise<number> {
+  const s = shopRatePerKwp(settings);
+  if (s > 0) return s;
+  const rows = orderRows
+    ? orderRows
+    : await db.prepare('SELECT kwp, mt, rate FROM orders').all<any>().then((r: any) => (r.results || [])).catch(() => []);
+  const agg = (rows || []).reduce((acc: any, o: any) => {
+    const kwp = Number(o.kwp); const mt = Number(o.mt); const rate = Number(o.rate);
+    if (kwp > 0 && mt > 0 && rate > 0) { acc.kwp += kwp; acc.value += mt * rate; }
+    return acc;
+  }, { kwp: 0, value: 0 });
+  if (agg.kwp > 0) return Math.round(agg.value / agg.kwp);
+  return 45000;
+}
+
 /** A lead, with its arithmetic already done by `sales.ts`. */
 /**
  * Where an enquiry arrived from, said the way the desk says it.
@@ -4858,7 +4879,7 @@ app.get('/api/leads', async (c) => {
   if (denied) return denied;
   const today = todayISO();
   const settings = await getSettings(c.env.DB);
-  const ratePerKwp = shopRatePerKwp(settings);
+  const ratePerKwp = await resolveShopRatePerKwp(c.env.DB, settings);
   const rows = await listLeads(c.env.DB, {
     stage: c.req.query('stage') || undefined,
     owner: c.req.query('owner') || undefined,
@@ -4932,7 +4953,7 @@ async function targetBoard(db: D1Database, today: string) {
   const month = today.slice(0, 7);
   const rows = await listLeads(db);
   const settings = await getSettings(db);
-  const ratePerKwp = shopRatePerKwp(settings);
+  const ratePerKwp = await resolveShopRatePerKwp(db, settings);
   const quotes = await listQuotes(db);
   const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
   const targets = await listSalesTargets(db);
@@ -5009,8 +5030,8 @@ app.get('/api/sales/board', async (c) => {
   // setting was left blank is the kind of number people stop believing.
   const settingsRate = shopRatePerKwp(settings);
   const bookedRate = ((orderRows || []) as any[])
-    .filter((o) => Number(o.kwp) > 0 && Number(o.rate) > 0)
-    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.kwp) * Number(o.rate) }), { kwp: 0, value: 0 });
+    .filter((o) => Number(o.kwp) > 0 && Number(o.mt) > 0 && Number(o.rate) > 0)
+    .reduce((acc, o) => ({ kwp: acc.kwp + Number(o.kwp), value: acc.value + Number(o.mt) * Number(o.rate) }), { kwp: 0, value: 0 });
   // Last resort: a new shop with no orders yet still has a selling price in the
   // quotation form. Without this the pipeline reads Rs 0 on the day the desk is
   // first used, which is the day somebody decides the dashboard is broken.
@@ -5068,13 +5089,25 @@ app.get('/api/sales/board', async (c) => {
 
   // The order query already carries owner_sub; avoid reading that same book a
   // second time just to build an attribution map.
-  const deals: DealRow[] = ((orderRows || []) as any[]).map((o) => {
+  const deals: DealRow[] = ((orderRows || []) as any[])
+    .filter((o) => String(o.status || 'open') !== 'cancelled')
+    .map((o) => {
     const lead = leadByOrder.get(String(o.id));
+    const docVals = (() => { try { return o.document_values ? JSON.parse(o.document_values) : null; } catch { return null; } })();
     const money = dealValue({
       rate: o.rate, mt: o.mt,
       quoteTotal: lead && lead.quote_id ? quoteTotal.get(String(lead.quote_id)) : 0,
       leadValue: lead ? leadValue({ ...lead, quoted: 0 }, ratePerKwp).amount : 0,
+      grandTotal: o.grand_total,
+      taxableTotal: docVals && docVals.taxable,
     });
+    // An order with no rate but a size is still worth something: value it at the
+    // shop's own rate, the same way an enquiry is valued, so the money totals
+    // are not zero just because somebody forgot to type a price.
+    const kwpNum = Number(o.kwp);
+    const valued = money.value > 0
+      ? money
+      : (kwpNum > 0 ? { value: Math.round(kwpNum * ratePerKwp), source: 'estimate' } : money);
     // Attribution: the account on the order, else the account on the lead that
     // became it, else the typed name resolved through the refusing attributor.
     const sub = String(o.owner_sub || (lead && lead.owner_sub) || '').trim()
@@ -5089,8 +5122,8 @@ app.get('/api/sales/board', async (c) => {
       owner_name: o.sales_owner || (lead && lead.owner_name) || null,
       kwp: o.kwp == null ? null : Number(o.kwp),
       mt: o.mt == null ? null : Number(o.mt),
-      value: money.value,
-      source: money.source,
+      value: valued.value,
+      source: valued.source,
       source_label: lead ? leadSourceLabel(String(lead.source || '')) : null,
       stage: o.live ? o.live.stage : null,
       status: o.status || null,
@@ -5380,8 +5413,11 @@ app.get('/api/sales/board', async (c) => {
     (sum, c) => sum + c.value * ((oddsOf.get(c.stage) || { rate: 0.5 }).rate), 0,
   );
   const monthTarget = shopTargets.get(String(today).slice(0, 7)) || 0;
-  const monthBucket = buckets.find((b) => String(b.month) === String(today).slice(0, 7));
-  const monthBooked = monthBucket ? Number(monthBucket.value) || 0 : 0;
+  // Ring's "booked" is the orders booked in the target month, valued the same
+  // way the board values them (rate * mt). Computing it directly from `deals`
+  // keeps it correct for any period the user is looking at, instead of only the
+  // current month's bucket.
+  const monthBooked = deals.reduce((sum, d) => (String(d.date || '').slice(0, 7) === String(today).slice(0, 7) ? sum + (Number(d.value) || 0) : sum), 0);
   const targetRing = {
     target: monthTarget,
     booked: monthBooked,
@@ -6054,7 +6090,7 @@ app.get('/api/leads/:id', async (c) => {
   return c.json({
     ok: true,
     today,
-    lead: leadView({ ...row, quoted_amount: quoted }, today, shopRatePerKwp(settings)),
+    lead: leadView({ ...row, quoted_amount: quoted }, today, await resolveShopRatePerKwp(c.env.DB, settings)),
     touches: leadTimeline(touches as any),
   });
 });
@@ -8830,10 +8866,22 @@ app.post('/api/import-files', async (c) => {
   }
   const mime = seen.mime;
 
+  // Look up the system order number from the OC reference, so the file name
+  // carries the order id (e.g. 001, 024) before the OC reference.
+  const ocRef = String(form.get('oc_ref') || '').trim();
+  let orderNum = String(form.get('order_num') || '').trim();
+  if (!orderNum && ocRef) {
+    try {
+      const row = await c.env.DB.prepare('SELECT id FROM orders WHERE ref = ?').bind(ocRef).first<{ id: string | null }>();
+      const m = String(row?.id || '').match(/ARS-\d+-(\d+)/);
+      if (m) orderNum = m[1];
+    } catch {}
+  }
+
   // The bridge must support slash-separated paths (see README) before this is deployed.
   const sent = await driveUpload(c.env, {
     base64: base64Of(bytes),
-    fileName: archiveOriginalName(filename, String(form.get('oc_ref') || '')),
+    fileName: archiveOriginalName(filename, ocRef, orderNum),
     mimeType: mime,
     folder: 'ARS Software Cloud Data/OC and Imported Orders',
     dedupeScope: 'import-original',
@@ -12343,12 +12391,13 @@ async function archiveOrderOcRef(db: D1Database, orderId: string | null | undefi
 function archiveLabel(value: string | null | undefined): string {
   return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
 }
-function archiveOriginalName(filename: string, ocRef?: string | null): string {
+function archiveOriginalName(filename: string, ocRef?: string | null, orderNum?: string | null): string {
   const clean = safeName(filename);
   const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
-  // If a document has no single known OC number (e.g. a mixed spreadsheet),
-  // keep its original name instead of inventing a number.
-  return `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
+  const base = `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
+  // Prepend the system order number (e.g. 001, 024) when available.
+  const prefix = String(orderNum || '').trim();
+  return prefix ? `${prefix}_${base}` : base;
 }
 function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
   return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
