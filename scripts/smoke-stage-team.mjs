@@ -89,8 +89,17 @@ const result = window.eval(`(() => {
   ACTIONS['designer-toggle'](chip);
   const after = pickedDesigners(realForm);
 
+  // An Owner given Purchase as a second department, an Admin in Purchase, and
+  // an Owner with no Purchase department at all.
+  S.d.deptPeople.push(
+    { dept: 'Store', depts: ['Store', 'Purchase'], sub: 'amol', name: 'Amol Owner', account: true, active: true, role: 'owner' },
+    { dept: 'Purchase', sub: 'tushar', name: 'Tushar Admin', account: true, active: true, role: 'admin' },
+    { dept: 'Sales', sub: 'boss', name: 'Boss Owner', account: true, active: true, role: 'owner' },
+  );
+  const purchaseTeam = stageTeam({ key: 'mat', dept: 'Purchase' }).map((p) => p.sub);
+
   cap = original;
-  return { mine, shared, waiting, foreign, form: formHtml, before, after, chipOn: chip.classList.contains('on') };
+  return { mine, shared, waiting, foreign, form: formHtml, before, after, chipOn: chip.classList.contains('on'), purchaseTeam };
 })()`);
 
 const problems = [];
@@ -151,6 +160,14 @@ if (!/design_ready/.test(source)) problems.push('the form no longer asks whether
 if (JSON.stringify(result.before) !== JSON.stringify(['pratham'])) problems.push('the form starts with the wrong designers (' + JSON.stringify(result.before) + ')');
 if (JSON.stringify(result.after) !== JSON.stringify(['pratham', 'om'])) problems.push('ticking a designer does not reach the form (' + JSON.stringify(result.after) + ')');
 if (!result.chipOn) problems.push('the ticked chip does not look ticked');
+
+/* ── an Owner/Admin given the floor is offered its work ──────── */
+const purchaseTeam = result.purchaseTeam || [];
+if (!purchaseTeam.includes('amol')) problems.push('an Owner given Purchase as a second department is kept out of the Purchase assign list');
+if (!purchaseTeam.includes('tushar')) problems.push('an Admin in Purchase is kept out of the Purchase assign list');
+if (purchaseTeam.includes('boss')) problems.push('an Owner with no Purchase department is offered Purchase work');
+if (!purchaseTeam.includes('vp')) problems.push('the ordinary Purchase editor dropped out of the Purchase assign list');
+if (/role === 'owner' \|\| role === 'admin' \|\| role === 'superadmin'/.test(worker)) problems.push('the server still refuses an Owner/Admin assignee by role');
 
 /* ── the server side of the same promise ─────────────────────── */
 if (!/app\.post\('\/api\/stage-requests\/:id\/accept'/.test(worker)) problems.push('there is no accept route');

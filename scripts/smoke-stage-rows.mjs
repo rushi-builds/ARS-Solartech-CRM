@@ -183,8 +183,8 @@ check(!done?.querySelector('button, input, select, .pick, .act-menu, [data-act]'
   'a completed Project Progress row still has a reopen/action control');
 
 /* ── Active membership, including secondary floors and Design TLs ── */
-check(result.designTeam.join(',') === 'designer,design-tl',
-  `Design assignee choices are not limited to active Design accounts (${result.designTeam.join(', ')})`);
+check(result.designTeam.join(',') === 'designer,design-tl,owner,admin,root',
+  `Design assignee choices are not the active Design accounts (${result.designTeam.join(', ')})`);
 check(result.dispatchTeam.join(',') === 'dispatcher',
   `Dispatch contains somebody outside the Dispatch floor (${result.dispatchTeam.join(', ')})`);
 check(result.foreignCanAssign, 'a scoped Design assignment manager from another department cannot delegate');
@@ -193,9 +193,11 @@ const delegated = parse(result.delegatedPicker);
 check(!!delegated.querySelector('.pick-opt[data-sub="design-tl"]'), 'a multi-department Design TL is missing from the picker');
 check(!delegated.querySelector('.pick-opt[data-sub="buyer"]'), 'a Purchase member appears in Design assignee choices');
 check(!delegated.querySelector('.pick-opt[data-sub="inactive"]'), 'an inactive designer appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="owner"]'), 'an owner appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="admin"]'), 'an admin appears in assignee choices');
-check(!delegated.querySelector('.pick-opt[data-sub="root"]'), 'a super-admin appears in assignee choices');
+// Role never hides a name: an Owner/Admin given a floor in Management works
+// that floor, so they are offered work there like anybody else on it.
+check(!!delegated.querySelector('.pick-opt[data-sub="owner"]'), 'an owner in Design is missing from assignee choices');
+check(!!delegated.querySelector('.pick-opt[data-sub="admin"]'), 'an admin in Design is missing from assignee choices');
+check(!!delegated.querySelector('.pick-opt[data-sub="root"]'), 'a super-admin in Design is missing from assignee choices');
 check(!delegated.querySelector('.pick-opt[data-sub="manual"]'), 'a manually entered name appears in assignee choices');
 
 /* ── Work controls are rendered on the department desk instead ── */
