@@ -6441,7 +6441,7 @@ function stageDeskActionMenuHtml(o, m, options = {}) {
   if (actual) {
     if (options.reworkOnly) {
       if (cap(stage) && mayWork && mayCompleteRework) {
-        actions.push({ label: options.markLabel || 'Changes fixed — resubmit to TL', act: 'stage-set', icon: 'send', tone: 'ok',
+        actions.push({ label: options.markLabel || 'Changes fixed - resubmit to TL', act: 'stage-set', icon: 'send', tone: 'ok',
           extra: `data-id="${esc(o.id)}" data-stage="${esc(stage)}"` });
       }
     } else if (options.undoOnly) {
@@ -7904,8 +7904,8 @@ function viewDesign() {
       ...(isSubmitted ? { reopenOnly: true } : {}),
       ...(designRework ? {
         reworkOnly: true,
-        markLabel: 'Changes fixed — resubmit to TL',
-        triggerLabel: 'Changes fixed — resubmit to TL',
+        markLabel: 'Changes fixed - resubmit to TL',
+        triggerLabel: 'Changes fixed - resubmit to TL',
         triggerIcon: 'send',
         triggerTone: 'neutral',
         splitTrigger: true,
@@ -25462,7 +25462,7 @@ const ACTIONS = {
       writeActionFeedbackFromElement(el, stage === 'apr' ? 'Approved' : designResubmit ? 'Resubmitted' : 'Marked done', 'ok', 'check');
       render();
       if (stage === 'apr') toast('Drawing approved', 'ok', 'Approved');
-      else if (designResubmit) toast('Changes fixed — sent to the Design TL', 'ok', 'Resubmitted');
+      else if (designResubmit) toast('Changes fixed - sent to the Design TL', 'ok', 'Resubmitted');
       else toast(`Stage marked done on ${fmt(date)}`, 'ok');
     } catch (e) { preview.rollback(); toast(e.message, 'err'); el.disabled = false; }
   },

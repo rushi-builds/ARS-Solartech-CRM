@@ -28,7 +28,7 @@ for (const html of [result.mine, result.changes]) {
   assert.match(root.textContent, /Correct the row/);
   assert.match(root.textContent, /Reviewer/);
   const fixed = root.querySelector('[data-act="stage-set"][data-stage="des"]');
-  assert.equal((fixed?.textContent || '').trim(), 'Changes fixed — resubmit to TL');
+  assert.equal((fixed?.textContent || '').trim(), 'Changes fixed - resubmit to TL');
   assert.equal(root.querySelector('[data-act="stage-reopen"][data-stage="des"]'), null,
     'resubmission is distinct from Undo');
   assert.equal(root.querySelector('[data-act="stage-changes"][data-stage="des"]'), null,
