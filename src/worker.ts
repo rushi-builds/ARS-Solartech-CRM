@@ -20,20 +20,20 @@ import { buildDigest, buildEventMail, buildWelcomeMail, WELCOME_WORDS, type Even
 import { SALES_WINDOW_MINUTES, shortHash } from './events';
 import { aiNoticeIdeas, aiReady, type AiEnv } from './wording';
 import { buildDelta } from './delta';
-import { ACCESS_ACTIONS, PAGE_ACTIONS, PAGES, ASSIGN_STAGES, DEFAULT_ACCESS, STAGE_META, STAGES, todayISO, workingDaysBetween, validDate, digestIsDue, adminReportIsDue, ACCESS_VERSION, withAccessVersion, seedCustomAccess, foldDept, sameDept, type AssignMode, type CompanySettings, type Settings, type StageKey } from './plan';
+import { PAGE_ACTIONS, PAGES, ASSIGN_STAGES, DEFAULT_ACCESS, STAGE_META, STAGES, todayISO, workingDaysBetween, validDate, digestIsDue, adminReportIsDue, ACCESS_VERSION, withAccessVersion, seedCustomAccess, foldDept, sameDept, type AssignMode, type CompanySettings, type Settings, type StageKey } from './plan';
 import { can, capabilities, cleanDeptList, departmentsOf, onSalesTeam, sharesDept, canSeeActivity, createAccessRequest, recordWaReceipt, queueNotification, getNotificationStatus, getTwoStep, createLoginTicket, bumpLoginEmailCode, consumeLoginTicket, getLoginEmailCode, loginEmailCodesSince, peekLoginTicket, putLoginEmailCode, spendLoginEmailCode, takeLoginTicket, setTotpSecret, enableTotp, spendRecovery, disableTotp, dashboard, decideAccessRequest, deleteDispatch, deleteOrder, enrich, ensureUser, createUser, deleteSession, findUserByEmail, getAccessRequest, isDeptSuperAdmin, isRootAdmin, canEditAccess, listAccessRequests, noUsersYet, purgeSessions, sessionUser, setPassword, getSettings, listDispatchRows, addDeptPerson, assignStage, deleteDeptPerson, listDeptPeople, listCustomers, getCustomer, saveCustomer, deleteCustomer, missingCustomers, listOrderNotes, addOrderNote, deleteOrderNote, listOrderRows, scrubOrderDates, setOrderTags, deleteUserAccount, analytics, listBomConfigs, listBomLines, saveBomConfig, orderBomOf, applyBomConfig, clearOrderBom, paymentsOf, addPayment, deletePayment, listQuotes, getQuote, allQuoteLines, saveQuote, setQuoteStatus, markQuoteConverted, deleteQuote, listOutsideJobs, listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches, listSalesTargets, setSalesTarget, listConnections, getConnection, saveConnection, markConnection, recordIntake, listIntake, getOutsideJob, saveOutsideJob, setOutsideStatus, deleteOutsideJob, saveDispatchLines, dispatchLinesOf, setPod, listAttachments, countAttachments, saveAttachment, getAttachment, deleteAttachment, readAttachmentChunks, saveAttachmentChunk, reviewAttachment, departmentOf, listSavedViews, createSavedView, deleteSavedView, raiseAlert, listAlerts, unreadAlertCount, markAlertsRead, dismissAlert, clearAlerts, clearReadOutbox, readNotificationIds, markNotificationsRead, listFailedNotifications, resetNotification, listEvents, listEventEntities, listEventActors, listNotifications, listQcChecks, listStageRows, setOrderApproval, setMailPref, setPhoto, listUsers, getUser, setWelcomePending, logEvent, listUserSessions, listAllSessions, revokeSession, revokeSessionsFor, revokeOtherSessions, touchSession, touchSignIn, saveDispatch, saveOrder, saveQcChecks, saveSettings, saveStakeholder, setStage, updateUser, workload, createStageRequests, readAssignees, setStageApproval, setStageHold, type Action, type StageAssignee, type StageRequestKind, type Role, type User } from './db';
 import { inspectFile } from './files';
 import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
-import { deliveryState, shipBalance, shipComplete, shipKey, shipLabel, shipPieces, type ShipLine } from './ship';
+import { deliveryState, shipComplete, shipKey, shipLabel, shipPieces } from './ship';
 import { csvOf, zipStore } from './backup';
 import { DOC_FIELD_LABELS, DOC_NUMBERS, buildInvoice, buildOrderDoc, coverHtml, createShare, deliverMail, fileFor, getEdits, lastSends, listSends, markSend, readShare, recordSend, buildStatement, buildQuoteDoc, renderDoc, renderStatement, saveEdits } from './docs';
 import { base64Of, bytesOf, driveConfigured, driveRead, driveUpload } from './gdrive';
 import { frameAncestorsFor, httpsTarget, isHttpsRequest } from './https';
 import { inr } from './money';
-import { payPlan, payTerm, payWhole, payPctLabel } from './pay';
+import { payTerm, payWhole, payPctLabel } from './pay';
 import { quoteState, quoteNext, quoteDaysLeft, poCheck, quoteToOrderFields, quoteTotals, quoteExpiry } from './quote';
-import { OUTSIDE_BASES, outsideCost, outsideState, outsideNext, outsideShrink, outsideUnit, outsideQtyLabel, outsideMissingPieces, outsideLedger, outsideOverSent } from './outside';
-import { LEAD_STAGES, LEAD_SOURCES, LOST_REASONS, CLOSE_REASONS, leadStageOf, leadIsOpen, leadStageLabel, leadProgress, leadMayMove, leadSourceLabel, lostReasonLabel, leadLostProblem, leadOverdue, leadChase, leadNext, leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline, targetPace, sanitizeLeadParse, maskLeadContacts, groundLeadNumbers, LEAD_PARSE_COATINGS, LEAD_PARSE_STRUCTURES, LEAD_PARSE_TYPES } from './sales';
+import { OUTSIDE_BASES, outsideLedger, outsideOverSent } from './outside';
+import { LEAD_STAGES, LEAD_SOURCES, LOST_REASONS, CLOSE_REASONS, leadStageOf, leadIsOpen, leadStageLabel, leadSourceLabel, lostReasonLabel, leadValue, leadFunnel, lostBreakdown, repScoreboard, leadProblems, leadTimeline, sanitizeLeadParse, maskLeadContacts, groundLeadNumbers, LEAD_PARSE_COATINGS, LEAD_PARSE_STRUCTURES, LEAD_PARSE_TYPES } from './sales';
 import { CHANNELS, channelOf, sourceFor, readArrival, placeArrival, mergeArrival, phoneKey, type Arrival } from './intake';
 import { addMonthsTo, attributor, byOwner, bySource, calendarWeeks, colourFor, dealValue, deltaOf, salesTeamRows, periodRows, MEASURES, measureTotal, monthBuckets, monthsBetween, OWNER_COLOURS, ownerInk, inWindow, nextActionFor, pipelineCards, pipelineColumns, stageDwell, stageOdds, periodOf, previousPeriod, totalsOf, windowRows, type DealRow, type Measure, type Period } from './analytics';
 import type { Env } from './env';
@@ -50,6 +50,10 @@ import { siteOrigin, mailOrigin, runDigest, alertSweepDue, markAlertSwept, event
 import { rosterFrom, deptRoster, headsFrom, escalations, derivedData } from './roster';
 import type { Escalation } from './roster';
 import { nudgeLive, revisionToken, receipt } from './receipt';
+import { jsonBody, guard, guardWrite } from './http-helpers';
+import { salesDenied, salesAct, resolveOrderOwner, shopRatePerKwp, resolveShopRatePerKwp, leadView, targetBoard, touchKindLabel, connectionView, tenDigits, LEAD_FORM_FIELDS, staleLead, CLOCK, isRealDay, followLead } from './sales';
+import { outsideView } from './outside';
+import { paymentView, orderBalance } from './pay';
 import { ROLES, roleValue, deptChoicesFor, forClient, snapshot, bomLineOut, shipLineOut, expandDelta } from './snapshot';
 
 
@@ -848,62 +852,6 @@ app.use('/api/*', async (c, next) => {
   }
   await next();
 });
-
-// ---------------------------------------------------------------- helpers
-/** JSON body that is always a plain object, so `body.x` can never throw. */
-/**
- * Request body as a plain object. A body that is not valid JSON is a client
- * error, not an empty object: silently treating "{oops" as {} let a create
- * request "succeed" while throwing away everything the caller sent.
- * An empty body still means {} (logout and a few PATCHes rely on that).
- */
-async function jsonBody(c: any): Promise<Record<string, any>> {
-  const raw = await c.req.text();
-  if (!raw.trim()) return {};
-  let v: any;
-  try {
-    v = JSON.parse(raw);
-  } catch {
-    throw new HTTPException(400, { res: c.json({ error: 'bad_json', message: 'The request body is not valid JSON' }, 400) });
-  }
-  if (!v || typeof v !== 'object' || Array.isArray(v)) {
-    throw new HTTPException(400, { res: c.json({ error: 'bad_json', message: 'The request body must be a JSON object' }, 400) });
-  }
-  return v;
-}
-
-function guard(c: any, action: Action) {
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  if (!caps[action]) {
-    return c.json({ error: 'forbidden', message: `Your role/department cannot perform "${action}"` }, 403);
-  }
-  return null;
-}
-
-
-/**
- * A read-only account reads. It does not write into the order book.
- *
- * A note or a tag is somebody's work being claimed on a live job, and "Viewer"
- * is exactly the role that promises the person claims none - that is what the
- * role is for, and what an admin picks when they want a colleague to see the
- * book without touching it. The three routes that add those (notes, note
- * delete, tags) had no check at all, so a viewer's browser could post to them
- * even though every button that would do it was a mistake.
- *
- * The test is "does this account work here at all", not one particular
- * permission: the QC inspector holds `qc` and not `order` (order entry is
- * Sales'), and writing the verdict is their whole job. Any one of the built-in
- * powers is enough; a custom tick an admin invented is not, because those are
- * labels the server cannot reason about.
- */
-function guardWrite(c: any) {
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  // A quotation-only or assignment-only grant is not permission to change the
-  // order book's notes and tags.
-  if (ACCESS_ACTIONS.some((a) => !['quote_read', 'quote_write', 'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch', 'profile_activity'].includes(a) && caps[a])) return null;
-  return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
-}
 
 
 const nowISO = (): string => new Date().toISOString();
@@ -2799,48 +2747,6 @@ app.delete('/api/quotes/:id', async (c) => {
 
 // ---------------------------------------------------------------- the work that leaves the gate
 
-/**
- * An order's outside process, with the arithmetic already done.
- *
- * The screen could do this itself, and does, for the live repaint. This exists
- * so that the number a person reads and the number a test asserts come from the
- * same function - the same reason `/api/quotes` returns its totals.
- */
-/**
- * One job, as the screen and the test both see it.
- *
- * The cost is computed from the stored row rather than stored beside it: a bill
- * amount kept in a column goes stale the moment somebody corrects a weight, and
- * the vendor's bill is the one number in this feature that a human types in.
- */
-function outsideView(row: any) {
-  const job = {
-    basis: row.basis,
-    rate: Number(row.rate) || 0,
-    gstPct: row.gst_pct,
-    sentKg: row.sent_kg,
-    backKg: row.back_kg,
-    sentNos: row.sent_nos,
-    backNos: row.back_nos,
-    kwp: row.kwp,
-  };
-  const state = outsideState({ ...job, status: row.status, billNo: row.bill_no });
-  return {
-    ...row,
-    state,
-    next: outsideNext(state),
-    cost: outsideCost(job as any),
-    shrink: outsideShrink(job as any),
-    missing: outsideMissingPieces(job as any),
-    qtyLabel: outsideQtyLabel(job as any),
-    unit: outsideUnit(row.basis),
-    // What the vendor's bill says, against what our own arithmetic says it
-    // should be. A gap here is the commonest thing to query on a job work bill.
-    billDelta: row.bill_amount === null || row.bill_amount === undefined
-      ? null
-      : Math.round((Number(row.bill_amount) - outsideCost(job as any).total) * 100) / 100,
-  };
-}
 
 app.get('/api/outside', async (c) => {
   const denied = guard(c, 'order');
@@ -2973,181 +2879,6 @@ app.delete('/api/outside/:id', async (c) => {
   return c.json({ ok: true, ...await receipt(c) });
 });
 
-// ---------------------------------------------------------------- the sales desk
-/**
- * The enquiry, before there is a customer.
- *
- * Gated on `page_sales` and on nothing else, which is the difference between
- * this and the order book. `page_orders` is "the plant has agreed to build this"
- * and it carries rates, tonnage and dates. A lead carries a phone number, a
- * guess at the size and a follow-up date - it is a conversation, and the two
- * audiences are different: a production manager has no business reading a
- * prospect's phone number, and a salesperson chasing enquiries should not need
- * the production schedule to do their job.
- *
- * A read is gated the same as a write. A lead list is a list of everybody the
- * shop is talking to and what they are worth, which is the most commercially
- * useful thing in the building to somebody who has just left to work for a
- * competitor.
- */
-function salesDenied(c: any) {
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  if (!caps.page_sales) {
-    return c.json({
-      error: 'forbidden',
-      message: 'The sales desk needs the Sales screen. An admin can hand it over in Access control.',
-    }, 403);
-  }
-  return null;
-}
-
-/**
- * May this account work the sales desk at all, and may it do this particular act?
- *
- * Two questions, in this order, because they fail differently. No `page_sales`
- * means the screen is not theirs at all - a 403 that says so. The screen but no
- * act means they can read the board and change nothing - a 403 that names the
- * act, so the fix is obvious ("ask for Follow-up").
- *
- * `guardWrite` is deliberately not used here: its question is "do you work here
- * at all", and a salesperson whose only power is `lead` still works here. That is
- * what the three ticks in `plan.ts` are for.
- */
-function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
-  const denied = salesDenied(c);
-  if (denied) return denied;
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  if (caps[action]) return null;
-  const words = {
-    lead: 'Recording an enquiry',
-    lfup: 'Setting a follow-up date',
-    lwon: 'Closing a deal as won or lost',
-  } as const;
-  return c.json({
-    error: 'forbidden',
-    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales & CRM.`,
-  }, 403);
-}
-
-/**
- * What the shop's own rate per kWp is, for valuing a lead nobody has priced.
- *
- * Read from settings rather than compiled in: it is a commercial decision that
- * moves, and a constant in a Worker file would be wrong the week it moved. Zero
- * means "not set", and `leadValue` then declines to invent a number rather than
- * reporting every unpriced enquiry as worth nothing.
- */
-/**
- * Whose order this is, as an account.
- *
- * Three answers in a deliberate order. The account picked on the form wins,
- * because somebody said so out loud. Then the lead this order came from: a rep
- * who closes his own enquiry should not have to type his own name twice, and
- * that inheritance is what makes "whose lead became whose order" answerable at
- * all. Then the person raising it - an order somebody just entered is theirs
- * until somebody says otherwise.
- *
- * The name is still matched to an account when no sub was picked, but only
- * through the same refusing attributor the dashboard uses. If it cannot be
- * resolved the order is stored unattributed and the dashboard offers a one-click
- * fix, rather than quietly crediting whoever happened to be logged in.
- */
-async function resolveOrderOwner(db: D1Database, body: any, me: User): Promise<string | null> {
-  const picked = str(body && body.owner_sub, 80);
-  if (picked) {
-    const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(picked).first();
-    if (known) return picked;
-  }
-  const fromLead = str(body && body.from_lead, 80);
-  if (fromLead) {
-    const lead = await db.prepare('SELECT owner_sub FROM leads WHERE id = ?').bind(fromLead).first<any>();
-    if (lead && lead.owner_sub) {
-      const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(String(lead.owner_sub)).first();
-      if (known) return String(lead.owner_sub);
-    }
-  }
-  const typed = String((body && body.sales_owner) || '').trim();
-  if (typed) {
-    const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>();
-    const sub = attributor(((people && people.results) || []) as any).subFor(typed);
-    if (sub) return sub;
-  }
-  // Nobody picked and nothing typed: the order is the typist's.
-  return me && me.sub ? me.sub : null;
-}
-
-function shopRatePerKwp(settings: any): number {
-  const candidates = [settings && settings.rate_per_kwp, settings && settings.sales_rate_per_kwp];
-  for (const v of candidates) {
-    const n = Number(v);
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return 0;
-}
-
-/** The rate the shop sells at. Settings first; when nobody has set it, the order
- *  book is the better answer than zero - an enquiry with 150 kWp and no typed
- *  value is worth something, and showing the whole pipeline as Rs 0 because a
- *  setting was left blank is the kind of number people stop believing. Both the
- *  sales desk and the board use this, so the two agree on what an enquiry is
- *  worth. */
-async function resolveShopRatePerKwp(db: any, settings: any, orderRows?: any[]): Promise<number> {
-  const s = shopRatePerKwp(settings);
-  if (s > 0) return s;
-  const rows = orderRows
-    ? orderRows
-    : await db.prepare('SELECT kwp, mt, rate FROM orders').all().then((r: any) => (r.results || [])).catch(() => []);
-  const agg = (rows || []).reduce((acc: any, o: any) => {
-    const kwp = Number(o.kwp); const mt = Number(o.mt); const rate = Number(o.rate);
-    if (kwp > 0 && mt > 0 && rate > 0) { acc.kwp += kwp; acc.value += mt * rate; }
-    return acc;
-  }, { kwp: 0, value: 0 });
-  if (agg.kwp > 0) return Math.round(agg.value / agg.kwp);
-  return 45000;
-}
-
-/** A lead, with its arithmetic already done by `sales.ts`. */
-/**
- * Where an enquiry arrived from, said the way the desk says it.
- *
- * A lead has two facts about its origin: `source`, which is the shop's own
- * category ("digital", "referral") and is chosen by whoever recorded it, and
- * `channel`, which is the machine that delivered it ("indiamart", "whatsapp").
- * The second is the one a rep wants, because "IndiaMART" tells them what kind of
- * conversation to expect and "digital" does not. The row carries both, labelled,
- * and the label falls back to the source when a lead was typed by hand.
- */
-function channelLabel(channel: string, source: string, typed = ''): string {
-  const ch = String(channel || '').trim();
-  if (ch) {
-    const hit = CHANNELS.find((c) => c.key === ch);
-    if (hit) return hit.label;
-    return ch.charAt(0).toUpperCase() + ch.slice(1);
-  }
-  return source ? (source === 'other' && typed) || leadSourceLabel(source) : '';
-}
-
-function leadView(row: any, today: string, ratePerKwp: number) {
-  const money = leadValue({ ...row, quoted: row.quoted_amount }, ratePerKwp);
-  return {
-    ...row,
-    stage_label: leadStageLabel(row.stage),
-    open: leadIsOpen(row.stage),
-    chase: leadChase(row, today),
-    overdue: leadOverdue(row, today),
-    next: leadNext(row, today),
-    value_calc: money.amount,
-    value_source: money.source,
-    // "Other" is a word that says nothing, so the words typed beside it are shown.
-    source_label: (row.source === 'other' && row.campaign) || leadSourceLabel(row.source || ''),
-    // The machine it arrived from, and whether that arrival is what created it.
-    channel: row.channel || '',
-    channel_label: channelLabel(row.channel || '', row.source || '', row.campaign || ''),
-    inbound_at: row.last_inbound_at || null,
-    lost_label: lostReasonLabel(row.lost_reason || ''),
-    progress: leadProgress(row.stage),
-  };
-}
 
 app.get('/api/leads', async (c) => {
   const denied = salesDenied(c);
@@ -3216,52 +2947,6 @@ function monthsWithTargets(rows: Array<{ month: string }>): string[] {
   return [...set].sort().reverse();
 }
 
-/**
- * Target against bookings, for the shop and for each person.
- *
- * "Booked" is won leads, valued the way the board values them. That is a choice
- * and it is the defensible one: the thing a sale is measured by here is the deal
- * the customer said yes to, not the invoice that follows it, because the plant
- * books capacity the day the deal lands.
- */
-async function targetBoard(db: D1Database, today: string) {
-  const month = today.slice(0, 7);
-  const rows = await listLeads(db);
-  const settings = await getSettings(db);
-  const ratePerKwp = await resolveShopRatePerKwp(db, settings);
-  const quotes = await listQuotes(db);
-  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
-  const targets = await listSalesTargets(db);
-
-  // By account. This compared the target's account id with the lead's typed name,
-  // so a person's own target never moved, and renaming somebody lost their wins.
-  const wonIn = (ownerSub: string | null) =>
-    rows.filter((r) =>
-      r.stage === 'won' &&
-      String(r.closed_at || '').slice(0, 7) === month &&
-      (ownerSub === null || String(r.owner_sub || '') === ownerSub))
-      .reduce((s, r) => s + leadValue({
-        ...(r as any), quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
-      }, ratePerKwp).amount, 0);
-
-  const shopTarget = Number(targets.find((t) => t.owner_sub === '' && t.month === month)?.amount) || 0;
-  const perRep = targets
-    .filter((t) => t.month === month && t.owner_sub !== '')
-    .map((t) => ({
-      owner: t.owner_sub,
-      amount: Number(t.amount) || 0,
-      ...targetPace(Number(t.amount) || 0, wonIn(t.owner_sub), month, today),
-    }));
-
-  return {
-    month,
-    shop: { amount: shopTarget, ...targetPace(shopTarget, wonIn(null), month, today) },
-    reps: perRep,
-    // Every target anyone has written for a month that is not this one, so the
-    // screen can show history without a second request.
-    all: targets,
-  };
-}
 
 /**
  * The sales dashboard: everything one request.
@@ -3988,69 +3673,6 @@ app.get('/api/sales/board', async (c) => {
   });
 });
 
-/** A touch, in words: the drawer's buttons post `call` and friends. */
-function touchKindLabel(kind: string): string {
-  const k = String(kind || '').toLowerCase();
-  if (k === 'call') return 'Call';
-  if (k === 'whatsapp') return 'WhatsApp';
-  if (k === 'visit') return 'Visit';
-  if (k === 'meeting') return 'Meeting';
-  if (k === 'mail' || k === 'email') return 'Mail';
-  if (k === 'quote' || k === 'quotation') return 'Quotation';
-  if (k === 'note') return 'Note';
-  return 'Touch';
-}
-
-/**
- * Who may be picked as an order's owner: everybody who holds the sales desk.
- *
- * The shop's answer to "who is on the sales team" was the Access matrix, so this
- * list is derived from it rather than typed into a second place that can disagree
- * with it.
- */
-/**
- * The channels, as the settings tab sees them.
- *
- * The secret never leaves the server - `secret` here is a boolean saying "one is
- * set", which is all the card needs to draw (`Replace the key` vs `Add the key`).
- * A screen that can read a webhook token back out is a screen that puts it in a
- * screenshot.
- */
-function connectionView(ch: (typeof CHANNELS)[number], row: any, origin: string) {
-  const config = (() => {
-    try {
-      const v = row && row.config ? JSON.parse(String(row.config)) : {};
-      return v && typeof v === 'object' ? v : {};
-    } catch {
-      return {};
-    }
-  })();
-  return {
-    key: ch.key,
-    label: ch.label,
-    note: ch.note,
-    source: ch.source,
-    // Who the feed hands its enquiries to. The sub is what the picker needs,
-    // the name is what the card says when the person has since left.
-    ownerSub: String(config.owner_sub || ''),
-    ownerName: String(config.owner_name || ''),
-    setup: ch.setup,
-    needsSecret: ch.needsSecret,
-    fields: (ch.fields || []).map((f) => ({
-      key: f.key, label: f.label, hint: f.hint || null, secret: !!f.secret,
-      value: f.secret ? null : str(config[f.key], 120),
-      set: f.secret ? !!str(config[`${f.key}_set`], 10) : true,
-    })),
-    enabled: !!(row && row.enabled),
-    hasSecret: !!(row && str(row.secret, 200)),
-    lastAt: (row && row.last_at) || null,
-    lastOk: row && row.last_ok == null ? null : !!(row && row.last_ok),
-    lastNote: (row && row.last_note) || null,
-    // The address every sender posts to. One route, six channels: a shop adds a
-    // channel by switching it on, not by deploying anything.
-    url: `${origin}/api/intake/${ch.key}`,
-  };
-}
 
 app.get('/api/sales/connections', async (c) => {
   const denied = salesDenied(c);
@@ -4455,25 +4077,6 @@ app.post('/api/leads/parse', async (c) => {
   return c.json({ error: 'ai_failed', message: status && status !== 200 ? `The assistant returned ${status}.` : 'The assistant could not read that message.' }, 502);
 });
 
-/** Digits only, without +91 or a leading 0. Never shortened: a wrong number is said, not cut. */
-const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
-
-/** What the enquiry form may change. Stage, next call, quotation and order links each have their own route. */
-const LEAD_FORM_FIELDS = [
-  'prospect', 'project', 'site', 'source', 'owner_sub', 'phone', 'email', 'contact', 'kwp', 'value', 'notes',
-  'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'structure_type', 'mt', 'coating',
-  'rate_kw', 'rate_kg', 'enquiry_on',
-] as const;
-
-/** "Somebody else changed this" - with the row as it is now, so the screen can show it. */
-async function staleLead(c: any, row: any) {
-  const settings = await getSettings(c.env.DB);
-  return c.json({
-    error: 'stale',
-    message: 'Somebody else changed this enquiry while it was open. The latest version is loaded; check it and save again.',
-    lead: row ? leadView(row, todayISO(), shopRatePerKwp(settings)) : null,
-  }, 409);
-}
 
 app.post('/api/leads', async (c) => {
   const denied = salesAct(c, 'lead');
@@ -4579,108 +4182,6 @@ app.post('/api/leads', async (c) => {
   return c.json({ ok: true, id: saved.id, no: saved.no, created: saved.created, ...await receipt(c) });
 });
 
-const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
-/** 2026-13-45 matches a pattern and is not a day. */
-const isRealDay = (v: unknown) => {
-  const d = String(v || '').slice(0, 10);
-  const t = /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + 'T00:00:00Z') : null;
-  return !!t && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
-};
-
-type FollowKind = 'follow' | 'call' | 'stage';
-
-/**
- * What happened, and what is next: a stage, a call, a date, a note - in one act.
- *
- * "I rang them, they want a quotation, call back Thursday" is one thought. It is
- * one card on the screen, so it is one write and one line of history: the record
- * and its story cannot end up saying different things.
- *
- * An empty date means "not mentioned", never "remove it". Removing it is
- * `clear_next`, because a note that quietly wiped the next call was how customers
- * dropped off the call list.
- */
-async function followLead(c: any, id: string, body: any, kind: FollowKind) {
-  const me: User = c.get('user');
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  const before = await getLead(c.env.DB, id);
-  if (!before) return c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404);
-
-  const to = body.stage === undefined || body.stage === null || body.stage === '' ? before.stage : leadStageOf(body.stage);
-  const moving = to !== before.stage;
-  const ending = !leadIsOpen(to);
-  const nextOn = String(body.next_on || '').slice(0, 10);
-  const nextTime = body.next_time === undefined ? undefined : String(body.next_time || '');
-  const clears = !!body.clear_next && !nextOn;
-  const note = str(body.note, 2000) || null;
-  const dates = clears || (!!nextOn && nextOn !== before.follow_up_on)
-    || (nextTime !== undefined && nextTime !== String(before.follow_up_time || ''));
-
-  if (moving || dates) {
-    // Leaving an end is undoing a close, so it needs the same power as closing.
-    const denied = salesAct(c, moving && (ending || !leadIsOpen(before.stage)) ? 'lwon' : 'lfup');
-    if (denied) return denied;
-  } else if (!caps.lead && !caps.lfup && !caps.lwon) {
-    return salesAct(c, 'lead');
-  }
-  if (nextOn && !isRealDay(nextOn)) return c.json({ error: 'invalid', message: 'The next call date is not a real date.' }, 400);
-  if (nextTime && (!CLOCK.test(nextTime) || (clears || !(nextOn || before.follow_up_on)))) {
-    return c.json({ error: 'invalid', message: 'Choose a date with the time.' }, 400);
-  }
-  const correct = !!body.correct && moving && !leadIsOpen(before.stage);
-  const move = leadMayMove(before.stage, to, { correct, orderId: before.order_id });
-  if (!move.ok) return c.json({ error: 'closed', message: move.why }, 409);
-  if (correct && !note) return c.json({ error: 'invalid', message: 'Write why this is being corrected.' }, 400);
-
-  const reason = str(body.reason ?? body.lost_reason, 40);
-  const reasonNote = str(body.lost_note, 1000) || note || '';
-  const needsWhy = to === 'lost' || to === 'closed';
-  if (moving && needsWhy) {
-    const why = leadLostProblem(reason, reasonNote, to as 'lost' | 'closed');
-    if (why) return c.json({ error: 'invalid', message: why }, 400);
-  }
-  if (!moving && !leadIsOpen(before.stage) && (dates || kind === 'call')) {
-    return c.json({
-      error: 'closed',
-      message: `${before.no} is ${leadStageLabel(before.stage).toLowerCase()} and does not take follow-ups.`,
-    }, 409);
-  }
-  if (!moving && !dates && !note && kind !== 'call') return c.json({ ok: true, stage: to, note: null, ...await receipt(c) });
-
-  const saved = await updateLead(c.env.DB, id, me.sub, (now) => {
-    const set: Record<string, any> = {};
-    if (moving) {
-      set.stage = to;
-      set.lost_reason = needsWhy ? reason : null;
-      set.lost_note = needsWhy ? reasonNote : null;
-      // The day it ended is the day it first ended: correcting Lost to Won next
-      // month must not move the win into next month.
-      set.closed_at = ending ? now.closed_at || todayISO() : null;
-    }
-    if (clears) { set.follow_up_on = null; set.follow_up_time = null; }
-    else if (nextOn && nextOn !== now.follow_up_on) { set.follow_up_on = nextOn; set.follow_up_time = nextTime || null; }
-    else if (nextTime !== undefined && dates) set.follow_up_time = nextTime || null;
-    if (kind !== 'stage') set.last_touch_at = todayISO();
-    return {
-      set,
-      touch: {
-        kind: correct ? 'correct' : moving ? 'stage' : 'call',
-        stage: moving ? to : now.stage, note,
-        nextOn: clears || (moving && ending) ? null : nextOn || null, bySub: me.sub, byName: me.name,
-      },
-    };
-  }, {
-    // A note is added to whatever is there. A stage or a date was chosen by
-    // somebody looking at a screen, so it is held to the version they saw.
-    rev: moving || dates ? Number(body.rev) || null : null,
-  });
-  if (!saved.ok) return (saved as any).why === 'missing'
-    ? c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404) : staleLead(c, (saved as any).lead);
-  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, moving ? 'stage' : 'touch', moving
-    ? `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}${correct ? ' (corrected)' : ''}`
-    : `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
-  return c.json({ ok: true, stage: to, note: moving ? move.why || null : null, ...await receipt(c) });
-}
 
 app.post('/api/leads/:id/follow', async (c) => {
   const denied = salesDenied(c);
@@ -4838,37 +4339,6 @@ app.post('/api/sales/target', async (c) => {
 
 // ---------------------------------------------------------------- when the money comes in
 
-/**
- * An order's payment picture, computed the one way.
- *
- * The order's basic value is tonnage × rate and its contract is that plus GST -
- * the same two numbers the invoice prints, so the card and the paper cannot
- * disagree. `pay.ts` then divides the contract by the agreed shares; nothing
- * here does arithmetic of its own.
- */
-function paymentView(row: any, payments: any[]) {
-  const mt = Number(row && row.mt) || 0;
-  const rate = row && row.rate !== null && row.rate !== undefined ? Number(row.rate) : null;
-  const gst = row && row.gst !== null && row.gst !== undefined ? Number(row.gst) : null;
-  const basic = rate === null || !Number.isFinite(rate) ? null : Math.round(mt * rate * 100) / 100;
-  const plan = payPlan(
-    { advance: row.pay_advance, before_dispatch: row.pay_before_dispatch, after_delivery: row.pay_after_delivery },
-    basic, gst, payments,
-  );
-  return {
-    order_id: row.id,
-    terms: plan.terms,
-    pct: plan.pct,
-    whole: plan.whole,
-    basic: plan.basic,
-    gst: plan.gst,
-    contract: plan.contract,
-    milestones: plan.milestones,
-    received: plan.received,
-    remaining: plan.remaining,
-    state: plan.state,
-  };
-}
 
 /**
  * The terms on this order, and every rupee against them.
@@ -4948,31 +4418,6 @@ app.delete('/api/orders/:id/payments/:payId', async (c) => {
   return c.json({ ok: true, ...await receipt(c) });
 });
 
-
-/**
- * What is still in the yard, per item, for one order.
- *
- * `ordered` is the order's own BOM sheet multiplied by its table count - the
- * table count is a property of the order, so it is applied here rather than
- * stored on every line. An order with no sheet has no `ordered` side, and the
- * answer is simply what the lorries carried.
- */
-async function orderBalance(db: D1Database, orderId: string) {
-  const [sheetRows, order, lines] = await Promise.all([
-    orderBomOf(db, orderId),
-    db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>(),
-    db.prepare(`SELECT l.line_no, l.part_code, l.component, l.section, l.finish,
-                       l.length_m, l.qty, l.unit, l.remark
-                  FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id
-                 WHERE d.order_id = ? ORDER BY d.id, l.line_no`)
-      .bind(orderId).all<ShipLine>(),
-  ]);
-  const tables = Math.max(1, Number(order?.tables) || 1);
-  // One table's sheet, multiplied by how many tables the order is: the sheet is
-  // written for one, and an order for six is that sheet six times over.
-  const sheet = (sheetRows || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
-  return { balance: shipBalance(sheet as any, (lines.results || []) as ShipLine[]), sheet, tables };
-}
 
 /** Put the manifest on a dispatch, or read it back. */
 app.get('/api/dispatches/:id/lines', async (c) => {

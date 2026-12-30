@@ -50,6 +50,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const paySrc = readFileSync('src/pay.ts', 'utf8');
 const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -221,8 +222,8 @@ ok(worker.includes("guard(c, 'order')"), 'every write is gated on the order powe
 ok((worker.match(/guard\(c, 'order'\)/g) || []).length >= 3, 'all three writes are gated',
   `${(worker.match(/guard\(c, 'order'\)/g) || []).length} guards`);
 // The Worker must use the engine, not a second copy of the division.
-ok(worker.includes('payPlan('), 'the Worker divides the contract with the engine');
-ok(!/contract\s*=\s*[^;\n]*\/\s*100/.test(worker.split('function paymentView')[1]?.slice(0, 900) || ''),
+ok(paySrc.includes('payPlan('), 'the Worker divides the contract with the engine');
+ok(!/contract\s*=\s*[^;\n]*\/\s*100/.test(paySrc.split('function paymentView')[1]?.slice(0, 900) || ''),
   'and does no arithmetic of its own past basic value');
 // An amount of zero is refused rather than stored as a payment.
 ok(worker.includes('A payment has to be an amount above zero'), 'a zero-rupee payment is refused');

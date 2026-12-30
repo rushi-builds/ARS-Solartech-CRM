@@ -352,6 +352,7 @@ console.log('\nthe wiring: schema, save path, routes');
   const db = readFileSync('src/db.ts', 'utf8');
   const worker = readFileSync('src/worker.ts', 'utf8');
   const assignSrc = readFileSync('src/assign.ts', 'utf8');
+  const salesSrc = readFileSync('src/sales.ts', 'utf8');
   const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
@@ -372,7 +373,7 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/app\.get\('\/api\/sales\/board'/.test(worker), 'the dashboard has its own route');
   ok(/app\.get\('\/api\/sales\/team'/.test(worker), 'so does the team list');
   ok(/resolveOrderOwner/.test(worker), 'a new order resolves its owner from the lead, then the picker, then the typist');
-  ok(/body\.from_lead/.test(worker), 'the lead -> order chain is explicit, not inferred');
+  ok(/body\.from_lead/.test(salesSrc), 'the lead -> order chain is explicit, not inferred');
   ok(/salesTeam:/.test(snapshotSrc), 'the snapshot carries who may be credited');
   ok(/ownerless:/.test(snapshotSrc), 'and the orders nobody can be credited for');
 
@@ -701,8 +702,8 @@ console.log('\nthe wiring: schema, save path, routes');
   // bug that leaves a dropdown looking saved and saving nothing.
   ok(app.includes('const feedOwner = ev.target') && app.includes('[data-conn-owner]'),
     'and the dropdown is read in the change delegate, where a select actually fires');
-  ok(/channel_label/.test(worker), 'an enquiry carries the machine it arrived from, in words');
-  ok(/function channelLabel\(channel: string, source: string, typed = ''\)/.test(worker),
+  ok(/channel_label/.test(salesSrc), 'an enquiry carries the machine it arrived from, in words');
+  ok(/function channelLabel\(channel: string, source: string, typed = ''\)/.test(salesSrc),
     'falling back to the shop\'s own source for one typed by hand');
   ok(/class="src-chip"/.test(app), 'and the desk row shows it, so a queue and a walk-in look different');
   ok(/CONNECTOR|CHANNELS/.test(intake) || /export const CHANNELS/.test(intake),

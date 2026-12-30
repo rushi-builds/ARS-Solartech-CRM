@@ -48,6 +48,18 @@
  * stage here and nobody used it, so it is retired: a row that still carries the
  * key is read as Under discussion (see `leadStageOf`).
  */
+import { attributor } from './analytics';
+import {
+  can, dashboard, getLead, getSettings, listLeads, listQuotes, listSalesTargets, logEvent, updateLead,
+} from './db';
+import type { User } from './db';
+import { date, str } from './helpers';
+import { guardWrite } from './http-helpers';
+import { CHANNELS } from './intake';
+import { todayISO } from './plan';
+import type { Settings } from './plan';
+import { receipt } from './receipt';
+
 export const LEAD_STAGES = [
   {
     key: 'new',
@@ -819,4 +831,417 @@ export function groundLeadNumbers(fields: Record<string, string>, text: string):
     if (!said.some((s) => [s, s * 1000, s / 1000].some((x) => Math.abs(x - n) < 0.011))) delete out[k];
   }
   return out;
+}
+
+// ------------------------------------------------------- appended from worker.ts (split slice 8)
+
+// ---------------------------------------------------------------- the sales desk
+/**
+ * The enquiry, before there is a customer.
+ *
+ * Gated on `page_sales` and on nothing else, which is the difference between
+ * this and the order book. `page_orders` is "the plant has agreed to build this"
+ * and it carries rates, tonnage and dates. A lead carries a phone number, a
+ * guess at the size and a follow-up date - it is a conversation, and the two
+ * audiences are different: a production manager has no business reading a
+ * prospect's phone number, and a salesperson chasing enquiries should not need
+ * the production schedule to do their job.
+ *
+ * A read is gated the same as a write. A lead list is a list of everybody the
+ * shop is talking to and what they are worth, which is the most commercially
+ * useful thing in the building to somebody who has just left to work for a
+ * competitor.
+ */
+export function salesDenied(c: any) {
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (!caps.page_sales) {
+    return c.json({
+      error: 'forbidden',
+      message: 'The sales desk needs the Sales screen. An admin can hand it over in Access control.',
+    }, 403);
+  }
+  return null;
+}
+
+/**
+ * May this account work the sales desk at all, and may it do this particular act?
+ *
+ * Two questions, in this order, because they fail differently. No `page_sales`
+ * means the screen is not theirs at all - a 403 that says so. The screen but no
+ * act means they can read the board and change nothing - a 403 that names the
+ * act, so the fix is obvious ("ask for Follow-up").
+ *
+ * `guardWrite` is deliberately not used here: its question is "do you work here
+ * at all", and a salesperson whose only power is `lead` still works here. That is
+ * what the three ticks in `plan.ts` are for.
+ */
+export function salesAct(c: any, action: 'lead' | 'lfup' | 'lwon') {
+  const denied = salesDenied(c);
+  if (denied) return denied;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  if (caps[action]) return null;
+  const words = {
+    lead: 'Recording an enquiry',
+    lfup: 'Setting a follow-up date',
+    lwon: 'Closing a deal as won or lost',
+  } as const;
+  return c.json({
+    error: 'forbidden',
+    message: `${words[action]} needs its own tick. An admin can give it in Access control, under Sales & CRM.`,
+  }, 403);
+}
+
+/**
+ * What the shop's own rate per kWp is, for valuing a lead nobody has priced.
+ *
+ * Read from settings rather than compiled in: it is a commercial decision that
+ * moves, and a constant in a Worker file would be wrong the week it moved. Zero
+ * means "not set", and `leadValue` then declines to invent a number rather than
+ * reporting every unpriced enquiry as worth nothing.
+ */
+/**
+ * Whose order this is, as an account.
+ *
+ * Three answers in a deliberate order. The account picked on the form wins,
+ * because somebody said so out loud. Then the lead this order came from: a rep
+ * who closes his own enquiry should not have to type his own name twice, and
+ * that inheritance is what makes "whose lead became whose order" answerable at
+ * all. Then the person raising it - an order somebody just entered is theirs
+ * until somebody says otherwise.
+ *
+ * The name is still matched to an account when no sub was picked, but only
+ * through the same refusing attributor the dashboard uses. If it cannot be
+ * resolved the order is stored unattributed and the dashboard offers a one-click
+ * fix, rather than quietly crediting whoever happened to be logged in.
+ */
+export async function resolveOrderOwner(db: D1Database, body: any, me: User): Promise<string | null> {
+  const picked = str(body && body.owner_sub, 80);
+  if (picked) {
+    const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(picked).first();
+    if (known) return picked;
+  }
+  const fromLead = str(body && body.from_lead, 80);
+  if (fromLead) {
+    const lead = await db.prepare('SELECT owner_sub FROM leads WHERE id = ?').bind(fromLead).first<any>();
+    if (lead && lead.owner_sub) {
+      const known = await db.prepare('SELECT 1 AS x FROM users WHERE sub = ?').bind(String(lead.owner_sub)).first();
+      if (known) return String(lead.owner_sub);
+    }
+  }
+  const typed = String((body && body.sales_owner) || '').trim();
+  if (typed) {
+    const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>();
+    const sub = attributor(((people && people.results) || []) as any).subFor(typed);
+    if (sub) return sub;
+  }
+  // Nobody picked and nothing typed: the order is the typist's.
+  return me && me.sub ? me.sub : null;
+}
+
+export function shopRatePerKwp(settings: any): number {
+  const candidates = [settings && settings.rate_per_kwp, settings && settings.sales_rate_per_kwp];
+  for (const v of candidates) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+/** The rate the shop sells at. Settings first; when nobody has set it, the order
+ *  book is the better answer than zero - an enquiry with 150 kWp and no typed
+ *  value is worth something, and showing the whole pipeline as Rs 0 because a
+ *  setting was left blank is the kind of number people stop believing. Both the
+ *  sales desk and the board use this, so the two agree on what an enquiry is
+ *  worth. */
+export async function resolveShopRatePerKwp(db: any, settings: any, orderRows?: any[]): Promise<number> {
+  const s = shopRatePerKwp(settings);
+  if (s > 0) return s;
+  const rows = orderRows
+    ? orderRows
+    : await db.prepare('SELECT kwp, mt, rate FROM orders').all().then((r: any) => (r.results || [])).catch(() => []);
+  const agg = (rows || []).reduce((acc: any, o: any) => {
+    const kwp = Number(o.kwp); const mt = Number(o.mt); const rate = Number(o.rate);
+    if (kwp > 0 && mt > 0 && rate > 0) { acc.kwp += kwp; acc.value += mt * rate; }
+    return acc;
+  }, { kwp: 0, value: 0 });
+  if (agg.kwp > 0) return Math.round(agg.value / agg.kwp);
+  return 45000;
+}
+
+/** A lead, with its arithmetic already done by `sales.ts`. */
+/**
+ * Where an enquiry arrived from, said the way the desk says it.
+ *
+ * A lead has two facts about its origin: `source`, which is the shop's own
+ * category ("digital", "referral") and is chosen by whoever recorded it, and
+ * `channel`, which is the machine that delivered it ("indiamart", "whatsapp").
+ * The second is the one a rep wants, because "IndiaMART" tells them what kind of
+ * conversation to expect and "digital" does not. The row carries both, labelled,
+ * and the label falls back to the source when a lead was typed by hand.
+ */
+function channelLabel(channel: string, source: string, typed = ''): string {
+  const ch = String(channel || '').trim();
+  if (ch) {
+    const hit = CHANNELS.find((c) => c.key === ch);
+    if (hit) return hit.label;
+    return ch.charAt(0).toUpperCase() + ch.slice(1);
+  }
+  return source ? (source === 'other' && typed) || leadSourceLabel(source) : '';
+}
+
+export function leadView(row: any, today: string, ratePerKwp: number) {
+  const money = leadValue({ ...row, quoted: row.quoted_amount }, ratePerKwp);
+  return {
+    ...row,
+    stage_label: leadStageLabel(row.stage),
+    open: leadIsOpen(row.stage),
+    chase: leadChase(row, today),
+    overdue: leadOverdue(row, today),
+    next: leadNext(row, today),
+    value_calc: money.amount,
+    value_source: money.source,
+    // "Other" is a word that says nothing, so the words typed beside it are shown.
+    source_label: (row.source === 'other' && row.campaign) || leadSourceLabel(row.source || ''),
+    // The machine it arrived from, and whether that arrival is what created it.
+    channel: row.channel || '',
+    channel_label: channelLabel(row.channel || '', row.source || '', row.campaign || ''),
+    inbound_at: row.last_inbound_at || null,
+    lost_label: lostReasonLabel(row.lost_reason || ''),
+    progress: leadProgress(row.stage),
+  };
+}
+
+/**
+ * Target against bookings, for the shop and for each person.
+ *
+ * "Booked" is won leads, valued the way the board values them. That is a choice
+ * and it is the defensible one: the thing a sale is measured by here is the deal
+ * the customer said yes to, not the invoice that follows it, because the plant
+ * books capacity the day the deal lands.
+ */
+export async function targetBoard(db: D1Database, today: string) {
+  const month = today.slice(0, 7);
+  const rows = await listLeads(db);
+  const settings = await getSettings(db);
+  const ratePerKwp = await resolveShopRatePerKwp(db, settings);
+  const quotes = await listQuotes(db);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const targets = await listSalesTargets(db);
+
+  // By account. This compared the target's account id with the lead's typed name,
+  // so a person's own target never moved, and renaming somebody lost their wins.
+  const wonIn = (ownerSub: string | null) =>
+    rows.filter((r) =>
+      r.stage === 'won' &&
+      String(r.closed_at || '').slice(0, 7) === month &&
+      (ownerSub === null || String(r.owner_sub || '') === ownerSub))
+      .reduce((s, r) => s + leadValue({
+        ...(r as any), quoted: r.quote_id ? quotedById.get(String(r.quote_id)) : 0,
+      }, ratePerKwp).amount, 0);
+
+  const shopTarget = Number(targets.find((t) => t.owner_sub === '' && t.month === month)?.amount) || 0;
+  const perRep = targets
+    .filter((t) => t.month === month && t.owner_sub !== '')
+    .map((t) => ({
+      owner: t.owner_sub,
+      amount: Number(t.amount) || 0,
+      ...targetPace(Number(t.amount) || 0, wonIn(t.owner_sub), month, today),
+    }));
+
+  return {
+    month,
+    shop: { amount: shopTarget, ...targetPace(shopTarget, wonIn(null), month, today) },
+    reps: perRep,
+    // Every target anyone has written for a month that is not this one, so the
+    // screen can show history without a second request.
+    all: targets,
+  };
+}
+
+/** A touch, in words: the drawer's buttons post `call` and friends. */
+export function touchKindLabel(kind: string): string {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'call') return 'Call';
+  if (k === 'whatsapp') return 'WhatsApp';
+  if (k === 'visit') return 'Visit';
+  if (k === 'meeting') return 'Meeting';
+  if (k === 'mail' || k === 'email') return 'Mail';
+  if (k === 'quote' || k === 'quotation') return 'Quotation';
+  if (k === 'note') return 'Note';
+  return 'Touch';
+}
+
+/**
+ * Who may be picked as an order's owner: everybody who holds the sales desk.
+ *
+ * The shop's answer to "who is on the sales team" was the Access matrix, so this
+ * list is derived from it rather than typed into a second place that can disagree
+ * with it.
+ */
+/**
+ * The channels, as the settings tab sees them.
+ *
+ * The secret never leaves the server - `secret` here is a boolean saying "one is
+ * set", which is all the card needs to draw (`Replace the key` vs `Add the key`).
+ * A screen that can read a webhook token back out is a screen that puts it in a
+ * screenshot.
+ */
+export function connectionView(ch: (typeof CHANNELS)[number], row: any, origin: string) {
+  const config = (() => {
+    try {
+      const v = row && row.config ? JSON.parse(String(row.config)) : {};
+      return v && typeof v === 'object' ? v : {};
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    key: ch.key,
+    label: ch.label,
+    note: ch.note,
+    source: ch.source,
+    // Who the feed hands its enquiries to. The sub is what the picker needs,
+    // the name is what the card says when the person has since left.
+    ownerSub: String(config.owner_sub || ''),
+    ownerName: String(config.owner_name || ''),
+    setup: ch.setup,
+    needsSecret: ch.needsSecret,
+    fields: (ch.fields || []).map((f) => ({
+      key: f.key, label: f.label, hint: f.hint || null, secret: !!f.secret,
+      value: f.secret ? null : str(config[f.key], 120),
+      set: f.secret ? !!str(config[`${f.key}_set`], 10) : true,
+    })),
+    enabled: !!(row && row.enabled),
+    hasSecret: !!(row && str(row.secret, 200)),
+    lastAt: (row && row.last_at) || null,
+    lastOk: row && row.last_ok == null ? null : !!(row && row.last_ok),
+    lastNote: (row && row.last_note) || null,
+    // The address every sender posts to. One route, six channels: a shop adds a
+    // channel by switching it on, not by deploying anything.
+    url: `${origin}/api/intake/${ch.key}`,
+  };
+}
+
+/** Digits only, without +91 or a leading 0. Never shortened: a wrong number is said, not cut. */
+export const tenDigits = (v: unknown) => String(v ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+
+/** What the enquiry form may change. Stage, next call, quotation and order links each have their own route. */
+export const LEAD_FORM_FIELDS = [
+  'prospect', 'project', 'site', 'source', 'owner_sub', 'phone', 'email', 'contact', 'kwp', 'value', 'notes',
+  'whatsapp', 'city', 'campaign', 'segment', 'priority', 'monthly_bill', 'structure_type', 'mt', 'coating',
+  'rate_kw', 'rate_kg', 'enquiry_on',
+] as const;
+
+/** "Somebody else changed this" - with the row as it is now, so the screen can show it. */
+export async function staleLead(c: any, row: any) {
+  const settings = await getSettings(c.env.DB);
+  return c.json({
+    error: 'stale',
+    message: 'Somebody else changed this enquiry while it was open. The latest version is loaded; check it and save again.',
+    lead: row ? leadView(row, todayISO(), shopRatePerKwp(settings)) : null,
+  }, 409);
+}
+
+export const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 2026-13-45 matches a pattern and is not a day. */
+export const isRealDay = (v: unknown) => {
+  const d = String(v || '').slice(0, 10);
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + 'T00:00:00Z') : null;
+  return !!t && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+};
+
+type FollowKind = 'follow' | 'call' | 'stage';
+
+/**
+ * What happened, and what is next: a stage, a call, a date, a note - in one act.
+ *
+ * "I rang them, they want a quotation, call back Thursday" is one thought. It is
+ * one card on the screen, so it is one write and one line of history: the record
+ * and its story cannot end up saying different things.
+ *
+ * An empty date means "not mentioned", never "remove it". Removing it is
+ * `clear_next`, because a note that quietly wiped the next call was how customers
+ * dropped off the call list.
+ */
+export async function followLead(c: any, id: string, body: any, kind: FollowKind) {
+  const me: User = c.get('user');
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const before = await getLead(c.env.DB, id);
+  if (!before) return c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404);
+
+  const to = body.stage === undefined || body.stage === null || body.stage === '' ? before.stage : leadStageOf(body.stage);
+  const moving = to !== before.stage;
+  const ending = !leadIsOpen(to);
+  const nextOn = String(body.next_on || '').slice(0, 10);
+  const nextTime = body.next_time === undefined ? undefined : String(body.next_time || '');
+  const clears = !!body.clear_next && !nextOn;
+  const note = str(body.note, 2000) || null;
+  const dates = clears || (!!nextOn && nextOn !== before.follow_up_on)
+    || (nextTime !== undefined && nextTime !== String(before.follow_up_time || ''));
+
+  if (moving || dates) {
+    // Leaving an end is undoing a close, so it needs the same power as closing.
+    const denied = salesAct(c, moving && (ending || !leadIsOpen(before.stage)) ? 'lwon' : 'lfup');
+    if (denied) return denied;
+  } else if (!caps.lead && !caps.lfup && !caps.lwon) {
+    return salesAct(c, 'lead');
+  }
+  if (nextOn && !isRealDay(nextOn)) return c.json({ error: 'invalid', message: 'The next call date is not a real date.' }, 400);
+  if (nextTime && (!CLOCK.test(nextTime) || (clears || !(nextOn || before.follow_up_on)))) {
+    return c.json({ error: 'invalid', message: 'Choose a date with the time.' }, 400);
+  }
+  const correct = !!body.correct && moving && !leadIsOpen(before.stage);
+  const move = leadMayMove(before.stage, to, { correct, orderId: before.order_id });
+  if (!move.ok) return c.json({ error: 'closed', message: move.why }, 409);
+  if (correct && !note) return c.json({ error: 'invalid', message: 'Write why this is being corrected.' }, 400);
+
+  const reason = str(body.reason ?? body.lost_reason, 40);
+  const reasonNote = str(body.lost_note, 1000) || note || '';
+  const needsWhy = to === 'lost' || to === 'closed';
+  if (moving && needsWhy) {
+    const why = leadLostProblem(reason, reasonNote, to as 'lost' | 'closed');
+    if (why) return c.json({ error: 'invalid', message: why }, 400);
+  }
+  if (!moving && !leadIsOpen(before.stage) && (dates || kind === 'call')) {
+    return c.json({
+      error: 'closed',
+      message: `${before.no} is ${leadStageLabel(before.stage).toLowerCase()} and does not take follow-ups.`,
+    }, 409);
+  }
+  if (!moving && !dates && !note && kind !== 'call') return c.json({ ok: true, stage: to, note: null, ...await receipt(c) });
+
+  const saved = await updateLead(c.env.DB, id, me.sub, (now) => {
+    const set: Record<string, any> = {};
+    if (moving) {
+      set.stage = to;
+      set.lost_reason = needsWhy ? reason : null;
+      set.lost_note = needsWhy ? reasonNote : null;
+      // The day it ended is the day it first ended: correcting Lost to Won next
+      // month must not move the win into next month.
+      set.closed_at = ending ? now.closed_at || todayISO() : null;
+    }
+    if (clears) { set.follow_up_on = null; set.follow_up_time = null; }
+    else if (nextOn && nextOn !== now.follow_up_on) { set.follow_up_on = nextOn; set.follow_up_time = nextTime || null; }
+    else if (nextTime !== undefined && dates) set.follow_up_time = nextTime || null;
+    if (kind !== 'stage') set.last_touch_at = todayISO();
+    return {
+      set,
+      touch: {
+        kind: correct ? 'correct' : moving ? 'stage' : 'call',
+        stage: moving ? to : now.stage, note,
+        nextOn: clears || (moving && ending) ? null : nextOn || null, bySub: me.sub, byName: me.name,
+      },
+    };
+  }, {
+    // A note is added to whatever is there. A stage or a date was chosen by
+    // somebody looking at a screen, so it is held to the version they saw.
+    rev: moving || dates ? Number(body.rev) || null : null,
+  });
+  if (!saved.ok) return (saved as any).why === 'missing'
+    ? c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404) : staleLead(c, (saved as any).lead);
+  await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, moving ? 'stage' : 'touch', moving
+    ? `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}${correct ? ' (corrected)' : ''}`
+    : `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
+  return c.json({ ok: true, stage: to, note: moving ? move.why || null : null, ...await receipt(c) });
 }
