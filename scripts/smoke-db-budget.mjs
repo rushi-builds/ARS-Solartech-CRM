@@ -140,6 +140,24 @@ console.log('\na quiet poll: three rows in total, before and after');
   const after = totals();
   ok(again.note === 'delta', 'a second quiet poll is still a delta');
   ok(after.statements === before.statements, 'and issues no statement at all', `${after.statements - before.statements}`);
+
+  // The guard hands getSettings the head it already read, so the settings row
+  // is read once per revision per isolate, not once per request. A caller
+  // without a head (above) still pays the read - the cache is opt-in.
+  const c1 = totals();
+  await getSettings(db, 7, 40);
+  const c2 = totals();
+  ok(c2.statements === c1.statements + 1, 'the settings row is read for a new head', `${c2.statements - c1.statements}`);
+  await getSettings(db, 7, 40);
+  const c3 = totals();
+  ok(c3.statements === c2.statements, 'and not again at the same head', `${c3.statements - c2.statements}`);
+  const copy = await getSettings(db, 7, 40);
+  copy.accessVersion = 999;
+  const reread = await getSettings(db, 7, 40);
+  ok(reread.accessVersion !== 999, 'a caller mutating its copy cannot poison the cached row');
+  await getSettings(db, 8, 40);
+  const c4 = totals();
+  ok(c4.statements === c3.statements + 1, 'a moved head reads settings again', `${c4.statements - c3.statements}`);
 }
 
 /* ── 3. the delta after one edit reads that edit's rows, not the plant ──── */
@@ -282,10 +300,13 @@ console.log('\nthe browser polls once a minute while its socket is open');
   const app = (await import('node:fs')).readFileSync('public/app.js', 'utf8');
   ok(/function nextPollDelay\(\)/.test(app), 'the wait is decided when the timer is set, not once at load');
   ok(/if \(LIVE\.state === 'open'\) return Math\.max\(base, 60000\)/.test(app), 'sixty seconds while the socket is live');
-  // With no socket the poll is the only channel, so it tightens instead of
-  // sitting on a base that the socket's own reconnect backoff can outrun.
-  ok(/if \(LIVE\.state === 'down'\) return Math\.max\(1000, Math\.round\(base \/ 2\)\)/.test(app),
-    'and half the base while there is no socket at all');
+  // With no socket the poll is the only channel, so it runs at the base
+  // cadence - tighter than that, a floor full of socketless tabs was itself
+  // a daily-reads risk (see the header: every cause was a small query,
+  // repeated ten thousand times a day).
+  ok(/if \(LIVE\.state === 'open'\) return Math\.max\(base, 60000\);/.test(app)
+    && !/return Math\.max\(1000, Math\.round\(base \/ 2\)\)/.test(app),
+    'and the base cadence while there is no socket at all');
   const scheduled = app.match(/setTimeout\(syncTick, nextPollDelay\(\)\)/g) || [];
   ok(scheduled.length >= 4, 'every scheduling branch asks for it', `${scheduled.length} sites`);
   ok(!/SYNC\.pollMs = pollInterval\(SYNC_BASE_MS\)/.test(app),
