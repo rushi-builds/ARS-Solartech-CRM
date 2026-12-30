@@ -33,9 +33,11 @@ jobs:
           mkdir -p out
           runq() { npx wrangler d1 execute ars-solartech-crm --remote --json --command "$2" > "out/$1.json" 2> "out/$1.err" || true; }
           runq users "SELECT name, dept, depts, role, active, last_login_at FROM users WHERE name LIKE '%Om%'"
-          runq current "SELECT o.id AS order_id, o.customer, o.mt, os.stage, os.assigned_name, os.updated_at FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE o.status = 'open' AND os.actual_date IS NULL AND os.assigned_name LIKE '%Om%' ORDER BY os.updated_at DESC LIMIT 200"
-          runq events_om "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' AND detail LIKE '%assigned to Om%' ORDER BY at DESC LIMIT 200"
-          runq events_all "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' ORDER BY at DESC LIMIT 200"
+          runq actions "SELECT action, COUNT(*) AS c FROM events GROUP BY action ORDER BY c DESC LIMIT 30"
+          runq om_history "SELECT at, actor_name, entity_id AS order_id, detail FROM events WHERE action = 'work_team_history' AND detail LIKE '%Om Tale%' ORDER BY at DESC LIMIT 100"
+          runq om_claims "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_claim' AND actor_name LIKE '%Om%' ORDER BY at DESC LIMIT 100"
+          runq om_ever "SELECT o.id AS order_id, o.customer, o.status, o.mt, os.stage, os.actual_date, os.assigned_name FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE os.assigned_name LIKE '%Om%' OR os.assigned_list LIKE '%Om Tale%' ORDER BY o.id, os.stage LIMIT 200"
+          runq holders "SELECT os.assigned_name, os.stage, COUNT(*) AS c FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE o.status = 'open' AND os.actual_date IS NULL AND os.assigned_name IS NOT NULL GROUP BY os.assigned_name, os.stage ORDER BY c DESC LIMIT 50"
           node <<'NODE'
           const fs = require('fs');
           const rows = (name) => {
@@ -52,11 +54,13 @@ jobs:
             for (const row of r) s += `- ${JSON.stringify(row)}\n`;
             return s;
           };
-          const md = `# Om auto-assign check (run ${process.env.RUN_ID})\nRead-only diagnostic output. This issue is the report; the workflow file is removed right after.\n`
+          const md = `# Om assignment check, round 2 (run ${process.env.RUN_ID})\nRead-only diagnostic output. This issue is the report; the workflow file is removed right after.\n`
             + show('Users matching Om', 'users')
-            + show('Orders currently assigned to Om (open steps)', 'current')
-            + show('Auto-assign events naming Om', 'events_om')
-            + show('Auto-assign events, everyone (latest 200)', 'events_all');
+            + show('Event action counts (all)', 'actions')
+            + show('Assignment history events mentioning Om (who assigned, when)', 'om_history')
+            + show('Self-claims by Om', 'om_claims')
+            + show('Every stage row naming Om', 'om_ever')
+            + show('Who holds open work now, by person and stage', 'holders');
           fs.writeFileSync('results.md', md);
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
           NODE
