@@ -162,7 +162,7 @@ export async function driveUpload(
     ...(file.dedupeScope ? { dedupeScope: file.dedupeScope } : {}),
     ...(file.dedupeFingerprint ? { dedupeFingerprint: file.dedupeFingerprint } : {}),
   }, UPLOAD_TIMEOUT);
-  if (!out.ok) return out;
+  if (!out.ok) return out as DriveFailure;
   // Older bridges treat a slash-delimited path as one flat folder and silently
   // ignore deduplication. Never claim the new archive is working with one.
   if (file.dedupeScope && ((out as any).archiveVersion !== 3 || (out as any).folder !== file.folder)) {
@@ -184,7 +184,7 @@ export async function driveRead(
     action: 'read',
     fileId,
   }, READ_TIMEOUT);
-  if (!out.ok) return out;
+  if (!out.ok) return out as DriveFailure;
   const b64 = String((out as any).base64 || '');
   if (!b64) return { ok: false, reason: 'bad_response', message: 'The file archive returned an empty file' };
   return {

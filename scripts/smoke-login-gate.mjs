@@ -136,7 +136,8 @@ console.log('\nsign-in field grid never leaks into application forms');
     const style = dom.window.getComputedStyle(field);
     const label = dom.window.getComputedStyle(field.querySelector('span'));
     const input = dom.window.getComputedStyle(field.querySelector('input'));
-    ok(!style.gridTemplateColumns.includes('16px') && !label.gridArea && !input.gridArea,
+    // 'auto' is the initial value (no forced placement); older jsdom left it empty.
+    ok(!style.gridTemplateColumns.includes('16px') && (!label.gridArea || label.gridArea === 'auto') && (!input.gridArea || input.gridArea === 'auto'),
       id + ' has no narrow login icon column or forced grid placement');
   }
   const gate = dom.window.document.getElementById('signInField');

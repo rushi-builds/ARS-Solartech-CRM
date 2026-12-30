@@ -223,7 +223,7 @@ export function nextQuoteSeq(existing: Array<{ no?: string | null }>): number {
  * A paisa of rounding is not a disagreement; anything past that is reported.
  */
 export function poCheck(
-  quote: { total?: number | null; po_value?: number | null; po_no?: string | null },
+  quote: { total?: number | string | null; po_value?: number | string | null; po_no?: string | null },
   tolerance = 1,
 ): {
   state: 'none' | 'ok' | 'differs';

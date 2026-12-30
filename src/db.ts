@@ -1,7 +1,7 @@
 import {
   DEFAULT_ACCESS, DEFAULT_SETTINGS, STAGES, STAGE_META, validDate, dayDiff, todayISO,
   type AccessMap, type PeopleAccess, type Actuals, type Settings,
-  type StageKey, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
+  type StageKey, type DeptGrants, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
   withAccessVersion,
   ACCESS_VERSION,
   foldDept,
@@ -119,6 +119,7 @@ const DEPT_ACTIONS: Record<string, string[]> = {
 export type Action =
   | 'order' | 'ovr' | 'settings' | 'users' | 'delete' | 'approve'
   | 'send'
+  | 'das' | 'page_quotations' | 'quote_write' | 'profile_activity'
   | 'sal' | 'des' | 'apr' | 'mat' | 'ps' | 'pf' | 'qc' | 'dsp' | 'disp'
   | 'assign_purchase' | 'assign_production' | 'assign_qc' | 'assign_dispatch';
 
@@ -1340,6 +1341,10 @@ export type OrderRow = {
   tds_history?: string | null;
   /** Pending or decided late design change after Production started. JSON. */
   late_change?: string | null;
+  hold_at?: string | null;
+  hold_by?: string | null;
+  hold_note?: string | null;
+  hold_days?: number | null;
   created_at: string;
   created_by: string | null;
   updated_at: string;
@@ -2547,7 +2552,7 @@ export async function listQcChecks(db: D1Database, orderId: string): Promise<QcC
   // now "under review" - the same third state, but one that means something on a
   // printed sheet. Rows written before the rename are read as the new word
   // rather than being reported as unknown.
-  return (results || []).map((r) => (r.result === 'na' ? { ...r, result: 'review' as QcCheckRow['result'] } : r));
+  return (results || []).map((r) => ((r.result as string) === 'na' ? { ...r, result: 'review' as QcCheckRow['result'] } : r));
 }
 
 /**
@@ -4300,6 +4305,7 @@ export async function deleteLead(db: D1Database, id: string): Promise<boolean> {
     db.prepare('DELETE FROM lead_touches WHERE lead_id = ?').bind(id),
     db.prepare('DELETE FROM leads WHERE id = ?').bind(id),
   ]);
+  return true;
 }
 
 /** Every month's target for everybody, so the screen can show a person and the shop. */

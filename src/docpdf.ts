@@ -34,7 +34,7 @@ const WHITE = rgb(1, 1, 1);
 
 export type FontBytes = { regular: Uint8Array; medium: Uint8Array; bold: Uint8Array };
 
-export type Party = { name: string; lines: string[] };
+export type Party = { name: string; lines: string[]; gstin?: string | null };
 
 export type InvoiceModel = {
   kind: 'invoice' | 'challan';

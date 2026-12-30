@@ -715,7 +715,7 @@ export async function buildOrderDoc(
   const buyerName = t('buyer.name') || buyer.name;
   const docNo = customerCopy ? `ARS/CNF/${order.id}` : `ARS/ORD/${order.id}`;
   const rate = rateOf(order);
-  const value = rate === null ? null : round2(rate * num(order.mt, 2));
+  const value = rate === null ? null : round2(rate * (num(order.mt, 2) as unknown as number));
   const customerParticulars: Array<[string, string]> = [
     ['Customer', buyerName],
     ['Project', t('order.project') || order.project || '-'],

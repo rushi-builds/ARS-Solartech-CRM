@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
     "dev": "wrangler dev --config wrangler.dev.jsonc --port 8787",
     "db:local": "wrangler d1 execute DB --local --config wrangler.dev.jsonc --file=schema.sql",
     "deploy": "npm run build && wrangler deploy",
@@ -159,8 +160,11 @@
     "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261227.1",
     "esbuild": "^0.28.2",
-    "jsdom": "^25.0.1",
-    "wrangler": "^4.165.0"
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.165.0",
+    "ws": "^8.23.4"
   }
 }
