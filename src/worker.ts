@@ -438,7 +438,7 @@ export default {
       (async () => {
         try {
           const rev = await ensureSchemaOnce(env.DB);
-          const settings = await getSettings(env.DB);
+          const settings = await getSettings(env.DB, rev?.n, rev?.events_seq);
           const { due, date, hour, minute } = digestIsDue(settings);
 
           if (await alertSweepDue(env.DB, rev, date)) {

@@ -657,13 +657,12 @@ const SYNC_BASE_MS = 7000;
 function pollInterval(base) {
   // Three states, three jobs for the poll:
   //   · socket open  → it is only a safety net, so a minute is plenty;
-  //   · socket down  → the poll *is* the channel until the socket comes back,
-  //                    and its reconnect backoff can be 30s, so it tightens up
-  //                    to half the base: a laptop that just woke, or a proxy
-  //                    that just stopped upgrading, catches up in ~3s;
+  //   · socket down  → the base cadence: the poll is the only channel left,
+  //                    but socketless tabs at a tighter cadence were a
+  //                    read-budget risk of their own, and a waking laptop
+  //                    still catches up within one tick;
   //   · connecting   → keep the base.
   if (LIVE.state === 'open') return Math.max(base, 60000);
-  if (LIVE.state === 'down') return Math.max(1000, Math.round(base / 2));
   return base;
 }
 

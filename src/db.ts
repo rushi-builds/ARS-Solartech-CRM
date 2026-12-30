@@ -574,9 +574,36 @@ export function loginAllowed(
 const nowISO = () => new Date().toISOString();
 
 // ---------------- settings ----------------
-export async function getSettings(db: D1Database): Promise<Settings> {
+/**
+ * The settings row, read once per revision instead of once per request.
+ *
+ * The guard runs getSettings on every authenticated call, and most calls are
+ * polls that change nothing. A settings write bumps revision.n (the table
+ * carries rev triggers), so the head the caller already read is the cache
+ * key: same head, same settings. saveSettings clears it in this isolate; the
+ * TTL is a backstop for any writer that somehow did not bump the head. The
+ * cached value is serialized, so every caller still gets its own object to
+ * mutate. Callers without a head (tests, one-off reads) skip the cache.
+ */
+let settingsCache: { key: string; json: string; at: number } | null = null;
+const SETTINGS_CACHE_MS = 60_000;
+
+export async function getSettings(
+  db: D1Database,
+  revN?: number | null,
+  seq?: number | null,
+): Promise<Settings> {
+  const cacheKey = revN === undefined || revN === null ? null : `${revN}:${seq ?? ''}`;
+  if (cacheKey && settingsCache && settingsCache.key === cacheKey
+    && Date.now() - settingsCache.at < SETTINGS_CACHE_MS) {
+    return JSON.parse(settingsCache.json) as Settings;
+  }
   const row = await db.prepare('SELECT json FROM settings WHERE id = 1').first<{ json: string }>();
-  if (!row) return { ...DEFAULT_SETTINGS };
+  if (!row) {
+    const fresh = { ...DEFAULT_SETTINGS };
+    if (cacheKey) settingsCache = { key: cacheKey, json: JSON.stringify(fresh), at: Date.now() };
+    return fresh;
+  }
   try {
     const parsed = JSON.parse(row.json);
     const merged: Settings = {
@@ -643,6 +670,7 @@ export async function getSettings(db: D1Database): Promise<Settings> {
         if (typeof (db as any).prepare === 'function') throw error;
       }
     }
+    if (cacheKey) settingsCache = { key: cacheKey, json: JSON.stringify(upgraded), at: Date.now() };
     return upgraded;
   } catch (error) {
     if (error instanceof SyntaxError) return { ...DEFAULT_SETTINGS };
@@ -664,6 +692,7 @@ export async function saveSettings(db: D1Database, s: Settings, by: string): Pro
     )
     .bind(JSON.stringify({ ...s, accessVersion: ACCESS_VERSION }), nowISO(), by)
     .run();
+  settingsCache = null;
 }
 
 // ---------------- users ----------------

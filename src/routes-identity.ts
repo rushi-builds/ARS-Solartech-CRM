@@ -48,8 +48,8 @@ app.get('/api/auth/state', async (c) => {
 // Everyone is the intersection of the active floors shown on the access card;
 // it is not a separate persisted switch. Individual access is checked at login.
 app.get('/api/auth/sign-in-status', async (c) => {
-  await ensureSchemaOnce(c.env.DB);
-  const settings = await getSettings(c.env.DB);
+  const revRow = await ensureSchemaOnce(c.env.DB);
+  const settings = await getSettings(c.env.DB, revRow?.n, revRow?.events_seq);
   c.header('Cache-Control', 'no-store');
   if (!(settings.accessCustom || []).some((item) => item.key === 'login')) return c.json({ everyoneSignIn: true });
   const users = (await listUsers(c.env.DB)).filter((u) => u.active !== 0);
@@ -653,7 +653,7 @@ app.use('/api/*', async (c, next) => {
   }
   // Permissions come from the matrix an admin edits in Settings, resolved once
   // per request so every guard below sees the same answer.
-  const settings = await getSettings(c.env.DB);
+  const settings = await getSettings(c.env.DB, revRow?.n, revRow?.events_seq);
   if (!(await maySignIn(c.env.DB, user, settings, c.env))) return c.json({ error: 'login_access', message: 'Access denied.' }, 401);
   c.set('caps', capabilities(user, settings.access, settings.accessPeople, (settings.accessCustom || []).map((d) => d.key), settings.accessDept, settings.accessGrants));
   await next();
