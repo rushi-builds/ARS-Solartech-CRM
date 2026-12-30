@@ -2977,6 +2977,7 @@ function render() {
   const role = `${roleLabel(me.role)}${me.dept ? ' · ' + me.dept : ''}`;
   paintAvatar($('#avatar'), me);
   paintAvatar($('#acctAvatar'), me);
+  paintAvatar($('#sideAvatar'), me);
   // The account is the truth for a signed-in person: a second browser, a
   // cleared profile or a phone picks the palette up from here.
   const wantedTheme = S.themePending || me.theme;
@@ -2994,6 +2995,12 @@ function render() {
   line('#whoName', who);
   line('#acctDept', deptLine || role);
   line('#acctEmail', me.email || '');
+  // The sidebar foot carries the same person: name, then role and the build
+  // this tab is running. The commit behind the build stays on hover.
+  line('#sideName', who);
+  line('#sideRole', roleLabel(me.role));
+  const sideVer = $('#sideVer');
+  if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
   if (chip) {
     chip.title = `${who} - ${role}`;

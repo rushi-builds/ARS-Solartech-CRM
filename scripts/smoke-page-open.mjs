@@ -319,14 +319,14 @@ console.log('\nthe build line stays on the screen at every width');
 {
   const css = readFileSync('public/styles.css', 'utf8');
   ok(!/\.side-foot\s*\{\s*display:\s*none/.test(css), 'the sidebar foot is never hidden outright');
-  ok(/\.side-card small\s*\{[^}]*white-space: nowrap/.test(css), 'on a narrow strip the version is a one-line chip');
+  ok(/\.side-user-id small\s*\{[^}]*white-space: nowrap/.test(css), 'on a narrow strip the version is a one-line chip');
   // Only a built tree has the stamped line; the source keeps the placeholder
   // the build replaces, so either of the two is a version line on the page.
   let built = '';
   try { built = readFileSync('dist/public/index.html', 'utf8'); } catch { built = ''; }
   const page = built || readFileSync('public/index.html', 'utf8');
-  ok(/v2\.(?:\d+|2) · [a-f0-9]{6,}/.test(page), 'and the page carries a version and a commit',
-    (page.match(/v2\.(?:\d+|2) · [a-f0-9]{6,}/) || [''])[0]);
+  ok(/id="sideVer"[^>]*>v2\.\d+/.test(page), 'and the page carries a version number',
+    (page.match(/id="sideVer"[^>]*>v2\.[\w.-]+/) || [''])[0]);
 }
 
 console.log(`\n${fails.length ? `${fails.length} check(s) failed` : 'all checks passed'}`);

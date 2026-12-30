@@ -243,9 +243,18 @@
     <nav id="nav" class="nav"></nav>
 
     <div class="side-foot">
-      <div class="side-card">
-        <div class="side-status"><span class="pulse"></span> NODE · 0x01</div>
-        <small>v2.2 · 322683c0</small>
+      <!-- Who is signed in, at the foot of the sidebar: face, name, role and
+           build, with sign-out at the right. The words are painted by app.js
+           from the signed-in account; the version is stamped by the build. -->
+      <div class="side-user">
+        <span class="avatar side-user-ava" id="sideAvatar">?</span>
+        <span class="side-user-id">
+          <b id="sideName">Signed in</b>
+          <small><span id="sideRole">-</span> · <span id="sideVer" title="">v2.2</span></small>
+        </span>
+        <button class="side-out" data-act="signout" type="button" title="Sign out" aria-label="Sign out">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+        </button>
       </div>
     </div>
   </aside>
