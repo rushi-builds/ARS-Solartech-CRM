@@ -38,13 +38,15 @@ const worker = readFileSync('src/worker.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const appjs = readFileSync('public/app.js', 'utf8');
 const live = readFileSync('src/live.ts', 'utf8');
+const notify = readFileSync('src/notify.ts', 'utf8');
+const workerAll = worker + notify;
 
 /* ── the webhook has two shapes, and picks between them ─────────────────── */
 console.log('\nthe webhook');
-ok(/'@type': 'MessageCard'/.test(worker), 'a Teams webhook gets a MessageCard');
-ok(/const isTeams = /.test(worker) && /webhook\\.office\\.com/.test(worker), 'and is recognised by its host');
-ok(/channel: n\.channel,\r?\n\s+to: n\.target,/.test(worker), 'every other gateway keeps the plain contract');
-ok(/if \(!webhookUrl\) throw new Error\('Webhook URL is not set'\)/.test(worker), 'with no URL the send fails loudly');
+ok(/'@type': 'MessageCard'/.test(workerAll), 'a Teams webhook gets a MessageCard');
+ok(/const isTeams = /.test(workerAll) && /webhook\\.office\\.com/.test(workerAll), 'and is recognised by its host');
+ok(/channel: n\.channel,\r?\n\s+to: n\.target,/.test(workerAll), 'every other gateway keeps the plain contract');
+ok(/if \(!webhookUrl\) throw new Error\('Webhook URL is not set'\)/.test(workerAll), 'with no URL the send fails loudly');
 
 /* ── the challan's own words, once each ─────────────────────────────────── */
 console.log('\nthe challan');
@@ -92,12 +94,12 @@ ok(/StandardFonts\.Helvetica/.test(docpdf) && /falling back to the standard face
 // request-state hazard smoke:request-state forbids (request A writes it,
 // request B reads it). It is said where the send fails, in the outbox row the
 // shop actually reads, together with the command that ends it.
-const hintUses = (worker.match(/secretHint\('/g) || []).length;
+const hintUses = ((worker + notify).match(/secretHint\('/g) || []).length;
 ok(hintUses >= 4, 'a missing secret names the command that sets it', `${hintUses} call sites`);
 ok(/const secretHint = \(\.\.\.keys: string\[\]\): string =>/.test(mailSend), 'and it is a pure string, not remembered state');
 ok(!/let configChecked/.test(worker), 'nothing is cached between requests');
 for (const key of ['RESEND_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID']) {
-  ok(worker.includes(`secretHint('${key}'`) || worker.includes(`, '${key}'`), `and ${key} is named in it`);
+  ok(workerAll.includes(`secretHint('${key}'`) || workerAll.includes(`, '${key}'`), `and ${key} is named in it`);
 }
 ok(docs.includes('wrangler secret put RESEND_API_KEY'), 'the document send says it too');
 
