@@ -256,7 +256,7 @@ try {
     // from exactly those accounts. One of these two used to be narrower than the
     // other, which is how a Save can look applied and be dropped.
     const app = readFileSync('public/app.js', 'utf8');
-    const workerSrc = readFileSync('src/worker.ts', 'utf8');
+    const workerSrc = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-misc.ts', 'utf8');
     const dbSrc = readFileSync('src/db.ts', 'utf8');
     // Access control is the Admin login's - not an owner's by role, not a
     // department's by name. An owner only sees it once an admin ticks Users for
