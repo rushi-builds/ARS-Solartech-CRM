@@ -10,8 +10,8 @@
  *   · no photo → initials, and no <img> anywhere to 404;
  *   · a photo → an <img> with `?v=<photo_at>` in the account card and the top
  *     bar, so a new picture is a new URL and an old one stays cached;
- *   · choosing a file shrinks it in the browser and previews it, but nothing is
- *     sent until Save - Cancel must not upload the wrong photo;
+ *   · choosing a file opens the crop card; Use photo previews the crop, but
+ *     nothing is sent until Save - Cancel must not upload the wrong photo;
  *   · Remove sends an explicit null, which is how the server is told to delete
  *     the bytes rather than keep them with the avatar hidden.
  */
@@ -64,12 +64,12 @@ async function buildPage(bootstrap) {
   window.URL.createObjectURL = () => 'blob:face';
   window.URL.revokeObjectURL = () => {};
   // jsdom has no image decoder and no canvas. The dialog is tested for what it
-  // does with the result of the shrink, so both are stubbed to behave: an image
-  // that loads, and a canvas that answers with a data URL.
+  // does with the crop result, so both are stubbed to behave: an image that
+  // loads, and a canvas that answers with a data URL.
   window.Image = class {
-    set src(_v) { this.width = 800; this.height = 600; setTimeout(() => this.onload && this.onload(), 0); }
+    set src(_v) { this.naturalWidth = 800; this.naturalHeight = 600; this.width = 800; this.height = 600; setTimeout(() => this.onload && this.onload(), 0); }
   };
-  window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+  window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {}, fillRect() {} });
   window.HTMLCanvasElement.prototype.toDataURL = () => SHRUNK;
   window.fetch = async (path, opts = {}) => {
     const url = String(path);
@@ -159,9 +159,15 @@ console.log('\npicking a file previews it, and Save is what sends it');
 
   pick(window, doc.querySelector('#photoInput'));
   await wait(200);
-    const prev = doc.querySelector('#photoPreview img');
-  ok(!!prev, 'choosing a file previews it at once');
-  ok(prev && prev.getAttribute('src') === SHRUNK, 'as the shrunk picture the browser made');
+  // The picture does not land silently any more: a crop card opens first and
+  // the preview is that crop, so what is saved is what was framed.
+  ok(!!doc.querySelector('.photo-crop .pc-use'), 'choosing a file opens the crop card');
+  ok(!doc.querySelector('#photoPreview img'), 'and nothing is previewed before Use photo');
+  doc.querySelector('.photo-crop .pc-use').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  const prev = doc.querySelector('#photoPreview img');
+  ok(!!prev, 'Use photo previews it at once');
+  ok(prev && prev.getAttribute('src') === SHRUNK, 'as the cropped picture the browser made');
   ok(!doc.querySelector('[data-act="clear-photo"]').hidden, 'Remove appears');
   ok(!sent.some((r) => r.url.includes('/api/me')), 'and nothing has been uploaded yet');
 

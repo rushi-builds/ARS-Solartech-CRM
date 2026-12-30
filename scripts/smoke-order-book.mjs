@@ -203,6 +203,15 @@ console.log('\nthe Closed filter holds done work, including what waits for appro
   const rows = [...closedBook.querySelectorAll('tbody tr')];
   ok(rows.length === 1 && /ARS-2627-004/.test(rows[0].textContent), 'a completed order still marked open is in Closed', rows.map((r) => r.dataset.id).join(','));
   ok(/approval pending/.test(rows[0].querySelector('[data-label="Status"]').textContent), 'and says approval pending under its status');
+  // The account that may sign off does not have to open the order to find the
+  // button: it sits on the row, where the pending line reads.
+  window.eval(`S.d.capabilities.approve = true`);
+  const approveBook = window.document.createElement('div');
+  approveBook.innerHTML = window.eval('viewOrders()');
+  const approveBtn = approveBook.querySelector('[data-act="approve-order"]');
+  ok(!!approveBtn && approveBtn.dataset.id === 'ARS-2627-004' && /Approve/.test(approveBtn.textContent),
+    'and the account that signs off gets the Approve button right there', approveBtn && approveBtn.dataset.id);
+  window.eval(`S.d.capabilities.approve = false`);
   window.eval("S.status = 'open'");
   const openBook = window.document.createElement('div');
   openBook.innerHTML = window.eval('viewOrders()');

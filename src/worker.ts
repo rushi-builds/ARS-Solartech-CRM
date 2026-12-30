@@ -5531,7 +5531,7 @@ app.patch('/api/me', async (c) => {
       return c.json({ error: 'bad_photo', message: 'That is not a picture ARS can show - use a JPG, PNG or WebP' }, 400);
     }
     if (raw.length > PHOTO_MAX_CHARS) {
-      return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
+      return c.json({ error: 'photo_too_big', message: 'That photo is too large. Crop it smaller and try again.' }, 400);
     }
     photoSet = raw || null;
   }

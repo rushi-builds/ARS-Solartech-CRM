@@ -4632,6 +4632,9 @@ function orderNo(o) {
 }
 
 function orderRow(o) {
+  // Final approval, right where "approval pending" reads: one tap here signs
+  // the order off without opening it. The Worker still enforces the approve
+  // cap and the all-stages-done rule - the button only shows to holders.
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
   // `data-label` is what the row calls each cell when the table folds into cards
@@ -4652,7 +4655,11 @@ function orderRow(o) {
     <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num" data-label="Buffer">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o) ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
+    <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o)
+      ? (cap('approve')
+        ? `<button type="button" class="btn primary small ob-approve" data-act="approve-order" data-id="${esc(o.id)}" title="Give final approval">Approve</button>`
+        : '<small class="sub-line">approval pending</small>')
+      : ''}${lateProductionTag(o)}</td>
   </tr>`;
 }
 
@@ -5779,6 +5786,29 @@ function openDrawer(id, silent) {
   // Worker refuses the write either way; this keeps the promise the role makes.
   const writable = canWriteBook();
 
+  // Final approval at the top of the drawer, above the notes: when every
+  // department has finished, this is the one thing left to do on the order,
+  // and it should be the first card the eye lands on - not a block buried
+  // below the conversation that took scrolling to find.
+  const finalApprovalHtml = o.live.rag === 'CLOSED'
+    ? (o.approval === 'approved'
+      ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
+           <b>Final approval given</b>
+           <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
+         </div>`
+      : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
+           <b>Waiting for final approval</b>
+           <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
+           <div class="inline" style="margin-top:10px">
+             ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
+               ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
+               : cap('approve')
+                 ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
+                 : '<span class="sub-line">Waiting for an Admin or Manager to approve.</span>'}
+           </div>
+         </div>`)
+    : '';
+
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
   <div class="drawer-panel">
@@ -5800,6 +5830,8 @@ function openDrawer(id, silent) {
         : `<span class="tag" title="${esc(t)}">${esc(t)}</span>`).join('')}
       ${writable ? `<button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>` : ''}
     </div>
+
+    ${finalApprovalHtml}
 
     ${orderSummaryHtml(o)}
 
@@ -5837,25 +5869,6 @@ function openDrawer(id, silent) {
         : ''}</p>
       <div data-notes="${esc(o.id)}">${notesHtml(o.id)}</div>
     </div>
-
-    ${o.live.rag === 'CLOSED'
-      ? (o.approval === 'approved'
-        ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
-             <b>Final approval given</b>
-             <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
-           </div>`
-        : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
-             <b>Waiting for final approval</b>
-             <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
-             <div class="inline" style="margin-top:10px">
-               ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
-                 ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
-                 : cap('approve')
-                   ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
-                   : '<span class="sub-line">Asked from the admin</span>'}
-             </div>
-           </div>`)
-      : ''}
 
     ${tdsCardHtml(o)}
     ${lateChangeBar(o)}
@@ -15381,7 +15394,8 @@ function sopCard(draft) {
  * Everything here degrades: a browser with no canvas throws a message a person
  * can act on instead of silently uploading nothing.
  */
-function shrinkPhoto(file) {
+/** Loads a picked picture for the crop card. Rejects with a readable reason. */
+function loadPhotoFile(file) {
   return new Promise((resolve, reject) => {
     if (!file || !/^image\//.test(String(file.type || ''))) {
       reject(new Error('Pick a picture - JPG, PNG or WebP'));
@@ -15393,33 +15407,128 @@ function shrinkPhoto(file) {
     }
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be read')); };
-    img.onload = () => {
-      try {
-        const size = 176;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('This browser cannot resize a picture - try another one');
-        const side = Math.min(img.width || size, img.height || size);
-        ctx.drawImage(
-          img,
-          Math.max(0, ((img.width || side) - side) / 2),
-          Math.max(0, ((img.height || side) - side) / 2),
-          side, side, 0, 0, size, size,
-        );
-        const out = canvas.toDataURL('image/jpeg', 0.82);
-        if (!out || out.length < 200) throw new Error('That picture could not be read');
-        resolve(out);
-      } catch (e) {
-        reject(e);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('That picture could not be read - try a JPG, PNG or WebP photo'));
     };
+    img.onload = () => resolve({ img, url });
     img.src = url;
   });
+}
+
+/* ── the photo crop card ──────────────────────────────────────────
+ * A picture straight off a phone is a rectangle of whatever the camera
+ * saw; a profile face is a square. Rather than silently centre-cropping
+ * (which cut heads off and read as "the upload failed"), the person sets
+ * the crop themselves: drag the picture inside the square frame, slide to
+ * zoom, and Use photo renders exactly that square. The render steps down
+ * in size and quality until it fits the server's cap, so a good crop of
+ * any size lands - the size check that used to fail noisy photos is gone
+ * from the path. Nothing is uploaded until the dialog's Save, as before.
+ */
+let PHOTO_CROP = null;
+function closePhotoCrop() {
+  if (!PHOTO_CROP) return;
+  PHOTO_CROP.host.remove();
+  try { URL.revokeObjectURL(PHOTO_CROP.url); } catch { /* already gone */ }
+  PHOTO_CROP = null;
+}
+function openPhotoCrop({ img, url }, onDone) {
+  closePhotoCrop();
+  const frame = Math.min(320, Math.max(220, window.innerWidth - 72));
+  const nw = img.naturalWidth || img.width || frame;
+  const nh = img.naturalHeight || img.height || frame;
+  const base = Math.max(frame / nw, frame / nh);
+  const state = { zoom: 1, x: 0, y: 0 };
+  const scale = () => base * state.zoom;
+  const clamp = () => {
+    state.x = Math.min(0, Math.max(frame - nw * scale(), state.x));
+    state.y = Math.min(0, Math.max(frame - nh * scale(), state.y));
+  };
+  state.x = (frame - nw * scale()) / 2;
+  state.y = (frame - nh * scale()) / 2;
+  clamp();
+
+  const host = document.createElement('div');
+  host.className = 'photo-crop-backdrop';
+  host.innerHTML = `
+    <div class="photo-crop" role="dialog" aria-label="Crop photo">
+      <div class="photo-crop-head"><b>Set your photo</b><span>Move the picture, zoom to fit the frame.</span></div>
+      <div class="photo-crop-frame" style="width:${frame}px;height:${frame}px"><img alt="" draggable="false" /></div>
+      <div class="photo-crop-zoom">
+        <span aria-hidden="true">−</span>
+        <input type="range" min="100" max="320" value="100" step="1" aria-label="Zoom" />
+        <span aria-hidden="true">+</span>
+      </div>
+      <div class="photo-crop-actions">
+        <button type="button" class="btn ghost small pc-cancel">Cancel</button>
+        <button type="button" class="btn primary small pc-use">Use photo</button>
+      </div>
+    </div>`;
+  document.body.appendChild(host);
+  PHOTO_CROP = { host, url };
+  const pic = host.querySelector('img');
+  pic.src = url;
+  const paint = () => {
+    clamp();
+    pic.style.width = `${nw * scale()}px`;
+    pic.style.height = `${nh * scale()}px`;
+    pic.style.left = `${state.x}px`;
+    pic.style.top = `${state.y}px`;
+  };
+  paint();
+
+  const frameEl = host.querySelector('.photo-crop-frame');
+  frameEl.addEventListener('pointerdown', (ev) => {
+    try { frameEl.setPointerCapture(ev.pointerId); } catch { /* already released */ }
+    const sx = ev.clientX - state.x, sy = ev.clientY - state.y;
+    const mv = (e) => { state.x = e.clientX - sx; state.y = e.clientY - sy; paint(); };
+    const up = () => {
+      frameEl.removeEventListener('pointermove', mv);
+      frameEl.removeEventListener('pointerup', up);
+    };
+    frameEl.addEventListener('pointermove', mv);
+    frameEl.addEventListener('pointerup', up);
+    ev.preventDefault();
+  });
+  const zoom = host.querySelector('input[type="range"]');
+  zoom.addEventListener('input', () => {
+    // Zoom around the frame's centre, so the picture does not jump away.
+    const c = frame / 2;
+    const px = (c - state.x) / scale(), py = (c - state.y) / scale();
+    state.zoom = Number(zoom.value) / 100;
+    state.x = c - px * scale();
+    state.y = c - py * scale();
+    paint();
+  });
+
+  const renderCrop = () => {
+    const sc = scale();
+    const sx = -state.x / sc, sy = -state.y / sc;
+    const sw = frame / sc, sh = frame / sc;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    // White first: a transparent PNG becomes a white-backed face, not black.
+    for (const [size, q] of [[512, 0.85], [512, 0.7], [384, 0.72], [256, 0.7], [176, 0.65]]) {
+      canvas.width = size;
+      canvas.height = size;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
+      const out = canvas.toDataURL('image/jpeg', q);
+      if (out && out.length <= 115_000) return out;
+    }
+    return canvas.toDataURL('image/jpeg', 0.6);
+  };
+  const finish = (keep) => {
+    const out = keep ? renderCrop() : null;
+    closePhotoCrop();
+    if (keep && out) onDone(out);
+  };
+  host.querySelector('.pc-use').addEventListener('click', () => finish(true));
+  host.querySelector('.pc-cancel').addEventListener('click', () => finish(false));
+  host.addEventListener('pointerdown', (ev) => { if (ev.target === host) finish(false); });
 }
 
 /**
@@ -16213,7 +16322,7 @@ function editPersonModal(u) {
     ? `<div class="photo-acts">
         <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
         <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-        <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
+        <small class="sub-line">You set the crop - drag and zoom it to fit.</small>
       </div>
       <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
@@ -28713,15 +28822,20 @@ document.addEventListener('change', async (ev) => {
   if (!input) return;
   const file = input.files && input.files[0];
   if (!file) return;
+  // Clear the input now that the file is held, so picking the same picture
+  // again (after a Cancel, say) still fires this handler.
+  try { input.value = ''; } catch { /* older engines */ }
   try {
-    const url = await shrinkPhoto(file);
-    S.photoDraft = url;
-    const prev = document.getElementById('photoPreview');
-    if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(url)}" alt="" />`;
-    const rm = document.querySelector('[data-act="clear-photo"]');
-    if (rm) rm.hidden = false;
-    const pick = document.querySelector('[data-act="pick-photo"]');
-    if (pick) pick.textContent = 'Change photo';
+    const loaded = await loadPhotoFile(file);
+    openPhotoCrop(loaded, (dataUrl) => {
+      S.photoDraft = dataUrl;
+      const prev = document.getElementById('photoPreview');
+      if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(dataUrl)}" alt="" />`;
+      const rm = document.querySelector('[data-act="clear-photo"]');
+      if (rm) rm.hidden = false;
+      const pick = document.querySelector('[data-act="pick-photo"]');
+      if (pick) pick.textContent = 'Change photo';
+    });
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');
   }
@@ -28733,6 +28847,7 @@ document.addEventListener('keydown', (ev) => {
     // An open colour card answers Escape the way Cancel does: the pick it
     // was showing goes away, the saved draft stands.
     if (AVA_PICK) closeAvaPicker();
+    if (PHOTO_CROP) closePhotoCrop();
   }
 });
 
