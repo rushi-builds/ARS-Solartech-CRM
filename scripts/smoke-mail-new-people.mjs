@@ -94,7 +94,8 @@ console.log('leadership is unchanged');
 
 console.log('a first mail is never skipped');
 const worker = readFileSync('src/worker.ts', 'utf8');
-ok(/async function mailEverSent\(/.test(worker), 'the worker can ask "has this person ever had a mail?"');
+const mailSend = readFileSync('src/mail-send.ts', 'utf8');
+ok(/async function mailEverSent\(/.test(mailSend), 'the worker can ask "has this person ever had a mail?"');
 ok(/await mailEverSent\(db, u\.sub\)/.test(worker), 'and runDigest asks before skipping somebody');
 {
   const loop = worker.slice(worker.indexOf('for (const u of active)'), worker.indexOf('out.quiet = quiet.length'));

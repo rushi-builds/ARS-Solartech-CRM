@@ -35,6 +35,7 @@ const ok = (cond, label, extra = '') => {
 const docpdf = readFileSync('src/docpdf.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const appjs = readFileSync('public/app.js', 'utf8');
 const live = readFileSync('src/live.ts', 'utf8');
 
@@ -93,7 +94,7 @@ ok(/StandardFonts\.Helvetica/.test(docpdf) && /falling back to the standard face
 // shop actually reads, together with the command that ends it.
 const hintUses = (worker.match(/secretHint\('/g) || []).length;
 ok(hintUses >= 4, 'a missing secret names the command that sets it', `${hintUses} call sites`);
-ok(/const secretHint = \(\.\.\.keys: string\[\]\): string =>/.test(worker), 'and it is a pure string, not remembered state');
+ok(/const secretHint = \(\.\.\.keys: string\[\]\): string =>/.test(mailSend), 'and it is a pure string, not remembered state');
 ok(!/let configChecked/.test(worker), 'nothing is cached between requests');
 for (const key of ['RESEND_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID']) {
   ok(worker.includes(`secretHint('${key}'`) || worker.includes(`, '${key}'`), `and ${key} is named in it`);
