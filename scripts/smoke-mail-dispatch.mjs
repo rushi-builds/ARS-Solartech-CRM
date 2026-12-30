@@ -82,7 +82,9 @@ ok(/reply_to: replyTo,/.test(workerAll), 'every send carries it');
 console.log('\nthe limits are real');
 ok(/if \(!opts\.bypassLimit && kind === 'alert' && settings\.notify\.mailLimit > 0/.test(workerAll),
   'the daily ceiling applies to alerts');
-ok(/reserved/.test(workerAll), 'and always leaves a slot for the briefing');
+ok(/kind === 'alert' && settings\.notify\.mailLimit > 0/.test(mailSend)
+  && !/kind === 'digest' && settings\.notify\.mailLimit/.test(mailSend),
+  'and the briefing itself is never held by the ceiling, only alerts are');
 ok(/if \(!settings\.notify\.email\) return fail\('email channel is off'\)/.test(workerAll),
   'the master switch stops every send');
 // The weekday grid and a declared holiday are one decision now, owned by
