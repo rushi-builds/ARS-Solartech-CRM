@@ -1550,6 +1550,26 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
            )`,
         )
         .run();
+      // A counter table created by older code keeps its old shape:
+      // CREATE IF NOT EXISTS will not add the columns later versions
+      // rely on, and the trigger batch below writes updated_at on every
+      // change - so a missing column wedges the repair itself (the
+      // batch throws, every request retries, every request throws).
+      // Add only what is actually missing, checked against the pragma
+      // the same way the column loop below works.
+      try {
+        const have = (await existingColumns(db))?.get('revision') || new Set<string>();
+        // Only the two columns this step and the triggers write. The version
+        // and audit-head columns are the column loop's job below, after the
+        // batch - they are not needed to get the repair unstuck.
+        for (const [col, ddl] of [
+          ['n', 'ALTER TABLE revision ADD COLUMN n INTEGER NOT NULL DEFAULT 0'],
+          ['updated_at', 'ALTER TABLE revision ADD COLUMN updated_at TEXT'],
+        ] as const) {
+          if (have.has(col)) continue;
+          try { await db.prepare(ddl).run(); } catch { /* raced, or a shape this runtime will not change */ }
+        }
+      } catch { /* pragma unavailable: the insert below reports it if it matters */ }
       await db.prepare(`INSERT OR IGNORE INTO revision (id, n, updated_at) VALUES (1, 0, datetime('now'))`).run();
     } catch (e) {
       console.error('revision counter could not be created', e);
