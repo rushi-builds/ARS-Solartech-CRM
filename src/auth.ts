@@ -632,3 +632,15 @@ export async function sendWelcome(
   }).catch(() => {});
   return { ...r, mode: withPassword ? 'password' : 'code', ...(code ? { code } : {}) };
 }
+
+// ------------------------------------------------------- appended from worker.ts (split slice 9)
+export function noteLoginFail(keys: string[]) {
+  const now = Date.now();
+  if (LOGIN_FAILS.size > 5000) LOGIN_FAILS.clear();       // keep memory bounded
+  for (const k of keys) {
+    const rec = LOGIN_FAILS.get(k);
+    if (!rec || (rec.until && rec.until <= now)) LOGIN_FAILS.set(k, { n: 1, until: now + LOGIN_WINDOW_MS });
+    else rec.n += 1;
+  }
+}
+

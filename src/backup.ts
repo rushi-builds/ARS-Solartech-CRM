@@ -19,6 +19,7 @@
  */
 
 /** Bytes of a store-only ZIP, in the order the central directory needs them. */
+
 export function zipStore(files: Array<{ name: string; body: Uint8Array }>): Uint8Array {
   const enc = new TextEncoder();
   const now = new Date();
@@ -127,3 +128,78 @@ export function csvOf(rows: Array<Record<string, unknown>>): string {
   for (const r of rows) lines.push(cols.map((k) => cell(r[k])).join(','));
   return lines.join('\r\n') + '\r\n';
 }
+
+// ------------------------------------------------------- appended from worker.ts (split slice 9)
+// ---------------------------------------------------------------- backup
+/**
+ * Every table, as one file, for the person responsible for the workspace.
+ *
+ * The passwords never travel (a hash in a file somebody mails is a permanent
+ * offline target, and a restore gives accounts a new password anyway), and
+ * neither do the uploaded photographs and drawings - those are bytes measured in
+ * megabytes each, they already live in the Drive folder, and the manifest below
+ * names every one of them so nothing is invisible.
+ */
+/**
+ * Every table a restore would need to put the workspace back.
+ *
+ * This list is the one place a new feature can quietly lose data: a table that
+ * is not here is not backed up, and nothing says so until somebody restores
+ * after a bad day and finds the quotations gone. Phase 2 through 6 added six
+ * tables - the bill of material, the lorry manifests, the money, the quotations,
+ * the job work - and none of them were in this list, so a "full backup" was
+ * missing everything the shop had done since.
+ *
+ * A smoke reads this against the schema: every table except the ones that are
+ * deliberately not carried (sessions, caches, throttle counters) must appear.
+ */
+export const BACKUP_TABLES = [
+  'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
+  'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
+  'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
+  'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
+  // Derived audit summaries are plain tables, so the exhaustive backup contract
+  // carries them too. The FTS virtual table is intentionally excluded.
+  'event_facets', 'order_activity',
+  'doc_links', 'user_likes', 'notification_reads', 'profile_usage', 'profile_usage_seconds',
+  // The bill of material: the configurations the design floor maintains, and the
+  // sheet as it was sold on each order.
+  'bom_configs', 'bom_config_lines', 'order_bom',
+  // What each lorry carried. A dispatch restores as a number without this.
+  'dispatch_lines',
+  // Money received, and the terms it was promised on.
+  'payments',
+  // The quotations and the paper they became.
+  'quotes', 'quote_lines',
+  // The work that left the gate.
+  'outside_jobs',
+  // Work asked for and not yet done. Not a cache: a request somebody made that
+  // the next person has to answer.
+  'stage_requests',
+  // The sales desk: the enquiries themselves, the story of how each one moved,
+  // and the numbers the shop is held to. Lose these and the win rate, the
+  // funnel and the reason last quarter was bad all go with them.
+  'leads', 'lead_touches', 'sales_targets', 'lead_numbers',
+  // Where those enquiries come from. The table carries the channels' keys, and a
+  // restore without it leaves six switched-off channels whose senders are still
+  // posting into an endpoint that now refuses them - so it travels with the rest.
+  // The intake log travels too: it is the only record of what a channel sent
+  // that could not be read.
+  'sales_connections', 'sales_intake',
+  // The bytes of a file. `attachments` without these restores an index of
+  // filenames pointing at nothing.
+  'attachment_chunks',
+];
+
+// Columns that must not leave the server, per table. `photo` is a data URL the
+// profile card draws - a megabyte of base64 that no restore needs.
+export const BACKUP_HIDDEN: Record<string, string[]> = {
+  users: ['pass_hash', 'photo'],
+  notifications: ['html'],
+  // A channel's key is a credential: it lets whoever holds it write enquiries
+  // into the desk. A backup file gets mailed around, so the key does not travel
+  // in it. A restored channel comes back switched on with no key, which the
+  // intake log says plainly, and the shop pastes the key once.
+  sales_connections: ['secret'],
+};
+

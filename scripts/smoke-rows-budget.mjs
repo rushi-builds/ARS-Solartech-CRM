@@ -203,7 +203,7 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
     'per-order activity is maintained on insert');
   ok(/CREATE VIRTUAL TABLE IF NOT EXISTS events_fts[\s\S]*tokenize='trigram'/.test(schema),
     'trigram FTS is configured for literal substring search');
-  ok(!/events_fts/.test((readFileSync('src/worker.ts', 'utf8').match(/const BACKUP_TABLES = \[([\s\S]*?)\];/) || [])[1] || ''),
+  ok(!/events_fts/.test((readFileSync('src/backup.ts', 'utf8').match(/const BACKUP_TABLES = \[([\s\S]*?)\];/) || [])[1] || ''),
     'the FTS virtual table is excluded from D1 backup/export');
 }
 

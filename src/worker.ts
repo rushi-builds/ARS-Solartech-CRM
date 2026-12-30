@@ -13,7 +13,7 @@ import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
 // DDL is a single batch of IF NOT EXISTS statements.
 const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);
 import { chatContext, roughTokens, type ChatFacts } from './ai-context';
-import { LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, LOGIN_WINDOW_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, otpauthUrl, passwordProblem, passwordScore, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword } from './auth';
+import { LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, otpauthUrl, passwordProblem, passwordScore, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword } from './auth';
 import { floorAssignmentGrant, designDelegationGrant, mayAssignStage, stageRequestFrom, isEligibleStageAssignee, openSalesHandover, tellDesignTeam, tellDesignFloor, openDesignAlreadyDone, resolveStageTeam, orderStatusStopsWorkflow, orderIsClosedOrComplete, rejectClosedOrderAction, workflowOrderForAction, closedWorkflowOrderIds, tellApprovers, answerStageRequest, nextDeptForOrder, assignForStage, handoffAlert, withReviewRights, tickDrawingApproval } from './assign';
 import { checkLogin, clearLoginFailures, noteLoginFailure, throttleMessage } from './throttle';
 import { buildDigest, buildEventMail, buildWelcomeMail, WELCOME_WORDS, type EventItem } from './mail';
@@ -50,6 +50,12 @@ import { siteOrigin, mailOrigin, runDigest, alertSweepDue, markAlertSwept, event
 import { rosterFrom, deptRoster, headsFrom, escalations, derivedData } from './roster';
 import type { Escalation } from './roster';
 import { nudgeLive, revisionToken, receipt } from './receipt';
+import { PHOTO_MAX_CHARS, instagramHandle, linkedinHandle, customUrlValue, teamsHandle, resolveUserRef } from './profile';
+import { noteLoginFail } from './auth';
+import { nowISO } from './helpers';
+import { flagLateChange } from './assign';
+import { BACKUP_TABLES, BACKUP_HIDDEN } from './backup';
+import { MAX_FILE, D1_FALLBACK_MAX, D1_FILE_LIMIT, CHUNK_BYTES, safeName, archiveOcRef, archiveLabel, archiveOriginalName } from './files';
 import { jsonBody, guard, guardWrite } from './http-helpers';
 import { salesDenied, salesAct, resolveOrderOwner, shopRatePerKwp, resolveShopRatePerKwp, leadView, targetBoard, touchKindLabel, connectionView, tenDigits, LEAD_FORM_FIELDS, staleLead, CLOCK, isRealDay, followLead } from './sales';
 import { outsideView } from './outside';
@@ -271,16 +277,6 @@ app.post('/api/auth/setup', async (c) => {
   return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
 });
 
-
-function noteLoginFail(keys: string[]) {
-  const now = Date.now();
-  if (LOGIN_FAILS.size > 5000) LOGIN_FAILS.clear();       // keep memory bounded
-  for (const k of keys) {
-    const rec = LOGIN_FAILS.get(k);
-    if (!rec || (rec.until && rec.until <= now)) LOGIN_FAILS.set(k, { n: 1, until: now + LOGIN_WINDOW_MS });
-    else rec.n += 1;
-  }
-}
 
 function clearLoginFails(keys: string[]) {
   for (const k of keys) LOGIN_FAILS.delete(k);
@@ -614,17 +610,6 @@ app.post('/api/auth/logout', async (c) => {
 });
 
 
-/**
- * How big a profile photo may be, in the characters a data URL takes.
- *
- * 60,000 characters is roughly 44 KB of image: a 176-pixel square JPEG lands at
- * a tenth of that, so this is the cap for "somebody bypassed the browser-side
- * resize", not for a good photo. D1 rows max out at 1 MB, and forty people at
- * this ceiling would be a third of it - a number no avatar should reach.
- */
-const PHOTO_MAX_CHARS = 60_000;
-
-
 /** Six digits, from the platform's own CSPRNG (never Math.random). */
 
 
@@ -852,80 +837,6 @@ app.use('/api/*', async (c, next) => {
   }
   await next();
 });
-
-
-const nowISO = (): string => new Date().toISOString();
-
-
-/**
- * A social handle, reduced to the bare name.
- *
- * An admin will paste whichever form their phone gave them - `@ars_solartech`,
- * `instagram.com/ars_solartech/` or the full URL with tracking junk on the end.
- * All three mean the same account, so all three are stored the same way and the
- * card can build one link.
- */
-const socialHandle = (v: string | null, hostPattern: RegExp): string | null => {
-  const raw = String(v || '').trim();
-  if (!raw) return null;
-  const tail = raw.replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '');
-  const parts = tail.split(/[?#]/)[0].split('/').filter(Boolean);
-  let handle = hostPattern.test(parts[0] || '') ? (parts[1] || '') : (parts[0] || '');
-  // linkedin.com/in/name and linkedin.com/company/name: the segment after the
-  // host is the kind of page, not the name.
-  if (/^(in|pub|company|school|showcase)$/i.test(handle) && parts[2]) handle = parts[2];
-  const clean = handle.replace(/^@+/, '').replace(/[^A-Za-z0-9._-]/g, '');
-  return clean ? clean.slice(0, 60) : null;
-};
-const instagramHandle = (v: string | null) => socialHandle(v, /instagram\.com$/i);
-const linkedinHandle = (v: string | null) => socialHandle(v, /linkedin\.com$/i);
-/**
- * A free link a person owns.
- *
- * "example.com" and "https://example.com/page?x=1" are both what somebody
- * types, and only the second is a URL. A scheme-less value gets https, and
- * anything that does not look like a host is refused rather than stored as a
- * link that goes nowhere.
- */
-const customUrlValue = (v: string | null): string | null => {
-  const raw = String(v ?? '').trim();
-  if (!raw) return null;
-  if (/^https?:\/\//i.test(raw)) return raw.slice(0, 300);
-  if (/^[\w-]+(\.[\w-]+)+(\/|$)/.test(raw)) return ('https://' + raw).slice(0, 300);
-  return null;
-};
-const teamsHandle = (v: string | null): string | null => {
-  const raw = String(v || '').trim();
-  if (!raw) return null;
-  if (/^https?:\/\//i.test(raw)) return raw.slice(0, 300);
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(raw)}`;
-  // A bare handle is turned into a chat link with the people who should be in it.
-  return `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(raw)}`;
-};
-
-
-/**
- * A person the assistant named, resolved to an account.
- *
- * A model writes "Rushikesh" or an email, not always a sub. Trusting it to send
- * the right opaque id is how a confident answer became "Pick an active account";
- * a unique match on the id, the email, the full name or one word of it is enough,
- * and anything ambiguous is refused instead of guessed.
- */
-async function resolveUserRef(db: D1Database, ref: unknown): Promise<User | null> {
-  const raw = String(ref || '').trim();
-  if (!raw) return null;
-  const bySub = await getUser(db, raw);
-  if (bySub) return bySub;
-  const all = await listUsers(db);
-  const key = raw.toLowerCase();
-  const exact = all.filter((u) => String(u.email || '').toLowerCase() === key
-    || String(u.name || '').toLowerCase() === key);
-  const hits = exact.length
-    ? exact
-    : all.filter((u) => String(u.name || '').toLowerCase().split(/\s+/).includes(key));
-  return hits.length === 1 ? hits[0] : null;
-}
 
 
 async function nextId(db: D1Database, prefix: string, table: 'orders' | 'dispatches'): Promise<string> {
@@ -2192,49 +2103,6 @@ app.post('/api/orders/:id/tds/changes', async (c) => {
   return c.json({ ok: true, ...await receipt(c) });
 });
 
-/**
- * A design change that lands after Production has started is a different
- * problem from one that lands before it: the shed is already cutting. The ask
- * is recorded on the order, Production is alerted, and the decision - pause
- * for the change or continue and apply it ahead - is theirs to give.
- */
-async function flagLateChange(c: any, id: string, stage: string, note: string, by: User) {
-  try {
-    const ps = await c.env.DB
-      .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'ps'")
-      .bind(id).first();
-    if (!ps?.actual_date) return; // production has not started - an ordinary change
-    const order = await c.env.DB.prepare('SELECT late_change FROM orders WHERE id = ?').bind(id).first();
-    let current: any = null;
-    try { current = order?.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
-    if (current && current.state === 'pending') return; // already awaiting Production's answer
-    const entry = {
-      state: 'pending', stage, note: String(note).slice(0, 400),
-      by: by.sub, by_name: by.name || by.email || null, at: nowISO(),
-    };
-    await c.env.DB.prepare('UPDATE orders SET late_change = ? WHERE id = ?')
-      .bind(JSON.stringify(entry), id).run();
-    await logEvent(c.env.DB, { sub: by.sub, name: by.name }, 'order', id, 'late_change',
-      `Design changed after Production started (${stage === 'apr' ? 'Design approval' : 'Design'}): ${String(note).slice(0, 200)}`);
-    const settings = await getSettings(c.env.DB);
-    const people = await listUsers(c.env.DB);
-    const custom = (settings.accessCustom || []).map((d) => d.key);
-    for (const p of people) {
-      if (!p.active || p.sub === by.sub) continue;
-      const caps = capabilities(p, settings.access, settings.accessPeople, custom, settings.accessDept, settings.accessGrants);
-      if (!caps.ps) continue;
-      await raiseAlert(c.env.DB, {
-        sub: p.sub, orderId: id, kind: 'late_change', stage: 'ps',
-        title: `Design changed after Production started`,
-        body: `${id} - ${String(note).slice(0, 180)} Decide: pause for the change, or continue and apply it ahead.`,
-      });
-      if (!mailSilent(settings, p)) {
-        await notifyUser(c, p, 'Late design change - decision needed',
-          `${id} - ${String(note).slice(0, 200)} Production has to decide: stop for the change, or continue and apply it ahead.`, id).catch(() => {});
-      }
-    }
-  } catch { /* never fatal to the change request itself */ }
-}
 
 /** Production's answer on a late change: pause for it, or continue. */
 app.post('/api/orders/:id/late-change/decision', async (c) => {
@@ -6077,78 +5945,6 @@ async function mailCountByPrefix(db: D1Database, sub: string, day: string, prefi
 }
 
 
-// ---------------------------------------------------------------- backup
-/**
- * Every table, as one file, for the person responsible for the workspace.
- *
- * The passwords never travel (a hash in a file somebody mails is a permanent
- * offline target, and a restore gives accounts a new password anyway), and
- * neither do the uploaded photographs and drawings - those are bytes measured in
- * megabytes each, they already live in the Drive folder, and the manifest below
- * names every one of them so nothing is invisible.
- */
-/**
- * Every table a restore would need to put the workspace back.
- *
- * This list is the one place a new feature can quietly lose data: a table that
- * is not here is not backed up, and nothing says so until somebody restores
- * after a bad day and finds the quotations gone. Phase 2 through 6 added six
- * tables - the bill of material, the lorry manifests, the money, the quotations,
- * the job work - and none of them were in this list, so a "full backup" was
- * missing everything the shop had done since.
- *
- * A smoke reads this against the schema: every table except the ones that are
- * deliberately not carried (sessions, caches, throttle counters) must appear.
- */
-const BACKUP_TABLES = [
-  'users', 'settings', 'stakeholders', 'customers', 'orders', 'order_stages',
-  'dispatches', 'dept_people', 'access_requests', 'events', 'qc_checks',
-  'notifications', 'order_notes', 'order_tags', 'attachments', 'saved_views',
-  'alerts', 'mail_log', 'dispatch_logs', 'notice_used', 'doc_edits', 'doc_sends',
-  // Derived audit summaries are plain tables, so the exhaustive backup contract
-  // carries them too. The FTS virtual table is intentionally excluded.
-  'event_facets', 'order_activity',
-  'doc_links', 'user_likes', 'notification_reads', 'profile_usage', 'profile_usage_seconds',
-  // The bill of material: the configurations the design floor maintains, and the
-  // sheet as it was sold on each order.
-  'bom_configs', 'bom_config_lines', 'order_bom',
-  // What each lorry carried. A dispatch restores as a number without this.
-  'dispatch_lines',
-  // Money received, and the terms it was promised on.
-  'payments',
-  // The quotations and the paper they became.
-  'quotes', 'quote_lines',
-  // The work that left the gate.
-  'outside_jobs',
-  // Work asked for and not yet done. Not a cache: a request somebody made that
-  // the next person has to answer.
-  'stage_requests',
-  // The sales desk: the enquiries themselves, the story of how each one moved,
-  // and the numbers the shop is held to. Lose these and the win rate, the
-  // funnel and the reason last quarter was bad all go with them.
-  'leads', 'lead_touches', 'sales_targets', 'lead_numbers',
-  // Where those enquiries come from. The table carries the channels' keys, and a
-  // restore without it leaves six switched-off channels whose senders are still
-  // posting into an endpoint that now refuses them - so it travels with the rest.
-  // The intake log travels too: it is the only record of what a channel sent
-  // that could not be read.
-  'sales_connections', 'sales_intake',
-  // The bytes of a file. `attachments` without these restores an index of
-  // filenames pointing at nothing.
-  'attachment_chunks',
-];
-// Columns that must not leave the server, per table. `photo` is a data URL the
-// profile card draws - a megabyte of base64 that no restore needs.
-const BACKUP_HIDDEN: Record<string, string[]> = {
-  users: ['pass_hash', 'photo'],
-  notifications: ['html'],
-  // A channel's key is a credential: it lets whoever holds it write enquiries
-  // into the desk. A backup file gets mailed around, so the key does not travel
-  // in it. A restored channel comes back switched on with no key, which the
-  // intake log says plainly, and the shop pastes the key once.
-  sales_connections: ['secret'],
-};
-
 /** Hex SHA-256 of a file body, for the manifest inside a backup. */
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
@@ -7919,59 +7715,13 @@ app.delete('/api/notifications/:id', async (c) => {
   return c.json({ ok: true, removed, ...await receipt(c) });
 });
 
-// ---------------------------------------------------------------- attachments
-// 10 MB per file. With the archive configured nothing lands in D1 at all, so
-// this is the bridge's ceiling and not the database's: a scanned 2-sheet set is
-// 2-4 MB, a heavy CAD export 8-10 MB.
-const MAX_FILE = 10 * 1024 * 1024;
-// The local stop-gap. If the archive is unreachable, a file up to this size is
-// still accepted into D1 (in pieces when it needs them) rather than turned away;
-// past it the upload is refused, because D1 is a database and not a file server.
-const D1_FALLBACK_MAX = 5 * 1024 * 1024;
-// A row can hold about 2 MB, so anything past this is stored in pieces - see
-// `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
-// MAX_FILE either way.
-const D1_FILE_LIMIT = 1024 * 1024;
-/** Raw bytes per piece: base64 inflates by a third, so ~300 KB of text a row. */
-const CHUNK_BYTES = 224 * 1024;
 
-function safeName(name: string): string {
-  const clean = String(name || 'file')
-    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  // Keep the extension when a long name has to be cut: it is what the file
-  // check reads and what the person downloading it needs to open the thing.
-  const m = /\.([A-Za-z0-9]{1,8})$/.exec(clean);
-  const ext = m ? m[1] : '';
-  const base = ext ? clean.slice(0, -(ext.length + 1)) : clean;
-  const cut = base.slice(0, ext ? 120 - ext.length - 1 : 120).trim() || 'file';
-  return ext ? `${cut}.${ext}` : cut;
-}
-
-/** Only treat an explicitly marked OC reference as an OC, never a CRM ID or quotation. */
-function archiveOcRef(value: unknown): string {
-  const ref = String(value || '').trim();
-  return /^OC(?:[\s/_.-]*\d)/i.test(ref) ? ref : '';
-}
 async function archiveOrderOcRef(db: D1Database, orderId: string | null | undefined): Promise<string> {
   if (!orderId) return '';
   const row = await db.prepare('SELECT ref FROM orders WHERE id = ?').bind(orderId).first<{ ref: string | null }>();
   return archiveOcRef(row?.ref);
 }
 
-/** Short Drive names, with the local save date and a known reference. */
-function archiveLabel(value: string | null | undefined): string {
-  return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
-}
-function archiveOriginalName(filename: string, ocRef?: string | null, orderNum?: string | null): string {
-  const clean = safeName(filename);
-  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
-  const base = `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
-  // Prepend the system order number (e.g. 001, 024) when available.
-  const prefix = String(orderNum || '').trim();
-  return prefix ? `${prefix}_${base}` : base;
-}
 function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
   return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
 }

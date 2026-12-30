@@ -34,7 +34,8 @@ const worker = readFileSync('src/worker.ts', 'utf8');
 const plan = readFileSync('src/plan.ts', 'utf8');
 
 const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1]);
-const backedBlock = worker.match(/const BACKUP_TABLES = \[([\s\S]*?)\];/);
+const backupSrc = readFileSync('src/backup.ts', 'utf8');
+const backedBlock = backupSrc.match(/const BACKUP_TABLES = \[([\s\S]*?)\];/);
 ok(!!backedBlock, 'the backup list exists');
 const backed = [...backedBlock[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
 
@@ -85,9 +86,9 @@ for (const t of [
 }
 
 console.log('\nnothing secret leaves the server');
-ok(/users: \['pass_hash', 'photo'\]/.test(worker), 'password hashes are hidden from a backup');
+ok(/users: \['pass_hash', 'photo'\]/.test(backupSrc), 'password hashes are hidden from a backup');
 ok(!/'sessions'/.test(backedBlock[1]), 'session tokens are not carried at all');
-ok(/users: \[[\s\S]{0,40}'pass_hash'/.test(worker), 'and the hiding happens before the row is written');
+ok(/users: \[[\s\S]{0,40}'pass_hash'/.test(backupSrc), 'and the hiding happens before the row is written');
 
 console.log('\nthe people who may take one');
 // The route is gated on page_activity. The owner is who set the workspace up and

@@ -24,6 +24,7 @@ const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const profileSrc = readFileSync('src/profile.ts', 'utf8');
 const dbSrc = readFileSync('src/db.ts', 'utf8');
 const schemaSrc = readFileSync('src/schema.ts', 'utf8');
 
@@ -526,7 +527,7 @@ ok(!/const USER_COLS = '[^']*first_login_at/.test(dbSrc) && /profile-activity/.t
   'sign-in dates are fetched through a protected endpoint, not the general roster');
 
 console.log('\nthe server owns what may be edited');
-ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagram\\\.com\$\/i\)/.test(worker)
+ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagram\\\.com\$\/i\)/.test(profileSrc)
   || /socialHandle/.test(worker), 'a pasted profile link is reduced to the handle');
 ok(/if \(taken && taken\.sub !== target\.sub\)/.test(worker), 'an email already used by somebody else is refused');
 ok(/if \(body\.name !== undefined && !name\)/.test(worker), 'and a name of spaces is refused, not written as null');

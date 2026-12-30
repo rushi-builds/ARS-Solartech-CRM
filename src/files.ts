@@ -13,6 +13,9 @@
  * run one from a download).
  */
 
+import { date } from './helpers';
+import { todayISO } from './plan';
+
 export type Inspect = {
   ok: boolean;
   /** The type we are going to store, whatever the browser claimed. */
@@ -161,3 +164,58 @@ export function inspectFile(bytes: Uint8Array, filename: string, limitBytes: num
   }
   return { ok: true, mime: rule.mime, kind: wantedKind };
 }
+
+// ------------------------------------------------------- appended from worker.ts (split slice 9)
+// ---------------------------------------------------------------- attachments
+// 10 MB per file. With the archive configured nothing lands in D1 at all, so
+// this is the bridge's ceiling and not the database's: a scanned 2-sheet set is
+// 2-4 MB, a heavy CAD export 8-10 MB.
+export const MAX_FILE = 10 * 1024 * 1024;
+
+// The local stop-gap. If the archive is unreachable, a file up to this size is
+// still accepted into D1 (in pieces when it needs them) rather than turned away;
+// past it the upload is refused, because D1 is a database and not a file server.
+export const D1_FALLBACK_MAX = 5 * 1024 * 1024;
+
+// A row can hold about 2 MB, so anything past this is stored in pieces - see
+// `attachment_chunks`. This is the threshold, not the ceiling: the ceiling is
+// MAX_FILE either way.
+export const D1_FILE_LIMIT = 1024 * 1024;
+
+/** Raw bytes per piece: base64 inflates by a third, so ~300 KB of text a row. */
+export const CHUNK_BYTES = 224 * 1024;
+
+export function safeName(name: string): string {
+  const clean = String(name || 'file')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Keep the extension when a long name has to be cut: it is what the file
+  // check reads and what the person downloading it needs to open the thing.
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(clean);
+  const ext = m ? m[1] : '';
+  const base = ext ? clean.slice(0, -(ext.length + 1)) : clean;
+  const cut = base.slice(0, ext ? 120 - ext.length - 1 : 120).trim() || 'file';
+  return ext ? `${cut}.${ext}` : cut;
+}
+
+/** Only treat an explicitly marked OC reference as an OC, never a CRM ID or quotation. */
+export function archiveOcRef(value: unknown): string {
+  const ref = String(value || '').trim();
+  return /^OC(?:[\s/_.-]*\d)/i.test(ref) ? ref : '';
+}
+
+/** Short Drive names, with the local save date and a known reference. */
+export function archiveLabel(value: string | null | undefined): string {
+  return String(value || '').trim().replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 100);
+}
+
+export function archiveOriginalName(filename: string, ocRef?: string | null, orderNum?: string | null): string {
+  const clean = safeName(filename);
+  const match = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean)!;
+  const base = `${archiveLabel(archiveOcRef(ocRef)) || match[1]}_${todayISO()}${match[2] || ''}`;
+  // Prepend the system order number (e.g. 001, 024) when available.
+  const prefix = String(orderNum || '').trim();
+  return prefix ? `${prefix}_${base}` : base;
+}
+

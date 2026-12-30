@@ -36,3 +36,7 @@ export const date = (v: unknown): string | null => {
   const s = str(v, 10);
   return s ? validDate(s) : null;
 };
+
+// ------------------------------------------------------- appended from worker.ts (split slice 9)
+export const nowISO = (): string => new Date().toISOString();
+

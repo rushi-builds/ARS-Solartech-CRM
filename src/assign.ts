@@ -8,11 +8,12 @@
  * Extracted verbatim from worker.ts (split slice 7). The routes that
  * ask for an assignee or record a handover stay in the entry file.
  */
+
 import {
   assignStage, can, capabilities, dashboard, decideStageRequest, departmentsOf, enrich, getSettings, getStageRequest, getUser, listUsers, logEvent, raiseAlert, readAssignees, scrubOrderDates, setStage, setStageApproval,
 } from './db';
 import type { Attachment, Role, StageAssignee, StageRequestKind, User } from './db';
-import { date } from './helpers';
+import { date, nowISO } from './helpers';
 import { mailSilent, notifyUser } from './notify';
 import {
   ASSIGN_STAGES, AUTO_ASSIGN_CAP, STAGES, STAGE_META, pickForFloor, planOrder, sameDept, todayISO,
@@ -637,3 +638,49 @@ export async function tickDrawingApproval(db: D1Database, row: Attachment, u: Us
     `Drawing approval - ${today} · verified by ${u.name || u.email || 'a team member'}`);
   return 'apr';
 }
+
+// ------------------------------------------------------- appended from worker.ts (split slice 9)
+/**
+ * A design change that lands after Production has started is a different
+ * problem from one that lands before it: the shed is already cutting. The ask
+ * is recorded on the order, Production is alerted, and the decision - pause
+ * for the change or continue and apply it ahead - is theirs to give.
+ */
+export async function flagLateChange(c: any, id: string, stage: string, note: string, by: User) {
+  try {
+    const ps = await c.env.DB
+      .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'ps'")
+      .bind(id).first();
+    if (!ps?.actual_date) return; // production has not started - an ordinary change
+    const order = await c.env.DB.prepare('SELECT late_change FROM orders WHERE id = ?').bind(id).first();
+    let current: any = null;
+    try { current = order?.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
+    if (current && current.state === 'pending') return; // already awaiting Production's answer
+    const entry = {
+      state: 'pending', stage, note: String(note).slice(0, 400),
+      by: by.sub, by_name: by.name || by.email || null, at: nowISO(),
+    };
+    await c.env.DB.prepare('UPDATE orders SET late_change = ? WHERE id = ?')
+      .bind(JSON.stringify(entry), id).run();
+    await logEvent(c.env.DB, { sub: by.sub, name: by.name }, 'order', id, 'late_change',
+      `Design changed after Production started (${stage === 'apr' ? 'Design approval' : 'Design'}): ${String(note).slice(0, 200)}`);
+    const settings = await getSettings(c.env.DB);
+    const people = await listUsers(c.env.DB);
+    const custom = (settings.accessCustom || []).map((d) => d.key);
+    for (const p of people) {
+      if (!p.active || p.sub === by.sub) continue;
+      const caps = capabilities(p, settings.access, settings.accessPeople, custom, settings.accessDept, settings.accessGrants);
+      if (!caps.ps) continue;
+      await raiseAlert(c.env.DB, {
+        sub: p.sub, orderId: id, kind: 'late_change', stage: 'ps',
+        title: `Design changed after Production started`,
+        body: `${id} - ${String(note).slice(0, 180)} Decide: pause for the change, or continue and apply it ahead.`,
+      });
+      if (!mailSilent(settings, p)) {
+        await notifyUser(c, p, 'Late design change - decision needed',
+          `${id} - ${String(note).slice(0, 200)} Production has to decide: stop for the change, or continue and apply it ahead.`, id).catch(() => {});
+      }
+    }
+  } catch { /* never fatal to the change request itself */ }
+}
+
