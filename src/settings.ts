@@ -562,3 +562,34 @@ export function restrictPeople(before: Record<string, string[]>, next: Record<st
   }
   return out;
 }
+
+// ---------------------------------------------------------------- settings
+/**
+ * Which briefing fields the caller sent but the server would not keep.
+ *
+ * sanitizeSettings silently falls back to a default for bad input, which is the
+ * right thing to store but the wrong thing to hide: the form would show "saved"
+ * and the manager would wait for a 6 am mail that is really going out at 9.
+ * Returning the list lets the UI say exactly what it refused.
+ */
+export function notifyWarnings(raw: any): string[] {
+  const n = raw?.notify;
+  if (!n || typeof n !== 'object') return [];
+  const out: string[] = [];
+  if (n.digestAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(n.digestAt || ''))) {
+    out.push(`Send time "${String(n.digestAt).slice(0, 20)}" is not a valid HH:MM, so 09:00 was kept.`);
+  }
+  if (n.tz !== undefined) {
+    try {
+      new Intl.DateTimeFormat('en-GB', { timeZone: String(n.tz || '').trim() }).format(new Date());
+    } catch {
+      out.push(`Unknown time zone "${String(n.tz).slice(0, 40)}", so Asia/Kolkata was kept.`);
+    }
+  }
+  const mail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  for (const k of ['fromEmail', 'replyTo'] as const) {
+    const v = String(n[k] ?? '').trim();
+    if (v && !mail.test(v)) out.push(`"${v.slice(0, 60)}" is not a valid address for ${k === 'fromEmail' ? 'From address' : 'Reply to'}, so it was left empty.`);
+  }
+  return out;
+}

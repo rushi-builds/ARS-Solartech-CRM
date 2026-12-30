@@ -332,9 +332,11 @@ import { addr, briefedToday, claimMail, logMail, mailCountToday, mailEverSent, r
 
 type Ctx = { Bindings: Env; Variables: { user: User; caps: Record<string, boolean>; revRow?: RevisionRow; sessionHash?: string } };
 import { str, deptName, num, date } from './helpers';
-import { companyWarnings, sameJson, sanitizeSettings, sameAccess, restrictAccess, restrictDeptAccess, restrictPeople } from './settings';
+import { companyWarnings, notifyWarnings, sameJson, sanitizeSettings, sameAccess, restrictAccess, restrictDeptAccess, restrictPeople } from './settings';
 
 const ROLES: Role[] = ['owner', 'admin', 'manager', 'editor', 'viewer'];
+import { mailSilent, muteInSettings, queueUserChannels, unmuteInSettings } from './notify';
+import type { QueuedChannel } from './notify';
 
 /**
  * Preset roles, or a custom job title an admin typed. "owner" is reserved for
@@ -1924,112 +1926,6 @@ async function deliverOne(
   await finishNotification(env.DB, n.id, error ? 'failed' : 'sent', error, waId);
 }
 
-/**
- * Whether this person should get mail at all.
- *
- * Two people can silence somebody and both answers have to count: an admin
- * switching them off in Settings, and the person switching themselves off from
- * their own screen. Read through one function so the briefing, the alert sweep
- * and the per-person delivery log cannot disagree about who is on.
- */
-function mailSilent(settings: Settings, u: User, when: 'instant' | 'daily' = 'daily'): boolean {
-  if (u.mail_off) return true;
-  // 'Daily morning mail' is a real choice, not a decoration: the person still
-  // gets the briefing and the slip alerts (kind 'daily'), and no copy of every
-  // event as it happens (kind 'instant'). Somebody who wants one mail a morning
-  // should not have to switch mail off completely to get it.
-  if (when === 'instant' && String(u.mail_mode || '') === 'digest') return true;
-  return (settings.notify.mailMute || []).some((x) => String(x) === String(u.sub));
-}
-
-/**
- * Takes one person off the admin's mute list in Settings.
- *
- * There are two ways to silence somebody and both had a switch: an admin can
- * untick them in Settings, and the person can switch themselves off. Only the
- * second one had a way back that did not involve asking a human - which is why
- * this exists: when a person asks for their mail back, the answer may be in the
- * settings JSON and not on their account row.
- *
- * Returns true when the list actually changed, so the caller can log a real
- * event rather than a hopeful one.
- */
-async function unmuteInSettings(db: D1Database, sub: string, by: string): Promise<boolean> {
-  const s = await getSettings(db);
-  const list = (s.notify.mailMute || []).map(String);
-  if (!list.some((x) => x === String(sub))) return false;
-  await saveSettings(
-    db,
-    { ...s, notify: { ...s.notify, mailMute: list.filter((x) => x !== String(sub)) } },
-    by,
-  );
-  return true;
-}
-
-/**
- * The other direction, from the same place: an admin switching a person's mail
- * off in the directory instead of hunting for the row in Settings.
- *
- * It writes the same list `unmuteInSettings` reads - the admin's mute list in
- * the settings JSON, not the person's own `mail_off` column. Those are two
- * decisions with two owners, and the directory has to respect that split the
- * same way the rest of the app does.
- */
-async function muteInSettings(db: D1Database, sub: string, by: string): Promise<boolean> {
-  const s = await getSettings(db);
-  const list = (s.notify.mailMute || []).map(String);
-  if (list.some((x) => x === String(sub))) return false;
-  await saveSettings(
-    db,
-    { ...s, notify: { ...s.notify, mailMute: [...list, String(sub)].slice(0, 500) } },
-    by,
-  );
-  return true;
-}
-
-type QueuedChannel = { id: string; channel: string; target: string | null; title: string; body: string };
-
-/**
- * Writes the outbox rows for one person and returns what has to be delivered.
- *
- * Kept separate from delivery so a note mention can save the bell row and the
- * outbox row before the request answers, while the mail provider's round trip
- * happens beside the response instead of holding the save open.
- */
-async function queueUserChannels(
-  db: D1Database,
-  settings: Settings,
-  target: User,
-  title: string,
-  body: string,
-  orderId: string | null,
-): Promise<QueuedChannel[]> {
-  // A person switched off in Settings gets nothing on any channel. The check is
-  // here rather than at each call site because there are several - the sweep,
-  // the escalation path, manual nudge - and missing one is how somebody who
-  // asked for silence keeps getting mail.
-  const muted = mailSilent(settings, target);
-  const quietInstant = mailSilent(settings, target, 'instant');
-  const channels: { channel: string; target: string | null }[] = [];
-  if (!muted && !quietInstant && settings.notify.email && target.email) channels.push({ channel: 'email', target: target.email });
-  if (settings.notify.whatsapp && target.phone) channels.push({ channel: 'whatsapp', target: target.phone });
-  if (settings.notify.webhook) channels.push({ channel: 'webhook', target: target.phone || target.email || null });
-  const rows: QueuedChannel[] = [];
-  for (const ch of channels) {
-    const id = crypto.randomUUID();
-    await queueNotification(db, {
-      id,
-      channel: ch.channel,
-      target: ch.target,
-      title,
-      body,
-      sub: target.sub,
-      orderId,
-    });
-    rows.push({ id, channel: ch.channel, target: ch.target, title, body });
-  }
-  return rows;
-}
 
 /** Queues an alert for one person on every channel enabled in Settings. */
 async function notifyUser(
@@ -6953,37 +6849,6 @@ app.delete('/api/dispatches/:id', async (c) => {
   await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'delete', `${u.name || 'user'} deleted dispatch ${id}`);
   return c.json({ ok: true, ...await receipt(c) });
 });
-
-// ---------------------------------------------------------------- settings
-/**
- * Which briefing fields the caller sent but the server would not keep.
- *
- * sanitizeSettings silently falls back to a default for bad input, which is the
- * right thing to store but the wrong thing to hide: the form would show "saved"
- * and the manager would wait for a 6 am mail that is really going out at 9.
- * Returning the list lets the UI say exactly what it refused.
- */
-function notifyWarnings(raw: any): string[] {
-  const n = raw?.notify;
-  if (!n || typeof n !== 'object') return [];
-  const out: string[] = [];
-  if (n.digestAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(n.digestAt || ''))) {
-    out.push(`Send time "${String(n.digestAt).slice(0, 20)}" is not a valid HH:MM, so 09:00 was kept.`);
-  }
-  if (n.tz !== undefined) {
-    try {
-      new Intl.DateTimeFormat('en-GB', { timeZone: String(n.tz || '').trim() }).format(new Date());
-    } catch {
-      out.push(`Unknown time zone "${String(n.tz).slice(0, 40)}", so Asia/Kolkata was kept.`);
-    }
-  }
-  const mail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-  for (const k of ['fromEmail', 'replyTo'] as const) {
-    const v = String(n[k] ?? '').trim();
-    if (v && !mail.test(v)) out.push(`"${v.slice(0, 60)}" is not a valid address for ${k === 'fromEmail' ? 'From address' : 'Reply to'}, so it was left empty.`);
-  }
-  return out;
-}
 
 
 app.put('/api/settings', async (c) => {
