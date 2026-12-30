@@ -17,6 +17,7 @@ import { JSDOM } from 'jsdom';
 
 const source = readFileSync('public/app.js', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -194,7 +195,7 @@ if (!/pick-idle/.test(neverRow) || !/never opened/.test(neverRow) || !/never ope
 }
 if (/pick-idle/.test(pickRow(result.idlePick, 'vp'))) problems.push('a buyer active today carries an idle warning');
 if (/pick-idle/.test(pickRow(result.idlePickOnline, 'idle-buyer'))) problems.push('somebody online right now still carries the idle warning');
-if (!/listActivityDays/.test(worker)) problems.push('the server never works out who has been idle');
+if (!/listActivityDays/.test(snapshotSrc)) problems.push('the server never works out who has been idle');
 
 /* ── the server side of the same promise ─────────────────────── */
 if (!/app\.post\('\/api\/stage-requests\/:id\/accept'/.test(worker)) problems.push('there is no accept route');

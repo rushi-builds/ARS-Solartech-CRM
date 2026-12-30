@@ -50,6 +50,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://crm.test/', runScripts: 'dangerously',
@@ -247,8 +248,8 @@ ok(delOrder.includes('DELETE FROM dispatch_lines WHERE dispatch_id IN'), 'and th
 ok(delOrder.indexOf('DELETE FROM payments') < delOrder.indexOf('DELETE FROM orders WHERE id'),
   'before the order itself, so nothing is left pointing at a row that is gone');
 // The snapshot only speaks for orders that are here.
-ok(worker.includes('for (const id of Object.keys(payments))'), 'the snapshot drops payments for orders that are not in the book');
-ok(worker.includes('if (!liveIds.has(String(id))) delete payments[id]'), 'by checking the order ids it just loaded');
+ok(snapshotSrc.includes('for (const id of Object.keys(payments))'), 'the snapshot drops payments for orders that are not in the book');
+ok(snapshotSrc.includes('if (!liveIds.has(String(id))) delete payments[id]'), 'by checking the order ids it just loaded');
 
 /* ── 9. the styles ───────────────────────────────────────────── */
 for (const cls of ['.pay-chip', '.pay-miles', '.pay-mile', '.pay-chase', '.pay-gate', '.pay-rows', '.terms-sum', '.pct-in']) {
