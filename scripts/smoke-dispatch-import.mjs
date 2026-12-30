@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const app = readFileSync('public/app.js', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-ops.ts', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
 const dom = new JSDOM('<!doctype html><html><body><div id="toast"></div><div id="modal"></div></body></html>', {
