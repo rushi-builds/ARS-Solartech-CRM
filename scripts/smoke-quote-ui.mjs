@@ -47,6 +47,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
 const pdf = readFileSync('src/docpdf.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
@@ -235,7 +236,7 @@ ok(/CREATE TABLE IF NOT EXISTS quote_lines/.test(sql), 'both tables');
 ok(/SCHEMA_VERSION = (4[0-9]|[5-9]\d)/.test(schema), 'and the version moved with it');
 ok(schema.includes("'quotes',"), 'a quote change wakes the other tabs');
 // Deliberately not in the snapshot: quoting history has no bound.
-const snap = worker.slice(worker.indexOf('async function snapshot('), worker.indexOf('async function snapshot(') + 14000);
+const snap = snapshotSrc.slice(snapshotSrc.indexOf('async function snapshot('), snapshotSrc.indexOf('async function snapshot(') + 14000);
 ok(!/quotes:/.test(snap) && !/listQuotes/.test(snap), 'but quotations are not in the snapshot, so the order book does not grow');
 
 /* ── 8. routes and their guards ──────────────────────────────── */

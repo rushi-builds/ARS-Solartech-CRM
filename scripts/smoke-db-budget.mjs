@@ -166,7 +166,8 @@ console.log('\na delta that follows a save reads only what changed');
   // The whole-table helpers must not be reachable from this path: with 150
   // orders and 8 stages each, one of them is 1,200 rows per save, per tab.
   const worker = (await import('node:fs')).readFileSync('src/worker.ts', 'utf8');
-  const expand = worker.slice(worker.indexOf('async function expandDelta'));
+  const snapshotSrc = (await import('node:fs')).readFileSync('src/snapshot.ts', 'utf8');
+  const expand = snapshotSrc.slice(snapshotSrc.indexOf('async function expandDelta'));
   // Tolerate CRLF checkouts: a Windows clone stores "\r\n", so matching only
   // "\n}\n" would miss the closing brace and scan the whole file.
   const close = expand.search(/\r?\n\}\r?\n/);

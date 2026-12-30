@@ -38,6 +38,7 @@ const ok = (cond, label, detail) => {
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const db = readFileSync('src/db.ts', 'utf8');
 const pdf = readFileSync('src/docpdf.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
@@ -141,7 +142,7 @@ console.log('\nthe save path carries them, all five steps');
     'into the same insert that names every column');
 
   // And back out to the browser.
-  const out = worker.slice(worker.indexOf('function shipLineOut'), worker.indexOf('function shipLineOut') + 500);
+  const out = snapshotSrc.slice(snapshotSrc.indexOf('function shipLineOut'), snapshotSrc.indexOf('function shipLineOut') + 500);
   for (const col of ['part_code', 'finish', 'remark']) {
     ok(out.includes(`${col}:`), `shipLineOut sends ${col} back to the screen`);
   }

@@ -186,9 +186,10 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
     ok(schema.includes(name) && sql.includes(name), `${name} is declared in both schema sources`);
   }
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
   const dbSource = readFileSync('src/db.ts', 'utf8');
-  ok(/qcForOrders\(db, orders\)/.test(worker) && /qcSummary\(db, ids\.slice/.test(worker)
-    && /for \(let start = 0; start < ids\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(worker)
+  ok(/qcForOrders\(db, orders\)/.test(snapshotSrc) && /qcSummary\(db, ids\.slice/.test(snapshotSrc)
+    && /for \(let start = 0; start < ids\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(snapshotSrc)
     && /for \(let start = 0; start < wanted\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(dbSource),
     'bootstrap QC summaries stay scoped to live orders and query in D1-safe chunks');
   const meStart = worker.indexOf("app.get('/api/me'");

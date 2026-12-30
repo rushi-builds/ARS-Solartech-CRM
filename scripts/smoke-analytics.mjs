@@ -351,6 +351,7 @@ console.log('\nthe wiring: schema, save path, routes');
   const schema = readFileSync('src/schema.ts', 'utf8');
   const db = readFileSync('src/db.ts', 'utf8');
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
   ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
@@ -371,8 +372,8 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/app\.get\('\/api\/sales\/team'/.test(worker), 'so does the team list');
   ok(/resolveOrderOwner/.test(worker), 'a new order resolves its owner from the lead, then the picker, then the typist');
   ok(/body\.from_lead/.test(worker), 'the lead -> order chain is explicit, not inferred');
-  ok(/salesTeam:/.test(worker), 'the snapshot carries who may be credited');
-  ok(/ownerless:/.test(worker), 'and the orders nobody can be credited for');
+  ok(/salesTeam:/.test(snapshotSrc), 'the snapshot carries who may be credited');
+  ok(/ownerless:/.test(snapshotSrc), 'and the orders nobody can be credited for');
 
   // The dashboard must not invent a fourth tick: it reads, and the desk's three
   // acts already cover everything it links to.
@@ -386,7 +387,7 @@ console.log('\nthe wiring: schema, save path, routes');
   // access tick alone.
   ok(/export function onSalesTeam/.test(db), 'the sales team is the Sales department, and the rule lives in one place');
   ok(/departmentsOf\(u\)\.includes\('Sales'\)/.test(db), 'which is the department, folded, and nobody else');
-  eq((worker.match(/onSalesTeam\(u\)/g) || []).length, 3,
+  eq(((worker + snapshotSrc).match(/onSalesTeam\(u\)/g) || []).length, 3,
     'all three places that ask use that one rule (board, picker, team route)');
 
   // The funnel has to answer "where did it stop", so a step carries the step
@@ -663,7 +664,7 @@ console.log('\nthe wiring: schema, save path, routes');
     'the append-maintained order activity row says when each order last had anything happen to it');
   ok(/events_order_activity_ins/.test(schema) && /INSERT INTO order_activity/.test(schema),
     'new audit events maintain the per-order activity row without a recurring GROUP BY');
-  ok(/lastActivityByOrder\(db\)/.test(worker),
+  ok(/lastActivityByOrder\(db\)/.test(snapshotSrc),
     'and the board reads it once for the whole book, not once per order');
   ok(/step: step\.label/.test(db) && /stepNo: step\.no/.test(db),
     'a late order names the step it is stuck on, not just the department');
