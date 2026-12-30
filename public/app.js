@@ -2995,10 +2995,11 @@ function render() {
   line('#whoName', who);
   line('#acctDept', deptLine || role);
   line('#acctEmail', me.email || '');
-  // The sidebar foot carries the same person: name, then role and the build
-  // this tab is running. The commit behind the build stays on hover.
+  // The sidebar foot carries the same person: name, then who they are on the
+  // floor (sideFootLabel) and the build this tab is running. The commit behind
+  // the build stays on hover.
   line('#sideName', who);
-  line('#sideRole', roleLabel(me.role));
+  line('#sideTag', sideFootLabel(me));
   const sideVer = $('#sideVer');
   if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
@@ -3430,6 +3431,26 @@ function renderNav() {
 function roleLabel(role) {
   const label = ({ owner: 'Owner', admin: 'Admin', manager: 'Manager', editor: 'Editor', viewer: 'Viewer' })[role] || String(role || 'Viewer');
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/**
+ * The one word under the name at the foot of the sidebar.
+ *
+ * On the floor nobody is an "Editor" - the designer is the Designer, the
+ * production hand is Production. So the foot names the work, not the access
+ * level: Owner and Admin keep their role (that *is* who they are in the app),
+ * everyone else is their first department - the primary one, which is also
+ * the first word for a person given more than one. Design reads "Designer",
+ * the name of the person rather than the desk. An account with no department
+ * at all falls back to its role, which is the only honest word left for it.
+ */
+function sideFootLabel(u) {
+  const role = String((u && u.role) || '').toLowerCase();
+  if (role === 'owner') return 'Owner';
+  if (role === 'admin') return 'Admin';
+  const first = deptListOf(u)[0] || '';
+  if (first) return first.toLowerCase() === 'design' ? 'Designer' : first;
+  return roleLabel(u && u.role);
 }
 
 function accessDefaultLabel(role) {
