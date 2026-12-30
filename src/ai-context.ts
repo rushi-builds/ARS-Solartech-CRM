@@ -24,6 +24,13 @@ export type ChatFacts = {
   /** The Sales & CRM book. `null`: this account may not see it (the assistant says so instead of guessing);
    * `undefined`: the caller did not provide it. */
   leads?: LeadFacts | null;
+  /** What each person created, per day, for the last two weeks (from the event log). `own` = this person's actions only. */
+  added?: AddedFacts;
+};
+
+export type AddedFacts = {
+  own: boolean;
+  rows: { day: string; who: string; orders: number; enquiries: number; customers: number; dispatches: number }[];
 };
 
 /** Whole-book enquiry numbers, worked out by the same helpers the Sales page uses, plus compact rows. */
@@ -51,6 +58,7 @@ const ASKS = {
   workload: /workload|\bload\b|busy|\bfree\b|khali|kitna\s+kaam|kiti\s+kaam|काम/i,
   escalations: /escalat|\blate\b|delay|overdue|stuck|atka|\bder\b|deri|ushir|उशीर|देर|लेट|अटक/i,
   leads: /enquir|inquir|\blead|prospect|pipeline|\bcrm\b|\bsales\b|quotat|follow.?up|\bcalls?\b|\bhot\b|\bwon\b|\blost\b|conversion|win\s?rate|chaukashi|puchtach|\u092a\u0942\u091b\u0924\u093e\u091b|\u091a\u094c\u0915\u0936\u0940|\u0932\u0940\u0921/i,
+  added: /\bwho\b|kisne|kaun|\badded?\b|\bcreated?\b|\bentered\b|banaye|banaya|daale|daala|jode|joda|kitne\b|how many|kitna|\bcount\b/i,
 };
 
 const flat = (v: unknown, n = 60) => String(v ?? '').replace(/[\s|]+/g, ' ').trim().slice(0, n);
@@ -129,6 +137,20 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
     : L ? `enquiries (whole book): total=${L.total}, open=${L.open}, won=${L.won}, lost=${L.lost}${L.winRate === null ? '' : `, win rate=${L.winRate}%`}; follow-ups overdue=${L.overdue}, due today=${L.dueToday}, no date=${L.noDate}; high priority open=${L.hot}; new this month=${L.newThisMonth}, won this month=${L.wonThisMonth}, lost this month=${L.lostThisMonth}; open pipeline=${rs(L.pipeline.value)} (${L.pipeline.mt} MT, ${L.pipeline.kwp} kWp); won value=${rs(L.wonValue)}; open by stage: ${L.stages.map((x) => `${x.label} ${x.n}`).join(', ') || 'none'}`
     : '';
 
+  // ---- who created what: today in one line, the fortnight as a list
+  const addedRows = (f.added && f.added.rows) || [];
+  const dayCounts = (day: string) => {
+    const mine = addedRows.filter((r) => r.day === day);
+    const part = (key: 'orders' | 'enquiries' | 'customers' | 'dispatches') => {
+      const n = mine.reduce((t, r) => t + r[key], 0);
+      const who = mine.filter((r) => r[key] > 0).map((r) => `${flat(r.who, 24)} ${r[key]}`).join(', ');
+      return `${key} ${n}${who ? ` (${who})` : ''}`;
+    };
+    return (['orders', 'enquiries', 'customers', 'dispatches'] as const).map((k) => part(k)).join('; ');
+  };
+  const addedToday = f.added ? `added today${f.added.own ? ' (this account only)' : ''}: ${dayCounts(f.today)}` : '';
+  const addedLines = addedRows.map((r) => [r.day, flat(r.who, 24), r.orders, r.enquiries, r.customers, r.dispatches].join(' | '));
+
   let out = [
     `NOW: ${f.day}, ${f.today}, ${f.clock} IST`,
     `signedInAs: ${flat(f.me.name)} | ${f.me.role || ''} | ${(f.me.depts || []).join(', ')} | can: ${(f.me.can || []).join(',').slice(0, 500)}`,
@@ -136,6 +158,7 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
     `totals (whole book): ${Object.entries(f.kpis || {}).map(([k, v]) => `${k}=${v}`).join(', ')}`,
     `open orders by stage (whole book): ${[...stages].map(([k, v]) => `${k} ${v.n}${v.late ? ` (${v.late} late)` : ''}`).join(', ') || 'none'}`,
     ...(enquiryTotals ? [enquiryTotals] : []),
+    ...(addedToday ? [addedToday] : []),
   ].join('\n').slice(0, Math.max(600, maxChars));
 
   type Part = { key: string; head: string; lines: string[]; share: number };
@@ -146,6 +169,7 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
     { key: 'people', head: 'name | department | stages they may work', lines: people, share: 0.4, on: wants('people') || personAsked },
     { key: 'workload', head: 'name | open | late | done', lines: load, share: 0.3, on: wants('workload') || personAsked },
     { key: 'escalations', head: 'order | customer | stage | with | overdue | level', lines: esc, share: 0.3, on: wants('escalations') },
+    { key: 'added', head: 'day | person | orders | enquiries | customers | dispatches (each person\'s own creations)', lines: addedLines, share: 0.4, on: wants('added') },
     { key: 'enquiries', head: 'no | company | stage | priority | size | steel | value | next call | owner | city | structure', lines: leadLines, share: 0.5, on: wants('leads') || leadNamed },
   ];
   const exact = ranked[0] && ranked[0].score >= 300;

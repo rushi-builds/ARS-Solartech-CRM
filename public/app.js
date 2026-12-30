@@ -18021,7 +18021,7 @@ function accessRoleModal() {
 const AI = { log: [], busy: false, pending: null };
 
 /** Screens the assistant can open without touching the database. */
-const AI_NEEDS_CONFIRM = /^(delete_|update_user$|update_order$)/;
+const AI_NEEDS_CONFIRM = /^(delete_|update_user$|update_order$|update_enquiry$)/;
 
 const AI_NAV = {
   open: (p) => {
@@ -18070,6 +18070,7 @@ async function aiRunStep(step) {
   try {
     const res = await apiWithDelta('/api/ai/act', 'POST', step, { timeout: 60000 });
     apply(res);
+    if (/_enquiry$/.test(String(step.act))) loadSales(true);   // the Sales screen reads its own list
     render();
     AI.log.push({ role: 'assistant', content: `✅ ${step.desc || step.act}${res && res.id ? ' · ' + res.id : ''}` });
   } catch (e) {
