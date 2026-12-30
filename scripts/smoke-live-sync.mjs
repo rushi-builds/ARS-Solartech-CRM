@@ -528,7 +528,7 @@ try {
     if (wrong.status === 400) ok('a file that is not an image is refused');
     else bad('a file that is not an image is refused', `HTTP ${wrong.status}`);
 
-    const huge = await call('PATCH', '/api/me', { photo: 'data:image/png;base64,' + 'A'.repeat(70000) });
+    const huge = await call('PATCH', '/api/me', { photo: 'data:image/png;base64,' + 'A'.repeat(130000) });
     if (huge.status === 400) ok('and so is one too big for an avatar');
     else bad('and so is one too big for an avatar', `HTTP ${huge.status}`);
 

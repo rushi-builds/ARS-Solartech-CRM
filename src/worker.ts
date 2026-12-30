@@ -1104,12 +1104,13 @@ const RESET_ASKS = new Map<string, number[]>();
 /**
  * How big a profile photo may be, in the characters a data URL takes.
  *
- * 60,000 characters is roughly 44 KB of image: a 176-pixel square JPEG lands at
- * a tenth of that, so this is the cap for "somebody bypassed the browser-side
- * resize", not for a good photo. D1 rows max out at 1 MB, and forty people at
- * this ceiling would be a third of it - a number no avatar should reach.
+ * 120,000 characters is roughly 88 KB of image: a cropped 512-pixel square
+ * JPEG from the profile card lands well under it, so this is the cap for
+ * "somebody bypassed the browser-side crop", not for a good photo. D1 rows
+ * max out at 1 MB, and forty people at this ceiling would be a third of it -
+ * a number no avatar should reach.
  */
-const PHOTO_MAX_CHARS = 60_000;
+const PHOTO_MAX_CHARS = 120_000;
 
 function resetAskAllowed(key: string): boolean {
   const now = Date.now();
@@ -8689,7 +8690,7 @@ app.patch('/api/me', async (c) => {
       return c.json({ error: 'bad_photo', message: 'That is not a picture ARS can show - use a JPG, PNG or WebP' }, 400);
     }
     if (raw.length > PHOTO_MAX_CHARS) {
-      return c.json({ error: 'photo_too_big', message: 'That photo is too large. A picture up to 40 KB is plenty for an avatar.' }, 400);
+      return c.json({ error: 'photo_too_big', message: 'That photo is too large. Crop it smaller and try again.' }, 400);
     }
     photoSet = raw || null;
   }
