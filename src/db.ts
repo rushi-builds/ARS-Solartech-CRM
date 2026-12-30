@@ -4358,3 +4358,12 @@ export async function nextId(db: D1Database, prefix: string, table: 'orders' | '
   }
   return id;
 }
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R2)
+export function fyPrefix(): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const fy = now.getUTCMonth() + 1 >= 4 ? y : y - 1;
+  return `ARS-${String(fy).slice(2)}${String(fy + 1).slice(2)}-`;
+}

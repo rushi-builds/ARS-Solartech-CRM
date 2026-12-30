@@ -182,7 +182,7 @@ console.log('\nhardware is counted, never weighed');
 console.log('\nthe server and the schema agree with all of it');
 {
   const schema = readFileSync('src/schema.ts', 'utf8');
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
   const sql = readFileSync('schema.sql', 'utf8');
   ok(/CREATE TABLE IF NOT EXISTS bom_configs/.test(schema), 'bom_configs exists');
   ok(/CREATE TABLE IF NOT EXISTS bom_config_lines/.test(schema), 'bom_config_lines exists');

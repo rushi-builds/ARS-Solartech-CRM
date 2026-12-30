@@ -1139,3 +1139,20 @@ export async function orderConversation(db: D1Database, orderId: string) {
   return [...notes, ...changes].sort((a, b) =>
     Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
 }
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R2)
+export function buildAnyDoc(db: D1Database, kind: string, id: string) {
+  if (kind === 'order') return buildOrderDoc(db, id);
+  if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  if (kind === 'quote') return buildQuoteDoc(db, id);
+  return buildInvoice(db, id);
+}
+
+export function docIdOf(kind: string, paramId: string): string {
+  // `challan` is the same record as `invoice` - the difference is whether the
+  // order carries a rate, which is decided when the sheet is drawn, not by the
+  // URL. Normalising here keeps a link that said "challan" working after the
+  // rate is entered.
+  return kind === 'order' ? paramId : paramId;
+}

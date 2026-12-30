@@ -725,7 +725,7 @@ if (!/data-act="dsg-late"/.test(result.tlLate)) problems.push('the late switch i
 if (!/dsg-files/.test(result.tlQueue)) problems.push('the approval rows do not say how many files are attached');
 if (!/class="dsg-files"[^>]*>.*?>3</.test(result.tlQueue)) problems.push('the file count is not the order\'s count');
 if (!/attachmentCounts/.test(readFileSync('src/snapshot.ts', 'utf8'))) problems.push('the file count is not read into the snapshot');
-const workerSrc = readFileSync('src/worker.ts', 'utf8');
+const workerSrc = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 if (!styles.includes('.dsg-files')) problems.push('the file chip has no style');
 
 /* ── several drawings, one name ──────────────────────────────── */
@@ -743,7 +743,7 @@ if (!/action === 'assign'/.test(workerSrc)) problems.push('the server has no bul
 if (!styles.includes('.dsg-row.pickable')) problems.push('the tick has no room in the row');
 
 /* ── the intake answer was already there, and it has to keep working ── */
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 if (!/function designReadyField/.test(source)) problems.push('the new-order form no longer asks whether the design is done');
 if (!/data-pick="design_ready"/.test(source)) problems.push('the answer is not wired to the designer chips');
 if (!/designers_required/.test(worker)) problems.push('a drawing marked done with nobody named is not refused');

@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const source = readFileSync('public/app.js', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 

@@ -49,7 +49,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 /* ── the screen ──────────────────────────────────────────────── */
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const paySrc = readFileSync('src/pay.ts', 'utf8');
 const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 

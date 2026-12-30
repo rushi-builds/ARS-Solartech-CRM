@@ -380,7 +380,7 @@ console.log('\nthe verdict is stored, not just drawn');
 {
   const schema = readFileSync('src/schema.ts', 'utf8');
   const db = readFileSync('src/db.ts', 'utf8');
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
   ok(/ALTER TABLE order_notes ADD COLUMN verdict TEXT/.test(schema),
     'a live database gains the column by itself - no hand-run DDL');
   ok(/INSERT INTO order_notes \([^)]*verdict\)/.test(db) && /note\.verdict \|\| null/.test(db),
