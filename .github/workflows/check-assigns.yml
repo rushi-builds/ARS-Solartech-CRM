@@ -1,0 +1,50 @@
+name: Check assigns (manual, read-only)
+
+# One-off diagnostic the owner asked for: list what the auto-assign rule has
+# handed to Om, straight from the live database. Read-only SELECTs only.
+# Dispatch by hand, read the log, then this file can be deleted.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Who is Om in the users table
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          echo "=== USERS LIKE Om ==="
+          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT name, dept, depts, role, active, last_login_at FROM users WHERE name LIKE '%Om%'"
+      - name: Orders currently assigned to Om
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          echo "=== CURRENT OPEN ASSIGNMENTS TO Om ==="
+          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT o.id AS order_id, o.customer, o.mt, os.stage, os.assigned_name, os.updated_at FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE o.status = 'open' AND os.actual_date IS NULL AND os.assigned_name LIKE '%Om%' ORDER BY os.updated_at DESC LIMIT 200"
+      - name: Auto-assign events for Om
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          echo "=== STAGE_AUTO_ASSIGN EVENTS (Om) ==="
+          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' AND detail LIKE '%assigned to Om%' ORDER BY at DESC LIMIT 200"
+      - name: Auto-assign events, everyone (counts)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          echo "=== STAGE_AUTO_ASSIGN EVENTS (all, latest 200) ==="
+          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' ORDER BY at DESC LIMIT 200"
