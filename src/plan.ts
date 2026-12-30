@@ -833,8 +833,13 @@ export const DEFAULT_ASSIGN: Record<string, AssignRule> = ASSIGN_STAGES.reduce(
  * orders. The count decides first — the desk with fewer orders on it is offered
  * the next step — and tonnage only breaks the tie between two desks carrying
  * the same number of steps.
+ *
+ * `last` is when work last landed on this desk (epoch ms; absent or 0 means
+ * never). It is the rotation memory: between two desks level on steps and
+ * steel, the one handed work least recently goes first, so the same fast
+ * finisher does not win every tie on their name alone.
  */
-export type FloorLoad = { sub: string; name: string; open: number; mt: number };
+export type FloorLoad = { sub: string; name: string; open: number; mt: number; last?: number };
 
 /**
  * Nobody is handed a seventh open step.
@@ -849,9 +854,10 @@ export const AUTO_ASSIGN_CAP = 6;
 /**
  * Who gets this step: the person on the floor carrying the fewest open steps.
  *
- * Ties go to the least steel (the tonnage of the orders they hold), then to the
- * name, so the same input always picks the same person - a rule that flickers
- * between two people on every hand-over is one nobody can plan around.
+ * Ties go to the least steel (the tonnage of the orders they hold), then to
+ * whoever was handed work least recently, then to the name - so the same input
+ * always picks the same person, and two level desks take turns instead of the
+ * alphabetically-first name quietly taking every step.
  */
 export function pickForFloor(rows: FloorLoad[], cap: number = AUTO_ASSIGN_CAP): FloorLoad | null {
   const eligible = rows.filter((r) => (Number(r.open) || 0) < cap);
@@ -861,6 +867,8 @@ export function pickForFloor(rows: FloorLoad[], cap: number = AUTO_ASSIGN_CAP): 
     if (byOpen) return byOpen;
     const byMt = (Number(a.mt) || 0) - (Number(b.mt) || 0);
     if (byMt) return byMt;
+    const byLast = (Number(a.last) || 0) - (Number(b.last) || 0);
+    if (byLast) return byLast;
     return String(a.name || a.sub).localeCompare(String(b.name || b.sub));
   })[0];
 }

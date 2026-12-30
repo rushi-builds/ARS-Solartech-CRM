@@ -61,6 +61,14 @@ console.log('\nthe score: steps, then steel, then the name');
     'equal steel: the fewer open steps wins');
   ok(pickForFloor([{ sub: 'b', name: 'Bala', open: 1, mt: 0 }, { sub: 'a', name: 'Asha', open: 1, mt: 0 }])?.sub === 'a',
     'equal everything: the name, so the answer does not flicker');
+  ok(pickForFloor([
+    { sub: 'a', name: 'Asha', open: 1, mt: 4, last: 2000 },
+    { sub: 'b', name: 'Bala', open: 1, mt: 4, last: 1000 },
+  ])?.sub === 'b', 'equal steps and steel: whoever was handed work least recently wins, not the name');
+  ok(pickForFloor([
+    { sub: 'a', name: 'Asha', open: 0, mt: 0, last: 5000 },
+    { sub: 'b', name: 'Bala', open: 0, mt: 0 },
+  ])?.sub === 'b', 'never handed work beats the most recent hand-over');
   const full = [
     { sub: 'a', name: 'Asha', open: AUTO_ASSIGN_CAP, mt: 1 },
     { sub: 'b', name: 'Bala', open: AUTO_ASSIGN_CAP + 3, mt: 0 },
@@ -238,6 +246,28 @@ try {
   ok((await tick(first.id, 'qc')).status === 200, 'QC is ticked');
   ok((await asgOf(first.id, 'dsp')) === DAN, 'Dispatch goes to the Dispatch floor by the same rule',
     String(await asgOf(first.id, 'dsp')));
+
+  /* ── rotation: level desks take turns, one name does not take all ─── */
+  console.log('\nlevel desks rotate');
+  for (const [name, email] of [['Aaa Rot', 'aaa.rot@ars.test'], ['Zzz Rot', 'zzz.rot@ars.test']]) {
+    const made = await api('/api/users', { method: 'POST', body: JSON.stringify({
+      name, email, role: 'editor', dept: 'Design', password: 'PersonPass123!', confirm: 'PersonPass123!',
+    }) }, owner);
+    ok(made.status === 200, `${name} joins the Design floor`, String(made.status));
+  }
+  const AAA = await subOf('Aaa Rot');
+  const ZZZ = await subOf('Zzz Rot');
+  const rot1 = await makeOrder('Rotation One', 5);
+  ok((await desOf(rot1.id)) === AAA, 'the first rotation order goes to Aaa (level desks, name breaks it)',
+    String(await desOf(rot1.id)));
+  ok((await tick(rot1.id, 'des')).status === 200, 'and Aaa finishes it');
+  const rot2 = await makeOrder('Rotation Two', 5);
+  ok((await desOf(rot2.id)) === ZZZ, 'level again after finishing: Zzz is next, not Aaa twice by name',
+    String(await desOf(rot2.id)));
+  ok((await tick(rot2.id, 'des')).status === 200, 'and Zzz finishes it');
+  const rot3 = await makeOrder('Rotation Three', 5);
+  ok((await desOf(rot3.id)) === AAA, 'then the turn comes back to Aaa',
+    String(await desOf(rot3.id)));
   void b;
 
   /* ── off again ─────────────────────────────────────────────────────── */

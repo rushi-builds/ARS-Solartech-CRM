@@ -12514,12 +12514,41 @@ async function floorLoads(db: D1Database, people: User[], stage: StageKey): Prom
 }
 
 /**
+ * When work last landed on each of these accounts, from the assignment history
+ * every `assignStage` already writes. Newest first, so the first sighting of a
+ * sub is its latest hand-over; accounts never handed work stay absent (0).
+ * This is the rotation memory between two desks level on steps and steel.
+ */
+async function lastAssignedAt(db: D1Database, subs: string[]): Promise<Map<string, number>> {
+  const wanted = new Set(subs);
+  const out = new Map<string, number>();
+  if (!wanted.size) return out;
+  const rows = await db.prepare(
+    `SELECT at, detail FROM events WHERE action = 'work_team_history' ORDER BY at DESC LIMIT 800`,
+  ).all<any>();
+  for (const r of rows.results || []) {
+    if (out.size >= wanted.size) break;
+    let detail: any = r.detail;
+    try { detail = typeof detail === 'string' ? JSON.parse(detail) : detail; } catch { continue; }
+    let after: any = detail && detail.after;
+    if (typeof after === 'string') { try { after = JSON.parse(after); } catch { continue; } }
+    if (!Array.isArray(after)) continue;
+    const t = Date.parse(String(r.at || '')) || 0;
+    for (const p of after) {
+      const s = p && p.sub;
+      if (s && wanted.has(s) && !out.has(s)) out.set(s, t);
+    }
+  }
+  return out;
+}
+
+/**
  * Put a name on a step before anybody asks.
  *
  * Called when a step becomes live - the hand-over above it is finished - and when
  * an order is taken. One switch decides and the system does the choosing: the
  * person on that floor carrying the fewest open steps, ties going to the least
- * steel and then to the name. Approval and QC never come through here, a step
+ * steel, then to whoever was handed work least recently. Approval and QC never come through here, a step
  * somebody has already accepted is never overwritten, and when the whole floor
  * is at the ceiling the step stays in the pool - an overloaded desk is a
  * decision for a person, not something an algorithm should make quietly.
@@ -12542,7 +12571,8 @@ async function assignForStage(
   // assigning over them would quietly take work off a person's desk.
   if (readAssignees(row).length) return null;
   const loads = await floorLoads(db, people, stage.key as StageKey);
-  const best = pickForFloor(loads);
+  const lastMap = await lastAssignedAt(db, loads.map((r) => r.sub));
+  const best = pickForFloor(loads.map((r) => ({ ...r, last: lastMap.get(r.sub) || 0 })));
   if (!best) {
     // Every desk on that floor is at the ceiling. Say so once, and let a person
     // decide - silently piling it on somebody is how a rule loses its trust.
