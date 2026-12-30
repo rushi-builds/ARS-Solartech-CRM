@@ -653,9 +653,10 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   // between designers (`das`). A TL who approves drawings does not have to be
   // the person who ticks the design off. Assignment ticks are floor-scoped in
   // Access Control and do not require the manager to belong to that floor.
+  // Assign control overrides both ways in.
   if (stage === 'des') {
     const caps: Record<string, boolean> = c.get('caps') || {};
-    if (!caps.des && !caps.das) return guard(c, 'des');
+    if (!caps.des && !caps.das && !caps.assign_control) return guard(c, 'des');
   } else {
     const user: User = c.get('user');
     const caps: Record<string, boolean> = c.get('caps') || {};
@@ -706,7 +707,7 @@ app.post('/api/orders/:id/stages/:stage/assign', async (c) => {
   for (const sub of [...new Set(wanted)].slice(0, 12)) {
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!isEligibleStageAssignee(target, stage)) {
+    if (!actorCaps.assign_control && !isEligibleStageAssignee(target, stage)) {
       return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     next.push({ sub: target.sub, name: target.name || target.email || null });
@@ -770,7 +771,7 @@ app.post('/api/orders/:id/stages/:stage/request', async (c) => {
     if (onStage.some((p) => p.sub === sub)) continue;
     const target = await getUser(c.env.DB, sub);
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!isEligibleStageAssignee(target, stage)) {
+    if (!caps.assign_control && !isEligibleStageAssignee(target, stage)) {
       return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     targets.push({ sub: target.sub, name: target.name || target.email || null });
@@ -1659,7 +1660,7 @@ app.post('/api/orders/bulk', async (c) => {
     const sub = str(body.sub, 60);
     const target = sub ? await getUser(c.env.DB, sub) : null;
     if (!target || !target.active) return c.json({ error: 'bad_user', message: 'Pick an active account' }, 400);
-    if (!isEligibleStageAssignee(target, stage)) {
+    if (!caps.assign_control && !isEligibleStageAssignee(target, stage)) {
       return c.json({ error: 'wrong_dept', message: 'Pick an active team member from this stage’s department' }, 400);
     }
     const label = STAGE_META.find((m) => m.key === stage)?.label || stage;

@@ -645,7 +645,7 @@ export async function getSettings(
         const extras = (upgraded.accessCustom || []).map((entry) => entry.key);
         const hadAccessControl = canEditAccess(owner, upgraded.accessPeople, upgraded.accessDept);
         people[owner.sub] = [...new Set([...existing.filter((key) => !key.startsWith('page_')),
-          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users' && key !== 'profile_activity'), ...extras,
+          ...pages, ...ACCESS_ACTIONS.filter((key) => key !== 'users' && key !== 'profile_activity' && key !== 'assign_control'), ...extras,
           ...(hadAccessControl ? ['users'] : [])])];
       }
       upgraded.accessPeople = people;
