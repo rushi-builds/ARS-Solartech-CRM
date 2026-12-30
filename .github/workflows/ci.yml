@@ -18,6 +18,8 @@ jobs:
       # The Worker is bundled by esbuild, so a build failure is a type/syntax
       # failure: this is the check that would have caught a broken deploy.
       - run: npm run build
+      - name: Typecheck the Worker (esbuild strips types without reading them)
+        run: npm run typecheck
       - name: Fail on stray debug or test files
         run: |
           if git ls-files | grep -E '(^|/)(\.probe|probe[0-9]|uitest|team)\.mjs$'; then

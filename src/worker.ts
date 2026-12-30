@@ -239,7 +239,6 @@ import {
   markNotificationsRead,
   listFailedNotifications,
   resetNotification,
-  getNotificationStatus,
   listEvents,
   listEventEntities,
   listEventActors,
@@ -263,7 +262,6 @@ import {
   touchSession,
   touchSignIn,
   listActivityDays,
-  queueNotification,
   saveDispatch,
   saveOrder,
   saveQcChecks,
@@ -272,7 +270,6 @@ import {
   setStage,
   updateUser,
   workload,
-  assignStage,
   createStageRequests,
   decideStageRequest,
   getStageRequest,
@@ -392,7 +389,7 @@ export interface Env {
   FILES?: R2Bucket;
 }
 
-type Ctx = { Bindings: Env; Variables: { user: User; caps: Record<string, boolean> } };
+type Ctx = { Bindings: Env; Variables: { user: User; caps: Record<string, boolean>; revRow?: RevisionRow; sessionHash?: string } };
 
 const ROLES: Role[] = ['owner', 'admin', 'manager', 'editor', 'viewer'];
 
@@ -1398,7 +1395,7 @@ app.use('/api/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && tokenHash) {
     const seen = touchSession(c.env.DB, tokenHash, new Date().toISOString());
     let ctx: ExecutionContext | undefined;
-    try { ctx = c.executionCtx; } catch { ctx = undefined; }
+    try { ctx = c.executionCtx as unknown as ExecutionContext; } catch { ctx = undefined; }
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(seen);
     else await seen;
   }
@@ -1992,7 +1989,7 @@ async function deliverOne(
       // The provider's own id is what a delivery receipt will name later.
       try {
         const sent = await res.json() as any;
-        waId = sent && sent.messages && sent.messages[0] ? String(sent.messages[0].id || '') : null;
+        waId = sent && (sent as any).messages && (sent as any).messages[0] ? String((sent as any).messages[0].id || '') : null;
       } catch { /* a gateway that answers 200 with no body */ }
     } else {
       const webhookUrl = settings.notify.webhook || '';
@@ -2779,12 +2776,12 @@ async function openDesignAlreadyDone(c: any, id: string, by: User, conf: string 
   const row = await db
     .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
     .bind(id, 'des')
-    .first<any>();
+    .first();
   const team = readAssignees(row);
   const doneOn = (conf && date(conf)) || todayISO();
   await setStage(db, id, 'des', doneOn, null, by.sub, team[0]?.name || by.name || by.email || null);
   await setStageApproval(db, id, 'apr', 'pending', null, by.sub);
-  const order = await db.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first<any>();
+  const order = await db.prepare('SELECT id, customer FROM orders WHERE id = ?').bind(id).first();
   // The approver hears it now, not on the next hourly sweep: the order is
   // waiting on their signature from the second it exists.
   await tellApprovers(c, id, order, by).catch(() => {});
@@ -3709,7 +3706,7 @@ async function answerStageRequest(c: any, yes: boolean) {
     const row = await c.env.DB
       .prepare('SELECT assigned_sub, assigned_name, assigned_list FROM order_stages WHERE order_id = ? AND stage = ?')
       .bind(req.order_id, req.stage)
-      .first<any>();
+      .first();
     let list = readAssignees(row);
     // A transfer moves the work: remove the named hand, or the whole team when
     // the request was made on behalf of a shared step. Assign requests add only.
@@ -3717,7 +3714,7 @@ async function answerStageRequest(c: any, yes: boolean) {
       list = req.from_sub ? list.filter((p) => p.sub !== req.from_sub) : [];
     }
     if (!list.some((p) => p.sub === req.to_sub)) list.push({ sub: req.to_sub, name: req.to_name || me.name || null });
-    await assignStage(c.env.DB, req.order_id, req.stage, list, me.sub, { offeredAt: req.created_at, offeredBy: req.created_by });
+    await assignStage(c.env.DB, req.order_id, req.stage as any, list, me.sub, { offeredAt: req.created_at, offeredBy: req.created_by });
   }
 
   await decideStageRequest(c.env.DB, req.id, yes ? 'accepted' : 'declined', me.sub);
@@ -3993,9 +3990,9 @@ async function flagLateChange(c: any, id: string, stage: string, note: string, b
   try {
     const ps = await c.env.DB
       .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'ps'")
-      .bind(id).first<any>();
+      .bind(id).first();
     if (!ps?.actual_date) return; // production has not started - an ordinary change
-    const order = await c.env.DB.prepare('SELECT late_change FROM orders WHERE id = ?').bind(id).first<any>();
+    const order = await c.env.DB.prepare('SELECT late_change FROM orders WHERE id = ?').bind(id).first();
     let current: any = null;
     try { current = order?.late_change ? JSON.parse(order.late_change) : null; } catch { /* legacy row */ }
     if (current && current.state === 'pending') return; // already awaiting Production's answer
@@ -4852,7 +4849,7 @@ async function resolveShopRatePerKwp(db: any, settings: any, orderRows?: any[]):
   if (s > 0) return s;
   const rows = orderRows
     ? orderRows
-    : await db.prepare('SELECT kwp, mt, rate FROM orders').all<any>().then((r: any) => (r.results || [])).catch(() => []);
+    : await db.prepare('SELECT kwp, mt, rate FROM orders').all().then((r: any) => (r.results || [])).catch(() => []);
   const agg = (rows || []).reduce((acc: any, o: any) => {
     const kwp = Number(o.kwp); const mt = Number(o.mt); const rate = Number(o.rate);
     if (kwp > 0 && mt > 0 && rate > 0) { acc.kwp += kwp; acc.value += mt * rate; }
@@ -5501,8 +5498,8 @@ app.get('/api/sales/board', async (c) => {
    * switching grain is a redraw and not a request.
    */
   const trend = (() => {
-    const grain = period.key === 'day' ? 'day'
-      : (period.key === 'week' || period.key === 'month' || period.key === 'custom') ? 'day'
+    const grain = (period.key as string) === 'day' ? 'day'
+      : ((period.key as string) === 'week' || period.key === 'month' || period.key === 'custom') ? 'day'
         : 'month';
     const out: Array<{ key: string; label: string; won: number; open: number; lost: number; orders: number }> = [];
     if (grain === 'day') {
@@ -6281,8 +6278,8 @@ app.post('/api/leads', async (c) => {
       };
     }, { rev: Number(body.rev) || null });
     if (!saved.ok) {
-      if (saved.why === 'stale') return staleLead(c, saved.lead);
-      return c.json({ error: saved.why === 'missing' ? 'not_found' : 'bad_request', message: 'The enquiry needs a name.' }, saved.why === 'missing' ? 404 : 400);
+      if ((saved as any).why === 'stale') return staleLead(c, (saved as any).lead);
+      return c.json({ error: (saved as any).why === 'missing' ? 'not_found' : 'bad_request', message: 'The enquiry needs a name.' }, (saved as any).why === 'missing' ? 404 : 400);
     }
     if (saved.changed.length) {
       await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', saved.id, 'edited',
@@ -6430,8 +6427,8 @@ async function followLead(c: any, id: string, body: any, kind: FollowKind) {
     // somebody looking at a screen, so it is held to the version they saw.
     rev: moving || dates ? Number(body.rev) || null : null,
   });
-  if (!saved.ok) return saved.why === 'missing'
-    ? c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404) : staleLead(c, saved.lead);
+  if (!saved.ok) return (saved as any).why === 'missing'
+    ? c.json({ error: 'not_found', message: 'This enquiry no longer exists.' }, 404) : staleLead(c, (saved as any).lead);
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'lead', id, moving ? 'stage' : 'touch', moving
     ? `${before.no}: ${leadStageLabel(before.stage)} -> ${leadStageLabel(to)}${correct ? ' (corrected)' : ''}`
     : `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
@@ -6542,7 +6539,7 @@ app.post('/api/leads/:id/convert', async (c) => {
   if (!linked.ok) {
     return c.json({
       error: 'converted',
-      message: linked.why === 'order_taken' ? `${orderId} is already linked to another enquiry.` : 'Somebody else changed this enquiry. Open it again.',
+      message: (linked as any).why === 'order_taken' ? `${orderId} is already linked to another enquiry.` : 'Somebody else changed this enquiry. Open it again.',
     }, 409);
   }
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', orderId, 'lead',
@@ -7246,13 +7243,13 @@ function sanitizeSettings(raw: any): Settings {
       })(),
       urgent: !!raw?.notify?.urgent,
       leadership: Array.isArray(raw?.notify?.leadership)
-        ? [...new Set(raw.notify.leadership.map((r: any) => String(r).trim().toLowerCase()).filter(Boolean))].slice(0, 8)
+        ? [...new Set(raw.notify.leadership.map((r: any) => String(r).trim().toLowerCase()).filter(Boolean))].slice(0, 8) as string[]
         : DEFAULT_SETTINGS.notify.leadership,
       // A blocklist: a person who joins tomorrow is on by default. Ids are
       // matched against users.sub, and an unknown id is harmless - it simply
       // mutes nobody, so a deleted user leaves no trap behind.
       mailMute: Array.isArray(raw?.notify?.mailMute)
-        ? [...new Set(raw.notify.mailMute.map((v: any) => String(v).trim()).filter(Boolean))].slice(0, 500)
+        ? [...new Set(raw.notify.mailMute.map((v: any) => String(v).trim()).filter(Boolean))].slice(0, 500) as string[]
         : DEFAULT_SETTINGS.notify.mailMute,
       // Absent means on: settings saved before this field existed keep their
       // current behaviour rather than silently starting to skip people.
@@ -7636,8 +7633,8 @@ app.put('/api/settings', async (c) => {
   // mail settings it never showed - the same value written from two places, and
   // whichever saved last won.
   if (!body || body.notify === undefined) s.notify = before.notify;
-  if (!body || body.stageSla === undefined) s.stageSla = before.stageSla || {};
-  if (!body || body.assign === undefined) s.assign = before.assign || {};
+  if (!body || body.stageSla === undefined) s.stageSla = (before.stageSla || {}) as any;
+  if (!body || body.assign === undefined) s.assign = (before.assign || {}) as any;
   // A save that does not carry the switch leaves it where it was - unless that
   // save is the old per-step table arriving with "least busy" in it, which is the
   // switch being asked for in the only language that record knows.
@@ -8920,7 +8917,7 @@ app.post('/api/import-files', async (c) => {
   if (!sent.ok) {
     // Never acknowledge an archive that did not save the bytes. The import
     // screen keeps the form open so the user can retry without creating orders.
-    return c.json({ ok: false, error: 'archive_unavailable', message: sent.message || 'Archive unavailable' }, 502);
+    return c.json({ ok: false, error: 'archive_unavailable', message: (sent as any).message || 'Archive unavailable' }, 502);
   }
 
   return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'ARS Software Cloud Data/OC and Imported Orders', name: filename, size: bytes.length });
@@ -10660,7 +10657,7 @@ app.post('/api/alerts/run', async (c) => {
   // A plain HTTP request has no ExecutionContext in every runner, so only pass
   // it on when it exists; the sweep awaits its own sends either way.
   let ctx: ExecutionContext | undefined;
-  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  try { ctx = c.executionCtx as unknown as ExecutionContext; } catch { ctx = undefined; }
   const result = await runAlertSweep(c.env, c.env.DB, { dryRun: body?.dryRun === true, ctx });
   if (!body?.dryRun) {
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'notify', null, 'sweep',
@@ -10735,7 +10732,7 @@ async function receipt(c: any) {
   // leaves and this reads as "live sync does not work". Bounded to a quarter of
   // a second, so a sick object can only ever cost a save that much.
   let ctx: ExecutionContext | undefined;
-  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  try { ctx = c.executionCtx as unknown as ExecutionContext; } catch { ctx = undefined; }
   try {
     await Promise.race([
       nudgeLive(c.env, ctx, revision),
@@ -10967,7 +10964,7 @@ app.get('/api/delta', async (c) => {
   // a mutation, a cron job and a second browser all end up in this route.
   if ((delta.note === 'delta' && expanded && Object.keys(expanded).length) || deleted?.length) {
     let ctx: ExecutionContext | undefined;
-    try { ctx = c.executionCtx; } catch { ctx = undefined; }
+    try { ctx = c.executionCtx as unknown as ExecutionContext; } catch { ctx = undefined; }
     // Awaited deliberately: without an ExecutionContext a floating promise is
     // dropped, and the push would never leave the Worker.
     await nudgeLive(c.env, ctx, delta.revision);
@@ -11854,7 +11851,7 @@ app.post('/api/ai/notices', async (c) => {
 app.post('/api/ai/act', async (c) => {
   const me: User = c.get('user');
   const caps: Record<string, boolean> = c.get('caps') || {};
-  const body = await jsonBody(c).catch(() => ({}));
+  const body: any = await jsonBody(c).catch(() => ({}));
   const act: string = String(body.act || '');
   const desc: string = str(body.desc, 200) || '';
   const p = body.params || {};
@@ -11883,7 +11880,7 @@ app.post('/api/ai/act', async (c) => {
           ? p.designers
           : (typeof p.designers === 'string' ? String(p.designers).split(/[,;]/) : []);
         const seeded: StageAssignee[] = [];
-        for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8)) {
+        for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8) as string[]) {
           const target = await resolveUserRef(c.env.DB, ref);
           if (isEligibleStageAssignee(target, 'des')) seeded.push({ sub: target!.sub, name: target!.name || target!.email || null });
         }
@@ -12584,7 +12581,7 @@ async function assignForStage(
   }
   const pick = people.find((p) => p.sub === best.sub && p.active) || null;
   if (!pick) return null;
-  await assignStage(db, orderId, stage.key, [{ sub: pick.sub, name: pick.name || pick.email || null }], by.sub);
+  await assignStage(db, orderId, stage.key as any, [{ sub: pick.sub, name: pick.name || pick.email || null }], by.sub);
   await logEvent(db, { sub: by.sub, name: by.name }, 'order', orderId, 'stage_auto_assign',
     `${stage.label} assigned to ${pick.name || pick.email} (least work: ${best.open} open step${best.open === 1 ? '' : 's'}, ${best.mt} MT)`);
   return pick;
@@ -12807,13 +12804,13 @@ app.post('/api/attachments', async (c) => {
       return c.json(
         {
           error: 'archive_unavailable',
-          message: `The file archive is not answering (${sent.message}). This file is `
+          message: `The file archive is not answering (${(sent as any).message}). This file is `
             + `${(bytes.length / 1048576).toFixed(1)} MB - up to ${Math.round(D1_FALLBACK_MAX / 1048576)} MB can be kept locally, so try again in a minute.`,
         },
         503,
       );
     } else {
-      archiveNote = sent.message;
+      archiveNote = (sent as any).message;
     }
   }
 
@@ -12907,7 +12904,7 @@ app.get('/api/attachments/:id/file', async (c) => {
       return c.json(
         {
           error: 'archive_unavailable',
-          message: `The file archive is not answering (${got.message}). Try again in a moment - the file is safe.`,
+          message: `The file archive is not answering (${(got as any).message}). Try again in a moment - the file is safe.`,
         },
         502,
       );
@@ -13769,7 +13766,7 @@ app.get('/api/docs/:kind/:id/pdf', async (c) => {
         dedupeScope: `document:${kind}:${c.req.param('id')}`,
         dedupeFingerprint: out.archiveFingerprint,
       });
-      if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
+      if (!sent.ok) console.error('drive archive failed', (sent as any).message || 'unknown');
     } catch (e) {
       console.error('drive archive threw', e);
     }
@@ -13834,7 +13831,7 @@ app.get('/api/statement/:customerId/pdf', async (c) => {
         dedupeScope: `statement:${c.req.param('customerId')}`,
         dedupeFingerprint: out.archiveFingerprint,
       });
-      if (!sent.ok) console.error('drive archive failed', sent.message || 'unknown');
+      if (!sent.ok) console.error('drive archive failed', (sent as any).message || 'unknown');
     } catch (e) {
       console.error('drive archive threw', e);
     }
@@ -14186,7 +14183,7 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
   for (const o of live) {
     const pending = STAGE_META.find((m: any) => m.key !== 'ps' && !(o.a as any)[m.key]);
     if (!pending) continue;
-    const asg = (o.asg || {})[pending.key] || {};
+    const asg: any = (o.asg || {})[pending.key] || {};
     const days = (o.live.countdown || {})[pending.key] ?? null;
     const step = pending.key === 'sal' ? 'Order handed over' : pending.label;
     if (days !== null && days < 0) {
@@ -14264,7 +14261,7 @@ async function runAdminReport(env: Env, db: D1Database, opts: { force?: boolean 
 export { LiveDurableObject } from './live';
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
+  fetch(request: Request, env: Env): Promise<Response> | Response {
     return app.fetch(request, env);
   },
 

@@ -1,0 +1,25 @@
+{
+  // Typecheck baseline for the Worker. esbuild strips types without checking
+  // them, so this file is the only thing that reads the annotations.
+  //
+  // Deliberately NOT strict yet: the codebase predates this check and a
+  // strict pass flags hundreds of legacy `any` shapes. The baseline catches
+  // real errors (bad imports, wrong argument shapes, unreachable typos in
+  // identifiers) with zero runtime change; tighten one flag at a time and
+  // fix what surfaces, in follow-up PRs.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "types": ["@cloudflare/workers-types"],
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "forceConsistentCasingInFileNames": true,
+    "isolatedModules": true
+  },
+  "include": ["src/**/*.ts"]
+}

@@ -302,7 +302,7 @@ export function isSelfAction(actorSub: string | null | undefined, recipientSub: 
  *     an account does not need an email telling them so, and the other admins do.
  */
 export function systemRecipients(
-  users: { sub: string; email?: string | null; role: string; active?: boolean }[],
+  users: { sub: string; email?: string | null; role: string; active?: boolean | number }[],
   opts: { severity?: 'high' | 'normal'; actorSub?: string | null; muted?: string[] } = {},
 ): { sub: string; email: string }[] {
   const mute = new Set((opts.muted || []).map(String));
@@ -324,7 +324,7 @@ export function systemRecipients(
 
 /** Kept as the name the security stream reads, so the call site says what it is. */
 export function securityRecipients(
-  users: { sub: string; email?: string | null; role: string; active?: boolean }[],
+  users: { sub: string; email?: string | null; role: string; active?: boolean | number }[],
   muted: string[],
   severity: 'high' | 'normal',
   actorSub?: string | null,
