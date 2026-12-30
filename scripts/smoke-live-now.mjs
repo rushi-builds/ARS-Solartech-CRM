@@ -253,11 +253,12 @@ async function go(hash) {
 console.log('\na session says when it started and how long it has been open');
 {
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const workerAuth = worker + readFileSync('src/auth.ts', 'utf8');
   ok(/minutes: Math\.max\(0, Math\.round\(/.test(worker),
     'the devices route sends the age of each session, computed on the server');
-  ok(/logEvent\(c\.env\.DB, \{ sub: user\.sub, name: user\.name \}, 'session', user\.sub, 'signin'/.test(worker),
+  ok(/logEvent\(c\.env\.DB, \{ sub: user\.sub, name: user\.name \}, 'session', user\.sub, 'signin'/.test(workerAuth),
     'a sign-in is filed under sessions, where the audit log can filter for it');
-  ok(/describeAgent\(c\.req\.header\('user-agent'\)/.test(worker) && /clientIp\(c\)/.test(worker),
+  ok(/describeAgent\(c\.req\.header\('user-agent'\)/.test(workerAuth) && /clientIp\(c\)/.test(workerAuth),
     'with the device and the address beside it');
   ok(/'session', row\.sub, 'signout'/.test(worker) && /was live \$\{how\}/.test(worker),
     'and a sign-out closes the pair, saying how long it was live');

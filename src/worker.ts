@@ -13,14 +13,14 @@ import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
 // DDL is a single batch of IF NOT EXISTS statements.
 const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);
 import { chatContext, roughTokens, type ChatFacts } from './ai-context';
-import { clearSessionCookie, describeAgent, hashPassword, newSessionToken, passwordProblem, typedPasswordProblem, standardPassword, passwordScore, readSessionToken, sameOrigin, sessionCookie, sessionExpiry, sha256, newTotpSecret, newRecoveryCode, otpauthUrl, totpVerify, sameSecret, validEmail, verifyPassword } from './auth';
+import { LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, LOGIN_WINDOW_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, otpauthUrl, passwordProblem, passwordScore, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword } from './auth';
 import { checkLogin, clearLoginFailures, noteLoginFailure, throttleMessage } from './throttle';
 import { buildDigest, buildEventMail, buildWelcomeMail, WELCOME_WORDS, type EventItem } from './mail';
 import { SALES_WINDOW_MINUTES, shortHash } from './events';
 import { aiNoticeIdeas, aiReady, type AiEnv } from './wording';
 import { buildDelta } from './delta';
 import { ACCESS_ACTIONS, PAGE_ACTIONS, PAGES, ASSIGN_STAGES, DEFAULT_ACCESS, STAGE_META, STAGES, todayISO, workingDaysBetween, validDate, digestIsDue, adminReportIsDue, ACCESS_VERSION, withAccessVersion, seedCustomAccess, planOrder, foldDept, sameDept, AUTO_ASSIGN_CAP, pickForFloor, type AssignMode, type FloorLoad, type CompanySettings, type Settings, type StageKey } from './plan';
-import { can, capabilities, cleanDeptList, departmentsOf, onSalesTeam, sharesDept, canSeeActivity, createAccessRequest, recordWaReceipt, queueNotification, getNotificationStatus, getTwoStep, createLoginTicket, bumpLoginEmailCode, consumeLoginTicket, getLoginEmailCode, loginEmailCodesSince, peekLoginTicket, putLoginEmailCode, spendLoginEmailCode, takeLoginTicket, setTotpSecret, enableTotp, spendRecovery, disableTotp, dashboard, decideAccessRequest, deleteDispatch, deleteOrder, enrich, ensureUser, createSession, createUser, deleteSession, findUserByEmail, getAccessRequest, isDeptSuperAdmin, isRootAdmin, canEditAccess, listAccessRequests, noUsersYet, purgeSessions, sessionUser, setPassword, getSettings, listDispatchRows, addDeptPerson, assignStage, deleteDeptPerson, listDeptPeople, listCustomers, getCustomer, saveCustomer, deleteCustomer, missingCustomers, listOrderNotes, addOrderNote, deleteOrderNote, listOrderRows, scrubOrderDates, setOrderTags, deleteUserAccount, analytics, listBomConfigs, listBomLines, saveBomConfig, orderBomOf, applyBomConfig, clearOrderBom, paymentsOf, addPayment, deletePayment, listQuotes, getQuote, allQuoteLines, saveQuote, setQuoteStatus, markQuoteConverted, deleteQuote, listOutsideJobs, listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches, listSalesTargets, setSalesTarget, listConnections, getConnection, saveConnection, markConnection, recordIntake, listIntake, getOutsideJob, saveOutsideJob, setOutsideStatus, deleteOutsideJob, saveDispatchLines, dispatchLinesOf, setPod, listAttachments, countAttachments, saveAttachment, getAttachment, deleteAttachment, readAttachmentChunks, saveAttachmentChunk, reviewAttachment, type Attachment, departmentOf, listSavedViews, createSavedView, deleteSavedView, raiseAlert, listAlerts, unreadAlertCount, markAlertsRead, dismissAlert, clearAlerts, clearReadOutbox, readNotificationIds, markNotificationsRead, listFailedNotifications, resetNotification, listEvents, listEventEntities, listEventActors, listNotifications, listQcChecks, listStageRows, loginAllowed, setOrderApproval, setMailPref, setPhoto, listUsers, getUser, setWelcomePending, logEvent, listUserSessions, listAllSessions, revokeSession, revokeSessionsFor, revokeOtherSessions, touchSession, touchSignIn, saveDispatch, saveOrder, saveQcChecks, saveSettings, saveStakeholder, setStage, updateUser, workload, createStageRequests, decideStageRequest, getStageRequest, readAssignees, setStageApproval, setStageHold, type Action, type StageAssignee, type StageRequestKind, type Role, type User } from './db';
+import { can, capabilities, cleanDeptList, departmentsOf, onSalesTeam, sharesDept, canSeeActivity, createAccessRequest, recordWaReceipt, queueNotification, getNotificationStatus, getTwoStep, createLoginTicket, bumpLoginEmailCode, consumeLoginTicket, getLoginEmailCode, loginEmailCodesSince, peekLoginTicket, putLoginEmailCode, spendLoginEmailCode, takeLoginTicket, setTotpSecret, enableTotp, spendRecovery, disableTotp, dashboard, decideAccessRequest, deleteDispatch, deleteOrder, enrich, ensureUser, createUser, deleteSession, findUserByEmail, getAccessRequest, isDeptSuperAdmin, isRootAdmin, canEditAccess, listAccessRequests, noUsersYet, purgeSessions, sessionUser, setPassword, getSettings, listDispatchRows, addDeptPerson, assignStage, deleteDeptPerson, listDeptPeople, listCustomers, getCustomer, saveCustomer, deleteCustomer, missingCustomers, listOrderNotes, addOrderNote, deleteOrderNote, listOrderRows, scrubOrderDates, setOrderTags, deleteUserAccount, analytics, listBomConfigs, listBomLines, saveBomConfig, orderBomOf, applyBomConfig, clearOrderBom, paymentsOf, addPayment, deletePayment, listQuotes, getQuote, allQuoteLines, saveQuote, setQuoteStatus, markQuoteConverted, deleteQuote, listOutsideJobs, listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches, listSalesTargets, setSalesTarget, listConnections, getConnection, saveConnection, markConnection, recordIntake, listIntake, getOutsideJob, saveOutsideJob, setOutsideStatus, deleteOutsideJob, saveDispatchLines, dispatchLinesOf, setPod, listAttachments, countAttachments, saveAttachment, getAttachment, deleteAttachment, readAttachmentChunks, saveAttachmentChunk, reviewAttachment, type Attachment, departmentOf, listSavedViews, createSavedView, deleteSavedView, raiseAlert, listAlerts, unreadAlertCount, markAlertsRead, dismissAlert, clearAlerts, clearReadOutbox, readNotificationIds, markNotificationsRead, listFailedNotifications, resetNotification, listEvents, listEventEntities, listEventActors, listNotifications, listQcChecks, listStageRows, setOrderApproval, setMailPref, setPhoto, listUsers, getUser, setWelcomePending, logEvent, listUserSessions, listAllSessions, revokeSession, revokeSessionsFor, revokeOtherSessions, touchSession, touchSignIn, saveDispatch, saveOrder, saveQcChecks, saveSettings, saveStakeholder, setStage, updateUser, workload, createStageRequests, decideStageRequest, getStageRequest, readAssignees, setStageApproval, setStageHold, type Action, type StageAssignee, type StageRequestKind, type Role, type User } from './db';
 import { inspectFile } from './files';
 import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
 import { deliveryState, shipBalance, shipComplete, shipKey, shipLabel, shipPieces, type ShipLine } from './ship';
@@ -191,23 +191,7 @@ app.get('/healthz', async (c) => {
 });
 
 // ---------------------------------------------------------------- auth (public)
-/** The caller's address, best effort: Cloudflare sets CF-Connecting-IP. */
-function clientIp(c: any): string | null {
-  return (
-    c.req.header('cf-connecting-ip') ||
-    (c.req.header('x-forwarded-for') || '').split(',')[0].trim() ||
-    null
-  );
-}
 
-async function startSession(c: any, user: User) {
-  const { token, tokenHash } = await newSessionToken();
-  await createSession(c.env.DB, user.sub, tokenHash, sessionExpiry(), {
-    userAgent: c.req.header('user-agent') || null,
-    ip: clientIp(c),
-  });
-  c.header('Set-Cookie', sessionCookie(token, siteOrigin(c)));
-}
 
 // Tells the login page whether it should show "create the admin account".
 app.get('/api/auth/state', async (c) => {
@@ -282,41 +266,6 @@ app.post('/api/auth/setup', async (c) => {
   return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
 });
 
-/**
- * Simple in-memory throttle for sign-in attempts. Ten wrong passwords for one
- * address inside five minutes and that address waits, before the password hash
- * is even computed. Per isolate, which is enough to stop a scripted guessing
- * loop without adding a table or a KV namespace to every deployment.
- *
- * The two keys are not equal on purpose. Ten wrong passwords for one email is
- * somebody guessing that account. Ten wrong passwords from one address can be
- * ten people in the same plant typing their own password badly - every one of
- * them behind the office's single public address - so the address gets a far
- * higher ceiling. Counting them the same way locks the whole office out over a
- * typo, which is the sort of "security" that gets switched off in a week.
- */
-const LOGIN_FAILS = new Map<string, { n: number; until: number }>();
-const LOGIN_WINDOW_MS = 5 * 60_000;
-const LOGIN_MAX_FAILS = 10;
-const LOGIN_MAX_BY_KIND: Record<string, number> = { email: LOGIN_MAX_FAILS, ip: 60 };
-const loginMax = (key: string) => LOGIN_MAX_BY_KIND[key.split(':')[0]] ?? LOGIN_MAX_FAILS;
-
-function loginBlocked(keys: string[]): number {
-  const now = Date.now();
-  let wait = 0;
-  for (const k of keys) {
-    const rec = LOGIN_FAILS.get(k);
-    if (!rec) continue;
-    if (rec.until && rec.until <= now) { LOGIN_FAILS.delete(k); continue; }
-    if (rec.n >= loginMax(k)) wait = Math.max(wait, Math.ceil((rec.until - now) / 1000));
-  }
-  return wait;
-}
-
-function loginFailCount(key: string): number {
-  const rec = LOGIN_FAILS.get(key);
-  return rec ? rec.n : 0;
-}
 
 function noteLoginFail(keys: string[]) {
   const now = Date.now();
@@ -332,43 +281,6 @@ function clearLoginFails(keys: string[]) {
   for (const k of keys) LOGIN_FAILS.delete(k);
 }
 
-/**
- * The last step of a sign-in, whichever door was used.
- *
- * One password, or a password and a code. Everything after that is the same:
- * a session, the account's own dates, one audit row saying how they came in,
- * and the snapshot the app boots from.
- */
-// Preserve the configured root and the oldest account if it is still an Owner,
-// not every Owner, department lead or user with matrix-editing permission.
-async function maySignIn(db: D1Database, user: User | null, settings: Settings, env: Env): Promise<boolean> {
-  if (!user || !user.active) return false;
-  if (loginAllowed(user, settings.access, settings.accessPeople, settings.accessCustom, settings.accessDept, settings.accessGrants)) return true;
-  if (isRootAdmin(user, env)) return true;
-  if (user.role !== 'owner') return false;
-  const first = await db.prepare('SELECT sub FROM users ORDER BY created_at ASC, rowid ASC LIMIT 1').first<{sub: string}>();
-  return first?.sub === user.sub;
-}
-
-async function completeSignIn(c: any, user: User, email: string, via = '') {
-  const currentSettings = await getSettings(c.env.DB);
-  if (!(await maySignIn(c.env.DB, user, currentSettings, c.env))) {
-    return c.json({ error: 'login_access', message: 'Access denied.' }, 403);
-  }
-  const using = via ? ` (${via})` : '';
-  await startSession(c, user);
-  // The account's own two dates, before the audit row. Sessions come and go, so
-  // this is the only honest answer to "when did they last sign in".
-  await touchSignIn(c.env.DB, user.sub);
-  // A sign-in is a session event, not a change to the person's account: filed
-  // under `session`, "who was here and when" has its own filter in the audit log
-  // instead of being mixed into edits of that person's row. The device and the
-  // address come with it, so an unfamiliar sign-in can be recognised.
-  await logEvent(c.env.DB, { sub: user.sub, name: user.name }, 'session', user.sub, 'signin',
-    `${user.name || email} signed in${using} · ${describeAgent(c.req.header('user-agent') || null)}${clientIp(c) ? ' · ' + clientIp(c) : ''}`);
-  c.set('user', user);
-  return c.json({ ok: true, me: user, snapshot: await snapshot(c) });
-}
 
 app.post('/api/auth/login', async (c) => {
   await ensureSchemaOnce(c.env.DB);
@@ -696,27 +608,6 @@ app.post('/api/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 
-// ------------------------------------------------------- forgotten passwords
-/**
- * "I forgot my password", answered without telling anyone who has an account.
- *
- * The code is six digits, valid for ten minutes, hashed in the database exactly
- * like a password (a table of plaintext codes is a table of temporary passwords),
- * and limited to a handful of sends and a handful of tries. Every failure and
- * every success writes the same audit row the rest of the app writes, so "who
- * reset this" is answerable.
- *
- * `/api/auth/forgot` is deliberately indifferent: it says the same thing whether
- * or not the address exists. What it will admit is a fact about the workspace
- * rather than about a person - whether email is configured at all - because
- * otherwise the screen has no way to tell somebody to ring an admin instead.
- */
-const RESET_TTL_MS = 10 * 60 * 1000;
-const RESET_MAX_SENDS_PER_HOUR = 5;
-const RESET_MAX_TRIES = 5;
-// Per-isolate, so it is a speed bump rather than a wall; the database counters
-// below are the ones that actually hold.
-const RESET_ASKS = new Map<string, number[]>();
 
 /**
  * How big a profile photo may be, in the characters a data URL takes.
@@ -728,30 +619,9 @@ const RESET_ASKS = new Map<string, number[]>();
  */
 const PHOTO_MAX_CHARS = 60_000;
 
-function resetAskAllowed(key: string): boolean {
-  const now = Date.now();
-  const list = (RESET_ASKS.get(key) || []).filter((t) => now - t < RESET_TTL_MS);
-  if (list.length >= RESET_MAX_SENDS_PER_HOUR) { RESET_ASKS.set(key, list); return false; }
-  list.push(now);
-  if (RESET_ASKS.size > 2000) RESET_ASKS.clear();
-  RESET_ASKS.set(key, list);
-  return true;
-}
 
 /** Six digits, from the platform's own CSPRNG (never Math.random). */
-/** Tries a mailed sign-in code gets inside its own ticket. */
-const LOGIN_OTP_MAX_TRIES = 5;
-/** Codes one account may ask for in an hour. */
-const LOGIN_OTP_MAX_SENDS = 5;
-/** How long a mailed code lives. */
-const LOGIN_OTP_TTL_MS = 10 * 60 * 1000;
 
-function resetCode(): string {
-  const b = new Uint8Array(4);
-  crypto.getRandomValues(b);
-  const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
-  return String(n % 1_000_000).padStart(6, '0');
-}
 
 app.post('/api/auth/forgot', async (c) => {
   await ensureSchemaOnce(c.env.DB);
@@ -827,31 +697,6 @@ This is an automatically generated email - please do not reply to it.`;
   return c.json({ ok: true, mail: sent.status === 'sent' ? 'sent' : 'off' });
 });
 
-/**
- * Mints one six-digit code and stores its hash.
- *
- * Used by "Forgot your password?" and by every welcome mail that cannot carry a
- * password. Old rows for the person are cleared first: a code that has expired
- * or already been used is noise, and two live codes make "which one?" a
- * question the person typing has to answer.
- */
-async function issueResetCode(db: D1Database, sub: string): Promise<string> {
-  const now = new Date();
-  await db
-    .prepare('DELETE FROM password_resets WHERE sub = ? AND (expires_at < ? OR used_at IS NOT NULL)')
-    .bind(sub, now.toISOString())
-    .run();
-  const code = resetCode();
-  await db
-    .prepare(
-      `INSERT INTO password_resets (id, sub, code_hash, created_at, expires_at, attempts, used_at)
-       VALUES (?, ?, ?, ?, ?, 0, NULL)`,
-    )
-    .bind('pr-' + crypto.randomUUID(), sub, await hashPassword(code), now.toISOString(),
-      new Date(now.getTime() + RESET_TTL_MS).toISOString())
-    .run();
-  return code;
-}
 
 app.post('/api/auth/reset', async (c) => {
   await ensureSchemaOnce(c.env.DB);
@@ -1125,34 +970,6 @@ function guardWrite(c: any) {
   return c.json({ error: 'forbidden', message: 'Your account is read-only, so it cannot add notes or tags' }, 403);
 }
 
-/**
- * Your own password, for the one change that hands out the keys.
- *
- * Granting Admin or Owner, or marking somebody a department super admin, is the
- * only edit in this app that can create a second person able to undo it. It asks
- * the person doing it to prove they are still themselves - here, on the server,
- * because the prompt in the browser used to be the whole control: a constant
- * inside a file every browser downloads, checked nowhere a request could not
- * skip. The old gate even shipped its default password in the source.
- *
- * Taking a power away is not asked: a demotion lowers risk, and demanding a
- * password for it would only train people to type without reading.
- */
-async function confirmPromotion(c: any, typed: unknown, what: string) {
-  const me: User = c.get('user');
-  const value = String(typed ?? '');
-  if (!value) {
-    return c.json(
-      { error: 'password_required', message: `Type your password to make someone ${what}.` },
-      400,
-    );
-  }
-  const mine = await findUserByEmail(c.env.DB, me.email || '');
-  if (!mine || !(await verifyPassword(value, mine.pass_hash))) {
-    return c.json({ error: 'bad_password', message: 'That password is not right.' }, 403);
-  }
-  return null;
-}
 
 const nowISO = (): string => new Date().toISOString();
 
@@ -7126,96 +6943,6 @@ app.post('/api/import-files', async (c) => {
 
   return c.json({ ok: true, storage: 'gdrive', fileId: String(sent.fileId), folder: 'ARS Software Cloud Data/OC and Imported Orders', name: filename, size: bytes.length });
 });
-
-
-/**
- * The first mail a person gets, and the only one that carries credentials.
- *
- * The two shapes are decided here, once, so no caller can get it wrong: a brand
- * new account gets the password the admin typed (the only moment it is readable),
- * and an account that already exists gets a one-time code, because what the
- * database holds is a one-way hash. It goes out from the admin address with the
- * office inbox copied, and every link in it lands on the dashboard.
- *
- * Returns what happened instead of throwing: an account that was created but not
- * mailable is a fact the caller has to tell the operator, not a 500.
- */
-async function sendWelcome(
-  env: Env,
-  settings: Settings,
-  user: { sub: string; email: string; name?: string | null; role: string; dept?: string | null },
-  opts: {
-    password?: string | null; origin: string; addedBy?: string; resend?: boolean;
-    /**
-     * An admin who typed the password themselves, on purpose, for an account
-     * that already exists. A re-send never guesses a password, but this is not a
-     * guess: somebody wrote down the word they set and asked for it to be posted.
-     * It is still decided here, so a caller cannot make the mail lie about what
-     * it is carrying.
-     */
-    typedPassword?: boolean;
-  },
-): Promise<{ status: 'sent' | 'failed' | 'off'; error: string | null; mode: 'password' | 'code'; code?: string }> {
-  const db = env.DB;
-  // Nothing is minted, and no code row is written, when there is no way to send:
-  // a live code nobody received is a code that will be asked for again.
-  if (!settings.notify.email || !env.RESEND_API_KEY) {
-    return {
-      status: 'off',
-      error: !settings.notify.email
-        ? 'email is switched off in Settings -> Email & AI Dispatch'
-        : 'RESEND_API_KEY is not set on the Worker' + secretHint('RESEND_API_KEY'),
-      mode: 'password',
-    };
-  }
-  const typed = String(opts.password || '');
-  const withPassword = !!typed
-    && settings.notify.welcomePassword !== false
-    && (!opts.resend || opts.typedPassword === true);
-  let code: string | undefined;
-  if (!withPassword) {
-    code = await issueResetCode(db, user.sub);
-  }
-  const sender = senderFor(env, settings, 'admin');
-  const cc = addr(settings.notify.welcomeCc) && addr(settings.notify.welcomeCc) !== user.email
-    ? [addr(settings.notify.welcomeCc)]
-    : [];
-  const payload = buildWelcomeMail({
-    to: user.email,
-    name: String(user.name || user.email),
-    email: user.email,
-    role: user.role,
-    dept: departmentsOf(user).join(' · '),
-    origin: opts.origin,
-    password: withPassword ? typed : null,
-    code: code || null,
-    codeMinutes: Math.round(RESET_TTL_MS / 60000),
-    cc,
-    sentBy: `${sender.name} <${sender.email}>`,
-    addedBy: opts.addedBy || '',
-    firm: settings.notify.fromName || 'ARS Solartech',
-    subject: settings.notify.welcomeSubject,
-    // The words are the product's own, from the one copy in mail.ts. The editor
-    // is gone from Settings, so a stored draft of old words must not win: what a
-    // person reads is what this release ships.
-    message: WELCOME_WORDS,
-    day: todayISO(),
-  });
-  const today = todayISO();
-  const r = await sendMail(env, settings, payload, `welcome:${user.sub}:${Date.now()}`, `${sender.name} <${sender.email}>`, {
-    // Ten seconds, not the usual twenty: somebody is waiting on a form for this
-    // one, and a mail that is late is a mail the operator can send again.
-    sub: user.sub, kind: 'accounts', day: today, bypassLimit: true, timeoutMs: 10000,
-  });
-  // Filed under `accounts`, which is a mail kind the rest of the app already
-  // knows: a welcome is a stream, not a new vocabulary, and it must never claim
-  // the digest's one-per-day slot.
-  await logMail(db, {
-    sub: user.sub, day: today, kind: 'accounts', to: payload.to,
-    subject: payload.subject, status: r.status, error: r.error,
-  }).catch(() => {});
-  return { ...r, mode: withPassword ? 'password' : 'code', ...(code ? { code } : {}) };
-}
 
 
 // ---------------------------------------------------------------- event mail
