@@ -665,6 +665,27 @@ try {
     }
   }
 
+  console.log('final approval is the sales owner act, not every sales colleague');
+  {
+    const salesSub = await userSub('sales@test.local');
+    const made = await owner('POST', '/api/orders', {
+      customer: 'Sales Owner Approval Co', conf_date: '2026-11-27', mt: 1, design_ready: 'no', owner_sub: salesSub,
+    });
+    const ownId = made.json.id;
+    check(Boolean(ownId && salesSub), 'a completed-order fixture owned by Sales Rep exists', ownId || 'no id');
+    for (const stage of ['des', 'apr', 'mat', 'pf', 'qc', 'dsp']) {
+      const done = await owner('POST', `/api/orders/${encodeURIComponent(ownId)}/stages/${stage}`,
+        { date: '2026-11-28', force: true });
+      check(done.status === 200, `${stage} can be completed for the sales-owner fixture`, `HTTP ${done.status}`);
+    }
+    const stranger = await api('design1')('POST', `/api/orders/${encodeURIComponent(ownId)}/approval`, { decision: 'approve' });
+    check(stranger.status === 403,
+      'a colleague who is not the sales owner cannot give final approval',
+      `HTTP ${stranger.status} ${stranger.json.error || ''}`);
+    const own = await api('sales')('POST', `/api/orders/${encodeURIComponent(ownId)}/approval`, { decision: 'approve' });
+    check(own.status === 200, 'the sales owner gives final approval on their own order', `HTTP ${own.status}`);
+  }
+
   console.log('cancelled orders are terminal too, while their record corrections remain available');
   {
     const made = await owner('POST', '/api/orders', {

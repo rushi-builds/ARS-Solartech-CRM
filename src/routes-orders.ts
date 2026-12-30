@@ -29,6 +29,7 @@ import { orderBalance, payPctLabel, payTerm, payWhole, paymentView } from './pay
 import { STAGES, STAGE_META, sameDept, todayISO, validDate, workingDaysBetween } from './plan';
 import type { StageKey } from './plan';
 import { receipt } from './receipt';
+import { attributor } from './analytics';
 import { resolveOrderOwner } from './sales';
 import { deliveryState, shipComplete, shipPieces } from './ship';
 import { bomLineOut, shipLineOut, snapshot } from './snapshot';
@@ -1080,14 +1081,56 @@ app.get('/api/users/:sub/changes', async (c) => {
   return c.json({ changes: results || [] });
 });
 
-// Final sign-off from Admin / Manager once every department is finished.
+/**
+ * The account that owns an order for final-approval purposes.
+ *
+ * The recorded owner first, then the owner of the lead that became this order,
+ * then the typed sales-owner name when it resolves to exactly one active
+ * account, then the person who entered the order. This mirrors how the rest
+ * of the workspace attributes an order, so the approver and the dashboard
+ * never disagree about whose order it is.
+ */
+async function finalApprovalOwnerSub(db: D1Database, order: any): Promise<string | null> {
+  const activeSub = async (sub: unknown): Promise<string | null> => {
+    const s = String(sub || '').trim();
+    if (!s) return null;
+    const u = await getUser(db, s);
+    return u && u.active ? s : null;
+  };
+  let sub = await activeSub(order?.owner_sub);
+  if (sub) return sub;
+  const lead = await db.prepare('SELECT owner_sub FROM leads WHERE order_id = ? ORDER BY updated_at DESC LIMIT 1')
+    .bind(String(order?.id || '')).first<any>();
+  sub = await activeSub(lead?.owner_sub);
+  if (sub) return sub;
+  const typed = String(order?.sales_owner || '').trim();
+  if (typed) {
+    const people = await db.prepare('SELECT sub, name, email FROM users WHERE active = 1').all<any>();
+    sub = attributor(((people && people.results) || []) as any).subFor(typed);
+    if (sub) return sub;
+  }
+  return activeSub(order?.created_by);
+}
+
+// Final sign-off once every department is finished: the order's own sales
+// owner gives it, or an account holding the approve right (Owner/Admin by
+// default) steps in. Another salesperson cannot sign off somebody else's order.
 app.post('/api/orders/:id/approval', async (c) => {
-  const denied = guard(c, 'approve');
-  if (denied) return denied;
   const me: User = c.get('user');
   const id = c.req.param('id');
   const order = await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<any>();
   if (!order) return c.json({ error: 'not_found' }, 404);
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  const ownerSub = await finalApprovalOwnerSub(c.env.DB, order);
+  const isSalesOwner = !!ownerSub && ownerSub === me.sub;
+  if (!isSalesOwner && !caps.approve) {
+    return c.json({
+      error: 'forbidden',
+      message: ownerSub
+        ? 'Only the sales owner of this order can give final approval'
+        : 'This order has no sales owner yet; final approval needs the sales owner or an approve right',
+    }, 403);
+  }
   const body = await jsonBody(c);
   const approve = body.decision !== 'reset';
   const stageRows = (await c.env.DB
