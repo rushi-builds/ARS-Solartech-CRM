@@ -4632,6 +4632,9 @@ function orderNo(o) {
 }
 
 function orderRow(o) {
+  // Final approval, right where "approval pending" reads: one tap here signs
+  // the order off without opening it. The Worker still enforces the approve
+  // cap and the all-stages-done rule - the button only shows to holders.
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
   // `data-label` is what the row calls each cell when the table folds into cards
@@ -4652,7 +4655,11 @@ function orderRow(o) {
     <td data-label="Forecast">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td class="num" data-label="Buffer">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o) ? '<small class="sub-line">approval pending</small>' : ''}${lateProductionTag(o)}</td>
+    <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o)
+      ? (cap('approve')
+        ? `<button type="button" class="btn primary small ob-approve" data-act="approve-order" data-id="${esc(o.id)}" title="Give final approval">Approve</button>`
+        : '<small class="sub-line">approval pending</small>')
+      : ''}${lateProductionTag(o)}</td>
   </tr>`;
 }
 
@@ -5779,6 +5786,29 @@ function openDrawer(id, silent) {
   // Worker refuses the write either way; this keeps the promise the role makes.
   const writable = canWriteBook();
 
+  // Final approval at the top of the drawer, above the notes: when every
+  // department has finished, this is the one thing left to do on the order,
+  // and it should be the first card the eye lands on - not a block buried
+  // below the conversation that took scrolling to find.
+  const finalApprovalHtml = o.live.rag === 'CLOSED'
+    ? (o.approval === 'approved'
+      ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
+           <b>Final approval given</b>
+           <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
+         </div>`
+      : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
+           <b>Waiting for final approval</b>
+           <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
+           <div class="inline" style="margin-top:10px">
+             ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
+               ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
+               : cap('approve')
+                 ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
+                 : '<span class="sub-line">Waiting for an Admin or Manager to approve.</span>'}
+           </div>
+         </div>`)
+    : '';
+
   const html = `
   <div class="drawer-backdrop" data-drawer-close></div>
   <div class="drawer-panel">
@@ -5800,6 +5830,8 @@ function openDrawer(id, silent) {
         : `<span class="tag" title="${esc(t)}">${esc(t)}</span>`).join('')}
       ${writable ? `<button class="btn ghost small" data-act="tag-order" data-id="${esc(o.id)}">${icon('tag')}<span>Tag</span></button>` : ''}
     </div>
+
+    ${finalApprovalHtml}
 
     ${orderSummaryHtml(o)}
 
@@ -5837,25 +5869,6 @@ function openDrawer(id, silent) {
         : ''}</p>
       <div data-notes="${esc(o.id)}">${notesHtml(o.id)}</div>
     </div>
-
-    ${o.live.rag === 'CLOSED'
-      ? (o.approval === 'approved'
-        ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
-             <b>Final approval given</b>
-             <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
-           </div>`
-        : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
-             <b>Waiting for final approval</b>
-             <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
-             <div class="inline" style="margin-top:10px">
-               ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
-                 ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
-                 : cap('approve')
-                   ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
-                   : '<span class="sub-line">Asked from the admin</span>'}
-             </div>
-           </div>`)
-      : ''}
 
     ${tdsCardHtml(o)}
     ${lateChangeBar(o)}

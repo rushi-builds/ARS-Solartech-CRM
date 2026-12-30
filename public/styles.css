@@ -2858,6 +2858,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .cell-id { gap: 6px; }
 .order-book .ob-order-info { min-width: 0; }
 .order-book .ob-added { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+/* Final approval on the row itself, under the status: the one tap that
+   closes a finished order, without opening it first. */
+.order-book .ob-approve { display: inline-flex; margin-top: 6px; white-space: nowrap; }
 .order-book .dots { gap: 4px; }
 .order-book .dots i { width: 6px; height: 6px; }
 .order-book .cust { font-size: 12.5px; font-weight: 550; }
