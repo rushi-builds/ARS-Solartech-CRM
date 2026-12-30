@@ -9,6 +9,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+
+  # Smoke steps run in four parallel jobs (smoke-1..4) instead of one long
+  # sequential job: the steps are independent checks, each spawns its own
+  # throwaway Worker/D1, and order inside a shard is unchanged. Every
+  # smoke:* script except the smoke:all meta-runner is covered here; the
+  # full battery remains scripts/all-smokes.sh for the day before a go-live.
+
+
+
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -27,6 +36,18 @@ jobs:
           fi
       - name: Sanity-check the SPA syntax
         run: node --check public/app.js
+
+  smoke-1:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
       # Catches the bug that shipped a blank page: every other check passed
       # while boot() never ran, because it guarded on an element that does not
       # exist. This test loads the real page and fails if nothing renders.
@@ -98,7 +119,6 @@ jobs:
       # runs the real panel in a browser and counts the posts.
       - name: Smoke-test the upload scan
         run: npm run smoke:upload-scan
-
       # A new account is told how to sign in, and every mail opens the thing it
       # is about: the credentials, the office copy, the line that says it is
       # automatic, and a link that survives the sign-in gate.
@@ -126,6 +146,38 @@ jobs:
       # a refused mail reached nobody.
       - name: Smoke-test the mail routing and the admin report
         run: npm run smoke:mail-routes
+      - name: Smoke-test dialog submit
+        run: npm run smoke:dialog-submit
+      - name: Smoke-test stage team
+        run: npm run smoke:stage-team
+      - name: Smoke-test stage team api
+        run: npm run smoke:stage-team-api
+      - name: Smoke-test bom
+        run: npm run smoke:bom
+      - name: Smoke-test ship
+        run: npm run smoke:ship
+      - name: Smoke-test bom ui
+        run: npm run smoke:bom-ui
+      - name: Smoke-test pay
+        run: npm run smoke:pay
+      - name: Smoke-test pay ui
+        run: npm run smoke:pay-ui
+      - name: Smoke-test quote
+        run: npm run smoke:quote
+      - name: Smoke-test quote ui
+        run: npm run smoke:quote-ui
+
+  smoke-2:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
       # The rules behind event mail, on their own: what is worth telling
       # somebody, to whom, and how often. Pure functions, so this is fast.
       - name: Smoke-test the event-mail rules
@@ -182,7 +234,6 @@ jobs:
       # missing are both listed, and the review is up in about a second.
       - name: Smoke-test the import scan
         run: npm run smoke:import-scan
-
       - name: Smoke-test original order file archival
         run: npm run smoke:import-formats
       - name: Grand total persists through order and import APIs
@@ -231,6 +282,38 @@ jobs:
       # their role — and an Editor in Sales could not raise an order at all.
       - name: Smoke-test per-person access and the department rule
         run: npm run smoke:person-access
+      - name: Smoke-test my account
+        run: npm run smoke:my-account
+      - name: Smoke-test mail pref
+        run: npm run smoke:mail-pref
+      - name: Smoke-test avatar
+        run: npm run smoke:avatar
+      - name: Smoke-test theme pref
+        run: npm run smoke:theme-pref
+      - name: Smoke-test team cards
+        run: npm run smoke:team-cards
+      - name: Smoke-test multi dept
+        run: npm run smoke:multi-dept
+      - name: Smoke-test people search
+        run: npm run smoke:people-search
+      - name: Smoke-test password reset
+        run: npm run smoke:password-reset
+      - name: Smoke-test work mail
+        run: npm run smoke:work-mail
+      - name: Smoke-test live now
+        run: npm run smoke:live-now
+
+  smoke-3:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
       # Every load used to start dark: the attribute was hard-coded, and nothing
       # asked the OS what the person actually preferred.
       - name: Smoke-test the theme on load and after a reload
@@ -324,37 +407,58 @@ jobs:
         run: npm run smoke:alert-tones
       - name: Smoke-test complete responsive brand lockup
         run: npm run smoke:logo-responsive
-
       - name: The deploy names the build it shipped
         run: npm run build && npm run smoke:build-stamp
+      - name: Smoke-test fast sync
+        run: npm run smoke:fast-sync
+      - name: Smoke-test count up
+        run: npm run smoke:count-up
+      - name: Smoke-test phones
+        run: npm run smoke:phones
+      - name: Smoke-test welcome hold
+        run: npm run smoke:welcome-hold
+      - name: Smoke-test backup
+        run: npm run smoke:backup
+      - name: Smoke-test viewer writes
+        run: npm run smoke:viewer-writes
+      - name: Smoke-test statement
+        run: npm run smoke:statement
+      - name: Smoke-test weight
+        run: npm run smoke:weight
+      - name: Smoke-test settings shape
+        run: npm run smoke:settings-shape
+      - name: Smoke-test mail frame
+        run: npm run smoke:mail-frame
+
+  smoke-4:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
 
       - name: A new person gets mail on their first morning
         run: npm run smoke:mail-new-people
-
       - name: One poll stays inside the D1 free tier
         run: npm run smoke:db-budget
-
       - name: A mail switch saves when it is clicked
         run: npm run smoke:mail-toggle
-
       - name: Unticking New order stops editors
         run: npm run smoke:access-matrix
-
       - name: The screen, the server and the mail agree
         run: npm run smoke:coherence
-
       - name: A card does not shut itself when it works
         run: npm run smoke:settings-cards
-
       - name: A reload asks the server
         run: npm run smoke:reload-fresh
-
       - name: An old database repairs itself
         run: npm run smoke:schema
-
       - name: The nine departments, and what the old names still do
         run: npm run smoke:depts
-
       - name: A permission change reaches a hidden tab
         run: npm run smoke:live-perms
       # Guards the helpers the smoke test needs on Windows: no npx, a tree kill
@@ -413,7 +517,6 @@ jobs:
       # verified by reintroducing it.
       - name: Smoke-test that presence publishes the open record
         run: npm run smoke:presence
-
       # A handoff is the alert that arrives before the deadline, not after it:
       # ticking a step tells the next department — and only them, never the person
       # who ticked it and never a department whose step is not next. The
@@ -421,7 +524,6 @@ jobs:
       # now", which used to answer "Sales" for every order.
       - name: Smoke-test a handoff alert
         run: npm run smoke:handoff
-
       # A real CAD export is 6-12 MB and this app had no bucket, so the upload
       # stopped at 1 MB in production. This runs the Worker on a throwaway D1:
       # 10 MB in and out byte for byte, View inline, 11 MB refused with the
@@ -429,7 +531,6 @@ jobs:
       # finishes Drawing approval, once, with the verifier's name on it.
       - name: Smoke-test big drawings, the one-step upload and Verify
         run: npm run smoke:attachments
-
       # A drawing is 2-10 MB and a D1 row is 2 MB, so bytes in the database is
       # storage spent on the wrong thing. This runs the Worker against a
       # stand-in bridge: 8 MB uploads, the D1 table holds zero file bytes, the
@@ -438,7 +539,6 @@ jobs:
       # tamper-proof copy.
       - name: Smoke-test the Drive archive, the proxy and the locked delete
         run: npm run smoke:gdrive
-
       # patchHtml counted the two sides of a repaint differently: elements on
       # one, childNodes on the other, so the count never matched and the second
       # paint of a screen blanked it. Sales & CRM > Enquiries drew its tab bar
@@ -446,3 +546,25 @@ jobs:
       # real host three times and reads the code's counting rule as well.
       - name: Smoke-test that a screen painted twice stays on screen
         run: npm run smoke:paint
+      - name: Smoke-test schema bump
+        run: npm run smoke:schema-bump
+      - name: Smoke-test pages
+        run: npm run smoke:pages
+      - name: Smoke-test outside
+        run: npm run smoke:outside
+      - name: Smoke-test outside ui
+        run: npm run smoke:outside-ui
+      - name: Smoke-test challan parts
+        run: npm run smoke:challan-parts
+      - name: Smoke-test backup cover
+        run: npm run smoke:backup-cover
+      - name: Smoke-test access saved
+        run: npm run smoke:access-saved
+      - name: Smoke-test connections
+        run: npm run smoke:connections
+      - name: Smoke-test rows budget
+        run: npm run smoke:rows-budget
+      - name: Smoke-test sales
+        run: npm run smoke:sales
+      - name: Smoke-test analytics
+        run: npm run smoke:analytics
