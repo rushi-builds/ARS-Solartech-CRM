@@ -124,6 +124,18 @@ function avaHueOf(u) {
   const chosen = u ? u.ava_hue : null;
   return (chosen === null || chosen === undefined || chosen === '') ? avatarHue(u && u.name, u && u.email) : Number(chosen);
 }
+/** A full colour a person picked themselves (#rrggbb), or null when they did not. */
+function avaColorOf(u) {
+  const c = u ? u.ava_color : null;
+  return (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c.trim())) ? c.trim().toLowerCase() : null;
+}
+/** Dark letters on a colour too light for white ones - a pale pick needs the ink to flip. */
+function inkForHex(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return lum > 0.35 ? '#241708' : '#fff';
+}
 /**
  * A face: the picture if there is one, initials if not.
  *
@@ -3019,7 +3031,20 @@ function render() {
   line('#sideName', who);
   line('#sideTag', sideFootLabel(me));
   const sideAva = $('#sideAvatar');
-  if (sideAva) sideAva.style.setProperty('--h', avaHueOf(me));
+  if (sideAva) {
+    // Their own picked colour outranks every shortcut; the letter ink flips
+    // dark on a light pick so the initials never wash out.
+    const custom = avaColorOf(me);
+    sideAva.classList.toggle('ava-custom', !!custom);
+    if (custom) {
+      sideAva.style.setProperty('--c', custom);
+      sideAva.style.setProperty('--ct', inkForHex(custom));
+    } else {
+      sideAva.style.removeProperty('--c');
+      sideAva.style.removeProperty('--ct');
+    }
+    sideAva.style.setProperty('--h', avaHueOf(me));
+  }
   const sideVer = $('#sideVer');
   if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
@@ -15937,13 +15962,221 @@ function burstHearts(el) {
 }
 
 /** The Edit-profile preview face wears the colour being picked (no photo, no tint). */
-function tintPhotoPreview() {
+function tintPhotoPreview(override) {
   const prev = document.querySelector('#photoPreview .avatar');
   if (!prev || prev.classList.contains('ava-img')) return;
-  const hue = avaHueOf({ ...((S.d && S.d.me) || {}), ava_hue: S.avaHueDraft });
-  prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
-  prev.style.color = '#fff';
+  const custom = avaColorOf({ ava_color: override || S.avaColorDraft });
+  if (custom) {
+    prev.style.background = `linear-gradient(180deg, color-mix(in srgb, ${custom} 82%, white), color-mix(in srgb, ${custom} 88%, black))`;
+    prev.style.color = inkForHex(custom);
+  } else {
+    // Auto follows the name in the form - whoever's face this card is editing,
+    // and even as the name is being retyped - not always the signed-in user.
+    const me = (S.d && S.d.me) || {};
+    const nameField = document.querySelector('#modalForm [name="name"]');
+    const hue = avaHueOf({
+      name: nameField ? nameField.value : me.name,
+      email: me.email,
+      ava_hue: S.avaHueDraft,
+    });
+    prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
+    prev.style.color = '#fff';
+  }
   prev.style.border = '0';
+}
+
+/**
+ * The label beside the + circle: the picked code, or Auto. The circle itself
+ * is never repainted - it stays rainbow, the way in, whatever colour is
+ * chosen; the choice shows on the face beside it, not on the button.
+ */
+function paintAvaSwatches() {
+  const custom = avaColorOf({ ava_color: S.avaColorDraft });
+  const hexEl = document.getElementById('avaColorHex');
+  if (hexEl) hexEl.textContent = custom ? custom.toUpperCase() : 'Auto';
+}
+
+/* ── the profile-colour picker card ───────────────────────────────
+ * A small card of their own, in the Photoshop shape: a colour square to move
+ * around in, a hue strip under it, the code box, and Auto / Cancel / OK. The
+ * preview face follows while it is open, but nothing is saved until OK - and
+ * even then only as the draft the dialog's Save writes to the account.
+ *
+ * The card does not vanish at a stray tap and it does not sit where the app
+ * puts it: it can be dragged by its head anywhere on the screen, and where
+ * it is left is remembered, so it opens in the same place next time.
+ */
+let AVA_PICK = null;
+function hexToHsl(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  // One decimal, not whole numbers: a typed code must come back as itself,
+  // and whole-degree rounding drifts a channel or two on the way back.
+  return { h: Math.round(h * 10) / 10, s: Math.round(s * 1000) / 10, l: Math.round(l * 1000) / 10 };
+}
+function hslToHex(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const to = (x) => Math.round(x * 255).toString(16).padStart(2, '0');
+  return `#${to(f(0))}${to(f(8))}${to(f(4))}`;
+}
+function paintAvaPicker() {
+  if (!AVA_PICK) return;
+  const { h, s, l, hex } = AVA_PICK;
+  const square = document.querySelector('.ava-square');
+  const dot = document.querySelector('.ava-dot');
+  const hueDot = document.querySelector('.ava-hue-dot');
+  const prev = document.querySelector('.ava-preview');
+  const hexIn = document.querySelector('.ava-hexin');
+  if (square) square.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${h} 100% 50%))`;
+  if (dot) { dot.style.left = `${s}%`; dot.style.top = `${100 - l}%`; }
+  if (hueDot) hueDot.style.left = `${(h / 360) * 100}%`;
+  if (prev) prev.style.background = hex;
+  if (hexIn && document.activeElement !== hexIn) hexIn.value = hex.toUpperCase();
+  tintPhotoPreview(hex);
+}
+function closeAvaPicker() {
+  if (!AVA_PICK) return;
+  const el = document.querySelector('.ava-picker');
+  if (el) el.remove();
+  AVA_PICK = null;
+  tintPhotoPreview();
+}
+function openAvaPicker() {
+  if (AVA_PICK) { paintAvaPicker(); return; }
+  const me = (S.d && S.d.me) || {};
+  const cur = avaColorOf({ ava_color: S.avaColorDraft });
+  const start = cur ? hexToHsl(cur) : { h: avaHueOf({ ...me, ava_hue: S.avaHueDraft }), s: 78, l: 47 };
+  AVA_PICK = { ...start, hex: cur || hslToHex(start.h, start.s, start.l) };
+  const el = document.createElement('div');
+  el.className = 'ava-picker';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Pick a colour');
+  el.innerHTML = `
+    <div class="ava-picker-head"><b>Pick a colour</b><button type="button" class="ava-picker-x" aria-label="Close">&times;</button></div>
+    <div class="ava-square"><span class="ava-dot"></span></div>
+    <div class="ava-huebar"><span class="ava-hue-dot"></span></div>
+    <div class="ava-picker-row">
+      <span class="ava-preview" aria-hidden="true"></span>
+      <input class="ava-hexin" spellcheck="false" autocomplete="off" aria-label="Colour code" />
+    </div>
+    <div class="ava-picker-actions">
+      <button type="button" class="btn ghost small ava-auto">Auto</button>
+      <span class="ava-spacer"></span>
+      <button type="button" class="btn small ava-cancel">Cancel</button>
+      <button type="button" class="btn primary small ava-ok">OK</button>
+    </div>`;
+  document.body.appendChild(el);
+  // Where it was left last time, else the middle of the screen - clamped so
+  // a remembered spot can never strand it off a smaller window.
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem('ars-ava-picker-pos') || 'null'); } catch { pos = null; }
+  const w = el.offsetWidth || 292, hh = el.offsetHeight || 340;
+  const clampX = (x) => Math.min(Math.max(x, 4), Math.max(4, window.innerWidth - w - 4));
+  const clampY = (y) => Math.min(Math.max(y, 4), Math.max(4, window.innerHeight - hh - 4));
+  el.style.left = `${pos && isFinite(pos.x) ? clampX(pos.x) : clampX((window.innerWidth - w) / 2)}px`;
+  el.style.top = `${pos && isFinite(pos.y) ? clampY(pos.y) : clampY((window.innerHeight - hh) / 2)}px`;
+
+  // Dragging on a surface: press, move (captured, so fast moves keep hold),
+  // release. Works for a finger as well as a mouse.
+  const dragSurface = (node, move) => {
+    if (!node) return;
+    node.addEventListener('pointerdown', (ev) => {
+      const go = (e) => {
+        const r = node.getBoundingClientRect();
+        if (r.width && r.height) move(e, r);
+      };
+      go(ev);
+      try { node.setPointerCapture(ev.pointerId); } catch { /* already released */ }
+      const mv = (e) => go(e);
+      const up = () => {
+        node.removeEventListener('pointermove', mv);
+        node.removeEventListener('pointerup', up);
+      };
+      node.addEventListener('pointermove', mv);
+      node.addEventListener('pointerup', up);
+      ev.preventDefault();
+    });
+  };
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  dragSurface(el.querySelector('.ava-square'), (e, r) => {
+    AVA_PICK.s = Math.round(clamp01((e.clientX - r.left) / r.width) * 100);
+    AVA_PICK.l = Math.round(100 - clamp01((e.clientY - r.top) / r.height) * 100);
+    AVA_PICK.hex = hslToHex(AVA_PICK.h, AVA_PICK.s, AVA_PICK.l);
+    paintAvaPicker();
+  });
+  dragSurface(el.querySelector('.ava-huebar'), (e, r) => {
+    AVA_PICK.h = Math.round(clamp01((e.clientX - r.left) / r.width) * 360) % 360;
+    AVA_PICK.hex = hslToHex(AVA_PICK.h, AVA_PICK.s, AVA_PICK.l);
+    paintAvaPicker();
+  });
+
+  // The head drags the whole card; where it lands is where it stays next time.
+  const head = el.querySelector('.ava-picker-head');
+  head.addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('.ava-picker-x')) return;
+    const r = el.getBoundingClientRect();
+    const dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+    try { head.setPointerCapture(ev.pointerId); } catch { /* already released */ }
+    const mv = (e) => {
+      el.style.left = `${Math.min(Math.max(e.clientX - dx, 4), Math.max(4, window.innerWidth - el.offsetWidth - 4))}px`;
+      el.style.top = `${Math.min(Math.max(e.clientY - dy, 4), Math.max(4, window.innerHeight - 56))}px`;
+    };
+    const up = () => {
+      head.removeEventListener('pointermove', mv);
+      head.removeEventListener('pointerup', up);
+      try {
+        localStorage.setItem('ars-ava-picker-pos', JSON.stringify({
+          x: parseFloat(el.style.left) || 4,
+          y: parseFloat(el.style.top) || 4,
+        }));
+      } catch { /* private window - the card still moves this once */ }
+    };
+    head.addEventListener('pointermove', mv);
+    head.addEventListener('pointerup', up);
+    ev.preventDefault();
+  });
+
+  const hexIn = el.querySelector('.ava-hexin');
+  hexIn.addEventListener('change', () => {
+    const v = hexIn.value.trim().replace(/^#/, '');
+    if (/^[0-9a-f]{6}$/i.test(v)) {
+      // The code as typed stands as the colour; h/s/l only place the dots.
+      const { h, s, l } = hexToHsl(`#${v.toLowerCase()}`);
+      AVA_PICK = { h, s, l, hex: `#${v.toLowerCase()}` };
+      paintAvaPicker();
+    } else {
+      hexIn.value = AVA_PICK.hex.toUpperCase();
+    }
+  });
+  el.querySelector('.ava-ok').addEventListener('click', () => {
+    S.avaColorDraft = AVA_PICK.hex;
+    S.avaHueDraft = null;
+    paintAvaSwatches();
+    closeAvaPicker();
+  });
+  el.querySelector('.ava-auto').addEventListener('click', () => {
+    S.avaColorDraft = null;
+    S.avaHueDraft = null;
+    paintAvaSwatches();
+    closeAvaPicker();
+  });
+  el.querySelector('.ava-cancel').addEventListener('click', () => closeAvaPicker());
+  el.querySelector('.ava-picker-x').addEventListener('click', () => closeAvaPicker());
+  paintAvaPicker();
 }
 
 /**
@@ -15968,41 +16201,49 @@ function editPersonModal(u) {
   // Save. Picking a file must not upload it: half the time it is the wrong one.
   S.photoDraft = undefined;
   // The initials-face colour being picked: a hue, or null for "auto" (the
-  // colour the name picks). Like the photo, nothing is saved until Save.
+  // colour the name picks), plus a full colour of their own when the picker
+  // was used - that one outranks the hue. Like the photo, nothing saves yet.
   S.avaHueDraft = (u.ava_hue === null || u.ava_hue === undefined || u.ava_hue === '') ? null : Number(u.ava_hue);
+  S.avaColorDraft = avaColorOf(u);
 
-  const photo = isMe
-    ? `<div class="photo-pick">
-        <span class="photo-preview" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-        <div class="photo-acts">
-          <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
-          <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-          <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
-        </div>
-        <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />
-      </div>`
+  // The face band at the top of the card: the preview face, the photo
+  // buttons (your own face only - an admin editing somebody else does not
+  // change their picture here), and the colour picker entry beside them.
+  const photoActs = isMe
+    ? `<div class="photo-acts">
+        <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
+        <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
+        <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
+      </div>
+      <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
 
-  // One round face per choice, wearing the person's own initials in that
-  // colour - what you tap is what the foot of the screen will show. The first
-  // circle is "auto": no choice saved, the name picks.
-  const abbr = initials(u.name, u.email);
-  const swatch = (hue) => `<button type="button" class="ava-sw${hue === null ? ' auto' : ''}${S.avaHueDraft === hue ? ' on' : ''}" data-act="ava-hue" data-hue="${hue === null ? '' : hue}" style="--h:${hue === null ? 32 : hue}" title="${hue === null ? 'Auto - a colour from the name' : 'Pick this colour'}" aria-label="${hue === null ? 'Automatic colour from the name' : 'Pick this colour'}" aria-pressed="${S.avaHueDraft === hue ? 'true' : 'false'}">${esc(abbr)}</button>`;
-  const colourPick = `<div class="field ava-pick"><span>Profile colour</span>
-      <div class="ava-swatches" role="group" aria-label="Profile colour">
-        ${swatch(null)}${AVA_HUES.map((h) => swatch(h)).join('')}
+  // One circle, and it is the way in: the rainbow + opens the picker card,
+  // where any colour can be picked. The circle itself never takes the picked
+  // colour - it stays rainbow, the way in - while the face beside it wears
+  // the choice. Until one is picked the face keeps the colour the name gives
+  // it ("Auto" in the label); the card's Auto button is the way back.
+  const faceBand = `<div class="ep-face">
+      <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+      <div class="ep-face-side">
+        ${photoActs}
+        <div class="ava-pick"><span class="ep-label">Profile colour</span>
+          <div class="ava-nowrow">
+            <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
+            <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + to pick any colour.</small></span>
+          </div>
+        </div>
       </div>
-      <small class="sub-line">The colour of the face at the foot of the screen, when there is no photo.</small>
     </div>`;
 
   modal({
     title: 'Edit profile',
     sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
+    className: 'edit-profile',
     body: `
-      ${photo}
-      ${colourPick}
-      <div class="form-grid">
+      ${faceBand}
+      <div class="form-grid ep-fields">
         <label class="field"><span>Full name</span>
           <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
         ${canManage && !isMe
@@ -16023,7 +16264,7 @@ function editPersonModal(u) {
         <label class="field"><span>…and where it goes</span>
           <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
       </div>
-      <p class="sub-line" style="margin-top:10px">
+      <p class="sub-line ep-note">
         A handle or a full link both work - the card builds the right link itself.
         ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
       </p>`,
@@ -16042,7 +16283,8 @@ function editPersonModal(u) {
       if (!body.name) throw new Error('A person needs a name');
       if (canManage && !isMe) body.email = String(data.email || '').trim();
       if (isMe && S.photoDraft !== undefined) body.photo = S.photoDraft;
-      body.ava_hue = S.avaHueDraft;
+      body.ava_hue = S.avaColorDraft ? null : S.avaHueDraft;
+      body.ava_color = S.avaColorDraft;
 
       const path = isMe ? '/api/me' : '/api/users/' + encodeURIComponent(u.sub);
       const res = await apiWithDelta(path, 'PATCH', body);
@@ -28232,17 +28474,9 @@ const ACTIONS = {
     const input = document.getElementById('photoInput');
     if (input) input.click();
   },
-  // A colour circle in Edit profile: remember the pick (nothing saves until
-  // Save), mark the circle, and tint the preview face to match.
-  'ava-hue': (el) => {
-    S.avaHueDraft = el.dataset.hue === '' ? null : Number(el.dataset.hue);
-    $$('.ava-sw').forEach((b) => {
-      const on = b.dataset.hue === '' ? S.avaHueDraft === null : Number(b.dataset.hue) === S.avaHueDraft;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-    tintPhotoPreview();
-  },
+  // The + circle: open the picker card. It manages its own picks and only
+  // hands a colour back on OK (or back to Auto), like the photo's Save.
+  'ava-custom-open': () => openAvaPicker(),
   'clear-photo': () => {
     S.photoDraft = null;
     const prev = document.getElementById('photoPreview');
@@ -28494,7 +28728,12 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape') closePicks();
+  if (ev.key === 'Escape') {
+    closePicks();
+    // An open colour card answers Escape the way Cancel does: the pick it
+    // was showing goes away, the saved draft stands.
+    if (AVA_PICK) closeAvaPicker();
+  }
 });
 
 document.addEventListener('change', async (ev) => {

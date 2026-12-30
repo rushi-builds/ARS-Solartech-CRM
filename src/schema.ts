@@ -205,6 +205,10 @@ export const ALTERS: string[] = [
   // chose in Edit profile. Stored on the account like the theme, so the
   // choice follows them to the next machine instead of staying in a browser.
   `ALTER TABLE users ADD COLUMN ava_hue INTEGER`,
+  // A full colour of their own (#rrggbb), picked in the profile colour
+  // picker. It outranks ava_hue when present: the hue is a quick choice, this
+  // is theirs. Null means they never picked one.
+  `ALTER TABLE users ADD COLUMN ava_color TEXT`,
   // The rest of a person's profile, editable by an admin from the profile card.
   // All optional: a name, a department and a role are still enough for an
   // account to work, and a workspace that never fills these in loses nothing
@@ -1278,7 +1282,9 @@ const REVISION_TABLES = [
 // index is removed in this migration; the canonical covering index remains.
 // 53: `users.ava_hue` - the colour a person chose for their initials face in
 // Edit profile. Null keeps the colour picked from their name.
-export const SCHEMA_VERSION = 53;
+// 54: `users.ava_color` - a full colour (#rrggbb) picked in the same picker,
+// outranking the hue shortcut when present.
+export const SCHEMA_VERSION = 54;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;
