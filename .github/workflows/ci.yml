@@ -47,6 +47,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Production-config smokes (e.g. noindex) spawn the Worker from
+      # dist/worker.js, which only the build job produces - artifacts do
+      # not cross jobs, so each shard builds its own.
+      - run: npm run build
 
       # Catches the bug that shipped a blank page: every other check passed
       # while boot() never ran, because it guarded on an element that does not
@@ -177,6 +181,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Production-config smokes (e.g. noindex) spawn the Worker from
+      # dist/worker.js, which only the build job produces - artifacts do
+      # not cross jobs, so each shard builds its own.
+      - run: npm run build
 
       # The rules behind event mail, on their own: what is worth telling
       # somebody, to whom, and how often. Pure functions, so this is fast.
@@ -313,6 +321,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Production-config smokes (e.g. noindex) spawn the Worker from
+      # dist/worker.js, which only the build job produces - artifacts do
+      # not cross jobs, so each shard builds its own.
+      - run: npm run build
 
       # Every load used to start dark: the attribute was hard-coded, and nothing
       # asked the OS what the person actually preferred.
@@ -440,6 +452,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Production-config smokes (e.g. noindex) spawn the Worker from
+      # dist/worker.js, which only the build job produces - artifacts do
+      # not cross jobs, so each shard builds its own.
+      - run: npm run build
 
       - name: A new person gets mail on their first morning
         run: npm run smoke:mail-new-people
