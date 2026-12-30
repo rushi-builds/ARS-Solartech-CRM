@@ -8105,6 +8105,10 @@ app.patch('/api/users/:sub', async (c) => {
   if (avaHue !== undefined && avaHue !== null && (!Number.isInteger(avaHue) || avaHue < 0 || avaHue > 359)) {
     return c.json({ error: 'bad_ava_hue', message: 'That is not a colour' }, 400);
   }
+  const avaColor = body.ava_color === undefined ? undefined : (body.ava_color === null ? null : String(body.ava_color).trim().toLowerCase());
+  if (avaColor !== undefined && avaColor !== null && !/^#[0-9a-f]{6}$/.test(avaColor)) {
+    return c.json({ error: 'bad_ava_color', message: 'That is not a colour' }, 400);
+  }
 
   // The designated super admin keeps full control of the workspace for good.
   if (isRootAdmin(target, c.env)) {
@@ -8153,7 +8157,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue });
+  await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue, avaColor });
   // A department taken off the account takes its grant with it: the ticks would
   // otherwise sit there for work the person no longer has any part of.
   if (deptsPatch !== undefined) {
@@ -8194,7 +8198,7 @@ app.patch('/api/users/:sub', async (c) => {
   }
   // Profile edits get their own line in the audit trail: "role=…" does not say
   // that the address or the phone number on the card changed.
-  if ([name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue].some((v) => v !== undefined)) {
+  if ([name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue, avaColor].some((v) => v !== undefined)) {
     const touched = [
       name !== undefined ? `name=${name || '-'}` : '',
       email !== undefined ? `email=${email || '-'}` : '',
@@ -8205,6 +8209,7 @@ app.patch('/api/users/:sub', async (c) => {
       teams !== undefined ? `teams=${teams || '-'}` : '',
       customUrl !== undefined ? `link=${customUrl || '-'}` : '',
       avaHue !== undefined ? `colour=${avaHue ?? 'auto'}` : '',
+      avaColor !== undefined ? `own colour=${avaColor ?? 'auto'}` : '',
     ].filter(Boolean).join(', ');
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'profile',
       `${target.name || target.email || sub}: ${touched}`);
@@ -8657,6 +8662,18 @@ app.patch('/api/me', async (c) => {
       return c.json({ error: 'bad_ava_hue', message: 'That is not a colour' }, 400);
     }
     cols.push(['ava_hue', h]);
+  }
+
+  // Their own colour from the picker, full #rrggbb. It outranks the hue
+  // shortcut above; null clears it and the hue (or the name) takes over again.
+  // Strictly shaped here so the column can only ever hold a colour a face
+  // can wear - never markup, never a style string.
+  if (body.ava_color !== undefined) {
+    const col = body.ava_color === null ? null : String(body.ava_color).trim().toLowerCase();
+    if (col !== null && !/^#[0-9a-f]{6}$/.test(col)) {
+      return c.json({ error: 'bad_ava_color', message: 'That is not a colour' }, 400);
+    }
+    cols.push(['ava_color', col]);
   }
 
   // The picture. It is not an ordinary column either: uploading one also
