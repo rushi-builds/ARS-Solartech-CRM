@@ -160,7 +160,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.3.0",
     "wrangler": "^4.165.0"
   }
 }
