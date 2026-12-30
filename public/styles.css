@@ -521,7 +521,13 @@ html[data-theme="light"] .brand { background: linear-gradient(135deg, rgba(255, 
 .avatar.side-user-ava {
   width: 38px; height: 38px; border-radius: 50%; flex: none;
   background: linear-gradient(180deg, hsl(var(--h, 32) 78% 52%), hsl(var(--h, 32) 72% 42%));
-  border: 0; color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .01em;
+  border: 0; color: var(--ct, #fff); font-size: 13px; font-weight: 700; letter-spacing: .01em;
+}
+/* Their own picked colour, shaded lighter at the top and deeper at the foot
+   so it keeps the face's depth; the letter ink (`--ct`) flips dark on a
+   light pick. A photograph still covers all of this. */
+.avatar.side-user-ava.ava-custom {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c, #d97706) 82%, white), color-mix(in srgb, var(--c, #d97706) 88%, black));
 }
 .avatar.side-user-ava.ava-img { border-radius: 50%; }
 .side-user-id { display: grid; gap: 2px; min-width: 0; }
@@ -1256,6 +1262,11 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   transition: filter .15s;
 }
 .ava-sw.auto { background: linear-gradient(90deg, hsl(32 78% 52%), hsl(152 72% 42%), hsl(207 72% 48%), hsl(258 72% 55%), hsl(350 72% 48%)); }
+/* The last circle is the way to a colour of their own: a rainbow ring until
+   one is picked, then the picked colour itself, shaded like the face. */
+.ava-sw.ava-custom-pick { background: conic-gradient(hsl(32 85% 55%), hsl(152 70% 45%), hsl(207 80% 55%), hsl(258 75% 62%), hsl(350 80% 55%), hsl(32 85% 55%)); font-size: 17px; font-weight: 600; text-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
+.ava-sw.ava-custom-pick.picked { background: linear-gradient(180deg, color-mix(in srgb, var(--c, #d97706) 82%, white), color-mix(in srgb, var(--c, #d97706) 88%, black)); text-shadow: none; }
+.ava-hex { font-family: var(--mono); font-size: 11px; letter-spacing: .05em; color: var(--text-2); }
 .ava-sw:hover { filter: brightness(1.07); }
 .ava-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ava-sw.on { outline: 2px solid var(--text); outline-offset: 2px; }

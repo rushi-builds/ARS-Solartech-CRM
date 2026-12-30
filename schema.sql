@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   custom_label TEXT,                            -- "Portfolio", "Drawing folder"…
   custom_url  TEXT,                             -- where that label goes
   ava_hue     INTEGER,                          -- chosen initials-face colour; null = from the name
+  ava_color   TEXT,                             -- own colour (#rrggbb) from the picker; outranks ava_hue
   first_login_at TEXT,
   last_login_at  TEXT,
   created_at  TEXT NOT NULL,

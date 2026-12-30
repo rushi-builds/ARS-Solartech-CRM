@@ -124,6 +124,18 @@ function avaHueOf(u) {
   const chosen = u ? u.ava_hue : null;
   return (chosen === null || chosen === undefined || chosen === '') ? avatarHue(u && u.name, u && u.email) : Number(chosen);
 }
+/** A full colour a person picked themselves (#rrggbb), or null when they did not. */
+function avaColorOf(u) {
+  const c = u ? u.ava_color : null;
+  return (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c.trim())) ? c.trim().toLowerCase() : null;
+}
+/** Dark letters on a colour too light for white ones - a pale pick needs the ink to flip. */
+function inkForHex(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return lum > 0.35 ? '#241708' : '#fff';
+}
 /**
  * A face: the picture if there is one, initials if not.
  *
@@ -3019,7 +3031,20 @@ function render() {
   line('#sideName', who);
   line('#sideTag', sideFootLabel(me));
   const sideAva = $('#sideAvatar');
-  if (sideAva) sideAva.style.setProperty('--h', avaHueOf(me));
+  if (sideAva) {
+    // Their own picked colour outranks every shortcut; the letter ink flips
+    // dark on a light pick so the initials never wash out.
+    const custom = avaColorOf(me);
+    sideAva.classList.toggle('ava-custom', !!custom);
+    if (custom) {
+      sideAva.style.setProperty('--c', custom);
+      sideAva.style.setProperty('--ct', inkForHex(custom));
+    } else {
+      sideAva.style.removeProperty('--c');
+      sideAva.style.removeProperty('--ct');
+    }
+    sideAva.style.setProperty('--h', avaHueOf(me));
+  }
   const sideVer = $('#sideVer');
   if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
@@ -15940,10 +15965,38 @@ function burstHearts(el) {
 function tintPhotoPreview() {
   const prev = document.querySelector('#photoPreview .avatar');
   if (!prev || prev.classList.contains('ava-img')) return;
-  const hue = avaHueOf({ ...((S.d && S.d.me) || {}), ava_hue: S.avaHueDraft });
-  prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
-  prev.style.color = '#fff';
+  const custom = avaColorOf({ ava_color: S.avaColorDraft });
+  if (custom) {
+    prev.style.background = `linear-gradient(180deg, color-mix(in srgb, ${custom} 82%, white), color-mix(in srgb, ${custom} 88%, black))`;
+    prev.style.color = inkForHex(custom);
+  } else {
+    const hue = avaHueOf({ ...((S.d && S.d.me) || {}), ava_hue: S.avaHueDraft });
+    prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
+    prev.style.color = '#fff';
+  }
   prev.style.border = '0';
+}
+
+/** Marks the picked circle - auto, a preset, or the custom one - and prints the chosen hex. */
+function paintAvaSwatches() {
+  const custom = avaColorOf({ ava_color: S.avaColorDraft });
+  $$('.ava-sw').forEach((b) => {
+    let on = false;
+    if (b.classList.contains('ava-custom-pick')) on = !!custom;
+    else if (b.dataset.hue === '') on = !custom && S.avaHueDraft === null;
+    else on = !custom && Number(b.dataset.hue) === S.avaHueDraft;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (b.classList.contains('ava-custom-pick')) {
+      b.classList.toggle('picked', !!custom);
+      if (custom) {
+        b.style.setProperty('--c', custom);
+        b.style.color = inkForHex(custom);
+      }
+    }
+  });
+  const hexEl = document.getElementById('avaColorHex');
+  if (hexEl) hexEl.textContent = custom ? custom.toUpperCase() : '';
 }
 
 /**
@@ -15968,8 +16021,10 @@ function editPersonModal(u) {
   // Save. Picking a file must not upload it: half the time it is the wrong one.
   S.photoDraft = undefined;
   // The initials-face colour being picked: a hue, or null for "auto" (the
-  // colour the name picks). Like the photo, nothing is saved until Save.
+  // colour the name picks), plus a full colour of their own when the picker
+  // was used - that one outranks the hue. Like the photo, nothing saves yet.
   S.avaHueDraft = (u.ava_hue === null || u.ava_hue === undefined || u.ava_hue === '') ? null : Number(u.ava_hue);
+  S.avaColorDraft = avaColorOf(u);
 
   const photo = isMe
     ? `<div class="photo-pick">
@@ -15985,14 +16040,18 @@ function editPersonModal(u) {
 
   // One round face per choice, wearing the person's own initials in that
   // colour - what you tap is what the foot of the screen will show. The first
-  // circle is "auto": no choice saved, the name picks.
+  // circle is "auto": no choice saved, the name picks. The last circle opens
+  // the device's colour picker, for a colour of their own.
   const abbr = initials(u.name, u.email);
-  const swatch = (hue) => `<button type="button" class="ava-sw${hue === null ? ' auto' : ''}${S.avaHueDraft === hue ? ' on' : ''}" data-act="ava-hue" data-hue="${hue === null ? '' : hue}" style="--h:${hue === null ? 32 : hue}" title="${hue === null ? 'Auto - a colour from the name' : 'Pick this colour'}" aria-label="${hue === null ? 'Automatic colour from the name' : 'Pick this colour'}" aria-pressed="${S.avaHueDraft === hue ? 'true' : 'false'}">${esc(abbr)}</button>`;
+  const picked = (hue) => !S.avaColorDraft && S.avaHueDraft === hue;
+  const swatch = (hue) => `<button type="button" class="ava-sw${hue === null ? ' auto' : ''}${picked(hue) ? ' on' : ''}" data-act="ava-hue" data-hue="${hue === null ? '' : hue}" style="--h:${hue === null ? 32 : hue}" title="${hue === null ? 'Auto - a colour from the name' : 'Pick this colour'}" aria-label="${hue === null ? 'Automatic colour from the name' : 'Pick this colour'}" aria-pressed="${picked(hue) ? 'true' : 'false'}">${esc(abbr)}</button>`;
+  const customSwatch = `<button type="button" class="ava-sw ava-custom-pick${S.avaColorDraft ? ' picked on' : ''}" data-act="ava-custom-open" style="--c:${S.avaColorDraft || '#d97706'};${S.avaColorDraft ? `color:${inkForHex(S.avaColorDraft)};` : ''}" title="Pick your own colour" aria-label="Pick your own colour" aria-pressed="${S.avaColorDraft ? 'true' : 'false'}">+</button>`;
   const colourPick = `<div class="field ava-pick"><span>Profile colour</span>
       <div class="ava-swatches" role="group" aria-label="Profile colour">
-        ${swatch(null)}${AVA_HUES.map((h) => swatch(h)).join('')}
+        ${swatch(null)}${AVA_HUES.map((h) => swatch(h)).join('')}${customSwatch}
       </div>
-      <small class="sub-line">The colour of the face at the foot of the screen, when there is no photo.</small>
+      <input type="color" id="avaColorInput" value="${S.avaColorDraft || '#d97706'}" hidden />
+      <small class="sub-line">Tap a colour, or + for your own. Auto takes a colour from the name. <span class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : ''}</span></small>
     </div>`;
 
   modal({
@@ -16042,7 +16101,8 @@ function editPersonModal(u) {
       if (!body.name) throw new Error('A person needs a name');
       if (canManage && !isMe) body.email = String(data.email || '').trim();
       if (isMe && S.photoDraft !== undefined) body.photo = S.photoDraft;
-      body.ava_hue = S.avaHueDraft;
+      body.ava_hue = S.avaColorDraft ? null : S.avaHueDraft;
+      body.ava_color = S.avaColorDraft;
 
       const path = isMe ? '/api/me' : '/api/users/' + encodeURIComponent(u.sub);
       const res = await apiWithDelta(path, 'PATCH', body);
@@ -28233,15 +28293,19 @@ const ACTIONS = {
     if (input) input.click();
   },
   // A colour circle in Edit profile: remember the pick (nothing saves until
-  // Save), mark the circle, and tint the preview face to match.
+  // Save), mark the circle, and tint the preview face to match. Tapping a
+  // preset puts any custom colour away - one face, one colour.
   'ava-hue': (el) => {
+    S.avaColorDraft = null;
     S.avaHueDraft = el.dataset.hue === '' ? null : Number(el.dataset.hue);
-    $$('.ava-sw').forEach((b) => {
-      const on = b.dataset.hue === '' ? S.avaHueDraft === null : Number(b.dataset.hue) === S.avaHueDraft;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    paintAvaSwatches();
     tintPhotoPreview();
+  },
+  // The + circle: hand over to the device's own colour picker (the hidden
+  // input below the circles). Its picks land in the input listener, live.
+  'ava-custom-open': () => {
+    const input = document.getElementById('avaColorInput');
+    if (input) input.click();
   },
   'clear-photo': () => {
     S.photoDraft = null;
@@ -28491,6 +28555,16 @@ document.addEventListener('change', async (ev) => {
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');
   }
+});
+
+// The profile-colour picker talks while it is still open: every move in the
+// device picker lands here, so the preview face and the picked circle follow
+// the colour as it is chosen - nothing is saved until Save, as with the photo.
+document.addEventListener('input', (ev) => {
+  if (!ev.target || ev.target.id !== 'avaColorInput') return;
+  S.avaColorDraft = avaColorOf({ ava_color: ev.target.value });
+  paintAvaSwatches();
+  tintPhotoPreview();
 });
 
 document.addEventListener('keydown', (ev) => {
