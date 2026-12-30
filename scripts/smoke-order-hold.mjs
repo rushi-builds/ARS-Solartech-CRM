@@ -23,6 +23,8 @@ const ok = (cond, label, extra = '') => {
 
 const planSrc = readFileSync('src/plan.ts', 'utf8');
 const workerSrc = readFileSync('src/worker.ts', 'utf8');
+const cronSrc = readFileSync('src/cron.ts', 'utf8');
+const rosterSrc = readFileSync('src/roster.ts', 'utf8');
 const schemaSrc = readFileSync('src/schema.ts', 'utf8');
 const appSrc = readFileSync('public/app.js', 'utf8');
 const cssSrc = readFileSync('public/styles.css', 'utf8');
@@ -72,7 +74,7 @@ ok(/guard\(c, 'hold' as Action\)/.test(body), 'and it is guarded by the hold tic
 ok(/workingDaysBetween\(since, today, settings\)/.test(body), 'a release counts the working days it lost');
 ok(/hold_days = \?/.test(body), 'and adds them to the order, so the plan moves on');
 ok(/Note that is the answer the floor gets|note_required/.test(body), 'a hold without a reason is refused');
-ok(/if \(o\.live\.held\) continue;/.test(workerSrc), 'the alert sweep skips a held order');
+ok(/if \(o\.live\.held\) continue;/.test(cronSrc), 'the alert sweep skips a held order');
 
 /* ── the Access Control tick ────────────────────────────────── */
 ok(/export const ACCESS_ACTIONS = \[[\s\S]*?'hold'/.test(planSrc), "'hold' is an access action");
@@ -82,7 +84,7 @@ ok(/const giveHold =/.test(planSrc) && /list\.includes\('approve'\) \|\| list\.i
 ok(/owner: \[\.\.\.ACCESS_ACTIONS\.filter\(\(key\) => key !== 'profile_activity'\), \.\.\.WORK_PAGES, 'page_settings', 'page_activity'\]/.test(planSrc),
   'owner retains hold and Activity, while profile activity is separately granted');
 ok(/\['hold', 'Hold order'\]/.test(appSrc), "the Access screen shows it as 'Hold order'");
-ok(/const caps = capabilities\(head, settings\.access/.test(workerSrc), 'the Worker answers with the same matrix');
+ok(/const caps = capabilities\(head, settings\.access/.test(cronSrc), 'the Worker answers with the same matrix');
 // The `das` lesson, held: the Access screen once offered a tick that
 // `capabilities()` never answered, so the power was granted, drawn and refused.
 ok(/const all: string\[\] = \[\.\.\.ACCESS_ACTIONS\];/.test(readFileSync('src/db.ts', 'utf8')),
