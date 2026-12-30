@@ -24,6 +24,8 @@ import { dispatchLinesOf, getSettings, listDispatchesByIds, listQuotes, quoteLin
 import { amountInWords, gstOf, inr, invoiceMath, num, rateOf, round2, splitTax } from './money';
 import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type QuoteModel, type StatementModel } from './docpdf';
 import { quoteLineAmount, quoteTotals, quoteExpiry } from './quote';
+import { can } from './db';
+import type { User } from './db';
 
 /* ── the fields a document may edit ─────────────────────────
  * A whitelist, not a blacklist: the sheet is a legal document, so the set of
@@ -1032,3 +1034,82 @@ export async function deliverMail(env: {
 }
 
 export { b64, round2, splitTax, inr, gstOf, amountInWords };
+
+// ------------------------------------------------------- appended from worker.ts (split slice 10)
+type TdsState = 'building' | 'sales' | 'customer' | 'changes' | 'passed';
+
+export const TDS_HUMAN: Record<string, string> = {
+  building: 'being made by the designer',
+  sales: 'with Sales to verify',
+  customer: 'with the customer',
+  changes: 'being redone after changes',
+  passed: 'passed',
+};
+
+/** Sales-side powers: the Sales handover tick or the order desk. */
+export function salesCap(c: any): boolean {
+  const u: User = c.get('user');
+  if (u.role === 'owner' || u.role === 'admin' || u.role === 'manager') return true;
+  const caps: Record<string, boolean> = c.get('caps') || {};
+  return !!caps.sal || !!caps.order;
+}
+
+export type TdsEntry = { at: string; by: string; by_name: string | null; action: string; note?: string | null; days?: number; revision?: number };
+
+export function tdsHistory(raw: unknown, entry: TdsEntry): string {
+  let list: TdsEntry[] = [];
+  try {
+    const parsed = JSON.parse(String(raw || '[]'));
+    if (Array.isArray(parsed)) list = parsed;
+  } catch { /* a row written by another build */ }
+  list.push(entry);
+  // Bounded so the column cannot grow without limit on a long argument loop.
+  return JSON.stringify(list.slice(-80));
+}
+
+// ---------------------------------------------------------------- order tags
+/* ---------------------------------------------------------------- QC inspection
+ *
+ * Twelve fixed lines, one verdict each, on the order itself. The point is not to
+ * replace the drawing check or the QC stage tick - it is that "QC done" used to
+ * mean one click and nothing you could look at afterwards. A rejected part is
+ * re-made and the line goes back to pass; the audit trail keeps the fact that it
+ * moved, which is the whole history anybody needs.
+ */
+// Three verdicts, and the third one means something on paper: "under review" is
+// a batch held back, not a line that does not apply. `na` is still accepted from
+// a browser that has not reloaded since the rename, and stored as review.
+// 'pending' is not a verdict: it is a line the shop added that nobody has judged
+// yet. It exists so an added check survives a reload instead of vanishing until
+// somebody clicks one of its three buttons.
+export const QC_RESULTS = ['pass', 'fail', 'review', 'na', 'pending'];
+
+// ---------------------------------------------------------------- documents
+/**
+ * The sheet that leaves the building: edited, downloaded, linked, mailed.
+ *
+ * Four routes, each with the one power it needs:
+ *   · reading the pencil marks and the send history - anyone who can see the
+ *     document at all (`order`), because a list with a "sent" chip is useless if
+ *     only the sender can see it;
+ *   · writing them, and taking the file out - `send`;
+ *   · changing a quantity or a rate from the paper - the writer's own power, so
+ *     a person who may not book a dispatch cannot move its tonnage either.
+ */
+// `customer` is the order file's customer-facing twin: same order, different
+// paper - what the customer is given, so it can be downloaded, mailed and linked
+// on its own.
+export const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer', 'quote']);
+
+/** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
+// The typed lines live with the order they are about, so a correction made on
+// the customer's copy is the same correction on the internal file.
+export const docStoreKind = (kind: string) => {
+  if (kind === 'invoice' || kind === 'challan') return 'invoice';
+  // A quotation is its own paper, so it keeps its own pencil marks: a correction
+  // made on the offer must not appear on the order that came from it, or the
+  // other way round.
+  if (kind === 'quote') return 'quote';
+  return 'order';
+};
+

@@ -50,6 +50,9 @@ import { siteOrigin, mailOrigin, runDigest, alertSweepDue, markAlertSwept, event
 import { rosterFrom, deptRoster, headsFrom, escalations, derivedData } from './roster';
 import type { Escalation } from './roster';
 import { nudgeLive, revisionToken, receipt } from './receipt';
+import { TDS_HUMAN, salesCap, tdsHistory, QC_RESULTS, DOC_KIND_OK, docStoreKind } from './docs';
+import type { TdsEntry } from './docs';
+import { aiActionOf } from './ai-context';
 import { PHOTO_MAX_CHARS, instagramHandle, linkedinHandle, customUrlValue, teamsHandle, resolveUserRef } from './profile';
 import { noteLoginFail } from './auth';
 import { nowISO } from './helpers';
@@ -1871,36 +1874,6 @@ app.post('/api/stage-requests/:id/decline', (c) => answerStageRequest(c, false))
 // is in. Every transition writes the row, an event (so Activity and delta see
 // it) and a timeline entry the drawer renders.
 
-type TdsState = 'building' | 'sales' | 'customer' | 'changes' | 'passed';
-
-const TDS_HUMAN: Record<string, string> = {
-  building: 'being made by the designer',
-  sales: 'with Sales to verify',
-  customer: 'with the customer',
-  changes: 'being redone after changes',
-  passed: 'passed',
-};
-
-/** Sales-side powers: the Sales handover tick or the order desk. */
-function salesCap(c: any): boolean {
-  const u: User = c.get('user');
-  if (u.role === 'owner' || u.role === 'admin' || u.role === 'manager') return true;
-  const caps: Record<string, boolean> = c.get('caps') || {};
-  return !!caps.sal || !!caps.order;
-}
-
-type TdsEntry = { at: string; by: string; by_name: string | null; action: string; note?: string | null; days?: number; revision?: number };
-
-function tdsHistory(raw: unknown, entry: TdsEntry): string {
-  let list: TdsEntry[] = [];
-  try {
-    const parsed = JSON.parse(String(raw || '[]'));
-    if (Array.isArray(parsed)) list = parsed;
-  } catch { /* a row written by another build */ }
-  list.push(entry);
-  // Bounded so the column cannot grow without limit on a long argument loop.
-  return JSON.stringify(list.slice(-80));
-}
 
 /** Sales starts the phase and names the designer who carries both parts. */
 app.post('/api/orders/:id/tds/start', async (c) => {
@@ -6803,70 +6776,6 @@ app.post('/api/notifications/test', async (c) => {
   return c.json({ ok: true, channels, ...await receipt(c) });
 });
 
-/**
- * The actions the assistant may ask for, and the client may then run.
- *
- * `open` and `goto` never reach the database: the browser answers them by
- * navigating, which is what "yeh order khol do" means in a chat box.
- */
-const AI_ACTS = new Set([
-  'open', 'goto',
-  'create_order', 'update_order', 'delete_order',
-  'set_stage', 'assign_stage', 'request_stage',
-  'create_customer', 'update_customer',
-  'create_dispatch',
-  'create_user', 'update_user', 'delete_user',
-  'add_note',
-]);
-
-/**
- * The JSON action a model answer carries, if it carries one.
- *
- * A model wraps JSON in backticks, in a sentence or in both, so this walks the
- * braces instead of trusting the whole string to parse. Anything that is not a
- * known action is discarded: a hallucinated verb must reach the browser as a
- * plain sentence, never as a call.
- */
-function aiActionOf(raw: string): { act: string; desc: string; params: any } | { actions: any[] } | null {
-  const text = String(raw || '').trim();
-  const start = text.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0;
-  let end = -1;
-  let inStr = false;
-  let esc = false;
-  for (let i = start; i < text.length; i += 1) {
-    const ch = text[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === '{') depth += 1;
-    else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) { end = i; break; }
-    }
-  }
-  if (end < 0) return null;
-  let obj: any;
-  try { obj = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
-  const list = Array.isArray(obj?.actions)
-    ? obj.actions
-    : (obj && typeof obj.act === 'string' ? [obj] : null);
-  if (!list) return null;
-  const clean = list
-    .filter((a: any) => a && typeof a.act === 'string' && AI_ACTS.has(String(a.act)))
-    .map((a: any) => ({
-      act: String(a.act),
-      desc: str(a.desc, 200) || '',
-      params: a.params && typeof a.params === 'object' ? a.params : {},
-    }));
-  if (!clean.length) return null;
-  return clean.length === 1 ? clean[0] : { actions: clean };
-}
 
 // ---------------------------------------------------------------- AI assistant
 // Floating assistant. Data goes to an OpenAI-compatible endpoint with the
@@ -8291,22 +8200,6 @@ app.delete('/api/orders/:id/notes/:noteId', async (c) => {
   return c.json({ ok: true, notes: await orderConversation(c.env.DB, id), ...await receipt(c) });
 });
 
-// ---------------------------------------------------------------- order tags
-/* ---------------------------------------------------------------- QC inspection
- *
- * Twelve fixed lines, one verdict each, on the order itself. The point is not to
- * replace the drawing check or the QC stage tick - it is that "QC done" used to
- * mean one click and nothing you could look at afterwards. A rejected part is
- * re-made and the line goes back to pass; the audit trail keeps the fact that it
- * moved, which is the whole history anybody needs.
- */
-// Three verdicts, and the third one means something on paper: "under review" is
-// a batch held back, not a line that does not apply. `na` is still accepted from
-// a browser that has not reloaded since the rename, and stored as review.
-// 'pending' is not a verdict: it is a line the shop added that nobody has judged
-// yet. It exists so an added check survives a reload instead of vanishing until
-// somebody clicks one of its three buttons.
-const QC_RESULTS = ['pass', 'fail', 'review', 'na', 'pending'];
 
 app.get('/api/orders/:id/qc', async (c) => {
   const me: User = c.get('user');
@@ -8514,33 +8407,6 @@ app.post('/api/orders/bulk', async (c) => {
   return c.json({ ok: true, changed, ...await receipt(c) });
 });
 
-// ---------------------------------------------------------------- documents
-/**
- * The sheet that leaves the building: edited, downloaded, linked, mailed.
- *
- * Four routes, each with the one power it needs:
- *   · reading the pencil marks and the send history - anyone who can see the
- *     document at all (`order`), because a list with a "sent" chip is useless if
- *     only the sender can see it;
- *   · writing them, and taking the file out - `send`;
- *   · changing a quantity or a rate from the paper - the writer's own power, so
- *     a person who may not book a dispatch cannot move its tonnage either.
- */
-// `customer` is the order file's customer-facing twin: same order, different
-// paper - what the customer is given, so it can be downloaded, mailed and linked
-// on its own.
-const DOC_KIND_OK = new Set(['invoice', 'challan', 'order', 'customer', 'quote']);
-/** Where a document's pencil marks are stored: the two kinds of lorry paper share one sheet. */
-// The typed lines live with the order they are about, so a correction made on
-// the customer's copy is the same correction on the internal file.
-const docStoreKind = (kind: string) => {
-  if (kind === 'invoice' || kind === 'challan') return 'invoice';
-  // A quotation is its own paper, so it keeps its own pencil marks: a correction
-  // made on the offer must not appear on the order that came from it, or the
-  // other way round.
-  if (kind === 'quote') return 'quote';
-  return 'order';
-};
 
 /** Build a document by its kind: the one place that knows what each kind means. */
 function buildAnyDoc(db: D1Database, kind: string, id: string) {

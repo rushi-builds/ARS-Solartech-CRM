@@ -9,6 +9,8 @@
  * right; the rows are the ones the question is about, then the late ones, for as
  * long as there is room. Every list says how many of how many it is showing.
  */
+import { str } from './helpers';
+
 export type ChatFacts = {
   today: string;
   day: string;
@@ -121,3 +123,70 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
   }
   return out;
 }
+
+// ------------------------------------------------------- appended from worker.ts (split slice 10)
+/**
+ * The actions the assistant may ask for, and the client may then run.
+ *
+ * `open` and `goto` never reach the database: the browser answers them by
+ * navigating, which is what "yeh order khol do" means in a chat box.
+ */
+const AI_ACTS = new Set([
+  'open', 'goto',
+  'create_order', 'update_order', 'delete_order',
+  'set_stage', 'assign_stage', 'request_stage',
+  'create_customer', 'update_customer',
+  'create_dispatch',
+  'create_user', 'update_user', 'delete_user',
+  'add_note',
+]);
+
+/**
+ * The JSON action a model answer carries, if it carries one.
+ *
+ * A model wraps JSON in backticks, in a sentence or in both, so this walks the
+ * braces instead of trusting the whole string to parse. Anything that is not a
+ * known action is discarded: a hallucinated verb must reach the browser as a
+ * plain sentence, never as a call.
+ */
+export function aiActionOf(raw: string): { act: string; desc: string; params: any } | { actions: any[] } | null {
+  const text = String(raw || '').trim();
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let end = -1;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return null;
+  let obj: any;
+  try { obj = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+  const list = Array.isArray(obj?.actions)
+    ? obj.actions
+    : (obj && typeof obj.act === 'string' ? [obj] : null);
+  if (!list) return null;
+  const clean = list
+    .filter((a: any) => a && typeof a.act === 'string' && AI_ACTS.has(String(a.act)))
+    .map((a: any) => ({
+      act: String(a.act),
+      desc: str(a.desc, 200) || '',
+      params: a.params && typeof a.params === 'object' ? a.params : {},
+    }));
+  if (!clean.length) return null;
+  return clean.length === 1 ? clean[0] : { actions: clean };
+}
+
