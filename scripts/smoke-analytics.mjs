@@ -350,7 +350,7 @@ console.log('\nthe wiring: schema, save path, routes');
 {
   const schema = readFileSync('src/schema.ts', 'utf8');
   const db = readFileSync('src/db.ts', 'utf8');
-  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-sales.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-sales.ts', 'utf8') + readFileSync('src/routes-misc.ts', 'utf8');
   const assignSrc = readFileSync('src/assign.ts', 'utf8');
   const salesSrc = readFileSync('src/sales.ts', 'utf8');
   const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
