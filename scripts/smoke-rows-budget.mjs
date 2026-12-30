@@ -185,7 +185,7 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
   for (const name of ['idx_ev_entity', 'idx_ev_actor', 'idx_events_order_activity', 'idx_ev_ent_act_at']) {
     ok(schema.includes(name) && sql.includes(name), `${name} is declared in both schema sources`);
   }
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-identity.ts', 'utf8');
   const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
   const dbSource = readFileSync('src/db.ts', 'utf8');
   ok(/qcForOrders\(db, orders\)/.test(snapshotSrc) && /qcSummary\(db, ids\.slice/.test(snapshotSrc)
