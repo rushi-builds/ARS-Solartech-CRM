@@ -64,7 +64,7 @@ ok(CHASE_MODES.join('|') === 'auto|never|daily|twice|custom',
   'five answers, in the order the card draws them', CHASE_MODES.join(' | '));
 
 console.log('\nThe Worker asks the one function that answers');
-ok(/chaseEveryHours\(chase, lateBy, Number\(sla\.mailEvery \?\? 24\)\)/.test(workerSrc),
+ok(/chaseEveryHours\(chase, lateBy, Number\(sla\.mailEvery \?\? 24\)\)/.test(workerSrc + readFileSync('src/cron.ts', 'utf8')),
   'the sweep computes its cadence from it');
 ok(!/lateBy <= 1 \? 24 : lateBy <= 4 \? 12 : 6/.test(workerSrc),
   'and no longer keeps a second copy of the ladder beside it');

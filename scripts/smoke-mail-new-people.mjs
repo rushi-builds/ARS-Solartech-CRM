@@ -95,10 +95,11 @@ console.log('leadership is unchanged');
 console.log('a first mail is never skipped');
 const worker = readFileSync('src/worker.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
+const cron = readFileSync('src/cron.ts', 'utf8');
 ok(/async function mailEverSent\(/.test(mailSend), 'the worker can ask "has this person ever had a mail?"');
-ok(/await mailEverSent\(db, u\.sub\)/.test(worker), 'and runDigest asks before skipping somebody');
+ok(/await mailEverSent\(db, u\.sub\)/.test(cron), 'and runDigest asks before skipping somebody');
 {
-  const loop = worker.slice(worker.indexOf('for (const u of active)'), worker.indexOf('out.quiet = quiet.length'));
+  const loop = cron.slice(cron.indexOf('for (const u of active)'), cron.indexOf('out.quiet = quiet.length'));
   const skip = loop.indexOf('quiet.push(payload.name)');
   const guard = loop.indexOf('mailEverSent(db, u.sub)');
   ok(guard > 0 && guard < skip, 'the first-ever exemption comes before the skip');
@@ -112,7 +113,7 @@ ok(/app\.get\('\/api\/mail\/today'/.test(worker), 'the worker exposes today\'s m
   // order, stage and dispatch and running the briefing for each person - on a
   // card that stays open for hours, on a five-minute timer. The sweep now
   // records the skip it actually made, and the card reads that.
-  ok(/kind: 'digest_quiet'/.test(worker), 'and the sweep records the skip it made instead of leaving a blank');
+  ok(/kind: 'digest_quiet'/.test(cron), 'and the sweep records the skip it made instead of leaving a blank');
   const from = worker.indexOf("app.get('/api/mail/today'");
   const route = worker.slice(from, worker.indexOf('\n});', from));
   ok(/quietSubs\.has\(String\(u\.sub\)\)/.test(route), 'so the card reads quiet from that record');

@@ -267,7 +267,8 @@ console.log('\nthe idle five-minute tick stays below the CPU limit');
   ok(/alertSweepDue\(env\.DB, rev, date\)/.test(sched), 'the alert sweep is gated on a new day, a change, or an hour');
   ok(/markAlertSwept\(env\.DB/.test(sched), 'and records what it swept');
   ok(/eventSweepNeedsRun\(env\.DB, settings\)/.test(sched), 'event mail skips when all cursors are at the audit head');
-  const gate = worker.slice(worker.indexOf('async function alertSweepDue'), worker.indexOf('async function runAlertSweep'));
+  const cron = (await import('node:fs')).readFileSync('src/cron.ts', 'utf8');
+  const gate = cron.slice(cron.indexOf('async function alertSweepDue'), cron.indexOf('async function runAlertSweep'));
   ok(/sameDay && sameRev && Date\.now\(\) - lastAt < ALERT_SWEEP_RETRY_MS/.test(gate),
     'a quiet workspace on the same day skips the sweep');
   ok(/eventSweepNeedsRun/.test(worker) && /value < topId/.test(gate),

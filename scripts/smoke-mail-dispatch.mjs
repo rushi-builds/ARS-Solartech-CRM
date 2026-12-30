@@ -18,7 +18,7 @@ import { JSDOM } from 'jsdom';
 const appJs = readFileSync('public/app.js', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
-const workerAll = worker + mailSend;
+const workerAll = worker + mailSend + readFileSync('src/cron.ts', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
 const fail = [];
