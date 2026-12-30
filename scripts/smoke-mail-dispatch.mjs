@@ -17,6 +17,8 @@ import { JSDOM } from 'jsdom';
 
 const appJs = readFileSync('public/app.js', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const mailSend = readFileSync('src/mail-send.ts', 'utf8');
+const workerAll = worker + mailSend;
 const css = readFileSync('public/styles.css', 'utf8');
 
 const fail = [];
@@ -68,23 +70,23 @@ ok(/fromEmail: 'noreply@arssolartech\.co\.in'/.test(readFileSync('src/plan.ts', 
   'briefing defaults to the noreply mailbox');
 ok(/alertFromEmail: 'alerts@arssolartech\.co\.in'/.test(readFileSync('src/plan.ts', 'utf8')),
   'alerts default to the alerts mailbox');
-ok(/DEFAULT_REPLY_TO = 'enquiry\.arssolartech@gmail\.com'/.test(worker),
+ok(/DEFAULT_REPLY_TO = 'enquiry\.arssolartech@gmail\.com'/.test(workerAll),
   'there is a reply address even if nothing is configured');
 // The reply path is per stream now: the row's own Reply-to, then the one in
 // Settings, then the Worker secret, then the built-in address.
-ok(/addr\(route\.replyTo\) \|\| addr\(settings\.notify\.replyTo\) \|\| addr\(env\.REPLY_TO\) \|\| DEFAULT_REPLY_TO/.test(worker),
+ok(/addr\(route\.replyTo\) \|\| addr\(settings\.notify\.replyTo\) \|\| addr\(env\.REPLY_TO\) \|\| DEFAULT_REPLY_TO/.test(workerAll),
   'and the stream beats Settings beats the secret beats the default');
-ok(/reply_to: replyTo,/.test(worker), 'every send carries it');
+ok(/reply_to: replyTo,/.test(workerAll), 'every send carries it');
 
 console.log('\nthe limits are real');
-ok(/if \(!opts\.bypassLimit && kind === 'alert' && settings\.notify\.mailLimit > 0/.test(worker),
+ok(/if \(!opts\.bypassLimit && kind === 'alert' && settings\.notify\.mailLimit > 0/.test(workerAll),
   'the daily ceiling applies to alerts');
-ok(/reserved/.test(worker), 'and always leaves a slot for the briefing');
-ok(/if \(!settings\.notify\.email\) return fail\('email channel is off'\)/.test(worker),
+ok(/reserved/.test(workerAll), 'and always leaves a slot for the briefing');
+ok(/if \(!settings\.notify\.email\) return fail\('email channel is off'\)/.test(workerAll),
   'the master switch stops every send');
 // The weekday grid and a declared holiday are one decision now, owned by
 // `digestOffReason` so the Settings copy and the send cannot disagree.
-ok(/if \(!opts\.force && dayOff\)/.test(worker) && /digestOffReason\(settings, today\)/.test(worker),
+ok(/if \(!opts\.force && dayOff\)/.test(workerAll) && /digestOffReason\(settings, today\)/.test(workerAll),
   'a day switched off - Sunday, or a declared holiday - skips the briefing');
 
 console.log('\nevery attempt is recorded');
@@ -92,9 +94,9 @@ ok(/CREATE TABLE IF NOT EXISTS dispatch_logs/.test(readFileSync('src/schema.ts',
   'dispatch_logs exists');
 ok(/CREATE TABLE IF NOT EXISTS mail_counters/.test(readFileSync('src/schema.ts', 'utf8')),
   'mail_counters exists');
-ok(/await logDispatch\(db, \{\s*kind, to: mail\.to, from: sender\.email, replyTo,/.test(worker),
+ok(/await logDispatch\(db, \{\s*kind, to: mail\.to, from: sender\.email, replyTo,/.test(workerAll),
   'a successful send is logged');
-ok(/status: 'failed', error,/.test(worker), 'a failed send is logged too');
+ok(/status: 'failed', error,/.test(workerAll), 'a failed send is logged too');
 
 console.log('\nthe card looks like the design');
 for (const [sel, label] of [
