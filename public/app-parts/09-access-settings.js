@@ -860,6 +860,7 @@ const ACCESS_BASE = [
   ['dsp', 'Dispatch ready'], ['disp', 'Dispatch log'], ['send', 'Send documents'],
   ['assign_purchase', 'Assign purchase work'], ['assign_production', 'Assign production work'],
   ['assign_qc', 'Assign QC work'], ['assign_dispatch', 'Assign dispatch work'],
+  ['assign_control', 'Assign control'],
   ['hold', 'Hold order'], ['ovr', 'Overrides'], ['users', 'Users'],
   // The sales desk's three acts, in the order a lead travels: record it, give it
   // a next date, end it. Split from the screen for the reason spelled out in
@@ -1466,7 +1467,7 @@ function refreshAccessCard() {
  */
 const ACCESS_PAGE_FALLBACK = [
   { key: 'page_dashboard', label: 'Dashboard', group: 'Work', controls: [] },
-  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'approve', 'delete'] },
+  { key: 'page_orders', label: 'Orders', group: 'Work', controls: ['order', 'sal', 'hold', 'assign_control', 'approve', 'delete'] },
   { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
   // Its own screen, and its own controls: an enquiry is worked (logged, moved,
   // closed) but a lead never becomes an order from here - that act stays under

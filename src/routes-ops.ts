@@ -630,7 +630,7 @@ app.post('/api/ai/act', async (c) => {
           // know an opaque sub to put work on somebody.
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
-          if (!isEligibleStageAssignee(target, stage)) {
+          if (!caps.assign_control && !isEligibleStageAssignee(target, stage)) {
             throw new Error('Pick an active team member from this stage’s department');
           }
           people.push({ sub: target.sub, name: target.name || target.email || null });
@@ -671,7 +671,7 @@ app.post('/api/ai/act', async (c) => {
           const target = await resolveUserRef(c.env.DB, ref);
           if (!target || !target.active) throw new Error(`No active account matches "${String(ref).slice(0, 40)}"`);
           if (onStage.some((x) => x.sub === target.sub)) continue;
-          if (!isEligibleStageAssignee(target, stage)) {
+          if (!caps.assign_control && !isEligibleStageAssignee(target, stage)) {
             throw new Error('Pick an active team member from this stage’s department');
           }
           targets.push({ sub: target.sub, name: target.name || target.email || null });

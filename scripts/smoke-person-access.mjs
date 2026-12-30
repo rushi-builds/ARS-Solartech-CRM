@@ -75,10 +75,12 @@ eq(salesCaps(user('viewer', 'Sales / Coordination')).join(','), '',
   'a viewer reads and does nothing');
 ok(eachAction(capabilities(user('viewer', 'Design'), A)), 'a viewer may do nothing');
 const managerCaps = actionsOnly(capabilities(user('manager', 'Design'), A));
-ok(Object.entries(managerCaps).every(([key, value]) => key === 'profile_activity' ? !value : value), 'manager holds existing actions, but private profile activity needs a grant');
+ok(Object.entries(managerCaps).every(([key, value]) => (key === 'profile_activity' || key === 'assign_control') ? !value : value), 'manager holds existing actions, but private profile activity and the Assign control override need a grant');
 ok(can(user('admin', null), 'profile_activity', A, {u1: []}), 'admin retains private profile access');
 ok(!can(user('owner', null), 'profile_activity', A), 'owner does not get private profile activity by default');
 ok(can(user('editor', 'Design'), 'profile_activity', A, {u1: ['profile_activity']}), 'an explicit personal grant works');
+ok(!can(user('owner', null), 'assign_control', A), 'owner does not get Assign control by default');
+ok(can(user('editor', 'Design'), 'assign_control', A, {u1: ['assign_control']}), 'an explicit personal grant gives Assign control');
 
 console.log('one person can differ from their role');
 const people = { u1: ['mat'] };

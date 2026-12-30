@@ -27,6 +27,8 @@ import { receipt } from './receipt';
  * the separate assignee check below still keeps every name on the right floor.
  */
 export function floorAssignmentGrant(_user: User, stage: StageKey, caps: Record<string, boolean>): boolean {
+  // Assign control overrides the floor ticks: one grant, every floor.
+  if (caps.assign_control) return true;
   const keys: Record<string, string> = { mat: 'assign_purchase', ps: 'assign_production',
     pf: 'assign_production', qc: 'assign_qc', dsp: 'assign_dispatch' };
   return !!keys[stage] && !!caps[keys[stage]];
@@ -43,7 +45,9 @@ export function designDelegationGrant(_user: User, caps: Record<string, boolean>
  * A scoped floor tick delegates that floor; otherwise a role with the stage
  * capability may move a step only if it is already theirs or they are taking
  * an unassigned step for themselves. Design's separate `das` tick delegates
- * Design without also granting stage completion.
+ * Design without also granting stage completion. Assign control sits above
+ * all of these: its holder may put any active account on any step, and the
+ * floor-eligibility check is skipped for them at the call sites.
  */
 export function mayAssignStage(
   user: User,
@@ -56,7 +60,8 @@ export function mayAssignStage(
   const onTeam = current.some((person) => person.sub === user.sub);
   const selfClaim = current.length === 0 && wanted.length === 1 && wanted[0] === user.sub;
   if (stage === 'des') {
-    return (full && (caps.des || caps.das))
+    return !!caps.assign_control
+      || (full && (caps.des || caps.das))
       || designDelegationGrant(user, caps)
       || (!!caps.des && (onTeam || selfClaim));
   }

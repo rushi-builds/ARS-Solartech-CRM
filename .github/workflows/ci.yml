@@ -63,6 +63,8 @@ jobs:
         run: npm run smoke:login-gate
       - name: Access changes apply to everyone
         run: npm run smoke:access-hold
+      - name: Smoke-test Assign control override
+        run: npm run smoke:assign-control
       - name: Profile usage counts across days and tabs
         run: npm run smoke:profile-usage
       - name: Profile work summaries and permissions

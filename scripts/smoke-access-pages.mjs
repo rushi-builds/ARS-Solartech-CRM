@@ -62,8 +62,8 @@ console.log('\nthe catalogue is the permission list, page by page');
   ok(unplaced.length === 0, 'every permission has a page to be found on', unplaced.join(', ') || 'none loose');
 
   const orders = PAGES.find((p) => p.key === 'page_orders');
-  ok(orders.controls.join(',') === 'order,sal,hold,approve,delete',
-    'Orders raises, confirms, holds, approves and deletes', orders.controls.join(' · '));
+  ok(orders.controls.join(',') === 'order,sal,hold,assign_control,approve,delete',
+    'Orders raises, confirms, holds, assigns, approves and deletes', orders.controls.join(' · '));
   // Each stage tick sits on the desk that works it: one place to book material,
   // one place to mark production, and no second place to disagree with.
   const deskOf = (k) => (PAGES.find((p) => p.controls.includes(k)) || {}).key;
@@ -201,7 +201,7 @@ console.log('\nthe points are the work, one line each');
   await openPage('page_orders');
   const labels = allBoxes().map((b) => b.parentElement.querySelector('span').textContent.trim());
   ok(labels[0] === 'Open Orders', 'the door comes first, and says it is the door', labels[0]);
-  ok(labels.slice(1).join(' | ') === 'Add an order | Confirm the sale | Hold an order | Approve the final date | Delete an order',
+  ok(labels.slice(1).join(' | ') === 'Add an order | Confirm the sale | Hold an order | Assign control | Approve the final date | Delete an order',
     'then the act, in the words the shop uses', labels.slice(1).join(' · '));
   ok(!/Everything|View only|No access/.test(card().textContent),
     'and no "Everything / View only" answer anywhere on the card');
@@ -235,10 +235,10 @@ console.log('\na point ticked is the point, and Save says which');
   holdBox.checked = true;
   holdBox.dispatchEvent(new window.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 80));
-  ok(tabOf('page_orders').querySelector('.acc-state').textContent === '2 / 6',
+  ok(tabOf('page_orders').querySelector('.acc-state').textContent === '2 / 7',
     'the rail counts the points held, out of the points there are',
     tabOf('page_orders').querySelector('.acc-state').textContent);
-  ok(/2 of 6 points given on this page/.test(card().textContent), 'and the panel says the same number in words');
+  ok(/2 of 7 points given on this page/.test(card().textContent), 'and the panel says the same number in words');
 
   puts.length = 0;
   click(card().querySelector('[data-act="save-access"]'));

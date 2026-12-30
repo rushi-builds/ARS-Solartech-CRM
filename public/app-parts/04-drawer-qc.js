@@ -1604,7 +1604,8 @@ function whoLines(list) {
 /**
  * Whether this account may move the names on a step of its own floor.
  *
- * Three ways in, and no more: a manager, somebody already working the step (a
+ * Four ways in: Assign control above everything, then a manager, somebody
+ * already working the step (a
  * team is a list, so a colleague on it may add one more), and the TL - the
  * `das` tick, "Design reassign" - who moves drawings between designers without
  * having to draw them. Assignment ticks are already scoped in Access Control,
@@ -1612,6 +1613,9 @@ function whoLines(list) {
  * active members who belong to this step's department. Everybody else asks.
  */
 function stageAssignRight(m, onIt) {
+  // Assign control overrides every floor rule below: its holder may put any
+  // active account on any step, from any department.
+  if (cap('assign_control')) return true;
   // Assignment ticks are already floor-scoped in Access Control. They authorize
   // the manager from any department; the picker itself remains limited to the
   // active members in this step's own department (stageTeam).
@@ -1669,6 +1673,12 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
   // Whoever is already on the step may add a colleague to it; a manager may too;
   // the TL may move drawings between designers. Everybody else asks.
   const canAssign = stageAssignRight(m, mine);
+  // Assign control picks from the whole office, not only this step's floor:
+  // the override exists for exactly the names the floor rule would refuse.
+  const list = cap('assign_control')
+    ? (S.d.users || []).filter((p) => p && p.sub && p.active)
+        .sort((a, b) => String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')))
+    : team;
   const waiting = (S.d.stageRequests || [])
     .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;
@@ -1682,12 +1692,12 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
         : `${icon('user')}<span class="pick-lbl">${esc(label)}</span>${icon('chevron')}`}
     </button>
     <div class="pick-menu" role="listbox" aria-label="Who works this step" hidden>
-      ${pickFilterHtml(team.length, 'a name')}
+      ${pickFilterHtml(list.length, 'a name')}
       ${canAssign ? `<button type="button" class="pick-opt${all.length ? '' : ' on'}" role="option"
         aria-selected="${all.length ? 'false' : 'true'}" data-act="assign-toggle" ${attr} data-sub="" data-clear="1">
         ${icon('user')}<span>Nobody yet</span>
       </button>` : ''}
-      ${team.map((p) => {
+      ${list.map((p) => {
         const note = idleNoteOf(p);
         return `
         <button type="button" class="pick-opt${isOn(p) ? ' on' : ''}" role="option"
@@ -1695,7 +1705,7 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
           <span class="avatar xs">${esc(initials(p.name, p.email))}</span><span>${esc(p.name || p.email)}</span>${note ? `<span class="pick-idle" title="${esc(note[1])}">${icon('info')}<span>${esc(note[0])}</span></span>` : ''}
         </button>`;
       }).join('')}
-      ${team.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
+      ${list.length ? '' : '<span class="pick-empty">Nobody in this team yet</span>'}
       ${canAssign ? '' : `<span class="pick-empty">${all.length ? 'Ask someone to join this step' : 'Ask someone to take this step'}</span>`}
     </div>
     ${waiting.length ? `<span class="pick-waiting" title="${esc(waiting.map((r) => r.to_name || r.to_sub).join(', '))}">waiting: ${esc(waiting.map((r) => (r.to_name || '').split(' ')[0]).filter(Boolean).join(', '))}</span>` : ''}

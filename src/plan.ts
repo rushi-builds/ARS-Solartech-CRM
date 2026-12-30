@@ -13,6 +13,12 @@ export const ACCESS_ACTIONS = [
   'sal', 'des', 'apr', 'das', 'mat', 'ps', 'pf', 'qc', 'dsp', 'disp',
   // Team leads can assign work without receiving the power to finish the stage.
   'assign_purchase', 'assign_production', 'assign_qc', 'assign_dispatch',
+  // Assign control is the office's override over those floor ticks: whoever
+  // holds it may put any active account on any step from the tracker,
+  // whatever department the step belongs to. It is stored nowhere by
+  // default - an older row simply does not have it - and granted like any
+  // other tick, per person or per role.
+  'assign_control',
   // The sales desk's three acts, and they are three because they are three
   // different amounts of trust - see the note below on why they are not one.
   'lead', 'lfup', 'lwon',
@@ -124,7 +130,7 @@ export const PAGES: PageDef[] = [
     // because that is the screen the department works on - two places to tick
     // "material" is two places to disagree about whether it was booked.
     key: 'page_orders', label: 'Orders', group: 'Work',
-    controls: ['order', 'sal', 'hold', 'approve', 'delete'],
+    controls: ['order', 'sal', 'hold', 'assign_control', 'approve', 'delete'],
   },
   { key: 'page_quotations', label: 'Quotations', group: 'Work', controls: ['quote_read', 'quote_write'] },
   // The enquiry, before there is a customer - a screen of its own and no
@@ -236,9 +242,12 @@ export const DEFAULT_ACCESS: AccessMap = {
   // backup route is gated on it, and the person who set the workspace up is
   // exactly who should be able to take a copy of it. The other three stay with
   // the admin, which is where this deliberately put them.
-  owner: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity'), ...WORK_PAGES, 'page_settings', 'page_activity'],
-  admin: [...ACCESS_ACTIONS, ...PAGE_ACTIONS],
-  manager: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity'), ...STAFF_PAGES],
+  // Assign control is in no standing list either: it is a deliberate grant,
+  // ticked per person for the few who hold the override, never a default of
+  // a role - the admin ticks it like any other point.
+  owner: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity' && key !== 'assign_control'), ...WORK_PAGES, 'page_settings', 'page_activity'],
+  admin: [...ACCESS_ACTIONS.filter((key) => key !== 'assign_control'), ...PAGE_ACTIONS],
+  manager: [...ACCESS_ACTIONS.filter((key) => key !== 'profile_activity' && key !== 'assign_control'), ...STAFF_PAGES],
   // `order` is listed even though the department also has to allow it: the tick
   // is what an admin unticks to take order entry away, and a default that leaves
   // it out would show the box empty while every Sales editor raised orders.
