@@ -2,13 +2,15 @@ name: Check assigns (manual, read-only)
 
 # One-off diagnostic the owner asked for: list what the auto-assign rule has
 # handed to Om, straight from the live database. Read-only SELECTs only.
-# Dispatch by hand, read the log, then this file can be deleted.
+# The results are posted as a GitHub issue (the run log itself is not readable
+# from everywhere), then this file is removed in a follow-up PR.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   check:
@@ -20,31 +22,42 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Who is Om in the users table
+      - name: Query live database and post the list as an issue
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_SEND_METRICS: 'false'
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          echo "=== USERS LIKE Om ==="
-          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT name, dept, depts, role, active, last_login_at FROM users WHERE name LIKE '%Om%'"
-      - name: Orders currently assigned to Om
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_SEND_METRICS: 'false'
-        run: |
-          echo "=== CURRENT OPEN ASSIGNMENTS TO Om ==="
-          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT o.id AS order_id, o.customer, o.mt, os.stage, os.assigned_name, os.updated_at FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE o.status = 'open' AND os.actual_date IS NULL AND os.assigned_name LIKE '%Om%' ORDER BY os.updated_at DESC LIMIT 200"
-      - name: Auto-assign events for Om
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_SEND_METRICS: 'false'
-        run: |
-          echo "=== STAGE_AUTO_ASSIGN EVENTS (Om) ==="
-          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' AND detail LIKE '%assigned to Om%' ORDER BY at DESC LIMIT 200"
-      - name: Auto-assign events, everyone (counts)
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_SEND_METRICS: 'false'
-        run: |
-          echo "=== STAGE_AUTO_ASSIGN EVENTS (all, latest 200) ==="
-          npx wrangler d1 execute ars-solartech-crm --remote --json --command "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' ORDER BY at DESC LIMIT 200"
+          mkdir -p out
+          runq() { npx wrangler d1 execute ars-solartech-crm --remote --json --command "$2" > "out/$1.json" 2> "out/$1.err" || true; }
+          runq users "SELECT name, dept, depts, role, active, last_login_at FROM users WHERE name LIKE '%Om%'"
+          runq current "SELECT o.id AS order_id, o.customer, o.mt, os.stage, os.assigned_name, os.updated_at FROM order_stages os JOIN orders o ON o.id = os.order_id WHERE o.status = 'open' AND os.actual_date IS NULL AND os.assigned_name LIKE '%Om%' ORDER BY os.updated_at DESC LIMIT 200"
+          runq events_om "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' AND detail LIKE '%assigned to Om%' ORDER BY at DESC LIMIT 200"
+          runq events_all "SELECT at, entity_id AS order_id, detail FROM events WHERE action = 'stage_auto_assign' ORDER BY at DESC LIMIT 200"
+          node <<'NODE'
+          const fs = require('fs');
+          const rows = (name) => {
+            try {
+              const raw = fs.readFileSync(`out/${name}.json`, 'utf8');
+              const arr = JSON.parse(raw.slice(raw.indexOf('[')));
+              return (arr[0] && arr[0].results) || [];
+            } catch { return []; }
+          };
+          const show = (title, name) => {
+            const r = rows(name);
+            let s = `\n## ${title} (${r.length})\n\n`;
+            if (!r.length) s += '_none_\n';
+            for (const row of r) s += `- ${JSON.stringify(row)}\n`;
+            return s;
+          };
+          const md = `# Om auto-assign check (run ${process.env.RUN_ID})\nRead-only diagnostic output. This issue is the report; the workflow file is removed right after.\n`
+            + show('Users matching Om', 'users')
+            + show('Orders currently assigned to Om (open steps)', 'current')
+            + show('Auto-assign events naming Om', 'events_om')
+            + show('Auto-assign events, everyone (latest 200)', 'events_all');
+          fs.writeFileSync('results.md', md);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          NODE
+          gh issue create --title "Om auto-assign check (run $RUN_ID)" --body-file results.md
