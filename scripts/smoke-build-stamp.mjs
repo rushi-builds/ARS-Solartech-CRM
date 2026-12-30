@@ -43,10 +43,12 @@ console.log('the number on the sidebar is a number that moves');
   // count of a one-commits-deep clone is 1. The number has to climb.
   const n = Number(version.build);
   ok(Number.isInteger(n) && n > 1, 'the build number is more than one', String(version.build));
-  const line = html.match(/v2\.([\w.-]+) · ([a-f0-9]{4,})/);
+  // The sidebar foot shows the build number alone, beside the signed-in role
+  // ("Admin · v2.1051") - the commit beside it is printed on <body> instead,
+  // which the check above already holds to this same build.
+  const line = html.match(/id="sideVer"[^>]*>(v2\.[\w.-]+)</);
   ok(!!line, 'the sidebar carries a version line', line && line[0]);
-  ok(!!line && line[1] === version.build, 'and it names this build, not a placeholder', line && line[1]);
-  ok(!!line && line[2] === version.sha, 'with the commit beside it', line && line[2]);
+  ok(!!line && line[1] === `v2.${version.build}`, 'and it names this build, not a placeholder', line && line[1]);
   ok(!/v2\.2 · 322683c0/.test(html), 'the placeholder string is gone from what is served');
 }
 

@@ -96,10 +96,12 @@ for (const [name, hash] of Object.entries(hashes)) {
 // Stamp the commit sha onto <body> so the on-screen build badge can show a
 // value that changes with every commit/deploy, not just when app.js changes.
 stamped = stamped.replace('<body>', `<body data-build="${version.sha}">`);
-// Keep the sidebar's build line in sync with this commit, so the version shown
-// there changes with every deploy instead of staying at a stale v1.2.
-stamped = stamped.replace(/v2\.[\w.-]+ · [a-f0-9]{4,}/, `v2.${version.build} · ${version.sha}`);
-if (!stamped.includes(`v2.${version.build} · ${version.sha}`)) {
+// Keep the sidebar's version in sync with this commit, so the number shown
+// there changes with every deploy instead of staying at a stale v1.2. The
+// sidebar shows the build number alone ("Admin · v2.1051"); the commit itself
+// rides on <body data-build> above and in version.json, where the badges read it.
+stamped = stamped.replace(/v2\.[\w.-]+(?: · [a-f0-9]{4,})?/, `v2.${version.build}`);
+if (!stamped.includes(`v2.${version.build}`)) {
   // A placeholder that drifted must not leave a build that misnames itself.
   throw new Error('index.html has no v2. placeholder to stamp with the build number');
 }
