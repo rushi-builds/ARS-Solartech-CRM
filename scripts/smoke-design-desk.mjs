@@ -724,7 +724,7 @@ if (!/data-act="dsg-late"/.test(result.tlLate)) problems.push('the late switch i
 /* ── files behind the drawing, on the queue the TL reads ─────── */
 if (!/dsg-files/.test(result.tlQueue)) problems.push('the approval rows do not say how many files are attached');
 if (!/class="dsg-files"[^>]*>.*?>3</.test(result.tlQueue)) problems.push('the file count is not the order\'s count');
-if (!/attachmentCounts/.test(readFileSync('src/worker.ts', 'utf8'))) problems.push('the file count is not read into the snapshot');
+if (!/attachmentCounts/.test(readFileSync('src/snapshot.ts', 'utf8'))) problems.push('the file count is not read into the snapshot');
 const workerSrc = readFileSync('src/worker.ts', 'utf8');
 if (!styles.includes('.dsg-files')) problems.push('the file chip has no style');
 
@@ -748,7 +748,7 @@ if (!/function designReadyField/.test(source)) problems.push('the new-order form
 if (!/data-pick="design_ready"/.test(source)) problems.push('the answer is not wired to the designer chips');
 if (!/designers_required/.test(worker)) problems.push('a drawing marked done with nobody named is not refused');
 if (!/tellDesignFloor/.test(worker)) problems.push('the design floor is never told about a drawing waiting in the pool');
-if (!/New drawing to take/.test(worker)) problems.push('the pool mail has no wording');
+if (!/New drawing to take/.test(readFileSync('src/assign.ts', 'utf8'))) problems.push('the pool mail has no wording');
 if (!/tellDesignFloor\(c, waiting, u\)/.test(worker)) problems.push('an import batch does not tell the design floor once');
 if (!/\.dsg-who \{ width: 186px/.test(styles)) problems.push('the desk picker is not the stage table width');
 

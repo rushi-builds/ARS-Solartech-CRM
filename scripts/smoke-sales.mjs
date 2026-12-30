@@ -37,6 +37,9 @@ const outDir = mkdtempSync(join(tmpdir(), 'sales-smoke-'));
 buildSync({
   entryPoints: ['src/sales.ts'],
   outfile: join(outDir, 'sales.mjs'),
+  // Bundled, not just transpiled: sales.ts now imports its neighbours
+  // (db, plan, http-helpers) since the worker helpers moved into it.
+  bundle: true, platform: 'neutral',
   format: 'esm', target: 'node20', logLevel: 'silent',
 });
 const S = await import(pathToFileURL(join(outDir, 'sales.mjs')).href);
@@ -185,7 +188,9 @@ ok(/CREATE TABLE IF NOT EXISTS sales_targets \(/.test(schema), 'the targets tabl
 ok(/'leads', 'lead_touches', 'sales_targets'/.test(schema), 'and all three wake the live poll');
 // A table the backup forgets is a table a restore loses.
 const worker = readFileSync('src/worker.ts', 'utf8');
-ok(/'leads', 'lead_touches', 'sales_targets'/.test(worker), 'and all three are in a backup');
+const salesSrc = readFileSync('src/sales.ts', 'utf8');
+const backupSrc = readFileSync('src/backup.ts', 'utf8');
+ok(/'leads', 'lead_touches', 'sales_targets'/.test(backupSrc), 'and all three are in a backup');
 
 // ---------------------------------------------------------------------------
 // The three ticks. One screen tick was all-or-nothing: whoever could see the
@@ -209,7 +214,7 @@ ok(act('lead') >= 2, 'recording an enquiry is asked for on create and on log-a-c
 
 // Winning and losing are decided by the body, not by which route was called,
 // so the act is chosen from the target stage before the route authorises.
-ok(/salesAct\(c, moving && \(ending \|\| !leadIsOpen\(before\.stage\)\) \? 'lwon' : 'lfup'\)/.test(worker),
+ok(/salesAct\(c, moving && \(ending \|\| !leadIsOpen\(before\.stage\)\) \? 'lwon' : 'lfup'\)/.test(salesSrc),
   'moving to or away from Won, Lost or Closed asks for Close a deal; anything else asks for Follow-up');
 // Both words have to exist somewhere, or the tick is declared and never enforced.
 ok(/'lwon'/.test(worker) && /'lfup'/.test(worker), 'both closing and chasing reach the Worker');
@@ -217,7 +222,7 @@ ok(/'lwon'/.test(worker) && /'lfup'/.test(worker), 'both closing and chasing rea
 // half a job done for the right reason is better than a rejection that teaches
 // the person to lie about the date.
 ok(/next_on/.test(worker) && /lfup/.test(worker), 'a next date without Follow-up is refused');
-ok(/if \(moving \|\| dates\) \{/.test(worker), 'and it is the date being set, not the call, that is gated');
+ok(/if \(moving \|\| dates\) \{/.test(salesSrc), 'and it is the date being set, not the call, that is gated');
 
 // The presets are a promise about what a role can do on day one. A sales rep
 // closes his own deals; an editor is trusted to work the desk but not to write

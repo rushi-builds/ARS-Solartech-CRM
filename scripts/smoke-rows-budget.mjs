@@ -186,9 +186,10 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
     ok(schema.includes(name) && sql.includes(name), `${name} is declared in both schema sources`);
   }
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
   const dbSource = readFileSync('src/db.ts', 'utf8');
-  ok(/qcForOrders\(db, orders\)/.test(worker) && /qcSummary\(db, ids\.slice/.test(worker)
-    && /for \(let start = 0; start < ids\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(worker)
+  ok(/qcForOrders\(db, orders\)/.test(snapshotSrc) && /qcSummary\(db, ids\.slice/.test(snapshotSrc)
+    && /for \(let start = 0; start < ids\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(snapshotSrc)
     && /for \(let start = 0; start < wanted\.length; start \+= QC_SUMMARY_CHUNK_SIZE\)/.test(dbSource),
     'bootstrap QC summaries stay scoped to live orders and query in D1-safe chunks');
   const meStart = worker.indexOf("app.get('/api/me'");
@@ -202,7 +203,7 @@ console.log('\nthe schema carries the summaries and indexes, not another polling
     'per-order activity is maintained on insert');
   ok(/CREATE VIRTUAL TABLE IF NOT EXISTS events_fts[\s\S]*tokenize='trigram'/.test(schema),
     'trigram FTS is configured for literal substring search');
-  ok(!/events_fts/.test((readFileSync('src/worker.ts', 'utf8').match(/const BACKUP_TABLES = \[([\s\S]*?)\];/) || [])[1] || ''),
+  ok(!/events_fts/.test((readFileSync('src/backup.ts', 'utf8').match(/const BACKUP_TABLES = \[([\s\S]*?)\];/) || [])[1] || ''),
     'the FTS virtual table is excluded from D1 backup/export');
 }
 

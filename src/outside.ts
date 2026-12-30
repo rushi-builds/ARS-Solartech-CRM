@@ -24,6 +24,7 @@
  * arithmetic test all run this same code.
  */
 
+
 export type OutsideBasis = 'kg' | 'kwp' | 'nos';
 
 export type OutsideJob = {
@@ -342,4 +343,49 @@ export function outsideOverSent(sentKg: number, orderKg: number): boolean {
   if (order <= 0 || sent <= 0) return false;
   // A percent of tolerance: weights are summed from a sheet with rounded cells.
   return sent > order * 1.01;
+}
+
+// ------------------------------------------------------- appended from worker.ts (split slice 8)
+
+/**
+ * An order's outside process, with the arithmetic already done.
+ *
+ * The screen could do this itself, and does, for the live repaint. This exists
+ * so that the number a person reads and the number a test asserts come from the
+ * same function - the same reason `/api/quotes` returns its totals.
+ */
+/**
+ * One job, as the screen and the test both see it.
+ *
+ * The cost is computed from the stored row rather than stored beside it: a bill
+ * amount kept in a column goes stale the moment somebody corrects a weight, and
+ * the vendor's bill is the one number in this feature that a human types in.
+ */
+export function outsideView(row: any) {
+  const job = {
+    basis: row.basis,
+    rate: Number(row.rate) || 0,
+    gstPct: row.gst_pct,
+    sentKg: row.sent_kg,
+    backKg: row.back_kg,
+    sentNos: row.sent_nos,
+    backNos: row.back_nos,
+    kwp: row.kwp,
+  };
+  const state = outsideState({ ...job, status: row.status, billNo: row.bill_no });
+  return {
+    ...row,
+    state,
+    next: outsideNext(state),
+    cost: outsideCost(job as any),
+    shrink: outsideShrink(job as any),
+    missing: outsideMissingPieces(job as any),
+    qtyLabel: outsideQtyLabel(job as any),
+    unit: outsideUnit(row.basis),
+    // What the vendor's bill says, against what our own arithmetic says it
+    // should be. A gap here is the commonest thing to query on a job work bill.
+    billDelta: row.bill_amount === null || row.bill_amount === undefined
+      ? null
+      : Math.round((Number(row.bill_amount) - outsideCost(job as any).total) * 100) / 100,
+  };
 }

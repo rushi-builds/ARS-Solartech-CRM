@@ -351,6 +351,9 @@ console.log('\nthe wiring: schema, save path, routes');
   const schema = readFileSync('src/schema.ts', 'utf8');
   const db = readFileSync('src/db.ts', 'utf8');
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const assignSrc = readFileSync('src/assign.ts', 'utf8');
+  const salesSrc = readFileSync('src/sales.ts', 'utf8');
+  const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
   ok(/ALTER TABLE leads ADD COLUMN from_sub TEXT/.test(schema), 'a lead remembers who referred it');
@@ -370,9 +373,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/app\.get\('\/api\/sales\/board'/.test(worker), 'the dashboard has its own route');
   ok(/app\.get\('\/api\/sales\/team'/.test(worker), 'so does the team list');
   ok(/resolveOrderOwner/.test(worker), 'a new order resolves its owner from the lead, then the picker, then the typist');
-  ok(/body\.from_lead/.test(worker), 'the lead -> order chain is explicit, not inferred');
-  ok(/salesTeam:/.test(worker), 'the snapshot carries who may be credited');
-  ok(/ownerless:/.test(worker), 'and the orders nobody can be credited for');
+  ok(/body\.from_lead/.test(salesSrc), 'the lead -> order chain is explicit, not inferred');
+  ok(/salesTeam:/.test(snapshotSrc), 'the snapshot carries who may be credited');
+  ok(/ownerless:/.test(snapshotSrc), 'and the orders nobody can be credited for');
 
   // The dashboard must not invent a fourth tick: it reads, and the desk's three
   // acts already cover everything it links to.
@@ -386,7 +389,7 @@ console.log('\nthe wiring: schema, save path, routes');
   // access tick alone.
   ok(/export function onSalesTeam/.test(db), 'the sales team is the Sales department, and the rule lives in one place');
   ok(/departmentsOf\(u\)\.includes\('Sales'\)/.test(db), 'which is the department, folded, and nobody else');
-  eq((worker.match(/onSalesTeam\(u\)/g) || []).length, 3,
+  eq(((worker + snapshotSrc).match(/onSalesTeam\(u\)/g) || []).length, 3,
     'all three places that ask use that one rule (board, picker, team route)');
 
   // The funnel has to answer "where did it stop", so a step carries the step
@@ -506,9 +509,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/waiting\.push\(\{ id, customer \}\)[\s\S]{0,400}tellDesignFloor/.test(worker)
     || /tellDesignFloor\(c, waiting, u\)/.test(worker),
     'the Design floor is told once for the whole batch');
-  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(worker),
+  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(assignSrc),
     'and a designer in the Design department is told even without a per-person capability');
-  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(worker),
+  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(assignSrc),
     'an order that opens always has its Design row, so the step is work and not a ghost');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
@@ -663,7 +666,7 @@ console.log('\nthe wiring: schema, save path, routes');
     'the append-maintained order activity row says when each order last had anything happen to it');
   ok(/events_order_activity_ins/.test(schema) && /INSERT INTO order_activity/.test(schema),
     'new audit events maintain the per-order activity row without a recurring GROUP BY');
-  ok(/lastActivityByOrder\(db\)/.test(worker),
+  ok(/lastActivityByOrder\(db\)/.test(snapshotSrc),
     'and the board reads it once for the whole book, not once per order');
   ok(/step: step\.label/.test(db) && /stepNo: step\.no/.test(db),
     'a late order names the step it is stuck on, not just the department');
@@ -699,8 +702,8 @@ console.log('\nthe wiring: schema, save path, routes');
   // bug that leaves a dropdown looking saved and saving nothing.
   ok(app.includes('const feedOwner = ev.target') && app.includes('[data-conn-owner]'),
     'and the dropdown is read in the change delegate, where a select actually fires');
-  ok(/channel_label/.test(worker), 'an enquiry carries the machine it arrived from, in words');
-  ok(/function channelLabel\(channel: string, source: string, typed = ''\)/.test(worker),
+  ok(/channel_label/.test(salesSrc), 'an enquiry carries the machine it arrived from, in words');
+  ok(/function channelLabel\(channel: string, source: string, typed = ''\)/.test(salesSrc),
     'falling back to the shop\'s own source for one typed by hand');
   ok(/class="src-chip"/.test(app), 'and the desk row shows it, so a queue and a walk-in look different');
   ok(/CONNECTOR|CHANNELS/.test(intake) || /export const CHANNELS/.test(intake),

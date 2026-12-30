@@ -323,11 +323,12 @@ console.log('\nthe way in, and the price on the order');
   ok(/field\('Rate ₹ per MT'/.test(js) && /field\('GST %'/.test(js), 'the order form asks for the rate and the GST percent');
   ok(/Rate must be a number of rupees per MT/.test(js), 'and refuses a rate that is not a price');
   ok(/GST must be between 0 and 50 percent/.test(js), 'and a GST percent that could not be right');
-  ok(/GSTIN_SHAPE/.test(worker) && /sanitizeCompany/.test(worker), 'the firm letterhead is validated on the server too');
+  const settingsSrc = readFileSync('src/settings.ts', 'utf8');
+  ok(/GSTIN_SHAPE/.test(settingsSrc) && /sanitizeCompany/.test(settingsSrc), 'the firm letterhead is validated on the server too');
   ok(/That GSTIN is not 15 characters/.test(js), 'and the settings card refuses one in words before it is sent');
   ok(/!body \|\| body.company === undefined/.test(worker),
     'a settings card that does not carry the letterhead cannot wipe it');
-  ok(/^  company: \{/m.test(worker) || /company: sanitizeCompany/.test(worker), 'and it is saved with Settings');
+  ok(/^  company: \{/m.test(worker) || /company: sanitizeCompany/.test(worker) || /company: sanitizeCompany/.test(settingsSrc), 'and it is saved with Settings');
 }
 
 console.log('\nthe schema grew a price, and a place to keep it');

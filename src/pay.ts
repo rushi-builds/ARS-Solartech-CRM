@@ -26,6 +26,10 @@
  */
 
 /** The three moments money is asked for. Order matters: it is the order of the card. */
+import { orderBomOf } from './db';
+import { shipBalance } from './ship';
+import type { ShipLine } from './ship';
+
 export type PayKind = 'advance' | 'before_dispatch' | 'after_delivery';
 
 export interface PayTerm {
@@ -237,4 +241,63 @@ export function payBeforeDispatchCleared(plan: PayPlan): boolean {
 export function payPctLabel(pct: number): string {
   const n = Number(pct) || 0;
   return Number.isInteger(n) ? String(n) : String(round2(n));
+}
+
+// ------------------------------------------------------- appended from worker.ts (split slice 8)
+
+/**
+ * An order's payment picture, computed the one way.
+ *
+ * The order's basic value is tonnage × rate and its contract is that plus GST -
+ * the same two numbers the invoice prints, so the card and the paper cannot
+ * disagree. `pay.ts` then divides the contract by the agreed shares; nothing
+ * here does arithmetic of its own.
+ */
+export function paymentView(row: any, payments: any[]) {
+  const mt = Number(row && row.mt) || 0;
+  const rate = row && row.rate !== null && row.rate !== undefined ? Number(row.rate) : null;
+  const gst = row && row.gst !== null && row.gst !== undefined ? Number(row.gst) : null;
+  const basic = rate === null || !Number.isFinite(rate) ? null : Math.round(mt * rate * 100) / 100;
+  const plan = payPlan(
+    { advance: row.pay_advance, before_dispatch: row.pay_before_dispatch, after_delivery: row.pay_after_delivery },
+    basic, gst, payments,
+  );
+  return {
+    order_id: row.id,
+    terms: plan.terms,
+    pct: plan.pct,
+    whole: plan.whole,
+    basic: plan.basic,
+    gst: plan.gst,
+    contract: plan.contract,
+    milestones: plan.milestones,
+    received: plan.received,
+    remaining: plan.remaining,
+    state: plan.state,
+  };
+}
+
+/**
+ * What is still in the yard, per item, for one order.
+ *
+ * `ordered` is the order's own BOM sheet multiplied by its table count - the
+ * table count is a property of the order, so it is applied here rather than
+ * stored on every line. An order with no sheet has no `ordered` side, and the
+ * answer is simply what the lorries carried.
+ */
+export async function orderBalance(db: D1Database, orderId: string) {
+  const [sheetRows, order, lines] = await Promise.all([
+    orderBomOf(db, orderId),
+    db.prepare('SELECT id, mt, tables FROM orders WHERE id = ?').bind(orderId).first<any>(),
+    db.prepare(`SELECT l.line_no, l.part_code, l.component, l.section, l.finish,
+                       l.length_m, l.qty, l.unit, l.remark
+                  FROM dispatch_lines l JOIN dispatches d ON d.id = l.dispatch_id
+                 WHERE d.order_id = ? ORDER BY d.id, l.line_no`)
+      .bind(orderId).all<ShipLine>(),
+  ]);
+  const tables = Math.max(1, Number(order?.tables) || 1);
+  // One table's sheet, multiplied by how many tables the order is: the sheet is
+  // written for one, and an order for six is that sheet six times over.
+  const sheet = (sheetRows || []).map((line) => ({ ...line, qty: (Number(line.qty) || 0) * tables }));
+  return { balance: shipBalance(sheet as any, (lines.results || []) as ShipLine[]), sheet, tables };
 }

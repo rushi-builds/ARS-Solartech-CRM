@@ -12,6 +12,7 @@ import { JSDOM } from 'jsdom';
 
 const source = readFileSync('public/app.js', 'utf8');
 const worker = readFileSync('src/worker.ts', 'utf8');
+const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
 const dom = new JSDOM(
@@ -51,7 +52,7 @@ function quotedKinds(src, re) {
   return [...m[1].matchAll(/'([a-z_-]+)'/g)].map((x) => x[1]);
 }
 const mailKinds = new Set([
-  ...quotedKinds(worker, /type MailKind =([^;]+);/),
+  ...quotedKinds(mailSend, /type MailKind =([^;]+);/),
   ...quotedKinds(mailSource, /export type EventMailInput = \{[\s\S]*?kind:\s*([^;]+);/),
 ]);
 
