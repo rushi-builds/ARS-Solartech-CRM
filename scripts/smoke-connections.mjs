@@ -221,7 +221,7 @@ console.log('\nthe screen and the server agree on the six');
   ok(/\['conn', 'Connections'\]/.test(app), 'the Access screen names it');
   // One address per channel, built on the server, so the screen cannot print an
   // address that does not exist.
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-sales.ts', 'utf8') + readFileSync('src/routes-identity.ts', 'utf8');
   ok(/caps\.conn/.test(worker), 'and the route refuses without it');
   ok(/app\.all\('\/api\/intake\/:key'/.test(worker), 'one intake route serves all six');
   ok(/pathname\.startsWith\('\/api\/intake\/'\)\) return next\(\)/.test(worker),

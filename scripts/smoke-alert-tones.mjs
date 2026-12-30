@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const source = readFileSync('public/app.js', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-comms.ts', 'utf8') + readFileSync('src/cron.ts', 'utf8') + readFileSync('src/assign.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
 
