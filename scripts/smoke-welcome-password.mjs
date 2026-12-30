@@ -18,7 +18,7 @@ import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 
 const appJs = readFileSync('public/app.js', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/routes-identity.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8');
 
 const fails = [];
 const ok = (cond, label, extra = '') => {

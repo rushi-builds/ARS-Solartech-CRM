@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-const source = readFileSync('src/worker.ts', 'utf8');
+const source = readFileSync('src/routes-identity.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8');
 const sql = source.match(/prepare\(`(WITH minutes AS \([\s\S]*?ORDER BY day DESC)`\)/)?.[1];
 assert.ok(sql, 'the actual summary SQL is present');
 const bitCount = column => Array.from({length:30}, (_, i) => `(((${column}) & ${2 ** i}) != 0)`).join(' + ');
