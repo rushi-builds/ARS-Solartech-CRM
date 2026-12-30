@@ -1249,11 +1249,32 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .photo-preview { flex: none; display: grid; place-items: center; }
 .photo-preview .avatar, .photo-preview .avatar.lg { width: 58px; height: 58px; border-radius: 18px; font-size: 19px; }
 .photo-preview img.avatar { object-fit: cover; }
-/* The profile-colour circles in Edit profile: each one wears the initials in
-   the colour it picks, so what is tapped is what the foot of the screen will
-   show. The first circle is "auto" - every hue at once, no choice saved. The
-   picked one carries a ring and aria-pressed for the same fact. */
-.ava-pick { display: block; margin-top: 14px; }
+/* Edit profile, dressed properly. The face and its colour sit together in
+   one soft band at the top of the card - what you pick is right there on the
+   face - the fields get room to breathe, and the footer is ruled off. */
+.modal.edit-profile { padding: 26px 26px 20px; border-radius: 22px; }
+.edit-profile h3 { font-size: 20px; letter-spacing: -0.02em; }
+.ep-face {
+  display: flex; align-items: center; gap: 18px; margin-top: 16px;
+  padding: 16px 18px; border-radius: 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--accent-soft), transparent 58%), var(--panel-2);
+}
+.edit-profile .ep-ava .avatar, .edit-profile .ep-ava .avatar.lg {
+  width: 66px; height: 66px; border-radius: 20px; font-size: 22px;
+  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .5);
+}
+.ep-face-side { display: grid; gap: 12px; min-width: 0; }
+.ep-label { display: block; font-size: 11px; color: var(--text-2); font-weight: 550; letter-spacing: .01em; margin-bottom: 7px; }
+.ava-pick { display: block; }
+.edit-profile .form-grid.ep-fields { gap: 15px 14px; margin-top: 18px; }
+.edit-profile .field input { min-height: 42px; padding: 9px 12px; border-radius: 12px; }
+.ep-note { margin-top: 16px; }
+.edit-profile .form-actions { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; }
+.edit-profile .form-actions .btn.primary { padding: 9px 18px; border-radius: 12px; }
+@media (max-width: 520px) {
+  .ep-face { flex-direction: column; align-items: flex-start; }
+}
 /* One circle is the whole control: the rainbow + that opens the picker card.
    Beside it, the colour in force - the picked code, or Auto. */
 .ava-nowrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
@@ -1265,10 +1286,9 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   background: linear-gradient(180deg, hsl(var(--h, 32) 78% 52%), hsl(var(--h, 32) 72% 42%));
   transition: filter .15s;
 }
-/* A rainbow ring until a colour of their own is picked, then the picked
-   colour itself, shaded like the face it will wear. */
+/* Always rainbow, whatever colour gets picked: this circle is the way in,
+   not the face. The choice shows on the preview face and in the label. */
 .ava-sw.ava-custom-pick { width: 42px; height: 42px; flex: none; background: conic-gradient(hsl(32 85% 55%), hsl(152 70% 45%), hsl(207 80% 55%), hsl(258 75% 62%), hsl(350 80% 55%), hsl(32 85% 55%)); font-size: 22px; font-weight: 600; text-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
-.ava-sw.ava-custom-pick.picked { background: linear-gradient(180deg, color-mix(in srgb, var(--c, #d97706) 82%, white), color-mix(in srgb, var(--c, #d97706) 88%, black)); text-shadow: none; }
 .ava-hex { font-family: var(--mono); font-size: 12px; letter-spacing: .05em; color: var(--text-2); }
 .ava-sw:hover { filter: brightness(1.07); }
 .ava-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

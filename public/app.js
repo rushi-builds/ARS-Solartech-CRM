@@ -15970,27 +15970,28 @@ function tintPhotoPreview(override) {
     prev.style.background = `linear-gradient(180deg, color-mix(in srgb, ${custom} 82%, white), color-mix(in srgb, ${custom} 88%, black))`;
     prev.style.color = inkForHex(custom);
   } else {
-    const hue = avaHueOf({ ...((S.d && S.d.me) || {}), ava_hue: S.avaHueDraft });
+    // Auto follows the name in the form - whoever's face this card is editing,
+    // and even as the name is being retyped - not always the signed-in user.
+    const me = (S.d && S.d.me) || {};
+    const nameField = document.querySelector('#modalForm [name="name"]');
+    const hue = avaHueOf({
+      name: nameField ? nameField.value : me.name,
+      email: me.email,
+      ava_hue: S.avaHueDraft,
+    });
     prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
     prev.style.color = '#fff';
   }
   prev.style.border = '0';
 }
 
-/** The + circle and its label: the picked colour when there is one, else Auto. */
+/**
+ * The label beside the + circle: the picked code, or Auto. The circle itself
+ * is never repainted - it stays rainbow, the way in, whatever colour is
+ * chosen; the choice shows on the face beside it, not on the button.
+ */
 function paintAvaSwatches() {
   const custom = avaColorOf({ ava_color: S.avaColorDraft });
-  const b = document.querySelector('.ava-custom-pick');
-  if (b) {
-    b.classList.toggle('picked', !!custom);
-    if (custom) {
-      b.style.setProperty('--c', custom);
-      b.style.color = inkForHex(custom);
-    } else {
-      b.style.removeProperty('--c');
-      b.style.color = '';
-    }
-  }
   const hexEl = document.getElementById('avaColorHex');
   if (hexEl) hexEl.textContent = custom ? custom.toUpperCase() : 'Auto';
 }
@@ -16205,26 +16206,33 @@ function editPersonModal(u) {
   S.avaHueDraft = (u.ava_hue === null || u.ava_hue === undefined || u.ava_hue === '') ? null : Number(u.ava_hue);
   S.avaColorDraft = avaColorOf(u);
 
-  const photo = isMe
-    ? `<div class="photo-pick">
-        <span class="photo-preview" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-        <div class="photo-acts">
-          <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
-          <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-          <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
-        </div>
-        <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />
-      </div>`
+  // The face band at the top of the card: the preview face, the photo
+  // buttons (your own face only - an admin editing somebody else does not
+  // change their picture here), and the colour picker entry beside them.
+  const photoActs = isMe
+    ? `<div class="photo-acts">
+        <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
+        <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
+        <small class="sub-line">Square is best - it is shrunk to 176×176 in this browser.</small>
+      </div>
+      <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
 
   // One circle, and it is the way in: the rainbow + opens the picker card,
-  // where any colour can be picked. Until one is picked the face keeps the
-  // colour the name gives it ("Auto" in the label); the card's Auto button
-  // is the way back to that.
-  const colourPick = `<div class="field ava-pick"><span>Profile colour</span>
-      <div class="ava-nowrow">
-        <button type="button" class="ava-sw ava-custom-pick${S.avaColorDraft ? ' picked' : ''}" data-act="ava-custom-open" style="--c:${S.avaColorDraft || '#d97706'};${S.avaColorDraft ? `color:${inkForHex(S.avaColorDraft)};` : ''}" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
-        <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + to pick any colour.</small></span>
+  // where any colour can be picked. The circle itself never takes the picked
+  // colour - it stays rainbow, the way in - while the face beside it wears
+  // the choice. Until one is picked the face keeps the colour the name gives
+  // it ("Auto" in the label); the card's Auto button is the way back.
+  const faceBand = `<div class="ep-face">
+      <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+      <div class="ep-face-side">
+        ${photoActs}
+        <div class="ava-pick"><span class="ep-label">Profile colour</span>
+          <div class="ava-nowrow">
+            <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
+            <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + to pick any colour.</small></span>
+          </div>
+        </div>
       </div>
     </div>`;
 
@@ -16232,10 +16240,10 @@ function editPersonModal(u) {
     title: 'Edit profile',
     sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
+    className: 'edit-profile',
     body: `
-      ${photo}
-      ${colourPick}
-      <div class="form-grid">
+      ${faceBand}
+      <div class="form-grid ep-fields">
         <label class="field"><span>Full name</span>
           <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
         ${canManage && !isMe
@@ -16256,7 +16264,7 @@ function editPersonModal(u) {
         <label class="field"><span>…and where it goes</span>
           <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
       </div>
-      <p class="sub-line" style="margin-top:10px">
+      <p class="sub-line ep-note">
         A handle or a full link both work - the card builds the right link itself.
         ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
       </p>`,
