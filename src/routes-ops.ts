@@ -32,7 +32,7 @@ import { derivedData, escalations } from './roster';
 import { ROLES, forClient, roleValue, snapshot } from './snapshot';
 import { aiNoticeIdeas, aiReady } from './wording';
 import type { AiEnv } from './wording';
-
+import { deleteDispatch } from './db';
 export function registerDeptDispatchRoutes(app: Hono<Ctx>) {
 // ---------------------------------------------------------------- department people
 app.post('/api/dept-people', async (c) => {
@@ -847,3 +847,16 @@ app.post('/api/ai/act', async (c) => {
 });
 }
 
+
+
+export function registerDispatchDeleteRoute(app: Hono<Ctx>) {
+app.delete('/api/dispatches/:id', async (c) => {
+  const denied = guard(c, 'delete');
+  if (denied) return denied;
+  const id = c.req.param('id');
+  await deleteDispatch(c.env.DB, id);
+  const u: User = c.get('user');
+  await logEvent(c.env.DB, { sub: u.sub, name: u.name }, 'dispatch', id, 'delete', `${u.name || 'user'} deleted dispatch ${id}`);
+  return c.json({ ok: true, ...await receipt(c) });
+});
+}
