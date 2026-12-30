@@ -1637,3 +1637,12 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     return fresh || null;
   }
 }
+
+
+// ------------------------------------------------------- appended from worker.ts (routes pilot R1)
+// Schema setup is idempotent. It used to be memoised in a module-level flag,
+// which is cross-request state: the first request set it after an await, and a
+// request that arrived in between observed a half-initialised isolate. The
+// flag is gone; every call awaits its own work inside its own request, and the
+// DDL is a single batch of IF NOT EXISTS statements.
+export const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);

@@ -3,15 +3,9 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
-import { SCHEMA_VERSION, ensureSchema, type RevisionRow } from './schema';
+import { SCHEMA_VERSION, ensureSchemaOnce, type RevisionRow } from './schema';
 
 
-// Schema setup is idempotent. It used to be memoised in a module-level flag,
-// which is cross-request state: the first request set it after an await, and a
-// request that arrived in between observed a half-initialised isolate. The
-// flag is gone; every call awaits its own work inside its own request, and the
-// DDL is a single batch of IF NOT EXISTS statements.
-const ensureSchemaOnce = (db: D1Database) => ensureSchema(db);
 import { chatContext, roughTokens, type ChatFacts } from './ai-context';
 import { LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, otpauthUrl, passwordProblem, passwordScore, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword } from './auth';
 import { floorAssignmentGrant, designDelegationGrant, mayAssignStage, stageRequestFrom, isEligibleStageAssignee, openSalesHandover, tellDesignTeam, tellDesignFloor, openDesignAlreadyDone, resolveStageTeam, orderStatusStopsWorkflow, orderIsClosedOrComplete, rejectClosedOrderAction, workflowOrderForAction, closedWorkflowOrderIds, tellApprovers, answerStageRequest, nextDeptForOrder, assignForStage, handoffAlert, withReviewRights, tickDrawingApproval } from './assign';
@@ -21,7 +15,7 @@ import { SALES_WINDOW_MINUTES, shortHash } from './events';
 import { aiNoticeIdeas, aiReady, type AiEnv } from './wording';
 import { buildDelta } from './delta';
 import { PAGE_ACTIONS, PAGES, ASSIGN_STAGES, DEFAULT_ACCESS, STAGE_META, STAGES, todayISO, workingDaysBetween, validDate, digestIsDue, adminReportIsDue, ACCESS_VERSION, withAccessVersion, seedCustomAccess, foldDept, sameDept, type AssignMode, type CompanySettings, type Settings, type StageKey } from './plan';
-import { can, capabilities, cleanDeptList, departmentsOf, onSalesTeam, sharesDept, canSeeActivity, createAccessRequest, recordWaReceipt, queueNotification, getNotificationStatus, getTwoStep, createLoginTicket, bumpLoginEmailCode, consumeLoginTicket, getLoginEmailCode, loginEmailCodesSince, peekLoginTicket, putLoginEmailCode, spendLoginEmailCode, takeLoginTicket, setTotpSecret, enableTotp, spendRecovery, disableTotp, dashboard, decideAccessRequest, deleteDispatch, deleteOrder, enrich, ensureUser, createUser, deleteSession, findUserByEmail, getAccessRequest, isDeptSuperAdmin, isRootAdmin, canEditAccess, listAccessRequests, noUsersYet, purgeSessions, sessionUser, setPassword, getSettings, listDispatchRows, addDeptPerson, assignStage, deleteDeptPerson, listDeptPeople, listCustomers, getCustomer, saveCustomer, deleteCustomer, missingCustomers, listOrderNotes, addOrderNote, deleteOrderNote, listOrderRows, scrubOrderDates, setOrderTags, deleteUserAccount, analytics, listBomConfigs, listBomLines, saveBomConfig, orderBomOf, applyBomConfig, clearOrderBom, paymentsOf, addPayment, deletePayment, listQuotes, getQuote, allQuoteLines, saveQuote, setQuoteStatus, markQuoteConverted, deleteQuote, listOutsideJobs, listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches, listSalesTargets, setSalesTarget, listConnections, getConnection, saveConnection, markConnection, recordIntake, listIntake, getOutsideJob, saveOutsideJob, setOutsideStatus, deleteOutsideJob, saveDispatchLines, dispatchLinesOf, setPod, listAttachments, countAttachments, saveAttachment, getAttachment, deleteAttachment, readAttachmentChunks, saveAttachmentChunk, reviewAttachment, departmentOf, listSavedViews, createSavedView, deleteSavedView, raiseAlert, listAlerts, unreadAlertCount, markAlertsRead, dismissAlert, clearAlerts, clearReadOutbox, readNotificationIds, markNotificationsRead, listFailedNotifications, resetNotification, listEvents, listEventEntities, listEventActors, listNotifications, listQcChecks, listStageRows, setOrderApproval, setMailPref, setPhoto, listUsers, getUser, setWelcomePending, logEvent, listUserSessions, listAllSessions, revokeSession, revokeSessionsFor, revokeOtherSessions, touchSession, touchSignIn, saveDispatch, saveOrder, saveQcChecks, saveSettings, saveStakeholder, setStage, updateUser, workload, createStageRequests, readAssignees, setStageApproval, setStageHold, type Action, type StageAssignee, type StageRequestKind, type Role, type User } from './db';
+import { can, capabilities, cleanDeptList, departmentsOf, onSalesTeam, sharesDept, canSeeActivity, createAccessRequest, recordWaReceipt, queueNotification, getNotificationStatus, getTwoStep, createLoginTicket, bumpLoginEmailCode, consumeLoginTicket, getLoginEmailCode, loginEmailCodesSince, peekLoginTicket, putLoginEmailCode, spendLoginEmailCode, takeLoginTicket, setTotpSecret, enableTotp, spendRecovery, disableTotp, dashboard, decideAccessRequest, deleteDispatch, deleteOrder, enrich, ensureUser, createUser, deleteSession, findUserByEmail, getAccessRequest, isDeptSuperAdmin, isRootAdmin, canEditAccess, listAccessRequests, noUsersYet, purgeSessions, sessionUser, setPassword, getSettings, listDispatchRows, addDeptPerson, assignStage, deleteDeptPerson, listDeptPeople, listCustomers, getCustomer, saveCustomer, deleteCustomer, missingCustomers, nextId, listOrderNotes, addOrderNote, deleteOrderNote, listOrderRows, scrubOrderDates, setOrderTags, deleteUserAccount, analytics, listBomConfigs, listBomLines, saveBomConfig, orderBomOf, applyBomConfig, clearOrderBom, paymentsOf, addPayment, deletePayment, listQuotes, getQuote, allQuoteLines, saveQuote, setQuoteStatus, markQuoteConverted, deleteQuote, listOutsideJobs, listLeads, getLead, createLead, updateLead, deleteLead, listLeadTouches, listSalesTargets, setSalesTarget, listConnections, getConnection, saveConnection, markConnection, recordIntake, listIntake, getOutsideJob, saveOutsideJob, setOutsideStatus, deleteOutsideJob, saveDispatchLines, dispatchLinesOf, setPod, listAttachments, countAttachments, saveAttachment, getAttachment, deleteAttachment, readAttachmentChunks, saveAttachmentChunk, reviewAttachment, departmentOf, listSavedViews, createSavedView, deleteSavedView, raiseAlert, listAlerts, unreadAlertCount, markAlertsRead, dismissAlert, clearAlerts, clearReadOutbox, readNotificationIds, markNotificationsRead, listFailedNotifications, resetNotification, listEvents, listEventEntities, listEventActors, listNotifications, listQcChecks, listStageRows, setOrderApproval, setMailPref, setPhoto, listUsers, getUser, setWelcomePending, logEvent, listUserSessions, listAllSessions, revokeSession, revokeSessionsFor, revokeOtherSessions, touchSession, touchSignIn, saveDispatch, saveOrder, saveQcChecks, saveSettings, saveStakeholder, setStage, updateUser, workload, createStageRequests, readAssignees, setStageApproval, setStageHold, type Action, type StageAssignee, type StageRequestKind, type Role, type User } from './db';
 import { inspectFile } from './files';
 import { bomQuote, bomTotals, parseBomSheet, type BomLine } from './bom';
 import { deliveryState, shipComplete, shipKey, shipLabel, shipPieces } from './ship';
@@ -40,7 +34,7 @@ import type { Env } from './env';
 import { addr, claimMail, logMail, replyAddress, secretHint, sendMail, senderFor, timedFetch } from './mail-send';
 
 
-type Ctx = { Bindings: Env; Variables: { user: User; caps: Record<string, boolean>; revRow?: RevisionRow; sessionHash?: string } };
+export type Ctx = { Bindings: Env; Variables: { user: User; caps: Record<string, boolean>; revRow?: RevisionRow; sessionHash?: string } };
 import { str, deptName, num, date } from './helpers';
 import { companyWarnings, notifyWarnings, sameJson, sanitizeSettings, sameAccess, restrictAccess, restrictDeptAccess, restrictPeople } from './settings';
 
@@ -50,6 +44,8 @@ import { siteOrigin, mailOrigin, runDigest, alertSweepDue, markAlertSwept, event
 import { rosterFrom, deptRoster, headsFrom, escalations, derivedData } from './roster';
 import type { Escalation } from './roster';
 import { nudgeLive, revisionToken, receipt } from './receipt';
+import { registerBackupRoutes } from './routes-backup';
+import { orderConversation } from './docs';
 import { TDS_HUMAN, salesCap, tdsHistory, QC_RESULTS, DOC_KIND_OK, docStoreKind } from './docs';
 import type { TdsEntry } from './docs';
 import { aiActionOf } from './ai-context';
@@ -842,19 +838,6 @@ app.use('/api/*', async (c, next) => {
 });
 
 
-async function nextId(db: D1Database, prefix: string, table: 'orders' | 'dispatches'): Promise<string> {
-  const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE id LIKE ?`).bind(prefix + '%').first<{ n: number }>();
-  let n = (row?.n || 0) + 1;
-  let id = prefix + String(n).padStart(3, '0');
-  let guardCount = 0;
-  while (guardCount++ < 500) {
-    const hit = await db.prepare(`SELECT 1 AS x FROM ${table} WHERE id = ?`).bind(id).first();
-    if (!hit) break;
-    n++;
-    id = prefix + String(n).padStart(3, '0');
-  }
-  return id;
-}
 
 function fyPrefix(): string {
   const now = new Date();
@@ -5918,177 +5901,6 @@ async function mailCountByPrefix(db: D1Database, sub: string, day: string, prefi
 }
 
 
-/** Hex SHA-256 of a file body, for the manifest inside a backup. */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes as unknown as ArrayBuffer);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-app.get('/api/backup', async (c) => {
-  const u: User = c.get('user');
-  // The same people who may read the activity log: a backup is the whole
-  // workspace, including who did what, so it belongs to the owner and admins.
-  // A backup is the whole workspace, the audit trail included, so it goes to
-  // whoever may read that trail - the Admin login, or the person an admin
-  // ticked Activity for. Nothing wider.
-  const caps = (c.get('caps') || {}) as Record<string, boolean>;
-  if (!caps.page_activity) {
-    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: it needs the Activity screen.' }, 403);
-  }
-  const db = c.env.DB;
-  // The audit row goes in *before* the tables are read, so it is inside the box
-  // it describes - and so the manifest's own counts are not one short of the
-  // workspace the moment the download finishes. A backup that cannot pass its
-  // own check would teach people to ignore the check.
-  await logEvent(db, { sub: u.sub, name: u.name }, 'workspace', null, 'backup',
-    `${u.name || 'user'} took a full backup`);
-  const data: Record<string, Array<Record<string, unknown>>> = {};
-  for (const table of BACKUP_TABLES) {
-    if ((table === 'profile_usage' || table === 'profile_usage_seconds') && !caps.profile_activity) continue;
-    let res: any;
-    try {
-      res = await db.prepare(`SELECT * FROM ${table}`).all();
-    } catch {
-      // A workspace from before a table existed is a real thing; a missing table
-      // must not cost the whole backup. It is reported in the README instead.
-      continue;
-    }
-    const hidden = BACKUP_HIDDEN[table] || [];
-    data[table] = ((res.results || []) as Array<Record<string, unknown>>).map((row) => {
-      const copy: Record<string, unknown> = { ...row };
-      for (const k of hidden) delete copy[k];
-      if (table === 'users' && !caps.profile_activity) { delete copy.first_login_at; delete copy.last_login_at; }
-      return copy;
-    });
-  }
-
-  const stamp = todayISO();
-  const json = JSON.stringify({
-    app: 'ARS Solartech',
-    taken_at: nowISO(),
-    taken_by: { sub: u.sub, name: u.name, email: u.email },
-    tables: data,
-  }, null, 2);
-
-  const readme = [
-    `ARS Solartech backup - ${stamp}`,
-    `Taken by ${u.name || u.email || u.sub}`,
-    '',
-    'data.json holds every row of every table, keyed by table name.',
-    'orders.csv, customers.csv, dispatches.csv, activity.csv and users.csv are the',
-    'same rows in a form Excel and Sheets open directly.',
-    '',
-    'Not included, deliberately:',
-    ...(caps.profile_activity ? [] : ['  · private profile sign-in dates and usage history (access not granted)']),
-    '  · passwords (accounts are given a new one when restored)',
-    '  · uploaded drawings, PDFs and photographs - the attachment list in',
-    '    data.json names each file, its order and its customer; the bytes are in',
-    '    the Drive folder or in the app itself',
-    '',
-    'Counts:',
-    ...BACKUP_TABLES.filter((t) => data[t]).map((t) => `  ${t}: ${data[t].length}`),
-  ].join('\r\n');
-
-  const enc = new TextEncoder();
-  const text = (s2: string) => enc.encode(s2);
-  const files: Array<{ name: string; body: Uint8Array }> = [
-    { name: 'README.txt', body: text(readme) },
-    { name: 'data.json', body: text(json) },
-  ];
-  for (const table of ['orders', 'customers', 'dispatches', 'events', 'users']) {
-    if (!data[table]) continue;
-    const name = table === 'events' ? 'activity.csv' : `${table}.csv`;
-    files.push({ name, body: text(csvOf(data[table])) });
-  }
-
-  // A backup nobody checked is a hope. The manifest says, in numbers a restore
-  // can be held against, what was in the workspace at the moment it was taken -
-  // and a hash for every file, so a truncated download is not discovered a year
-  // later. It is one small file and it travels inside the zip.
-  const manifest = {
-    app: 'ARS Solartech',
-    format: 1,
-    schema_version: SCHEMA_VERSION,
-    taken_at: nowISO(),
-    taken_by: { sub: u.sub, name: u.name, email: u.email },
-    tables: Object.fromEntries(Object.entries(data).map(([t, rows]) => [t, rows.length])),
-    files: await Promise.all(files.map(async (f) => ({
-      name: f.name, bytes: f.body.byteLength, sha256: await sha256Hex(f.body),
-    }))),
-  };
-
-  // The manifest describes the files and is then the last file, so its own name
-  // is not in its own list: it is the one file whose hash cannot be inside it.
-  files.push({ name: 'manifest.json', body: text(JSON.stringify(manifest, null, 2)) });
-
-  const zip = zipStore(files);
-  return new Response(zip as unknown as BodyInit, {
-    headers: {
-      'content-type': 'application/zip',
-      'content-disposition': `attachment; filename="ars-backup-${stamp}.zip"`,
-      'cache-control': 'private, no-store',
-      'x-robots-tag': 'noindex, nofollow, noarchive',
-    },
-  });
-});
-
-/**
- * Does this backup still match the workspace?
- *
- * A backup is only worth the day it can be trusted. The zip carries a
- * `manifest.json` - a row count for every table and a hash for every file - and
- * this says, table by table, whether the workspace in front of you is the one
- * that file describes. Before a restore it answers "is this the file I think it
- * is"; after one it answers "did every row arrive".
- *
- * It is a read, so it needs the same power as the download itself.
- */
-app.post('/api/backup/verify', async (c) => {
-  const caps = (c.get('caps') || {}) as Record<string, boolean>;
-  if (!caps.page_activity) {
-    return c.json({ error: 'forbidden', message: 'A backup is the whole workspace: it needs the Activity screen.' }, 403);
-  }
-  const body = await jsonBody(c).catch(() => ({} as Record<string, any>));
-  const manifest = body && body.manifest;
-  if (!manifest || typeof manifest !== 'object' || !manifest.tables || typeof manifest.tables !== 'object') {
-    return c.json({
-      error: 'bad_manifest',
-      message: 'That is not a backup manifest. Open the backup zip and pick the file called manifest.json.',
-    }, 400);
-  }
-  const db = c.env.DB;
-  const live: Record<string, number> = {};
-  for (const table of BACKUP_TABLES) {
-    try {
-      const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>();
-      live[table] = Number(row?.n) || 0;
-    } catch { /* a table this workspace does not have yet */ }
-  }
-  const rows: Array<{ table: string; backup: number; live: number; same: boolean }> = [];
-  for (const [table, n] of Object.entries(manifest.tables as Record<string, unknown>)) {
-    const backup = Number(n) || 0;
-    rows.push({ table, backup, live: live[table] ?? 0, same: (live[table] ?? 0) === backup });
-  }
-  const differ = rows.filter((r) => !r.same);
-  const files = Array.isArray(manifest.files) ? manifest.files.filter((f: any) => f && f.name) : [];
-  await logEvent(db, { sub: (c.get('user') as any).sub, name: (c.get('user') as any).name },
-    'workspace', null, 'backup',
-    `checked backup ${manifest.taken_at || ''} - ${differ.length ? `${differ.length} table(s) differ` : 'every table matches'}`.trim());
-  return c.json({
-    ok: differ.length === 0,
-    taken_at: manifest.taken_at || null,
-    taken_by: manifest.taken_by || null,
-    schema_version: manifest.schema_version ?? null,
-    schema_now: SCHEMA_VERSION,
-    tables: rows,
-    differ: differ.map((r) => r.table),
-    files: files.map((f: any) => ({ name: String(f.name), sha256: String(f.sha256 || '') })),
-    // A count that matches is not the same as a row that matches, and saying so
-    // is cheaper than being believed about something this is not.
-    note: 'Counts only: every table is compared row for row in number, not in content.',
-    ...await receipt(c),
-  });
-});
 
 
 /**
@@ -6099,6 +5911,9 @@ app.post('/api/backup/verify', async (c) => {
  * path works. It reports what it decided, not just what it sent, so an operator
  * can see "first run, nothing historical" instead of a silent zero.
  */
+// Backup routes live in ./routes-backup (routes pilot slice R1).
+registerBackupRoutes(app);
+
 /**
  * One message from the office, to everybody (or one department).
  *
@@ -6108,6 +5923,7 @@ app.post('/api/backup/verify', async (c) => {
  *
  *   · **not a repeat machine** - the claim key is a hash of the sender, the
  *     subject, the message and the day, so pressing Send twice, or the browser
+
  *     retrying, produces one envelope per person, not two;
  *   · **not a way around a mute** - somebody who switched mail off does not get
  *     it, because "off" has to mean off everywhere;
@@ -8113,28 +7929,6 @@ app.post('/api/customers/backfill', async (c) => {
   return c.json({ ok: true, added, customers: await listCustomers(c.env.DB), missing: await missingCustomers(c.env.DB), ...await receipt(c) });
 });
 
-// ---------------------------------------------------------------- order notes
-// Change requests are already written to the order's audit events. Present only
-// those order-specific messages alongside the shared notes, never the full audit
-// log. The order creation boundary prevents an old deleted order's events from
-// being attached to a later order that reuses the same identifier.
-async function orderConversation(db: D1Database, orderId: string) {
-  const [notes, history] = await Promise.all([
-    listOrderNotes(db, orderId),
-    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
-      FROM events e JOIN orders o ON o.id = e.entity_id
-      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
-        AND e.at >= o.created_at ORDER BY e.id DESC`)
-      .bind(orderId).all<any>(),
-  ]);
-  const changes = (history.results || []).map((e: any) => ({
-    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
-    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
-    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
-  }));
-  return [...notes, ...changes].sort((a, b) =>
-    Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
-}
 
 app.get('/api/orders/:id/notes', async (c) => {
   const id = c.req.param('id');
