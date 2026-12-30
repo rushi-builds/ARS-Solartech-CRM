@@ -42,7 +42,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-sales.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 const sql = readFileSync('schema.sql', 'utf8');
 

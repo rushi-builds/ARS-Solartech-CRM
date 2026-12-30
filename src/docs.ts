@@ -26,6 +26,7 @@ import { renderPdf, type FontBytes, type InvoiceModel, type OrderModel, type Quo
 import { quoteLineAmount, quoteTotals, quoteExpiry } from './quote';
 import { can } from './db';
 import type { User } from './db';
+import { listOrderNotes } from './db';
 
 /* ── the fields a document may edit ─────────────────────────
  * A whitelist, not a blacklist: the sheet is a legal document, so the set of
@@ -1113,3 +1114,45 @@ export const docStoreKind = (kind: string) => {
   return 'order';
 };
 
+
+
+// ------------------------------------------------------- appended from worker.ts (routes pilot R1)
+// ---------------------------------------------------------------- order notes
+// Change requests are already written to the order's audit events. Present only
+// those order-specific messages alongside the shared notes, never the full audit
+// log. The order creation boundary prevents an old deleted order's events from
+// being attached to a later order that reuses the same identifier.
+export async function orderConversation(db: D1Database, orderId: string) {
+  const [notes, history] = await Promise.all([
+    listOrderNotes(db, orderId),
+    db.prepare(`SELECT e.id, e.at, e.actor_sub, e.actor_name, e.detail
+      FROM events e JOIN orders o ON o.id = e.entity_id
+      WHERE e.entity = 'order' AND e.entity_id = ? AND e.action = 'changes_requested'
+        AND e.at >= o.created_at ORDER BY e.id DESC`)
+      .bind(orderId).all<any>(),
+  ]);
+  const changes = (history.results || []).map((e: any) => ({
+    id: `event:${e.id}`, order_id: orderId, body: String(e.detail || ''),
+    author_sub: e.actor_sub || null, author_name: e.actor_name || null,
+    kind: 'history', pinned: 0, created_at: e.at, edited_at: null, verdict: null,
+  }));
+  return [...notes, ...changes].sort((a, b) =>
+    Number(b.pinned || 0) - Number(a.pinned || 0) || String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R2)
+export function buildAnyDoc(db: D1Database, kind: string, id: string) {
+  if (kind === 'order') return buildOrderDoc(db, id);
+  if (kind === 'customer') return buildOrderDoc(db, id, { customer: true });
+  if (kind === 'quote') return buildQuoteDoc(db, id);
+  return buildInvoice(db, id);
+}
+
+export function docIdOf(kind: string, paramId: string): string {
+  // `challan` is the same record as `invoice` - the difference is whether the
+  // order carries a rate, which is decided when the sheet is drawn, not by the
+  // URL. Normalising here keeps a link that said "challan" working after the
+  // rate is entered.
+  return kind === 'order' ? paramId : paramId;
+}

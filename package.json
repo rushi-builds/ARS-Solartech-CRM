@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
+    "build": "node scripts/build-app.mjs && node build.mjs",
     "typecheck": "tsc --noEmit",
     "dev": "wrangler dev --config wrangler.dev.jsonc --port 8787",
     "db:local": "wrangler d1 execute DB --local --config wrangler.dev.jsonc --file=schema.sql",

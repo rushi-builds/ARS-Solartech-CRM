@@ -93,7 +93,7 @@ console.log('leadership is unchanged');
 }
 
 console.log('a first mail is never skipped');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-comms.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const cron = readFileSync('src/cron.ts', 'utf8');
 ok(/async function mailEverSent\(/.test(mailSend), 'the worker can ask "has this person ever had a mail?"');

@@ -143,7 +143,7 @@ console.log('\ndid it arrive, and who signed');
 
 console.log('\nthe server, the document and the schema agree');
 {
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
   const schema = readFileSync('src/schema.ts', 'utf8');
   const pdf = readFileSync('src/docpdf.ts', 'utf8');
   const docs = readFileSync('src/docs.ts', 'utf8');

@@ -187,7 +187,7 @@ ok(/CREATE TABLE IF NOT EXISTS lead_touches \(/.test(schema), 'the history table
 ok(/CREATE TABLE IF NOT EXISTS sales_targets \(/.test(schema), 'the targets table exists');
 ok(/'leads', 'lead_touches', 'sales_targets'/.test(schema), 'and all three wake the live poll');
 // A table the backup forgets is a table a restore loses.
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-sales.ts', 'utf8');
 const salesSrc = readFileSync('src/sales.ts', 'utf8');
 const backupSrc = readFileSync('src/backup.ts', 'utf8');
 ok(/'leads', 'lead_touches', 'sales_targets'/.test(backupSrc), 'and all three are in a backup');

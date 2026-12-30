@@ -34,7 +34,7 @@ const ok = (cond, label, extra = '') => {
 
 const docpdf = readFileSync('src/docpdf.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-docs.ts', 'utf8') + readFileSync('src/routes-comms.ts', 'utf8');
 const mailSend = readFileSync('src/mail-send.ts', 'utf8');
 const appjs = readFileSync('public/app.js', 'utf8');
 const live = readFileSync('src/live.ts', 'utf8');

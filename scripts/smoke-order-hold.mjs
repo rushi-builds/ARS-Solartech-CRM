@@ -22,7 +22,7 @@ const ok = (cond, label, extra = '') => {
 };
 
 const planSrc = readFileSync('src/plan.ts', 'utf8');
-const workerSrc = readFileSync('src/worker.ts', 'utf8');
+const workerSrc = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const cronSrc = readFileSync('src/cron.ts', 'utf8');
 const rosterSrc = readFileSync('src/roster.ts', 'utf8');
 const schemaSrc = readFileSync('src/schema.ts', 'utf8');

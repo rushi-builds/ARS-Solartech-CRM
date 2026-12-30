@@ -44,7 +44,7 @@ const ok = (cond, label, extra = '') => {
 /* ── 1. the decisions, where they live ─────────────────────────────── */
 console.log('the write path spends nothing it does not have to');
 {
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/routes-identity.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8');
   const guard = worker.slice(worker.indexOf("app.use('/api/*', async (c, next) => {"),
     worker.indexOf("// Every state change must come from this site's own pages."));
   const hashes = guard.match(/sha256\(/g) || [];

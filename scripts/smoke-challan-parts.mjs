@@ -37,7 +37,7 @@ const ok = (cond, label, detail) => {
 
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const db = readFileSync('src/db.ts', 'utf8');
 const pdf = readFileSync('src/docpdf.ts', 'utf8');

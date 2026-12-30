@@ -252,7 +252,7 @@ async function go(hash) {
    A heartbeat time answers the first and never the second. */
 console.log('\na session says when it started and how long it has been open');
 {
-  const worker = readFileSync('src/worker.ts', 'utf8');
+  const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-identity.ts', 'utf8');
   const workerAuth = worker + readFileSync('src/auth.ts', 'utf8');
   ok(/minutes: Math\.max\(0, Math\.round\(/.test(worker),
     'the devices route sends the age of each session, computed on the server');

@@ -14,7 +14,7 @@ import { JSDOM } from 'jsdom';
 
 const app = readFileSync('public/app.js', 'utf8');
 const css = readFileSync('public/styles.css', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 const sql = readFileSync('schema.sql', 'utf8');
 

@@ -30,7 +30,7 @@ const ok = (cond, label, detail) => {
 };
 
 const schema = readFileSync('src/schema.ts', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-backup.ts', 'utf8') + readFileSync('src/routes-misc.ts', 'utf8');
 const plan = readFileSync('src/plan.ts', 'utf8');
 
 const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1]);

@@ -34,6 +34,8 @@ jobs:
           if git ls-files | grep -E '(^|/)(\.probe|probe[0-9]|uitest|team)\.mjs$'; then
             echo "Test scratch files are tracked"; exit 1
           fi
+      - name: Check the page script matches its parts
+        run: node scripts/build-app.mjs --check
       - name: Sanity-check the SPA syntax
         run: node --check public/app.js
 

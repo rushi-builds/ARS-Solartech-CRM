@@ -644,3 +644,9 @@ export function noteLoginFail(keys: string[]) {
   }
 }
 
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R3)
+export function clearLoginFails(keys: string[]) {
+  for (const k of keys) LOGIN_FAILS.delete(k);
+}

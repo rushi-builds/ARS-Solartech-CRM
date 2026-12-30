@@ -4342,3 +4342,28 @@ export async function setSalesTarget(
   ).bind(String(ownerSub || ''), month, Math.max(0, Number(amount) || 0), nowISO(), by).run();
   return true;
 }
+
+
+// ------------------------------------------------------- appended from worker.ts (routes pilot R1)
+export async function nextId(db: D1Database, prefix: string, table: 'orders' | 'dispatches'): Promise<string> {
+  const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE id LIKE ?`).bind(prefix + '%').first<{ n: number }>();
+  let n = (row?.n || 0) + 1;
+  let id = prefix + String(n).padStart(3, '0');
+  let guardCount = 0;
+  while (guardCount++ < 500) {
+    const hit = await db.prepare(`SELECT 1 AS x FROM ${table} WHERE id = ?`).bind(id).first();
+    if (!hit) break;
+    n++;
+    id = prefix + String(n).padStart(3, '0');
+  }
+  return id;
+}
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R2)
+export function fyPrefix(): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const fy = now.getUTCMonth() + 1 >= 4 ? y : y - 1;
+  return `ARS-${String(fy).slice(2)}${String(fy + 1).slice(2)}-`;
+}
