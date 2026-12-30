@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   teams       TEXT,                             -- Teams link, or the email it opens a chat with
   custom_label TEXT,                            -- "Portfolio", "Drawing folder"…
   custom_url  TEXT,                             -- where that label goes
+  ava_hue     INTEGER,                          -- chosen initials-face colour; null = from the name
   first_login_at TEXT,
   last_login_at  TEXT,
   created_at  TEXT NOT NULL,

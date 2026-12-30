@@ -200,6 +200,11 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN theme TEXT`,
   `ALTER TABLE users ADD COLUMN photo TEXT`,
   `ALTER TABLE users ADD COLUMN photo_at TEXT`,
+  // The colour of this person's initials face when they keep no photograph.
+  // Null keeps the colour picked from their name; a number is the hue they
+  // chose in Edit profile. Stored on the account like the theme, so the
+  // choice follows them to the next machine instead of staying in a browser.
+  `ALTER TABLE users ADD COLUMN ava_hue INTEGER`,
   // The rest of a person's profile, editable by an admin from the profile card.
   // All optional: a name, a department and a role are still enough for an
   // account to work, and a workspace that never fills these in loses nothing
@@ -1271,7 +1276,9 @@ const REVISION_TABLES = [
 // 52: `order_stages.changes_to` routes a Design change to one already-assigned
 // designer without replacing the shared assignment list. The old duplicate event
 // index is removed in this migration; the canonical covering index remains.
-export const SCHEMA_VERSION = 52;
+// 53: `users.ava_hue` - the colour a person chose for their initials face in
+// Edit profile. Null keeps the colour picked from their name.
+export const SCHEMA_VERSION = 53;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;

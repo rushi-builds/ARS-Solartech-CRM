@@ -119,6 +119,11 @@ function avatarHue(name, email) {
   for (const ch of String(name || email || '?')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return AVA_HUES[h % AVA_HUES.length];
 }
+/** The hue a face actually wears: the one they chose, else the one their name picks. */
+function avaHueOf(u) {
+  const chosen = u ? u.ava_hue : null;
+  return (chosen === null || chosen === undefined || chosen === '') ? avatarHue(u && u.name, u && u.email) : Number(chosen);
+}
 /**
  * A face: the picture if there is one, initials if not.
  *
@@ -3014,7 +3019,7 @@ function render() {
   line('#sideName', who);
   line('#sideTag', sideFootLabel(me));
   const sideAva = $('#sideAvatar');
-  if (sideAva) sideAva.style.setProperty('--h', avatarHue(me.name || me.email));
+  if (sideAva) sideAva.style.setProperty('--h', avaHueOf(me));
   const sideVer = $('#sideVer');
   if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
@@ -15931,6 +15936,16 @@ function burstHearts(el) {
   setTimeout(() => { if (!layer.childElementCount) layer.remove(); }, 1400);
 }
 
+/** The Edit-profile preview face wears the colour being picked (no photo, no tint). */
+function tintPhotoPreview() {
+  const prev = document.querySelector('#photoPreview .avatar');
+  if (!prev || prev.classList.contains('ava-img')) return;
+  const hue = avaHueOf({ ...((S.d && S.d.me) || {}), ava_hue: S.avaHueDraft });
+  prev.style.background = `linear-gradient(180deg, hsl(${hue} 78% 52%), hsl(${hue} 72% 42%))`;
+  prev.style.color = '#fff';
+  prev.style.border = '0';
+}
+
 /**
  * The form behind the pencil, and behind Settings → Edit profile.
  *
@@ -15952,6 +15967,9 @@ function editPersonModal(u) {
   // undefined = untouched, null = removed, string = a new picture waiting for
   // Save. Picking a file must not upload it: half the time it is the wrong one.
   S.photoDraft = undefined;
+  // The initials-face colour being picked: a hue, or null for "auto" (the
+  // colour the name picks). Like the photo, nothing is saved until Save.
+  S.avaHueDraft = (u.ava_hue === null || u.ava_hue === undefined || u.ava_hue === '') ? null : Number(u.ava_hue);
 
   const photo = isMe
     ? `<div class="photo-pick">
@@ -15965,12 +15983,25 @@ function editPersonModal(u) {
       </div>`
     : '';
 
+  // One round face per choice, wearing the person's own initials in that
+  // colour - what you tap is what the foot of the screen will show. The first
+  // circle is "auto": no choice saved, the name picks.
+  const abbr = initials(u.name, u.email);
+  const swatch = (hue) => `<button type="button" class="ava-sw${hue === null ? ' auto' : ''}${S.avaHueDraft === hue ? ' on' : ''}" data-act="ava-hue" data-hue="${hue === null ? '' : hue}" style="--h:${hue === null ? 32 : hue}" title="${hue === null ? 'Auto - a colour from the name' : 'Pick this colour'}" aria-label="${hue === null ? 'Automatic colour from the name' : 'Pick this colour'}" aria-pressed="${S.avaHueDraft === hue ? 'true' : 'false'}">${esc(abbr)}</button>`;
+  const colourPick = `<div class="field ava-pick"><span>Profile colour</span>
+      <div class="ava-swatches" role="group" aria-label="Profile colour">
+        ${swatch(null)}${AVA_HUES.map((h) => swatch(h)).join('')}
+      </div>
+      <small class="sub-line">The colour of the face at the foot of the screen, when there is no photo.</small>
+    </div>`;
+
   modal({
     title: 'Edit profile',
     sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
     body: `
       ${photo}
+      ${colourPick}
       <div class="form-grid">
         <label class="field"><span>Full name</span>
           <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
@@ -16011,6 +16042,7 @@ function editPersonModal(u) {
       if (!body.name) throw new Error('A person needs a name');
       if (canManage && !isMe) body.email = String(data.email || '').trim();
       if (isMe && S.photoDraft !== undefined) body.photo = S.photoDraft;
+      body.ava_hue = S.avaHueDraft;
 
       const path = isMe ? '/api/me' : '/api/users/' + encodeURIComponent(u.sub);
       const res = await apiWithDelta(path, 'PATCH', body);
@@ -16025,6 +16057,9 @@ function editPersonModal(u) {
       if (res.user) personCardModal(res.user);
     },
   });
+  // The preview face opens already wearing the colour that is saved (or the
+  // one being picked), so the dialog and the screen foot agree from the start.
+  tintPhotoPreview();
 }
 
 /** A department contact: no login, but still somebody the plant calls. */
@@ -28197,10 +28232,22 @@ const ACTIONS = {
     const input = document.getElementById('photoInput');
     if (input) input.click();
   },
+  // A colour circle in Edit profile: remember the pick (nothing saves until
+  // Save), mark the circle, and tint the preview face to match.
+  'ava-hue': (el) => {
+    S.avaHueDraft = el.dataset.hue === '' ? null : Number(el.dataset.hue);
+    $$('.ava-sw').forEach((b) => {
+      const on = b.dataset.hue === '' ? S.avaHueDraft === null : Number(b.dataset.hue) === S.avaHueDraft;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    tintPhotoPreview();
+  },
   'clear-photo': () => {
     S.photoDraft = null;
     const prev = document.getElementById('photoPreview');
     if (prev) prev.innerHTML = avatarFor({ ...(S.d.me || {}), photo_at: null }, 'avatar lg');
+    tintPhotoPreview();
     const rm = document.querySelector('[data-act="clear-photo"]');
     if (rm) {
       rm.hidden = true;

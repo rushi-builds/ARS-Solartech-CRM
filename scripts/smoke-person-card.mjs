@@ -530,7 +530,7 @@ ok(/const instagramHandle = \(v: string \| null\) => socialHandle\(v, \/instagra
   || /socialHandle/.test(worker), 'a pasted profile link is reduced to the handle');
 ok(/if \(taken && taken\.sub !== target\.sub\)/.test(worker), 'an email already used by somebody else is refused');
 ok(/if \(body\.name !== undefined && !name\)/.test(worker), 'and a name of spaces is refused, not written as null');
-ok(/\[name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl\]\.some/.test(worker),
+ok(/\[name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue\]\.some/.test(worker),
   'a profile edit is written to the audit trail');
 ok(/custom_label = \?, custom_url = \?/.test((readFileSync('src/db.ts', 'utf8'))),
   'and the custom link is a stored column, not a label with nowhere to go');
