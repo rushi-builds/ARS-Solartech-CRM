@@ -351,6 +351,7 @@ console.log('\nthe wiring: schema, save path, routes');
   const schema = readFileSync('src/schema.ts', 'utf8');
   const db = readFileSync('src/db.ts', 'utf8');
   const worker = readFileSync('src/worker.ts', 'utf8');
+  const assignSrc = readFileSync('src/assign.ts', 'utf8');
   const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 
   ok(/ALTER TABLE orders ADD COLUMN owner_sub TEXT/.test(schema), 'the order carries the account, not just the name');
@@ -507,9 +508,9 @@ console.log('\nthe wiring: schema, save path, routes');
   ok(/waiting\.push\(\{ id, customer \}\)[\s\S]{0,400}tellDesignFloor/.test(worker)
     || /tellDesignFloor\(c, waiting, u\)/.test(worker),
     'the Design floor is told once for the whole batch');
-  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(worker),
+  ok(/const inDept = String\(p\.dept \|\| ''\) === 'Design'/.test(assignSrc),
     'and a designer in the Design department is told even without a per-person capability');
-  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(worker),
+  ok(/SELECT actual_date FROM order_stages WHERE order_id = \? AND stage = 'des'[\s\S]{0,200}assignStage\(db, id, 'des'/.test(assignSrc),
     'an order that opens always has its Design row, so the step is work and not a ghost');
 
   // The pipeline is the part of a CRM that is actually worked. It has to be on
