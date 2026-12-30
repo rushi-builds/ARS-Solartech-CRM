@@ -16803,20 +16803,20 @@ function autoFloors() {
 /**
  * Who is carrying what on one floor, by the same score the Worker picks with.
  *
- * Steel first (the MT of the orders whose open steps are theirs), then the count
- * of open steps, then the name. Reading the snapshot means this can never
+ * Fewest open steps first, then steel (the MT of the orders whose open steps
+ * are theirs), then the name. Reading the snapshot means this can never
  * disagree with the assignment it is describing for long: both sides count the
- * same rows.
+ * same rows, and an Owner or Admin given the floor stands on it here exactly
+ * as the Worker's choice sees them.
  */
 function autoLoads(dept) {
   const people = (S.d.users || []).filter((u) => u.active
-    && !['owner', 'admin'].includes(String(u.role || '').toLowerCase())
     && deptListOf(u).some((d) => foldDeptUi(d) === foldDeptUi(dept)));
   const acc = new Map(people.map((u) => [u.sub, { sub: u.sub, name: u.name || u.email || '-', open: 0, mt: 0 }]));
   for (const o of (S.d.orders || [])) {
     if (orderIsClosedOrComplete(o)) continue;
     const mt = Number(o.mt) || 0;
-    for (const key of AUTO_STAGE_KEYS) {
+    for (const key of Object.keys(o.asg || {})) {
       const who = (o.asg || {})[key];
       const sub = who && who.sub;
       if (!sub || (o.a || {})[key] || !acc.has(sub)) continue;
@@ -16825,7 +16825,7 @@ function autoLoads(dept) {
       row.mt = Math.round((row.mt + mt) * 10) / 10;
     }
   }
-  return [...acc.values()].sort((x, y) => (x.mt - y.mt) || (x.open - y.open) || x.name.localeCompare(y.name));
+  return [...acc.values()].sort((x, y) => (x.open - y.open) || (x.mt - y.mt) || x.name.localeCompare(y.name));
 }
 
 /** One floor, and who would get the next step on it. */
@@ -16860,7 +16860,7 @@ function assignPane(s, canEdit) {
           </label>
         </div>
         <div class="auto-floors">${floors.map(autoFloorLine).join('')}</div>
-        <p class="sub-line auto-note">Work is weighed by order size, then by steps. Nobody passes <b>${AUTO_ASSIGN_CAP}</b> open steps.</p>
+        <p class="sub-line auto-note">Work is weighed by number of open steps, then by order size. Nobody passes <b>${AUTO_ASSIGN_CAP}</b> open steps.</p>
         <p class="sub-line auto-note">An at-capacity department leaves the step in the pool, and a step already accepted stays put.</p>
         ${canEdit ? '' : `<p class="sub-line">${lockChip()} Only an account that may change the plan can switch this on.</p>`}
       </div>

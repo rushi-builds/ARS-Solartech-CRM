@@ -48,14 +48,14 @@ await esbuild.build({
 const plan = await import('file://' + out);
 const { pickForFloor, AUTO_ASSIGN_CAP, ASSIGN_STAGES } = plan;
 
-console.log('\nthe score: steel, then steps, then the name');
+console.log('\nthe score: steps, then steel, then the name');
 {
   const rows = [
     { sub: 'a', name: 'Asha', open: 1, mt: 12 },
     { sub: 'b', name: 'Bala', open: 3, mt: 4 },
     { sub: 'c', name: 'Chetan', open: 0, mt: 30 },
   ];
-  ok(pickForFloor(rows)?.sub === 'b', 'the lightest desk by tonnage wins, even with more steps',
+  ok(pickForFloor(rows)?.sub === 'c', 'the fewest open steps wins, however heavy its work',
     JSON.stringify(pickForFloor(rows)));
   ok(pickForFloor([{ sub: 'a', name: 'Asha', open: 2, mt: 4 }, { sub: 'b', name: 'Bala', open: 1, mt: 4 }])?.sub === 'b',
     'equal steel: the fewer open steps wins');
@@ -126,6 +126,9 @@ try {
     ['Neha', 'neha@ars.test', 'Design'],
     ['Ravi', 'ravi@ars.test', 'Design'],
     ['Sagar', 'sagar@ars.test', 'Purchase'],
+    ['Vikas', 'vikas@ars.test', 'Production'],
+    ['Pooja', 'pooja@ars.test', 'QA / QC'],
+    ['Dan', 'dan@ars.test', 'Dispatch'],
   ]) {
     const made = await api('/api/users', { method: 'POST', body: JSON.stringify({
       name, email, role: 'editor', dept, password: 'PersonPass123!', confirm: 'PersonPass123!',
@@ -136,7 +139,10 @@ try {
   const subOf = async (name) => (await boot(owner)).users.find((u) => u.name === name)?.sub;
   const NEHA = await subOf('Neha');
   const RAVI = await subOf('Ravi');
+  const VIKAS = await subOf('Vikas');
+  const DAN = await subOf('Dan');
   ok(!!NEHA && !!RAVI, 'the two designers are real accounts');
+  ok(!!VIKAS && !!DAN, 'the Production and Dispatch desks are real accounts');
 
   const setAuto = (on) => api('/api/settings', { method: 'PUT', body: JSON.stringify({ autoAssign: on }) }, owner);
   const makeOrder = async (customer, mt, extra = {}) => {
@@ -213,6 +219,25 @@ try {
   ok(!!matWho, 'Material is live now, and has a name on it', String(matWho));
   ok(matWho && (afterDesign.users || []).find((u) => u.sub === matWho)?.name === 'Sagar',
     'and it went to the Purchase floor, not to a designer', String(matWho));
+
+  // The same rule, floor by floor, all the way down the order: Production
+  // start and completion, QC stays a pool, then Dispatch.
+  const asgOf = async (id, stage) => {
+    const bb = await boot(owner);
+    const oo = (bb.orders || []).find((x) => x.id === id);
+    return oo && oo.asg && oo.asg[stage] ? oo.asg[stage].sub : null;
+  };
+  ok((await tick(first.id, 'mat')).status === 200, 'Material is ticked');
+  ok((await asgOf(first.id, 'ps')) === VIKAS, 'Production start goes to the Production floor by the same rule',
+    String(await asgOf(first.id, 'ps')));
+  ok((await tick(first.id, 'ps')).status === 200, 'Production start is ticked');
+  ok((await asgOf(first.id, 'pf')) === VIKAS, 'Production completion stays on the Production floor',
+    String(await asgOf(first.id, 'pf')));
+  ok((await tick(first.id, 'pf')).status === 200, 'Production completion is ticked');
+  ok((await asgOf(first.id, 'qc')) === null, 'QC is a pool: the rule puts nobody on it');
+  ok((await tick(first.id, 'qc')).status === 200, 'QC is ticked');
+  ok((await asgOf(first.id, 'dsp')) === DAN, 'Dispatch goes to the Dispatch floor by the same rule',
+    String(await asgOf(first.id, 'dsp')));
   void b;
 
   /* ── off again ─────────────────────────────────────────────────────── */
@@ -266,6 +291,7 @@ try {
       { sub: 'd1', name: 'Neha', role: 'editor', dept: 'Design', email: 'neha@ars.test', active: true },
       { sub: 'd2', name: 'Ravi', role: 'editor', dept: 'Design', email: 'ravi@ars.test', active: true },
       { sub: 'b1', name: 'Sagar', role: 'editor', dept: 'Purchase', email: 'sagar@ars.test', active: true },
+      { sub: 'o2', name: 'Amol', role: 'owner', dept: 'Purchase', email: 'amol@ars.test', active: true },
     ],
     deptPeople: [], orders: [
       { id: 'o1', customer: 'Heavy Steel', mt: 20, status: 'open', a: {}, asg: { des: { sub: 'd1', name: 'Neha' } }, live: { rag: 'AMBER' } },
@@ -310,10 +336,15 @@ try {
 
   const design = [...d.querySelectorAll('.auto-floor')].find((f) => /Design/.test(f.textContent));
   const designText = design ? design.textContent.replace(/\s+/g, ' ').trim() : '';
-  ok(/Neha 1 step · 20 MT/.test(designText), 'and the work already on each desk, by tonnage', designText);
+  ok(/Neha 1 step · 20 MT/.test(designText), 'and the work already on each desk, by steps then steel', designText);
   ok(/Ravi 0 steps/.test(designText), 'including the desk with nothing on it');
   ok(design && design.querySelector('.auto-who.next')?.textContent.trim().startsWith('Ravi'),
-    'the next step is already marked against the lightest desk');
+    'the next step is already marked against the desk with the fewest steps');
+  const purchase = [...d.querySelectorAll('.auto-floor')].find((f) => /Purchase/.test(f.textContent));
+  const purchaseText = purchase ? purchase.textContent.replace(/\s+/g, ' ').trim() : '';
+  ok(/Amol 0 steps/.test(purchaseText), 'and an Owner given Purchase stands on the Purchase floor', purchaseText);
+  ok(purchase && purchase.querySelector('.auto-who.next')?.textContent.trim().startsWith('Amol'),
+    'the next Purchase step is marked against the Owner desk');
 
   if (sw) {
     sw.checked = true;
