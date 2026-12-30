@@ -16807,7 +16807,9 @@ function autoFloors() {
  * are theirs), then the name. Reading the snapshot means this can never
  * disagree with the assignment it is describing for long: both sides count the
  * same rows, and an Owner or Admin given the floor stands on it here exactly
- * as the Worker's choice sees them.
+ * as the Worker's choice sees them. Past steel, this card breaks a tie by
+ * name; the Worker additionally remembers who was handed work last, so level
+ * desks take turns there.
  */
 function autoLoads(dept) {
   const people = (S.d.users || []).filter((u) => u.active
