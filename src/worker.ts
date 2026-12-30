@@ -8099,6 +8099,12 @@ app.patch('/api/users/:sub', async (c) => {
   if (customUrlRaw && !customUrl) {
     return c.json({ error: 'bad_url', message: 'That is not a link - paste a full address, like arssolartech.in' }, 400);
   }
+  // The initials-face colour, as on /api/me: a hue they picked, or null for
+  // the one their name picks. Bounded the same way, for the same reason.
+  const avaHue = body.ava_hue === undefined ? undefined : (body.ava_hue === null ? null : Number(body.ava_hue));
+  if (avaHue !== undefined && avaHue !== null && (!Number.isInteger(avaHue) || avaHue < 0 || avaHue > 359)) {
+    return c.json({ error: 'bad_ava_hue', message: 'That is not a colour' }, 400);
+  }
 
   // The designated super admin keeps full control of the workspace for good.
   if (isRootAdmin(target, c.env)) {
@@ -8147,7 +8153,7 @@ app.patch('/api/users/:sub', async (c) => {
     if (problem) return c.json({ error: 'weak_password', message: problem }, 400);
   }
 
-  await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl });
+  await updateUser(c.env.DB, sub, { role, dept, depts: deptsPatch, active, phone, deptAdmin, name, email, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue });
   // A department taken off the account takes its grant with it: the ticks would
   // otherwise sit there for work the person no longer has any part of.
   if (deptsPatch !== undefined) {
@@ -8188,7 +8194,7 @@ app.patch('/api/users/:sub', async (c) => {
   }
   // Profile edits get their own line in the audit trail: "role=…" does not say
   // that the address or the phone number on the card changed.
-  if ([name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl].some((v) => v !== undefined)) {
+  if ([name, email, phone, jobTitle, instagram, linkedin, teams, customLabel, customUrl, avaHue].some((v) => v !== undefined)) {
     const touched = [
       name !== undefined ? `name=${name || '-'}` : '',
       email !== undefined ? `email=${email || '-'}` : '',
@@ -8198,6 +8204,7 @@ app.patch('/api/users/:sub', async (c) => {
       linkedin !== undefined ? `linkedin=${linkedin || '-'}` : '',
       teams !== undefined ? `teams=${teams || '-'}` : '',
       customUrl !== undefined ? `link=${customUrl || '-'}` : '',
+      avaHue !== undefined ? `colour=${avaHue ?? 'auto'}` : '',
     ].filter(Boolean).join(', ');
     await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'profile',
       `${target.name || target.email || sub}: ${touched}`);
@@ -8602,7 +8609,7 @@ app.post('/api/account/2fa/off', async (c) => {
 app.patch('/api/me', async (c) => {
   const me: User = c.get('user');
   const body = await jsonBody(c);
-  const cols: [string, string | null][] = [];
+  const cols: [string, string | number | null][] = [];
   if (body.name !== undefined) {
     const name = str(body.name, 80);
     if (!name) return c.json({ error: 'bad_name', message: 'A name cannot be empty' }, 400);
@@ -8638,6 +8645,18 @@ app.patch('/api/me', async (c) => {
       return c.json({ error: 'bad_theme', message: 'Theme is light or dark' }, 400);
     }
     cols.push(['theme', t || null]);
+  }
+
+  // Their initials-face colour. A hue (0-359) they picked, or null to go back
+  // to the colour their name picks - the same "clearing is a real edit" rule
+  // the profile fields above follow. Anything else is refused, so the column
+  // can only ever hold a colour the screen could have offered.
+  if (body.ava_hue !== undefined) {
+    const h = body.ava_hue === null ? null : Number(body.ava_hue);
+    if (h !== null && (!Number.isInteger(h) || h < 0 || h > 359)) {
+      return c.json({ error: 'bad_ava_hue', message: 'That is not a colour' }, 400);
+    }
+    cols.push(['ava_hue', h]);
   }
 
   // The picture. It is not an ordinary column either: uploading one also

@@ -1243,6 +1243,22 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .photo-preview { flex: none; display: grid; place-items: center; }
 .photo-preview .avatar, .photo-preview .avatar.lg { width: 58px; height: 58px; border-radius: 18px; font-size: 19px; }
 .photo-preview img.avatar { object-fit: cover; }
+/* The profile-colour circles in Edit profile: each one wears the initials in
+   the colour it picks, so what is tapped is what the foot of the screen will
+   show. The first circle is "auto" - every hue at once, no choice saved. The
+   picked one carries a ring and aria-pressed for the same fact. */
+.ava-pick { display: block; margin-top: 14px; }
+.ava-swatches { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 8px; }
+.ava-sw {
+  width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
+  display: grid; place-items: center; color: #fff; font: inherit; font-size: 12px; font-weight: 700;
+  background: linear-gradient(180deg, hsl(var(--h, 32) 78% 52%), hsl(var(--h, 32) 72% 42%));
+  transition: filter .15s;
+}
+.ava-sw.auto { background: linear-gradient(90deg, hsl(32 78% 52%), hsl(152 72% 42%), hsl(207 72% 48%), hsl(258 72% 55%), hsl(350 72% 48%)); }
+.ava-sw:hover { filter: brightness(1.07); }
+.ava-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ava-sw.on { outline: 2px solid var(--text); outline-offset: 2px; }
 .photo-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .photo-acts small { flex-basis: 100%; }
 .ask-list { display: grid; gap: 8px; padding: 4px 18px 0; }

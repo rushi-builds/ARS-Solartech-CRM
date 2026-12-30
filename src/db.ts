@@ -73,6 +73,12 @@ export type User = {
   /** When the photo last changed. Null means there is no photo. */
   photo_at?: string | null;
   /**
+   * The hue this person chose for their initials face in Edit profile.
+   * Null means "picked from the name" - the colour still follows the person,
+   * it just is not one they chose themselves.
+   */
+  ava_hue?: number | null;
+  /**
    * One when this person has not been sent a welcome yet - because the mail was
    * held while the accounts were being added, or because the send failed.
    * Cleared the moment one goes out. A person who has already been welcomed is
@@ -97,7 +103,7 @@ export type User = {
 /** Every column a User row is built from, so the selects cannot drift apart. */
 // Sign-in dates are deliberately excluded from general user rows. The protected
 // profile-activity endpoint fetches them only for authorized viewers.
-const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, welcome_pending';
+const USER_COLS = 'sub, email, name, dept, phone, role, active, dept_admin, mail_off, mail_off_note, mail_off_at, mail_mode, depts, photo_at, ava_hue, theme, job_title, instagram, linkedin, teams, custom_label, custom_url, created_at, welcome_pending';
 
 // Department -> what they are allowed to touch.
 const DEPT_ACTIONS: Record<string, string[]> = {
@@ -1067,6 +1073,7 @@ export async function updateUser(
     name?: string | null; email?: string | null; jobTitle?: string | null;
     instagram?: string | null; linkedin?: string | null; teams?: string | null;
     customLabel?: string | null; customUrl?: string | null;
+    avaHue?: number | null;
   },
 ): Promise<void> {
   const u = await getUser(db, sub);
@@ -1093,13 +1100,14 @@ export async function updateUser(
   const teams = patch.teams === undefined ? (u.teams ?? null) : patch.teams;
   const customLabel = patch.customLabel === undefined ? (u.custom_label ?? null) : patch.customLabel;
   const customUrl = patch.customUrl === undefined ? (u.custom_url ?? null) : patch.customUrl;
+  const avaHue = patch.avaHue === undefined ? (u.ava_hue ?? null) : patch.avaHue;
   await db.prepare(
     `UPDATE users
         SET dept = ?, depts = ?, phone = ?, role = ?, active = ?, dept_admin = ?,
-            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, custom_label = ?, custom_url = ?, updated_at = ?
+            name = ?, email = ?, job_title = ?, instagram = ?, linkedin = ?, teams = ?, custom_label = ?, custom_url = ?, ava_hue = ?, updated_at = ?
       WHERE sub = ?`,
   ).bind(dept, depts, phone, role, active, deptAdmin, name, email, jobTitle, instagram, linkedin, teams,
-         customLabel, customUrl, nowISO(), sub).run();
+         customLabel, customUrl, avaHue, nowISO(), sub).run();
 }
 
 /**
