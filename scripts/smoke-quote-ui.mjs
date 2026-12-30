@@ -46,7 +46,7 @@ const engine = await import('data:text/javascript;base64,' + Buffer.from(out.out
 
 const source = readFileSync('public/app.js', 'utf8');
 const styles = readFileSync('public/styles.css', 'utf8');
-const worker = readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
+const worker = readFileSync('src/routes-docs.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-orders.ts', 'utf8');
 const snapshotSrc = readFileSync('src/snapshot.ts', 'utf8');
 const docs = readFileSync('src/docs.ts', 'utf8');
 const pdf = readFileSync('src/docpdf.ts', 'utf8');
@@ -246,12 +246,12 @@ for (const route of [
   "app.post('/api/quotes/:id/convert'", "app.post('/api/quotes/:id/status'",
   "app.delete('/api/quotes/:id'",
 ]) ok(worker.includes(route), `the route ${route.split("'")[1]} exists`);
-// The slice ends at the next section heading, not at "when the money comes in":
-// two more sections were added between the quotes routes and that one, and the
-// old end marker swallowed their routes into this count.
+// The slice ends where the document routes begin in routes-docs.ts: the
+// quotes register function sits directly above it there, so the count
+// covers exactly the quotation routes and nothing after them.
 const quotesBlock = worker.slice(
   worker.indexOf("app.get('/api/quotes'"),
-  worker.indexOf('// ---------------------------------------------------------------- the work that leaves the gate'),
+  worker.indexOf('export function registerDocumentRoutes'),
 );
 const guards = (quotesBlock.match(/guard\(c, 'page_quotations'\)/g) || []).length;
 const routes = (quotesBlock.match(/^app\.(get|post|delete|put)\('/gm) || []).length;

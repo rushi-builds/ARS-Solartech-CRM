@@ -225,3 +225,11 @@ export function archiveOriginalName(filename: string, ocRef?: string | null, ord
 export function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
   return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
 }
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R5)
+export async function archiveOrderOcRef(db: D1Database, orderId: string | null | undefined): Promise<string> {
+  if (!orderId) return '';
+  const row = await db.prepare('SELECT ref FROM orders WHERE id = ?').bind(orderId).first<{ ref: string | null }>();
+  return archiveOcRef(row?.ref);
+}
