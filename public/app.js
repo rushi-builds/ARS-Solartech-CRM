@@ -108,6 +108,18 @@ function initials(name, email) {
   return (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
 }
 /**
+ * A person's own colour for an initials face, picked from their name so the
+ * same person is the same colour everywhere and on every device - the way
+ * the note avatars already work. The hues are a short list of colours white
+ * letters stay readable on; orange leads it because that is where it started.
+ */
+const AVA_HUES = [32, 152, 174, 207, 258, 320, 350, 45];
+function avatarHue(name, email) {
+  let h = 0;
+  for (const ch of String(name || email || '?')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AVA_HUES[h % AVA_HUES.length];
+}
+/**
  * A face: the picture if there is one, initials if not.
  *
  * The two are the same element (`avatar`, `avatar lg`, `team-ava`, …) so every
@@ -2997,9 +3009,12 @@ function render() {
   line('#acctEmail', me.email || '');
   // The sidebar foot carries the same person: name, then who they are on the
   // floor (sideFootLabel) and the build this tab is running. The commit behind
-  // the build stays on hover.
+  // the build stays on hover. The face wears the person's own colour unless
+  // they keep a photograph, which paintAvatar already put in its place.
   line('#sideName', who);
   line('#sideTag', sideFootLabel(me));
+  const sideAva = $('#sideAvatar');
+  if (sideAva) sideAva.style.setProperty('--h', avatarHue(me.name || me.email));
   const sideVer = $('#sideVer');
   if (sideVer && buildInfo().sha) sideVer.title = `Build ${buildInfo().sha}`;
   const chip = $('.account-chip');
