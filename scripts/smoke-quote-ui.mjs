@@ -223,8 +223,8 @@ ok(pdf.includes('function drawQuote'), 'and has its own drawing');
 ok(pdf.includes('VALIDITY'), 'with the validity printed where it cannot be missed');
 ok(docs.includes('export async function buildQuoteDoc'), 'the document builder exists');
 ok(docs.includes("kind: 'quote'"), 'and reports itself as a quotation');
-ok(worker.includes("'quote']"), 'the doc route accepts the kind');
-ok(worker.includes("if (kind === 'quote') return 'quote';"), 'and the pencil marks live with the quotation, not the order');
+ok(docs.includes("'quote']"), 'the doc route accepts the kind');
+ok(docs.includes("if (kind === 'quote') return 'quote';"), 'and the pencil marks live with the quotation, not the order');
 ok(worker.includes('if (kind === \'quote\') return buildQuoteDoc(db, id);'), 'and the route builds the quotation');
 ok(/title: 'QUOTATION'/.test(docs), 'the sheet calls itself a quotation');
 

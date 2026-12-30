@@ -189,7 +189,8 @@ ok(/'leads', 'lead_touches', 'sales_targets'/.test(schema), 'and all three wake 
 // A table the backup forgets is a table a restore loses.
 const worker = readFileSync('src/worker.ts', 'utf8');
 const salesSrc = readFileSync('src/sales.ts', 'utf8');
-ok(/'leads', 'lead_touches', 'sales_targets'/.test(worker), 'and all three are in a backup');
+const backupSrc = readFileSync('src/backup.ts', 'utf8');
+ok(/'leads', 'lead_touches', 'sales_targets'/.test(backupSrc), 'and all three are in a backup');
 
 // ---------------------------------------------------------------------------
 // The three ticks. One screen tick was all-or-nothing: whoever could see the
