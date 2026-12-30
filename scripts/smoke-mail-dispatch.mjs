@@ -62,7 +62,8 @@ ok(!appJs.includes('save-alerts'), 'the delivery card\'s own Save is gone');
 
 console.log('\nevery setting the card writes is read by the Worker');
 for (const key of ['mailLimit', 'digestDays', 'alertFromEmail', 'digestAt', 'digest', 'urgent', 'email']) {
-  ok(worker.includes(`notify.${key}`) || worker.includes(`notify?.${key}`), `${key} is enforced server-side`);
+  const settingsAll = worker + readFileSync('src/settings.ts', 'utf8');
+  ok(settingsAll.includes(`notify.${key}`) || settingsAll.includes(`notify?.${key}`), `${key} is enforced server-side`);
 }
 
 console.log('\nsenders and the reply path');
