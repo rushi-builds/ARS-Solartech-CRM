@@ -22,7 +22,7 @@ import { JSDOM } from 'jsdom';
 
 const html = readFileSync('public/index.html', 'utf8');
 const appJs = readFileSync('public/app.js', 'utf8');
-const worker = readFileSync('src/routes-identity.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8');
+const worker = readFileSync('src/routes-identity.ts', 'utf8') + readFileSync('src/worker.ts', 'utf8') + readFileSync('src/routes-comms.ts', 'utf8');
 const db = readFileSync('src/db.ts', 'utf8');
 const schema = readFileSync('src/schema.ts', 'utf8');
 const plan = readFileSync('src/plan.ts', 'utf8');
