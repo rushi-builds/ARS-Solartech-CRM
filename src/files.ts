@@ -219,3 +219,9 @@ export function archiveOriginalName(filename: string, ocRef?: string | null, ord
   return prefix ? `${prefix}_${base}` : base;
 }
 
+
+
+// ------------------------------------------------------- appended from worker.ts (routes slice R4)
+export function archiveNamedFile(kind: string, identifier: string | null | undefined, extension = '.pdf'): string {
+  return `${archiveLabel(kind) || 'document'}_${archiveLabel(identifier) || 'unlinked'}_${todayISO()}${extension}`;
+}
