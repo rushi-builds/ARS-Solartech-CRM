@@ -829,9 +829,10 @@ export const DEFAULT_ASSIGN: Record<string, AssignRule> = ASSIGN_STAGES.reduce(
 /**
  * How much work one person is carrying, and how big it is.
  *
- * `mt` is the tonnage of the orders they hold open steps on, which is what makes
- * this different from counting steps: one man holding a 40 MT job is carrying
- * more steel than one holding four 2 MT jobs, and the shop says so out loud.
+ * `open` is the count of open steps they hold; `mt` is the tonnage of those
+ * orders. The count decides first — the desk with fewer orders on it is offered
+ * the next step — and tonnage only breaks the tie between two desks carrying
+ * the same number of steps.
  */
 export type FloorLoad = { sub: string; name: string; open: number; mt: number };
 
@@ -846,20 +847,20 @@ export type FloorLoad = { sub: string; name: string; open: number; mt: number };
 export const AUTO_ASSIGN_CAP = 6;
 
 /**
- * Who gets this step: the person on the floor carrying the least steel.
+ * Who gets this step: the person on the floor carrying the fewest open steps.
  *
- * Ties go to the fewest open steps, then to the name, so the same input always
- * picks the same person - a rule that flickers between two people on every
- * hand-over is one nobody can plan around.
+ * Ties go to the least steel (the tonnage of the orders they hold), then to the
+ * name, so the same input always picks the same person - a rule that flickers
+ * between two people on every hand-over is one nobody can plan around.
  */
 export function pickForFloor(rows: FloorLoad[], cap: number = AUTO_ASSIGN_CAP): FloorLoad | null {
   const eligible = rows.filter((r) => (Number(r.open) || 0) < cap);
   if (!eligible.length) return null;
   return eligible.slice().sort((a, b) => {
-    const byMt = (Number(a.mt) || 0) - (Number(b.mt) || 0);
-    if (byMt) return byMt;
     const byOpen = (Number(a.open) || 0) - (Number(b.open) || 0);
     if (byOpen) return byOpen;
+    const byMt = (Number(a.mt) || 0) - (Number(b.mt) || 0);
+    if (byMt) return byMt;
     return String(a.name || a.sub).localeCompare(String(b.name || b.sub));
   })[0];
 }
@@ -911,7 +912,7 @@ export type Settings = {
   assign?: Record<string, AssignRule>;
   /**
    * One switch: when a step goes live and nobody holds it, the system picks the
-   * person on that floor carrying the least steel.
+   * person on that floor carrying the fewest open steps.
    */
   autoAssign: boolean;
   notify: NotifySettings;

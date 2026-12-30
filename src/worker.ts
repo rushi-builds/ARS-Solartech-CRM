@@ -12479,10 +12479,10 @@ const AWAITING_VERIFY = new Set(['uploaded', 'verified', 'details_pending', 'che
 /**
  * How much work each person on a floor is carrying, and how big it is.
  *
- * Tonnage, not a step count: one man holding a 40 MT job is carrying more steel
- * than one holding four 2 MT jobs, and the shop says so out loud. Owners and
- * admins are left out - they are not the ones being handed design or dispatch
- * work - and so is a floor's inactive accounts.
+ * The team is whoever may hold the step (`isEligibleStageAssignee`): active
+ * accounts on that floor, an Owner or Admin given the floor included, and
+ * nobody from another floor. Each person's open steps across the whole book
+ * are counted, with the tonnage of those orders beside the count.
  */
 async function floorLoads(db: D1Database, people: User[], stage: StageKey): Promise<FloorLoad[]> {
   const team = people.filter((p) => isEligibleStageAssignee(p, stage));
@@ -12518,8 +12518,8 @@ async function floorLoads(db: D1Database, people: User[], stage: StageKey): Prom
  *
  * Called when a step becomes live - the hand-over above it is finished - and when
  * an order is taken. One switch decides and the system does the choosing: the
- * person on that floor carrying the least steel, ties going to the fewest open
- * steps and then to the name. Approval and QC never come through here, a step
+ * person on that floor carrying the fewest open steps, ties going to the least
+ * steel and then to the name. Approval and QC never come through here, a step
  * somebody has already accepted is never overwritten, and when the whole floor
  * is at the ceiling the step stays in the pool - an overloaded desk is a
  * decision for a person, not something an algorithm should make quietly.
