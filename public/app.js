@@ -95,6 +95,18 @@ function orderMt(v) {
   const x = Number(v);
   return Number.isFinite(x) ? String(x) : '-';
 }
+// Weight the way the shop says it: under a tonne it reads in kilos ("250 kg"),
+// at a tonne and over in tonnes ("1.2 MT"). Pair for the order book's Weight
+// column, so the unit under the number always matches the number above it.
+function weightValue(v) {
+  const x = Number(v);
+  if (!Number.isFinite(x)) return '-';
+  return x > 0 && x < 1 ? String(Number((x * 1000).toFixed(1))) : String(x);
+}
+function weightUnit(v) {
+  const x = Number(v);
+  return Number.isFinite(x) && x > 0 && x < 1 ? 'kg' : 'MT';
+}
 /** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
 function n3(v) {
   const x = Number(v);
@@ -4447,8 +4459,8 @@ function viewOrders() {
       <table class="rows-as-cards">
         <thead><tr>
           <th class="pick"><input type="checkbox" id="pickAll" ${rows.length && rows.every((o) => S.picked.has(o.id)) ? 'checked' : ''} title="Select all shown" /></th>
-          <th>Order</th><th>Customer / project</th><th class="num">MT</th><th>Confirmed</th><th>Due</th>
-          <th>With whom</th><th>Forecast dispatch</th><th class="num">Buffer</th><th>Progress</th><th>Status</th>
+          <th>Order</th><th>Customer / project</th><th class="num">Weight</th><th>Confirmed date</th><th>Due date</th>
+          <th>Held by</th><th>Expected dispatch</th><th class="num">Days to spare</th><th>Progress</th><th>Status</th>
         </tr></thead>
         <tbody>
           ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">${esc(emptyMsg)}${
@@ -4647,7 +4659,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || o.live.dept))}</small></td>
