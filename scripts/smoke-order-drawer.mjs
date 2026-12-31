@@ -420,14 +420,28 @@ console.log('\nassign control reaches the tracker itself');
   ok(!!plainBox.querySelector('.stage-row .stage-assignee-empty, .stage-row .who-stack'),
     'and the cell still says who works the step, or that nobody does');
 
-  // With Assign control the tracker draws the desk picker, and its list is
-  // the whole office - Amol is Design, the Procurement step is not his floor.
+  // With Assign control the tracker draws the desk picker on any step, but
+  // its list stays the step's own department: Design offers Amol, while the
+  // Procurement step offers its own floor and not him.
+  render({ assignControl: true });
+  window.eval(`(() => {
+    S.d.deptPeople = [
+      { sub: 'u1', name: 'Ravi Sharma', dept: 'Sales', account: true, active: true },
+      { sub: 'u2', name: 'Amol Sonar', dept: 'Design', account: true, active: true },
+      { sub: 'u3', name: 'Neha Purchase', dept: 'Procurement', account: true, active: true },
+    ];
+    openDrawer('A-1', true);
+  })()`);
   const heldBox = window.document.createElement('div');
-  heldBox.innerHTML = render({ assignControl: true }).html;
+  heldBox.innerHTML = window.document.querySelector('#drawer').innerHTML;
   const pickers = heldBox.querySelectorAll('.stage-row .stage-who .pick');
   ok(pickers.length >= 1, 'with Assign control the tracker draws the picker', String(pickers.length));
-  const amol = heldBox.querySelector('[data-act="assign-toggle"][data-sub="u2"]');
-  ok(!!amol && /Amol Sonar/.test(amol.textContent), 'and a cross-floor name is on it to pick', amol?.textContent.trim());
+  const amolDes = heldBox.querySelector('[data-act="assign-toggle"][data-stage="des"][data-sub="u2"]');
+  ok(!!amolDes && /Amol Sonar/.test(amolDes.textContent), 'and the Design step offers the designer', amolDes?.textContent.trim());
+  ok(!heldBox.querySelector('[data-act="assign-toggle"][data-stage="pro"][data-sub="u2"]'),
+    'but the Procurement step does not offer him');
+  const nehaPro = heldBox.querySelector('[data-act="assign-toggle"][data-stage="pro"][data-sub="u3"]');
+  ok(!!nehaPro && /Neha Purchase/.test(nehaPro.textContent), 'and instead offers its own floor', nehaPro?.textContent.trim());
   ok(!heldBox.querySelector('[data-act="stage-request"]'), 'and nobody is demoted to asking');
 }
 

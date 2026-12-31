@@ -2,6 +2,7 @@ import {
   DEFAULT_ACCESS, DEFAULT_SETTINGS, STAGES, STAGE_META, validDate, dayDiff, todayISO,
   type AccessMap, type PeopleAccess, type Actuals, type Settings,
   type StageKey, type DeptGrants, liveStatus, planOrder, capacityPlan, type PlanOrder, NUMBERED_STAGES,
+  currentStageIndex, STAGE_KEYS_FOR_INDEX,
   withAccessVersion,
   ACCESS_VERSION,
   foldDept,
@@ -374,8 +375,7 @@ function canWithDepts(
   // for that account alone, and the role's list still governs everyone else.
   const mine = people && u.sub ? people[u.sub] : undefined;
   if (Array.isArray(mine)) return mine.includes(action);
-  // Then the department's own rule, which is what the Access screen edits when
-  // "All" is selected. It is a real answer - an empty list means "nobody in this
+  // Then the department's own rule, which is what the Access screen edil answer - an empty list means "nobody in this
   // department" - so it must be checked by presence, not by truthiness.
   /**
    * The rule written for one floor, or null when nobody has written one.
@@ -1760,6 +1760,17 @@ export function enrich(
       if (!row.tds_days) delete row.tds_days;
     }
     if (!row.late_change) delete row.late_change;
+    const live = liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today);
+    // "With whom" names the people actually on the order's current step when
+    // the step has somebody. The department heads liveStatus was handed stay
+    // only as the fallback for a step nobody has taken yet, so an empty step
+    // still says whose door to knock on.
+    const curIdx = currentStageIndex(a);
+    const curKey = curIdx < 7 ? STAGE_KEYS_FOR_INDEX[curIdx] : null;
+    const curAsg = curKey ? (asg[o.id] || {})[curKey] : null;
+    if (curAsg && Array.isArray(curAsg.all) && curAsg.all.length) {
+      live.head = curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ');
+    }
     return {
       ...row,
       a,
@@ -1767,7 +1778,7 @@ export function enrich(
       apr: approval[o.id] || {},
       hold: hold[o.id] || {},
       verif: verif[o.id] || {},
-      live: liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today),
+      live,
     };
   });
 }
@@ -1865,6 +1876,11 @@ export async function setStage(
   plannedDate: string | null,
   by: string,
   doneName: string | null = null,
+  // Who the finished step is credited to, when that is not the hand that ticked
+  // it: the Sales hand-over is stamped with the order's sales owner even when
+  // somebody else typed the order in. `by` stays the actor everywhere else,
+  // audit history included.
+  doneBy: string | null = null,
 ) {
   const at = nowISO();
   const update = db.prepare(
@@ -1873,7 +1889,7 @@ export async function setStage(
        ON CONFLICT(order_id, stage) DO UPDATE SET actual_date = excluded.actual_date,
          planned_date = excluded.planned_date, done_sub = excluded.done_sub,
          done_name = excluded.done_name, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    ).bind(orderId, stage, actualDate, plannedDate, actualDate ? by : null, actualDate ? doneName : null, by, at);
+    ).bind(orderId, stage, actualDate, plannedDate, actualDate ? (doneBy || by) : null, actualDate ? doneName : null, by, at);
   const stageAction = stage === 'des' || stage === 'apr' ? 'design_stage_history' : 'work_stage_history';
   // Keep the last state before replacing it. Batch commits the audit entry and
   // the stage write together; a retry with no date change adds no duplicate.

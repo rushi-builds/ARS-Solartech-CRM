@@ -6338,12 +6338,10 @@ function stagePickHtml(o, m, team, asg, emptyLabel) {
   // Whoever is already on the step may add a colleague to it; a manager may too;
   // the TL may move drawings between designers. Everybody else asks.
   const canAssign = stageAssignRight(m, mine);
-  // Assign control picks from the whole office, not only this step's floor:
-  // the override exists for exactly the names the floor rule would refuse.
-  const list = cap('assign_control')
-    ? (S.d.users || []).filter((p) => p && p.sub && p.active)
-        .sort((a, b) => String(a.name || a.email || '').localeCompare(String(b.name || b.email || '')))
-    : team;
+  // The list is this step's own department, whoever is picking. Assign
+  // control widens who may assign on a step, not who may be picked for it:
+  // opening Design offers the designers, Production the production floor.
+  const list = team;
   const waiting = (S.d.stageRequests || [])
     .filter((r) => r.order_id === o.id && r.stage === m.key);
   const attr = `data-order="${esc(o.id)}" data-stage="${m.key}"`;

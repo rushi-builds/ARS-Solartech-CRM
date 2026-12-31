@@ -3,9 +3,8 @@
  *
  * The floor ticks (`assign_purchase` and friends) let a team lead move work
  * inside one department. Assign control sits above them: whoever holds it may
- * put any active account on any step from the tracker, whatever department
- * the step belongs to - and the picker offers the whole office, not only the
- * step's floor.
+ * assign on any step from the tracker, whatever department the step belongs
+ * to. The picker still offers only the step's own department, whoever picks.
  *
  * Proven against a real Worker and a real D1:
  *
@@ -17,8 +16,10 @@
  *     order. The tick arrives in her capability map.
  *  3. A second TL with only the floor tick is still refused cross-department
  *     after the grant - the override is per person, not a blanket loosening.
- *  4. The tracker side ships with it: `stageAssignRight` honours the tick and
- *     the picker list widens to every active account for its holder.
+ *  4. The tracker side ships with it: `stageAssignRight` honours the tick on
+ *     every step, while the picker list stays the step's own department.
+ *  5. The sales hand-over is stamped with the order's sales owner, not the
+ *     typist, and "With whom" names the people on the order's current step.
  *
  * Throwaway database, its own port, and the process tree stopped at the end.
  */
@@ -203,6 +204,8 @@ try {
   check(overrideDes.status === 200, 'she puts Sagar (Purchase) on Design too', `HTTP ${overrideDes.status} ${String(overrideDes.json.message || '').slice(0, 60)}`);
   const desTeam = teamOn(orderFrom(await state(), orderId), 'des');
   check(desTeam.includes('Sagar'), 'and Sagar sits on the Design step beside the intake designer', desTeam.join(', '));
+  const headAfter = orderFrom(await state(), orderId).live?.head || '';
+  check(/Sagar/.test(headAfter), 'and With whom now names the person on the current step', headAfter);
 
   console.log('the other TL is unchanged: the override is per person');
   const prakashCross = await assign('prakash', orderId, 'mat', [nehaSub]);
@@ -211,10 +214,19 @@ try {
   const prakashInside = await assign('prakash', orderId, 'mat', [sagarSub]);
   check(prakashInside.status === 200, 'while his own floor still works', `HTTP ${prakashInside.status}`);
 
+  console.log('the sales step carries the sales owner, whoever typed it in');
+  const salesMade = await owner('POST', '/api/orders', {
+    customer: 'Sales Stamp Co', conf_date: '2026-12-01', mt: 2, design_ready: 'no', sales_owner: 'Tina',
+  });
+  const salesOrder = orderFrom(await state(), salesMade.json.id);
+  check(salesOrder?.verif?.sal?.name === 'Tina', 'Sales is credited to Tina though the owner raised the order', JSON.stringify(salesOrder?.verif?.sal || null));
+  check((salesOrder?.asg?.sal?.all || []).some((p) => p.name === 'Tina'), 'and Assigned To names her as well', JSON.stringify(salesOrder?.asg?.sal || null));
+
   console.log('the tracker ships with the tick');
   const appJs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
   check(appJs.includes("if (cap('assign_control')) return true;"), 'stageAssignRight honours the override on every step');
-  check(appJs.includes("cap('assign_control')\n    ? (S.d.users"), 'the picker offers the whole office to its holder');
+  check(!appJs.includes("? (S.d.users || []).filter"), 'the picker list does not widen to the whole office for its holder');
+  check(appJs.includes('const list = team;'), 'and the picker is fed the step department team');
   check(appJs.includes("stagePickHtml(o, m, stageTeam(m), asg, 'Assign to')"), 'and the order tracker draws that picker in Assigned To');
   check(appJs.includes("['assign_control', 'Assign control']"), 'the Access screen labels the tick');
   const planSrc = readFileSync(join(ROOT, 'src', 'plan.ts'), 'utf8');

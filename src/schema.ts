@@ -1453,6 +1453,37 @@ async function existingColumns(db: D1Database): Promise<Map<string, Set<string>>
  * the schema module is loaded on every cold start and must not pull the
  * dashboard's dependencies in with it.
  */
+export async function backfillSalesStamps(db: D1Database): Promise<number> {
+  // The Sales step of an order already in the book was stamped with whoever
+  // typed the order in. Where the order carries a resolved sales owner, the
+  // stamp becomes theirs - done credit and the assignment the tracker reads -
+  // in one statement. The WHERE keeps it to rows that are actually wrong, so
+  // a later schema repair re-running this changes nothing. An owner with no
+  // account row leaves the stamp untouched rather than blanking it.
+  const res: any = await db
+    .prepare(
+      `UPDATE order_stages
+          SET done_sub = (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id),
+              done_name = (SELECT COALESCE(u.name, u.email) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id),
+              assigned_sub = (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id),
+              assigned_name = (SELECT COALESCE(u.name, u.email) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id),
+              assigned_list = (SELECT json_array(json_object('sub', o.owner_sub, 'name', COALESCE(u.name, u.email))) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id)
+        WHERE stage = 'sal'
+          AND EXISTS (
+            SELECT 1 FROM orders o JOIN users u ON u.sub = o.owner_sub
+             WHERE o.id = order_stages.order_id AND COALESCE(o.owner_sub, '') != ''
+          )
+          AND (
+            COALESCE(done_sub, '') != (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id)
+            OR COALESCE(assigned_sub, '') != (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id)
+          )`,
+    )
+    .run()
+    .catch(() => null);
+  const changes = res && res.meta && typeof res.meta.changes === 'number' ? res.meta.changes : 0;
+  return changes;
+}
+
 export async function backfillOrderOwners(db: D1Database): Promise<number> {
   // `.all()` rather than `.first()`, and both statements guarded: this runs inside
   // the boot path, and a reader that throws here on an empty or half-built
@@ -1649,6 +1680,14 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
       // one-click fix. Losing a bar is survivable; a workspace that will not load
       // is not.
       console.error('owner backfill skipped', e);
+    }
+    try {
+      await backfillSalesStamps(db);
+    } catch (e) {
+      // Same rule as the owner backfill above: a failed restamp leaves the old
+      // names showing, which is wrong but survivable; a workspace that will
+      // not load is not.
+      console.error('sales stamp backfill skipped', e);
     }
     // The row as it now stands, so the caller's poll does not read it again.
     const fresh = await db

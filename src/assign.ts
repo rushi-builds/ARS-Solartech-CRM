@@ -20,6 +20,7 @@ import {
 } from './plan';
 import type { FloorLoad, Settings, StageKey } from './plan';
 import { receipt } from './receipt';
+import { attributor } from './analytics';
 
 /**
  * The Access Control tick is already scoped to one floor. It authorizes the
@@ -103,17 +104,43 @@ export function isEligibleStageAssignee(user: User | null | undefined, stage: St
  */
 export async function openSalesHandover(db: D1Database, id: string, u: User) {
   const order = await db
-    .prepare('SELECT conf_date FROM orders WHERE id = ?')
+    .prepare('SELECT conf_date, owner_sub, sales_owner FROM orders WHERE id = ?')
     .bind(id)
-    .first<{ conf_date: string | null }>();
+    .first<{ conf_date: string | null; owner_sub: string | null; sales_owner: string | null }>();
   const already = await db
     .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'sal'")
     .bind(id)
     .first<{ actual_date: string | null }>();
   if (already && already.actual_date) return;
+  // Whose order it is, as a person: the resolved owner first, else the typed
+  // sales-owner name matched the same refusing way resolveOrderOwner matches
+  // it. The hand-over is credited to them whoever typed the order in - an
+  // Owner raising Pratham's order puts Pratham's name on Sales, not his own.
+  // The typist stays the actor in history either way (setStage's `by`).
+  let ownerPerson: User | null = null;
+  if (order?.owner_sub) {
+    ownerPerson = await getUser(db, String(order.owner_sub)).catch(() => null);
+  }
+  if (!ownerPerson && order?.sales_owner) {
+    const people = (await listUsers(db).catch(() => [] as User[])).filter((p) => p && p.active);
+    const sub = attributor(people).subFor(String(order.sales_owner));
+    if (sub) ownerPerson = await getUser(db, sub).catch(() => null);
+  }
+  const credited = ownerPerson && ownerPerson.sub !== u.sub ? ownerPerson : null;
   // The hand-over is planned for the confirmation date, exactly as the drawer
   // shows it; measured from today it would read as late on a fresh order.
-  await setStage(db, id, 'sal', todayISO(), order?.conf_date || null, u.sub, u.name || u.email || null);
+  await setStage(
+    db, id, 'sal', todayISO(), order?.conf_date || null, u.sub,
+    credited ? (credited.name || credited.email || null) : (u.name || u.email || null),
+    credited ? credited.sub : null,
+  );
+  // The tracker's Assigned To cell reads the assignment list, so the sales
+  // owner is put on the step as well as credited with finishing it. Sales is
+  // already done, so this never reopens the picker; it only names the person
+  // the order belongs to.
+  if (ownerPerson) {
+    await assignStage(db, id, 'sal', [{ sub: ownerPerson.sub, name: ownerPerson.name || ownerPerson.email || null }], u.sub);
+  }
   // A row in order_stages is per stage, so this one does not create the Design
   // row. It is written here anyway: every caller wants the drawing to be real
   // work the moment the order is - the form relies on it for "not done yet",
