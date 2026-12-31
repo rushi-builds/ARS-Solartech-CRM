@@ -1761,16 +1761,18 @@ export function enrich(
     }
     if (!row.late_change) delete row.late_change;
     const live = liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today);
-    // "With whom" names the people actually on the order's current step when
-    // the step has somebody. The department heads liveStatus was handed stay
-    // only as the fallback for a step nobody has taken yet, so an empty step
-    // still says whose door to knock on.
+    // "With whom" names only the people actually on the order's current step.
+    // A step nobody has taken yet shows no names at all: the department heads
+    // liveStatus was handed (the roster's first couple of names per floor)
+    // used to stand in there, which put other people's names on orders they
+    // had nothing to do with - Drawing Approval, a TL pool that is never
+    // assigned to anyone, showed the same two designers on every order.
     const curIdx = currentStageIndex(a);
     const curKey = curIdx < 7 ? STAGE_KEYS_FOR_INDEX[curIdx] : null;
     const curAsg = curKey ? (asg[o.id] || {})[curKey] : null;
-    if (curAsg && Array.isArray(curAsg.all) && curAsg.all.length) {
-      live.head = curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ');
-    }
+    live.head = curAsg && Array.isArray(curAsg.all) && curAsg.all.length
+      ? curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ')
+      : '';
     return {
       ...row,
       a,
