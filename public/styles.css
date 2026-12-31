@@ -2858,23 +2858,20 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap table { table-layout: fixed; width: 100%; }
 .order-book .table-wrap th:nth-child(1) { width: 2.5%; }
 .order-book .table-wrap th:nth-child(2) { width: 9.5%; }
-.order-book .table-wrap th:nth-child(3) { width: 17%; }
+.order-book .table-wrap th:nth-child(3) { width: 18%; }
 .order-book .table-wrap th:nth-child(4) { width: 6.5%; }
 .order-book .table-wrap th:nth-child(5) { width: 8%; }
 .order-book .table-wrap th:nth-child(6) { width: 7%; }
 .order-book .table-wrap th:nth-child(7) { width: 11%; }
 .order-book .table-wrap th:nth-child(8) { width: 10%; }
-.order-book .table-wrap th:nth-child(9) { width: 8%; }
-.order-book .table-wrap th:nth-child(10) { width: 8%; }
-.order-book .table-wrap th:nth-child(11) { width: 12.5%; }
-/* Held by, Expected dispatch and Buffer days read down the middle: heading
+.order-book .table-wrap th:nth-child(9) { width: 9%; }
+.order-book .table-wrap th:nth-child(10) { width: 18.5%; }
+/* Held by and Expected dispatch read down the middle: heading
    and values centred under each other, whatever the column width. */
 .order-book .table-wrap th:nth-child(7),
-.order-book .table-wrap th:nth-child(8),
-.order-book .table-wrap th:nth-child(9) { text-align: center; }
+.order-book .table-wrap th:nth-child(8) { text-align: center; }
 .order-book td[data-label="Held by"],
-.order-book td[data-label="Expected dispatch"],
-.order-book td[data-label="Buffer days"] { text-align: center; }
+.order-book td[data-label="Expected dispatch"] { text-align: center; }
 .order-book .table-wrap td { overflow-wrap: break-word; }
 .order-book td[data-label="Status"] .badge,
 .order-book td[data-label="Status"] .late-production-tag { max-width: 100%; white-space: normal; }

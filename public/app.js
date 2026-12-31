@@ -4460,10 +4460,10 @@ function viewOrders() {
         <thead><tr>
           <th class="pick"><input type="checkbox" id="pickAll" ${rows.length && rows.every((o) => S.picked.has(o.id)) ? 'checked' : ''} title="Select all shown" /></th>
           <th>Order</th><th>Customer / project</th><th class="num">Weight</th><th>Confirmed date</th><th>Due date</th>
-          <th>Held by</th><th>Expected dispatch</th><th class="num">Buffer days</th><th>Progress</th><th>Status</th>
+          <th>Held by</th><th>Expected dispatch</th><th>Progress</th><th>Status</th>
         </tr></thead>
         <tbody>
-          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">${esc(emptyMsg)}${
+          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="10" class="empty">${esc(emptyMsg)}${
             total ? ' <button type="button" class="link-btn small" data-act="orders-clear">Show everything</button>' : ''}</td></tr>`}
         </tbody>
       </table>
@@ -4473,16 +4473,6 @@ function viewOrders() {
 
 function opt(value, label, current) {
   return `<option value="${esc(value)}" ${String(current) === String(value) ? 'selected' : ''}>${esc(label)}</option>`;
-}
-
-function bufferCell(o) {
-  if (String(o.status || '').trim().toLowerCase() === 'cancelled') return '<span class="badge grey">Cancelled</span>';
-  if (orderIsClosedOrComplete(o)) return '<span class="badge green">Closed</span>';
-  const b = o.live.bufferDays;
-  if (b === null) return '<span class="sub-line">-</span>';
-  if (b < 0) return `<span class="badge red">${b}d</span>`;
-  if (b < (S.d.settings.tight || 3)) return `<span class="badge amber">${b}d</span>`;
-  return `<span class="badge green">${b}d</span>`;
 }
 
 function stageDots(o) {
@@ -4664,7 +4654,6 @@ function orderRow(o) {
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
-    <td class="num" data-label="Buffer days">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o)
       ? (cap('approve')
