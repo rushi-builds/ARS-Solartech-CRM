@@ -118,7 +118,7 @@ console.log('\nthe head says the book, the count and the three figures');
 console.log('\nthe sheet has the mock columns, in the mock order');
 {
   const heads = [...d.querySelectorAll('.order-book thead th')].map((t) => t.textContent.trim()).filter(Boolean);
-  ok(heads.join(' | ') === 'Order | Customer / project | Weight | Confirmed date | Due date | Held by | Expected dispatch | Days to spare | Progress | Status',
+  ok(heads.join(' | ') === 'Order | Customer / project | Weight | Confirmed date | Due date | Held by | Expected dispatch | Buffer days | Progress | Status',
     'columns in the shop order, without an extra date column', heads.join(' | '));
   ok(!!d.querySelector('.order-book thead th.pick input'), 'the pick-all box leads');
   ok(/\.order-book \.table-wrap th \{[^}]*text-transform: uppercase/.test(css), 'the head is small caps');
@@ -177,7 +177,7 @@ console.log('\ncancelled work is terminal in the book, not overdue work');
     'the status says Cancelled, not a live RAG warning');
   ok(!row.querySelector('.dleft') && !row.querySelector('.late-production-tag'),
     'no days-left or Production overdue warnings remain');
-  ok(/Cancelled/.test(row.querySelector('[data-label="Buffer"]').textContent),
+  ok(/Cancelled/.test(row.querySelector('[data-label="Buffer days"]').textContent),
     'the buffer cell says Cancelled instead of showing a stale number');
   ok([...book.querySelectorAll('.ob-head .stat')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | ')
     === '0MT to dispatch | 0open | 0past due',
@@ -321,7 +321,7 @@ console.log('\nWith whom reads the TL pool even on a stale snapshot head');
   window.eval("S.q = ''; S.status = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-9', live: { rag: 'AMBER', stage: 'Drawing Approval', dept: 'Design', stageNo: 2, progress: 25, daysLeft: -1, bufferDays: 6, forecastDispatch: '2027-01-05', plan: {}, head: 'Om Tale \u00b7 Pooja Jadhav' } })) + "]");
   const stall = window.document.createElement('div');
   stall.innerHTML = window.eval('viewOrders()');
-  const cell = stall.querySelector('td[data-label="With whom"]');
+  const cell = stall.querySelector('td[data-label="Held by"]');
   ok(!!cell && /Design TL/.test(cell.textContent), 'Drawing Approval reads Design TL, not a stale snapshot name', cell ? cell.textContent.trim() : '');
   ok(!!cell && !/Om Tale/.test(cell.textContent), 'and the stale names are gone');
 }
@@ -334,6 +334,14 @@ console.log('\nweight reads in kilos under a tonne');
   const wcell = wbox.querySelector('td[data-label="Weight"]');
   ok(!!wcell && /250/.test(wcell.textContent) && /kg/.test((wcell.querySelector('.unit') || {}).textContent || ''),
     'a quarter-tonne order reads 250 with kg under it', wcell ? wcell.textContent.trim() : '');
+}
+
+console.log('\nthe book fits its card, with three columns centred');
+{
+  ok(/\.order-book \.table-wrap table \{ table-layout: fixed/.test(css), 'the table takes the card width in fixed columns');
+  ok(/td\[data-label="Held by"\][^{]*\{ text-align: center/.test(css), 'Held by reads centred under its heading');
+  ok(/td\[data-label="Expected dispatch"\][^{]*\{ text-align: center/.test(css), 'the expected dates sit centred under their heading');
+  ok(/td\[data-label="Buffer days"\][^{]*\{ text-align: center/.test(css), 'and the buffer days under theirs');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
