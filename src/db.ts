@@ -1761,17 +1761,19 @@ export function enrich(
     }
     if (!row.late_change) delete row.late_change;
     const live = liveStatus(o as PlanOrder, a, dispatched[o.id] || 0, settings, heads, today);
-    // "With whom" names only the people actually on the order's current step.
-    // A step nobody has taken yet shows no names at all: the department heads
-    // liveStatus was handed (the roster's first couple of names per floor)
-    // used to stand in there, which put other people's names on orders they
-    // had nothing to do with - Drawing Approval, a TL pool that is never
-    // assigned to anyone, showed the same two designers on every order.
+    // "With whom" says who the order is stuck with right now, in one short
+    // phrase: the people on the current step when it has somebody; when the
+    // step is unclaimed, the floor holding it as a pool - "Design team" for
+    // open design work, "Design TL" for the approval queue, "<dept> team"
+    // everywhere else. Roster heads used to stand in for unclaimed steps,
+    // which put other people's names on orders they had nothing to do with.
     const curIdx = currentStageIndex(a);
     const curKey = curIdx < 7 ? STAGE_KEYS_FOR_INDEX[curIdx] : null;
     const curAsg = curKey ? (asg[o.id] || {})[curKey] : null;
     live.head = curAsg && Array.isArray(curAsg.all) && curAsg.all.length
       ? curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ')
+      : curKey === 'apr' ? 'Design TL'
+      : curKey ? `${live.dept} team`
       : '';
     return {
       ...row,
@@ -3280,7 +3282,7 @@ export function dashboard(orders: EnrichedOrder[], weeks = 16, settings: Setting
         planned,
         quietDays,
         quietFrom: quiet ? quiet.slice(0, 10) : '',
-        withWhom: o.live.dept + (o.live.head ? ' - ' + o.live.head : ''),
+        withWhom: o.live.head || o.live.dept,
         daysOverdue: o.live.daysOverdue,
         dueDate: o.due_date,
         forecast: o.live.forecastDispatch,

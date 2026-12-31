@@ -113,7 +113,10 @@ try {
   // about 40 bytes - and it is the difference between a chart that is right and
   // one that quietly credits the wrong person. Still under the 2 KB the comment
   // above promises, and the whole load is checked separately below.
-  ok(perOrder <= 1850, 'at a sane number of bytes per order',
+  // A few bytes more for the With-whom pool label ("Design team", "Design TL",
+  // "<dept> team") that replaced empty names on unclaimed steps: about a dozen
+  // bytes an order to say who an unclaimed step is actually waiting on.
+  ok(perOrder <= 1900, 'at a sane number of bytes per order',
     `${Math.round(perOrder)} B/order, ${(boot.bytes / 1024).toFixed(0)} KB total`);
   ok(boot.bytes <= 260 * 1024, 'and the whole load stays under 260 KB at this size',
     `${(boot.bytes / 1024).toFixed(0)} KB`);
