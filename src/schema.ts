@@ -1456,27 +1456,21 @@ async function existingColumns(db: D1Database): Promise<Map<string, Set<string>>
 export async function backfillSalesStamps(db: D1Database): Promise<number> {
   // The Sales step of an order already in the book was stamped with whoever
   // typed the order in. Where the order carries a resolved sales owner, the
-  // stamp becomes theirs - done credit and the assignment the tracker reads -
-  // in one statement. The WHERE keeps it to rows that are actually wrong, so
-  // a later schema repair re-running this changes nothing. An owner with no
-  // account row leaves the stamp untouched rather than blanking it.
+  // done credit becomes theirs in one statement - the stamp the tracker shows
+  // for a finished step. The WHERE keeps it to rows that are actually wrong,
+  // so a later schema repair re-running this changes nothing. An owner with
+  // no account row leaves the stamp untouched rather than blanking it.
   const res: any = await db
     .prepare(
       `UPDATE order_stages
           SET done_sub = (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id),
-              done_name = (SELECT COALESCE(u.name, u.email) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id),
-              assigned_sub = (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id),
-              assigned_name = (SELECT COALESCE(u.name, u.email) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id),
-              assigned_list = (SELECT json_array(json_object('sub', o.owner_sub, 'name', COALESCE(u.name, u.email))) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id)
+              done_name = (SELECT COALESCE(u.name, u.email) FROM orders o JOIN users u ON u.sub = o.owner_sub WHERE o.id = order_stages.order_id)
         WHERE stage = 'sal'
           AND EXISTS (
             SELECT 1 FROM orders o JOIN users u ON u.sub = o.owner_sub
              WHERE o.id = order_stages.order_id AND COALESCE(o.owner_sub, '') != ''
           )
-          AND (
-            COALESCE(done_sub, '') != (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id)
-            OR COALESCE(assigned_sub, '') != (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id)
-          )`,
+          AND COALESCE(done_sub, '') != (SELECT o.owner_sub FROM orders o WHERE o.id = order_stages.order_id)`,
     )
     .run()
     .catch(() => null);

@@ -134,13 +134,6 @@ export async function openSalesHandover(db: D1Database, id: string, u: User) {
     credited ? (credited.name || credited.email || null) : (u.name || u.email || null),
     credited ? credited.sub : null,
   );
-  // The tracker's Assigned To cell reads the assignment list, so the sales
-  // owner is put on the step as well as credited with finishing it. Sales is
-  // already done, so this never reopens the picker; it only names the person
-  // the order belongs to.
-  if (ownerPerson) {
-    await assignStage(db, id, 'sal', [{ sub: ownerPerson.sub, name: ownerPerson.name || ownerPerson.email || null }], u.sub);
-  }
   // A row in order_stages is per stage, so this one does not create the Design
   // row. It is written here anyway: every caller wants the drawing to be real
   // work the moment the order is - the form relies on it for "not done yet",

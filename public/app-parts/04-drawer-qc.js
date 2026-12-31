@@ -1849,6 +1849,13 @@ function stageRowHtml(o, m, plan) {
     ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
     : '<span class="date-none">-</span>';
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
+  // A finished step nobody was put on (Sales above all) still names who did
+  // it: the verif credit already travels with the order, so showing it here
+  // costs no extra payload - it is the only name the step has.
+  if (!teamNames.length && actual) {
+    const doneByName = String((((o.verif || {})[m.key] || {}).name) || '').trim();
+    if (doneByName) teamNames.push(doneByName);
+  }
   // The picker lives here only for whoever may assign on this step (the desk
   // picker's own rule, Assign control included) and only while the step is
   // still open work; everybody else keeps the read-only name stack.
