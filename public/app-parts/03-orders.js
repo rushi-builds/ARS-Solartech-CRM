@@ -2611,10 +2611,10 @@ function viewOrders() {
         <thead><tr>
           <th class="pick"><input type="checkbox" id="pickAll" ${rows.length && rows.every((o) => S.picked.has(o.id)) ? 'checked' : ''} title="Select all shown" /></th>
           <th>Order</th><th>Customer / project</th><th class="num">Weight</th><th>Confirmed date</th><th>Due date</th>
-          <th>Held by</th><th>Expected dispatch</th><th class="num">Buffer days</th><th>Progress</th><th>Status</th>
+          <th>Held by</th><th>Expected dispatch</th><th>Progress</th><th>Status</th>
         </tr></thead>
         <tbody>
-          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">${esc(emptyMsg)}${
+          ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="10" class="empty">${esc(emptyMsg)}${
             total ? ' <button type="button" class="link-btn small" data-act="orders-clear">Show everything</button>' : ''}</td></tr>`}
         </tbody>
       </table>
@@ -2624,16 +2624,6 @@ function viewOrders() {
 
 function opt(value, label, current) {
   return `<option value="${esc(value)}" ${String(current) === String(value) ? 'selected' : ''}>${esc(label)}</option>`;
-}
-
-function bufferCell(o) {
-  if (String(o.status || '').trim().toLowerCase() === 'cancelled') return '<span class="badge grey">Cancelled</span>';
-  if (orderIsClosedOrComplete(o)) return '<span class="badge green">Closed</span>';
-  const b = o.live.bufferDays;
-  if (b === null) return '<span class="sub-line">-</span>';
-  if (b < 0) return `<span class="badge red">${b}d</span>`;
-  if (b < (S.d.settings.tight || 3)) return `<span class="badge amber">${b}d</span>`;
-  return `<span class="badge green">${b}d</span>`;
 }
 
 function stageDots(o) {
@@ -2799,6 +2789,10 @@ function orderRow(o) {
   // cap and the all-stages-done rule - the button only shows to holders.
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
+  // Under the customer the book says one thing only: who took the order. The
+  // project itself lives inside the order, where it belongs - the list stays
+  // clean enough to scan at a glance.
+  const takenBy = o.sales_owner || (((S.d.users || []).find((u) => u.sub === o.created_by) || {}).name || '');
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
@@ -2809,13 +2803,12 @@ function orderRow(o) {
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
-      <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
+      ${takenBy ? `<small class="sub-line">taken by ${esc(takenBy)}</small>` : ''}</td>
     <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
-    <td data-label="Confirmed">${fmt(o.conf_date)}</td>
-    <td data-label="Due">${fmt(o.due_date)}</td>
+    <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
+    <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
-    <td class="num" data-label="Buffer days">${bufferCell(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o)
       ? (cap('approve')
