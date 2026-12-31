@@ -19,7 +19,8 @@
  *  4. The tracker side ships with it: `stageAssignRight` honours the tick on
  *     every step, while the picker list stays the step's own department.
  *  5. The sales hand-over is stamped with the order's sales owner, not the
- *     typist, and "With whom" names the people on the order's current step.
+ *     typist, and "With whom" names the current holder - the people on the
+ *     step, or the pool holding an unclaimed one.
  *
  * Throwaway database, its own port, and the process tree stopped at the end.
  */
@@ -221,7 +222,14 @@ try {
   const salesOrder = orderFrom(await state(), salesMade.json.id);
   check(salesOrder?.verif?.sal?.name === 'Tina', 'Sales is credited to Tina though the owner raised the order', JSON.stringify(salesOrder?.verif?.sal || null));
   check(salesOrder?.verif?.sal?.sub === tinaSub, 'and the credit is her account, not the typist\u2019s', JSON.stringify(salesOrder?.verif?.sal || null));
-  check((salesOrder?.live?.head || '') === '', 'and With whom stays nameless while the step is unclaimed', JSON.stringify(salesOrder?.live?.head || null));
+  check(salesOrder?.live?.head === 'Design team', 'and With whom names the pool holding the unclaimed design step', salesOrder?.live?.head);
+  const aprMade = await owner('POST', '/api/orders', {
+    customer: 'Approval Pool Co', conf_date: '2026-12-01', mt: 2, design_ready: 'no', designers: [nehaSub],
+  });
+  const desDone = await owner('POST', `/api/orders/${encodeURIComponent(aprMade.json.id)}/stages/des`, { date: '2026-12-10' });
+  check(desDone.status === 200, 'the drawing is finished and goes to approval', `HTTP ${desDone.status} ${String(desDone.json.message || '').slice(0, 60)}`);
+  const aprOrder = orderFrom(await state(), aprMade.json.id);
+  check(aprOrder.live?.head === 'Design TL', 'and Drawing Approval names the TL pool while it waits', aprOrder.live?.head);
 
   console.log('the tracker ships with the tick');
   const appJs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
