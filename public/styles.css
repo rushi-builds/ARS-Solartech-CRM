@@ -2852,13 +2852,39 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 }
 .order-book tbody tr { background: none; }
 .order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
+/* The book fits the card at every width: fixed columns take their share of
+   the width that is there (the customer column gives up the slack), so the
+   status pills can never push the table off the right edge again. */
+.order-book .table-wrap table { table-layout: fixed; width: 100%; }
+.order-book .table-wrap th:nth-child(1) { width: 2.5%; }
+.order-book .table-wrap th:nth-child(2) { width: 9.5%; }
+.order-book .table-wrap th:nth-child(3) { width: 17%; }
+.order-book .table-wrap th:nth-child(4) { width: 6.5%; }
+.order-book .table-wrap th:nth-child(5) { width: 8%; }
+.order-book .table-wrap th:nth-child(6) { width: 7%; }
+.order-book .table-wrap th:nth-child(7) { width: 11%; }
+.order-book .table-wrap th:nth-child(8) { width: 10%; }
+.order-book .table-wrap th:nth-child(9) { width: 8%; }
+.order-book .table-wrap th:nth-child(10) { width: 8%; }
+.order-book .table-wrap th:nth-child(11) { width: 12.5%; }
+/* Held by, Expected dispatch and Buffer days read down the middle: heading
+   and values centred under each other, whatever the column width. */
+.order-book .table-wrap th:nth-child(7),
+.order-book .table-wrap th:nth-child(8),
+.order-book .table-wrap th:nth-child(9) { text-align: center; }
+.order-book td[data-label="Held by"],
+.order-book td[data-label="Expected dispatch"],
+.order-book td[data-label="Buffer days"] { text-align: center; }
+.order-book .table-wrap td { overflow-wrap: break-word; }
+.order-book td[data-label="Status"] .badge,
+.order-book td[data-label="Status"] .late-production-tag { max-width: 100%; white-space: normal; }
 .order-book tbody tr:last-child td { border-bottom: 0; }
 .order-book tbody tr:nth-child(even) { background: none; }
 .order-book tbody tr:hover { background: var(--hover); }
 .order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
 .order-book .cell-id { gap: 6px; }
 .order-book .ob-order-info { min-width: 0; }
-.order-book .ob-added { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+.order-book .ob-added { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; }
 /* Final approval on the row itself, under the status: the one tap that
    closes a finished order, without opening it first. */
 .order-book .ob-approve { display: inline-flex; margin-top: 6px; white-space: nowrap; }
