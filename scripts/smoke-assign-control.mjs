@@ -215,6 +215,7 @@ try {
   const appJs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
   check(appJs.includes("if (cap('assign_control')) return true;"), 'stageAssignRight honours the override on every step');
   check(appJs.includes("cap('assign_control')\n    ? (S.d.users"), 'the picker offers the whole office to its holder');
+  check(appJs.includes("stagePickHtml(o, m, stageTeam(m), asg, 'Assign to')"), 'and the order tracker draws that picker in Assigned To');
   check(appJs.includes("['assign_control', 'Assign control']"), 'the Access screen labels the tick');
   const planSrc = readFileSync(join(ROOT, 'src', 'plan.ts'), 'utf8');
   check(planSrc.includes("'assign_control'") && planSrc.includes("'hold', 'assign_control', 'approve'"),
