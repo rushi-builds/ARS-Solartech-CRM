@@ -221,6 +221,7 @@ try {
   const salesOrder = orderFrom(await state(), salesMade.json.id);
   check(salesOrder?.verif?.sal?.name === 'Tina', 'Sales is credited to Tina though the owner raised the order', JSON.stringify(salesOrder?.verif?.sal || null));
   check(salesOrder?.verif?.sal?.sub === tinaSub, 'and the credit is her account, not the typist\u2019s', JSON.stringify(salesOrder?.verif?.sal || null));
+  check((salesOrder?.live?.head || '') === '', 'and With whom stays nameless while the step is unclaimed', JSON.stringify(salesOrder?.live?.head || null));
 
   console.log('the tracker ships with the tick');
   const appJs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');
