@@ -1773,16 +1773,14 @@ export function enrich(
     const curIdx = currentStageIndex(a);
     const curKey = curIdx < 7 ? STAGE_KEYS_FOR_INDEX[curIdx] : null;
     const curAsg = curKey ? (asg[o.id] || {})[curKey] : null;
-    // Closed orders have no current step: the holder phrase is who finished
-    // the dispatch (the verif credit), or a plain "Closed" where no credit
-    // was recorded - never the '-' placeholder the closed stage carries as
-    // its department.
-    const closedBy = ((((verif[o.id] || {}).dsp) || {}).name || '').trim();
+    // Closed orders have no current step and nobody holding them: the cell
+    // reads a plain "Closed" - never the '-' placeholder the closed stage
+    // carries as its department, and never a person's name.
     live.head = curKey === 'apr' ? 'Design TL'
       : curAsg && Array.isArray(curAsg.all) && curAsg.all.length
         ? curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ')
         : curKey ? `${live.dept} team`
-        : (closedBy || 'Closed');
+        : 'Closed';
     return {
       ...row,
       a,
