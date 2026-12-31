@@ -132,7 +132,8 @@ console.log('\na row answers the same questions in the same order');
   ok(!!row.querySelector('.oid') && !row.querySelector('.oid.mono'), 'in the table face, not as code');
   ok(!!row.querySelector('.cell-id .dots'), 'with its milestone dots right under it');
   ok(/ECG Solar and Renewables/.test(row.querySelector('.cust').textContent), 'the customer');
-  ok(/Solar Modules Mounting Structure/.test(row.textContent), 'and the project under it');
+  ok(/taken by ketan/.test(row.querySelector('[data-label="Customer"]').textContent), 'and taken-by under the customer, nothing else');
+  ok(!/Solar Modules Mounting Structure/.test(row.querySelector('[data-label="Customer"]').textContent), 'and no project text cluttering the list');
   const mt = row.querySelector('td[data-label="Weight"]');
   ok(!!mt && /12/.test(mt.textContent) && !!mt.querySelector('.unit') && /MT/.test(mt.querySelector('.unit').textContent),
     'the weight with its unit on the same line');

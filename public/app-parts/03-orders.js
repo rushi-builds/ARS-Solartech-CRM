@@ -2789,6 +2789,10 @@ function orderRow(o) {
   // cap and the all-stages-done rule - the button only shows to holders.
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
+  // Under the customer the book says one thing only: who took the order. The
+  // project itself lives inside the order, where it belongs - the list stays
+  // clean enough to scan at a glance.
+  const takenBy = o.sales_owner || (((S.d.users || []).find((u) => u.sub === o.created_by) || {}).name || '');
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
@@ -2799,10 +2803,10 @@ function orderRow(o) {
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
-      <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
+      ${takenBy ? `<small class="sub-line">taken by ${esc(takenBy)}</small>` : ''}</td>
     <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
-    <td data-label="Confirmed">${fmt(o.conf_date)}</td>
-    <td data-label="Due">${fmt(o.due_date)}</td>
+    <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
+    <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
