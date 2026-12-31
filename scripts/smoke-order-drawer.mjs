@@ -426,10 +426,12 @@ console.log('\nassign control reaches the tracker itself');
   render({ assignControl: true });
   window.eval(`(() => {
     S.d.deptPeople = [
-      { sub: 'u1', name: 'Ravi Sharma', dept: 'Sales', account: true, active: true },
-      { sub: 'u2', name: 'Amol Sonar', dept: 'Design', account: true, active: true },
-      { sub: 'u3', name: 'Neha Purchase', dept: 'Procurement', account: true, active: true },
+      { sub: 'u1', name: 'Ravi Sharma', dept: 'Sales', account: true, active: true, can: [] },
+      { sub: 'u2', name: 'Amol Sonar', dept: 'Design', account: true, active: true, can: ['des'] },
+      { sub: 'u3', name: 'Neha Purchase', dept: 'Procurement', account: true, active: true, can: [] },
+      { sub: 'u4', name: 'Tarul TL', dept: 'Design', account: true, active: true, can: ['des', 'apr'] },
     ];
+    S.d.meta.stages.push({ key: 'apr', no: 3, label: 'Drawing Approval', dept: 'Design', actual: 'Drawing approved' });
     openDrawer('A-1', true);
   })()`);
   const heldBox = window.document.createElement('div');
@@ -443,6 +445,10 @@ console.log('\nassign control reaches the tracker itself');
   const nehaPro = heldBox.querySelector('[data-act="assign-toggle"][data-stage="pro"][data-sub="u3"]');
   ok(!!nehaPro && /Neha Purchase/.test(nehaPro.textContent), 'and instead offers its own floor', nehaPro?.textContent.trim());
   ok(!heldBox.querySelector('[data-act="stage-request"]'), 'and nobody is demoted to asking');
+  const tarulApr = heldBox.querySelector('[data-act="assign-toggle"][data-stage="apr"][data-sub="u4"]');
+  ok(!!tarulApr && /Tarul TL/.test(tarulApr.textContent), 'and Drawing Approval offers the TL who carries the apr tick', tarulApr?.textContent.trim());
+  ok(!heldBox.querySelector('[data-act="assign-toggle"][data-stage="apr"][data-sub="u2"]'),
+    'but not every designer on the floor');
 }
 
 if (fails.length) {
