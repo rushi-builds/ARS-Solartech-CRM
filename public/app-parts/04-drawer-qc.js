@@ -1796,9 +1796,11 @@ async function answerWork(el, yes) {
  *   2   Design & BOM      Done         03 Dec      Om, Rushi        05 Dec
  *       (Designer)
  *
- * Every row is the same shape and Project Progress only reports what happened:
+ * Every row is the same shape and Project Progress reports what happened:
  * state, planned/completed dates and assignees. The desk that owns the work
- * carries the controls, so this row never changes a stage.
+ * carries the completion controls; the assignee cell is the one exception -
+ * whoever may assign on a step gets the desk picker here too, so an
+ * exception like Assign control can be made where the order is open.
  */
 /**
  * The two read-only parts inside the Design & BOM stage: TDS & BOM first,
@@ -1849,9 +1851,16 @@ function stageRowHtml(o, m, plan) {
     ? `<span class="date-chip ok">${icon('check')}<span class="date-txt">${esc(fmt(actual))}</span></span>`
     : '<span class="date-none">-</span>';
   const teamNames = onStage.map((p) => p.name || p.sub).filter(Boolean);
-  const asgCell = teamNames.length
-    ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
-    : '<span class="stage-assignee-empty">-</span>';
+  // The picker lives here only for whoever may assign on this step (the desk
+  // picker's own rule, Assign control included) and only while the step is
+  // still open work; everybody else keeps the read-only name stack.
+  const mayAssignHere = !actual && !orderIsClosedOrComplete(o)
+    && stageAssignRight(m, onStage.some((p) => p.sub === S.d.me.sub));
+  const asgCell = mayAssignHere
+    ? stagePickHtml(o, m, stageTeam(m), asg, 'Assign to')
+    : teamNames.length
+      ? `<span class="who-stack${actual ? ' was' : ''}" title="${esc(teamNames.join(', '))}">${whoLines(teamNames)}</span>`
+      : '<span class="stage-assignee-empty">-</span>';
 
   const verdict = (o.apr || {})[m.key] || null;
   const state = stageChip(o, m, actual, onStage, { earlierOpen, isCurrent });

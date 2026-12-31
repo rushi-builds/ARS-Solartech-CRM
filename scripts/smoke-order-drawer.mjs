@@ -35,7 +35,7 @@ const ok = (cond, label, detail) => {
 const render = (opts = {}) => window.eval(`(() => {
   const canDelete = ${opts.canDelete ? 'true' : 'false'};
   const canOrder = ${opts.canOrder === undefined ? (opts.canDelete ? 'true' : 'false') : (opts.canOrder ? 'true' : 'false')};
-  cap = (key) => key === 'order' ? canOrder : key === 'delete' ? canDelete : (canOrder || canDelete);
+  cap = (key) => key === 'assign_control' ? ${opts.assignControl ? 'true' : 'false'} : key === 'order' ? canOrder : key === 'delete' ? canDelete : (canOrder || canDelete);
   S.d = {
     me: { sub: 'u1', name: 'Ravi Sharma', role: 'owner' },
     today: '2026-11-21',
@@ -110,15 +110,18 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!/Photo/.test(drawer.querySelector('.drawer-sec-head .inline').textContent),
     'with no separate Photo button left beside it');
 
-  // Progress carries only the QC summary; inspection actions live on the QC
-  // department desk, not in the order drawer.
+  // Progress carries the QC summary and, for whoever may assign, the assignee
+  // picker; inspection actions live on the QC desk, not in the order drawer.
   const progress = drawer.querySelector('.progress-card');
   ok(![...drawer.querySelectorAll('.drawer-sec-head h3')].some((h) => /QC inspection/i.test(h.textContent)),
     'the drawer has no separate, editable QC inspection card');
   ok(!!progress?.querySelector('.progress-insight'), 'Project Progress starts with its read-only insight strip');
   ok(!!progress?.querySelector('.progress-qc [data-qc-summary="A-1"]'), 'the QC summary is compactly visible above the stages');
-  ok(!progress?.querySelector('button, input, select, .pick, .act-menu, [data-act]'),
-    'Project Progress contains no workflow actions or assignment picker');
+  // The one control Project Progress may carry is the assignee picker itself,
+  // and only inside the Assigned To cell for whoever may assign there.
+  ok(![...progress.querySelectorAll('button, input, select, .act-menu, [data-act]')]
+      .some((el) => !el.closest('.stage-who')),
+    'Project Progress contains no workflow actions beside the assignee picker');
   ok(!/Done by|Completed by/i.test(progress?.textContent || ''), 'Project Progress shows no completion signer name');
 
   // Dispatches, empty
@@ -406,6 +409,26 @@ console.log('\na read-only account gets the conversation, not a composer');
   ok(box.querySelectorAll('.note-row').length === 2 && !!box.querySelector('.note-list'),
     'the conversation itself is still there to read',
     String(box.querySelectorAll('.note-row').length));
+}
+
+console.log('\nassign control reaches the tracker itself');
+{
+  // No tick, no floor right: the Assigned To cell stays the read-only stack.
+  const plainBox = window.document.createElement('div');
+  plainBox.innerHTML = render({}).html;
+  ok(!plainBox.querySelector('.stage-row .pick'), 'without the right, the tracker draws no picker');
+  ok(!!plainBox.querySelector('.stage-row .stage-assignee-empty, .stage-row .who-stack'),
+    'and the cell still says who works the step, or that nobody does');
+
+  // With Assign control the tracker draws the desk picker, and its list is
+  // the whole office - Amol is Design, the Procurement step is not his floor.
+  const heldBox = window.document.createElement('div');
+  heldBox.innerHTML = render({ assignControl: true }).html;
+  const pickers = heldBox.querySelectorAll('.stage-row .stage-who .pick');
+  ok(pickers.length >= 1, 'with Assign control the tracker draws the picker', String(pickers.length));
+  const amol = heldBox.querySelector('[data-act="assign-toggle"][data-sub="u2"]');
+  ok(!!amol && /Amol Sonar/.test(amol.textContent), 'and a cross-floor name is on it to pick', amol?.textContent.trim());
+  ok(!heldBox.querySelector('[data-act="stage-request"]'), 'and nobody is demoted to asking');
 }
 
 if (fails.length) {
