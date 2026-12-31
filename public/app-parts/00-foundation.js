@@ -95,6 +95,18 @@ function orderMt(v) {
   const x = Number(v);
   return Number.isFinite(x) ? String(x) : '-';
 }
+// Weight the way the shop says it: under a tonne it reads in kilos ("250 kg"),
+// at a tonne and over in tonnes ("1.2 MT"). Pair for the order book's Weight
+// column, so the unit under the number always matches the number above it.
+function weightValue(v) {
+  const x = Number(v);
+  if (!Number.isFinite(x)) return '-';
+  return x > 0 && x < 1 ? String(Number((x * 1000).toFixed(1))) : String(x);
+}
+function weightUnit(v) {
+  const x = Number(v);
+  return Number.isFinite(x) && x > 0 && x < 1 ? 'kg' : 'MT';
+}
 /** Millimetre-accurate: a cut length is written 1.600, not 1.6. */
 function n3(v) {
   const x = Number(v);

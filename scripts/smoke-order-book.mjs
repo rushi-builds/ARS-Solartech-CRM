@@ -118,7 +118,7 @@ console.log('\nthe head says the book, the count and the three figures');
 console.log('\nthe sheet has the mock columns, in the mock order');
 {
   const heads = [...d.querySelectorAll('.order-book thead th')].map((t) => t.textContent.trim()).filter(Boolean);
-  ok(heads.join(' | ') === 'Order | Customer / project | MT | Confirmed | Due | With whom | Forecast dispatch | Buffer | Progress | Status',
+  ok(heads.join(' | ') === 'Order | Customer / project | Weight | Confirmed date | Due date | Held by | Expected dispatch | Days to spare | Progress | Status',
     'columns in the shop order, without an extra date column', heads.join(' | '));
   ok(!!d.querySelector('.order-book thead th.pick input'), 'the pick-all box leads');
   ok(/\.order-book \.table-wrap th \{[^}]*text-transform: uppercase/.test(css), 'the head is small caps');
@@ -133,7 +133,7 @@ console.log('\na row answers the same questions in the same order');
   ok(!!row.querySelector('.cell-id .dots'), 'with its milestone dots right under it');
   ok(/ECG Solar and Renewables/.test(row.querySelector('.cust').textContent), 'the customer');
   ok(/Solar Modules Mounting Structure/.test(row.textContent), 'and the project under it');
-  const mt = row.querySelector('td[data-label="MT"]');
+  const mt = row.querySelector('td[data-label="Weight"]');
   ok(!!mt && /12/.test(mt.textContent) && !!mt.querySelector('.unit') && /MT/.test(mt.querySelector('.unit').textContent),
     'the weight with its unit on the same line');
   ok(row.querySelector('[data-label="Order"] .ob-added').textContent.trim() === 'Added 02/Dec/2026', 'CRM creation date is labelled below the order number');
@@ -324,6 +324,16 @@ console.log('\nWith whom reads the TL pool even on a stale snapshot head');
   const cell = stall.querySelector('td[data-label="With whom"]');
   ok(!!cell && /Design TL/.test(cell.textContent), 'Drawing Approval reads Design TL, not a stale snapshot name', cell ? cell.textContent.trim() : '');
   ok(!!cell && !/Om Tale/.test(cell.textContent), 'and the stale names are gone');
+}
+
+console.log('\nweight reads in kilos under a tonne');
+{
+  window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-10', mt: 0.25 })) + "]");
+  const wbox = window.document.createElement('div');
+  wbox.innerHTML = window.eval('viewOrders()');
+  const wcell = wbox.querySelector('td[data-label="Weight"]');
+  ok(!!wcell && /250/.test(wcell.textContent) && /kg/.test((wcell.querySelector('.unit') || {}).textContent || ''),
+    'a quarter-tonne order reads 250 with kg under it', wcell ? wcell.textContent.trim() : '');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

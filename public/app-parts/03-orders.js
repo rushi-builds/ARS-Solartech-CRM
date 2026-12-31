@@ -2610,8 +2610,8 @@ function viewOrders() {
       <table class="rows-as-cards">
         <thead><tr>
           <th class="pick"><input type="checkbox" id="pickAll" ${rows.length && rows.every((o) => S.picked.has(o.id)) ? 'checked' : ''} title="Select all shown" /></th>
-          <th>Order</th><th>Customer / project</th><th class="num">MT</th><th>Confirmed</th><th>Due</th>
-          <th>With whom</th><th>Forecast dispatch</th><th class="num">Buffer</th><th>Progress</th><th>Status</th>
+          <th>Order</th><th>Customer / project</th><th class="num">Weight</th><th>Confirmed date</th><th>Due date</th>
+          <th>Held by</th><th>Expected dispatch</th><th class="num">Days to spare</th><th>Progress</th><th>Status</th>
         </tr></thead>
         <tbody>
           ${rows.length ? rows.map(orderRow).join('') : `<tr><td colspan="11" class="empty">${esc(emptyMsg)}${
@@ -2810,7 +2810,7 @@ function orderRow(o) {
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       <small class="sub-line">${esc(o.project || '')}${o.sales_owner ? (o.project ? ' · ' : '') + 'taken by ' + esc(o.sales_owner) : ''}</small></td>
-    <td class="num" data-label="MT">${orderMt(o.mt)}<small class="unit">MT</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
     <td data-label="Confirmed">${fmt(o.conf_date)}</td>
     <td data-label="Due">${fmt(o.due_date)}</td>
     <td data-label="With whom"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || o.live.dept))}</small></td>

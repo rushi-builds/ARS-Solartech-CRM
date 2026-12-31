@@ -2847,7 +2847,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap th {
   font-size: 9.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
   color: var(--text-3); padding: 11px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
-  white-space: nowrap;
+  /* Headers wrap instead of widening the table: the book fits the screen
+     width at every size, no sideways scroll. */
 }
 .order-book tbody tr { background: none; }
 .order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
