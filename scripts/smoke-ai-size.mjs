@@ -82,6 +82,26 @@ try {
   ok(r.status === 502 && !/org_|413|500|\{/.test(r.body.message), 'the provider\'s raw error never reaches the chat box', r.body.message);
   force = [{ status: 200, text: '' }]; r = await chat('kitne orders late hai');
   ok(r.status === 502 && /Ask once more/.test(r.body.message), 'an empty answer is not shown as silence');
+
+  // ---- the assistant enters an order through the Orders route, and asks for what is missing
+  const act = async (a, params) => { const r = await fetch(base + '/api/ai/act', { method: 'POST', headers, body: JSON.stringify({ act: a, desc: a, params }) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const said = (r) => String(r.body.message || r.body.error || '');
+  const orderIds = async () => (((await (await fetch(base + '/api/bootstrap', { headers })).json()).orders) || []).map((x) => x.id);
+  let o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd' });
+  ok(o1.status >= 400 && /structure type/.test(said(o1)) && /size/.test(said(o1)) && /due date/.test(said(o1)), 'an order with only a customer is refused, and the answer lists everything missing at once', said(o1));
+  o1 = await act('create_order', { structure_type: 'Ground mount', kwp: 500, due_date: '2099-03-01' });
+  ok(o1.status >= 400 && /the customer/.test(said(o1)), 'and so is one with no customer', said(o1));
+  o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd', structure_type: 'Ground mount', kwp: 500, mt: 20, due_date: 'tomorrow' });
+  ok(o1.status >= 400 && /due date/.test(said(o1)), 'a due date that is not a date is not accepted', said(o1));
+  o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd', project: 'Solapur park', structure_type: 'Ground mount', kwp: 500, mt: 20, due_date: '2099-03-01' });
+  const id1 = o1.body.id;
+  ok(o1.status === 200 && o1.body.ok && id1 && (await orderIds()).includes(id1), 'with everything it is entered through the Orders route', JSON.stringify(o1.body));
+  o1 = await act('create_order', { customer: 'Quick Co', incomplete_ok: true });
+  ok(o1.status === 200 && o1.body.ok, 'someone who says add it anyway can enter it with what there is', JSON.stringify(o1.body));
+  o1 = await act('create_order', { id: id1, customer: 'Test Structures Pvt Ltd', structure_type: 'RCC', mt: 4, due_date: '2099-03-01' });
+  ok(o1.status >= 400 && /already exists/.test(said(o1)), 'an order number that is taken is refused', said(o1));
+  o1 = await act('create_order', { customer: 'Ghost Co', structure_type: 'RCC', mt: 4, due_date: '2099-03-01', design_ready: 'yes' });
+  ok(o1.status >= 400 && /designer/i.test(said(o1)), 'the Orders route own rule applies: design marked done needs a designer named', said(o1));
 } catch (e) { console.error('  FAIL', e.stack || e); bad++; }
 console.log(bad ? `\n${bad} failed` : '\nall checks passed');
 cleanup(); process.exit(bad ? 1 : 0);

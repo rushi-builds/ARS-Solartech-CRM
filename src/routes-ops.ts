@@ -33,6 +33,37 @@ import { ROLES, forClient, roleValue, snapshot } from './snapshot';
 import { aiNoticeIdeas, aiReady } from './wording';
 import type { AiEnv } from './wording';
 import { deleteDispatch } from './db';
+/** Run one step through the SAME route the screen calls, with the person's own session: the same permission, the same validation,
+ * the same follow-ups (hand-over to Sales, the owner, the design team told). The assistant is never a way round the screen. */
+async function viaRoute(app: Hono<Ctx>, c: any, method: string, path: string, payload: unknown) {
+  const url = new URL(c.req.url);
+  url.pathname = path;
+  url.search = '';
+  const headers = new Headers(c.req.raw.headers);
+  headers.set('content-type', 'application/json');
+  headers.delete('content-length');
+  let ctx: any;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  const res = await app.fetch(new Request(url.toString(), { method, headers, body: JSON.stringify(payload) }), c.env, ctx);
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(String(data.message || data.error || `Request failed (${res.status})`));
+  return data;
+}
+
+const AI_ORDER_FIELDS = ['id', 'customer', 'project', 'structure_type', 'kwp', 'mt', 'po_date', 'conf_date', 'due_date', 'priority',
+  'sales_owner', 'remarks', 'design_ready'];
+
+/** What an order must have before the shop can plan it. The Orders form asks only for the customer; the assistant asks for the
+ * rest too, once and all together, and enters it as it is when the person says so. */
+function aiOrderMissing(p: any): string[] {
+  const need: string[] = [];
+  if (!String(p.customer ?? '').trim()) need.push('the customer');
+  if (!String(p.structure_type ?? '').trim()) need.push('the structure type');
+  if (!(Number(p.kwp) > 0 || Number(p.mt) > 0)) need.push('the size (kWp or MT)');
+  if (!validDate(p.due_date)) need.push('the due date');
+  return need;
+}
+
 export function registerDeptDispatchRoutes(app: Hono<Ctx>) {
 // ---------------------------------------------------------------- department people
 app.post('/api/dept-people', async (c) => {
@@ -341,8 +372,11 @@ app.post('/api/ai/chat', async (c) => {
     '{"act":"<action>","desc":"<one short human line saying what you are doing>","params":{...}} ' +
     'or {"actions":[{...},{...}]} when it genuinely takes more than one step. ' +
     'ACTIONS: open->{order_id}; goto->{page} (dashboard|orders|customers|dispatch|reports|users|settings|activity|planning|mail); ' +
-    'create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks,design_ready,designers:[sub]}; ' +
+    'create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks,design_ready,designers:[sub],incomplete_ok}; ' +
     'update_order->{id plus the fields to change}; delete_order->{id}; ' +
+    'ADDING AN ORDER: it needs the customer, the structure type, the size (kWp or MT) and the due date. If anything is missing, ask for ALL of it in ONE short message and do not act yet; ' +
+    'if the person says to add it anyway, add it with incomplete_ok true. design_ready yes needs the designer named in designers. Never invent a number or a date; ' +
+    '"kal" is tomorrow and "parso" the day after, counted from today in the snapshot. ' +
     'set_stage->{id,stage,date} (date null reopens the stage); assign_stage->{id,stage,subs:[sub]}; ' +
     'request_stage->{id,stage,subs:[sub],kind:"assign"|"transfer"}; ' +
     'create_customer->{name,contact,phone,email,gstin,city,state,pincode,address,notes}; update_customer->{id plus fields}; ' +
@@ -530,23 +564,23 @@ app.post('/api/ai/act', async (c) => {
     switch (act) {
       case 'create_order': {
         if (!caps.order) throw new Error('You cannot create orders');
-        const id = str(p.id, 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
-        const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
-        if (exists) return { ok: false, id };
-        await saveOrder(c.env.DB, id, { ...p, status: str(p.status) || 'open' }, me.sub, true);
-        // Designers named at intake are put on the Design step, exactly like the
-        // form's chips - a name or a sub, resolved to the account.
-        const named = Array.isArray(p.designers)
-          ? p.designers
-          : (typeof p.designers === 'string' ? String(p.designers).split(/[,;]/) : []);
-        const seeded: StageAssignee[] = [];
+        const need = aiOrderMissing(p);
+        if (need.length && p.incomplete_ok !== true) {
+          const have = AI_ORDER_FIELDS.filter((k) => String(p[k] ?? '').trim() !== '').map((k) => `${k} ${String(p[k]).slice(0, 40)}`).join(', ') || 'nothing yet';
+          throw new Error(`To enter this order I still need ${need.join(', ')}. I have: ${have}. (Say "add it anyway" to enter it with what we have.)`);
+        }
+        const body: Record<string, unknown> = {};
+        for (const k of AI_ORDER_FIELDS) if (p[k] !== undefined && p[k] !== null && String(p[k]).trim() !== '') body[k] = p[k];
+        // Designers named at intake: a name or a sub, resolved to the account, exactly like the form's chips.
+        const named = Array.isArray(p.designers) ? p.designers : (typeof p.designers === 'string' ? String(p.designers).split(/[,;]/) : []);
+        const subs: string[] = [];
         for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8) as string[]) {
           const target = await resolveUserRef(c.env.DB, ref);
-          if (isEligibleStageAssignee(target, 'des')) seeded.push({ sub: target!.sub, name: target!.name || target!.email || null });
+          if (isEligibleStageAssignee(target, 'des')) subs.push(target!.sub);
         }
-        if (seeded.length) await assignStage(c.env.DB, id, 'des', seeded, me.sub);
-        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'create', desc || `AI created order ${id}`);
-        return { ok: true, id };
+        if (subs.length) body.designers = subs;
+        const out = await viaRoute(app, c, 'POST', '/api/orders', body);
+        return { ok: true, id: out.id };
       }
       case 'update_order': {
         if (!caps.order) throw new Error('You cannot update orders');
