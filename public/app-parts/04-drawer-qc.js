@@ -1559,6 +1559,11 @@ function stageTeam(m) {
     // stage permission granted to somebody elsewhere.
     const works = deptListOf(p).some((d) => foldDeptUi(d) === foldDeptUi(m.dept));
     if (!works || seen.has(p.sub)) return false;
+    // Drawing Approval is the TLs' queue, not the whole floor's: only account
+    // holders carrying the apr tick are offered for it - the same people the
+    // approval mail goes to (tellApprovers). Every other step still offers
+    // the department's whole floor. `can` rides on deptPeople already.
+    if (m.key === 'apr' && !(Array.isArray(p.can) && p.can.includes('apr'))) return false;
     seen.add(p.sub);
     return true;
   });
