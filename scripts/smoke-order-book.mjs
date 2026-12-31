@@ -316,5 +316,15 @@ console.log('\nsorting uses CRM creation time and respects existing filters');
   host.remove();
 }
 
+console.log('\nWith whom reads the TL pool even on a stale snapshot head');
+{
+  window.eval("S.q = ''; S.status = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-9', live: { rag: 'AMBER', stage: 'Drawing Approval', dept: 'Design', stageNo: 2, progress: 25, daysLeft: -1, bufferDays: 6, forecastDispatch: '2027-01-05', plan: {}, head: 'Om Tale \u00b7 Pooja Jadhav' } })) + "]");
+  const stall = window.document.createElement('div');
+  stall.innerHTML = window.eval('viewOrders()');
+  const cell = stall.querySelector('td[data-label="With whom"]');
+  ok(!!cell && /Design TL/.test(cell.textContent), 'Drawing Approval reads Design TL, not a stale snapshot name', cell ? cell.textContent.trim() : '');
+  ok(!!cell && !/Om Tale/.test(cell.textContent), 'and the stale names are gone');
+}
+
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
 process.exit(bad ? 1 : 0);
