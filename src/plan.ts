@@ -1739,7 +1739,7 @@ export function currentStageIndex(a: Actuals): number {
   return 7;
 }
 
-const STAGE_KEYS_FOR_INDEX: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
+export const STAGE_KEYS_FOR_INDEX: StageKey[] = ['sal', 'des', 'apr', 'mat', 'pf', 'qc', 'dsp'];
 /** The stage number each pending-step key maps to - read once, not per order. */
 const STAGE_NO_FOR_INDEX: number[] = STAGE_KEYS_FOR_INDEX.map(
   (key) => (STAGE_META.find((m) => m.key === key) as { no: number }).no,
