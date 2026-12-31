@@ -230,6 +230,10 @@ try {
   check(desDone.status === 200, 'the drawing is finished and goes to approval', `HTTP ${desDone.status} ${String(desDone.json.message || '').slice(0, 60)}`);
   const aprOrder = orderFrom(await state(), aprMade.json.id);
   check(aprOrder.live?.head === 'Design TL', 'and Drawing Approval names the TL pool while it waits', aprOrder.live?.head);
+  const aprAssign = await assign('owner', aprMade.json.id, 'apr', [nehaSub]);
+  check(aprAssign.status === 200, 'a name can still be put on Drawing Approval itself', `HTTP ${aprAssign.status}`);
+  const aprOrder2 = orderFrom(await state(), aprMade.json.id);
+  check(aprOrder2.live?.head === 'Design TL', 'and With whom still reads the TL pool, not the name put on it', aprOrder2.live?.head);
 
   console.log('the tracker ships with the tick');
   const appJs = readFileSync(join(ROOT, 'public', 'app.js'), 'utf8');

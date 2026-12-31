@@ -1764,17 +1764,20 @@ export function enrich(
     // "With whom" says who the order is stuck with right now, in one short
     // phrase: the people on the current step when it has somebody; when the
     // step is unclaimed, the floor holding it as a pool - "Design team" for
-    // open design work, "Design TL" for the approval queue, "<dept> team"
-    // everywhere else. Roster heads used to stand in for unclaimed steps,
-    // which put other people's names on orders they had nothing to do with.
+    // open design work, "<dept> team" everywhere else. Roster heads used to
+    // stand in for unclaimed steps, which put other people's names on orders
+    // they had nothing to do with. Drawing Approval is always the TL pool:
+    // it is a queue, not assigned work, so even names somebody put on the
+    // step itself do not replace the pool reading here (they still show in
+    // the tracker, where assignments belong).
     const curIdx = currentStageIndex(a);
     const curKey = curIdx < 7 ? STAGE_KEYS_FOR_INDEX[curIdx] : null;
     const curAsg = curKey ? (asg[o.id] || {})[curKey] : null;
-    live.head = curAsg && Array.isArray(curAsg.all) && curAsg.all.length
-      ? curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ')
-      : curKey === 'apr' ? 'Design TL'
-      : curKey ? `${live.dept} team`
-      : '';
+    live.head = curKey === 'apr' ? 'Design TL'
+      : curAsg && Array.isArray(curAsg.all) && curAsg.all.length
+        ? curAsg.all.map((p) => p.name || p.sub).filter(Boolean).join(' · ')
+        : curKey ? `${live.dept} team`
+        : '';
     return {
       ...row,
       a,
