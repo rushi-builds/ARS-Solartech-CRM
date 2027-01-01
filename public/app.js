@@ -16512,14 +16512,12 @@ function editPersonModal(u) {
   S.avaHueDraft = (u.ava_hue === null || u.ava_hue === undefined || u.ava_hue === '') ? null : Number(u.ava_hue);
   S.avaColorDraft = avaColorOf(u);
 
-  // The face band at the top of the card: the preview face, the photo
-  // buttons (your own face only - an admin editing somebody else does not
-  // change their picture here), and the colour picker entry beside them.
-  const photoActs = isMe
-    ? `<div class="photo-acts">
-        <button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove photo</button>
-      </div>
-      <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
+  // The face band at the top of the card: the preview face with the camera
+  // badge and the small Remove link under it (your own face only - an admin
+  // editing somebody else does not change their picture here), and the
+  // colour picker entry beside them.
+  const photoInput = isMe
+    ? `<input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
 
   // Card accent: a few quick colours, then the rainbow + - the way into the
@@ -16529,11 +16527,14 @@ function editPersonModal(u) {
   // ("Auto" in the label); the picker's Auto button is the way back.
   const accentPresets = ['#E8912D', '#222222', '#17B978', '#D64550'];
   const faceBand = `<div class="ep-face">
-      <div class="ep-ava-wrap">
-        <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-        ${isMe ? `<button type="button" class="ep-cam" data-act="pick-photo" aria-label="Upload photo" title="Upload photo">${icon('camera')}</button>` : ''}
+      <div class="ep-selfcol">
+        <div class="ep-ava-wrap">
+          <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+          ${isMe ? `<button type="button" class="ep-cam" data-act="pick-photo" aria-label="Upload photo" title="Upload photo">${icon('camera')}</button>` : ''}
+        </div>
+        ${isMe ? `<button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove photo</button>` : ''}
       </div>
-      ${photoActs}
+      ${photoInput}
       ${isMe ? '<div class="ep-div" aria-hidden="true"></div>' : ''}
       <div class="ava-pick ep-accent"><span class="ep-label">Card accent</span>
         <div class="ava-nowrow ep-accent-row">
