@@ -1037,6 +1037,7 @@ const ICONS = {
   arrowRight: '<path d="M4 12h14.5"/><path d="M12.8 6.3L19 12l-6.2 5.7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.2v5"/><path d="M12 7.9h.01"/>',
   lock: '<rect x="4.5" y="10.4" width="15" height="10.1" rx="2.4"/><path d="M8.3 10.4V7.6a3.7 3.7 0 0 1 7.4 0v2.8"/>',
+  portfolio: '<path d="M3 6.5a2 2 0 0 1 2-2h3.8l2 2.4h8.2a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="8.4" cy="11.4" r="1.9"/><path d="M6 16.2c.5-1.3 1.4-2 2.4-2s1.9.7 2.4 2"/><path d="M15 10.9h3.7M13.8 13.7h4.8M13.8 16.5h4.8"/>',
 };
 ICONS.pencil = '<path d="M16.9 3.1a2.2 2.2 0 0 1 3.1 3.1L8 18.2 4 19.5l1.3-4z"/><path d="M14.6 5.4l3.1 3.1"/>';
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
@@ -1054,6 +1055,10 @@ const BRANDS = {
   instagram: '<defs><linearGradient id="profIgG" x1="12" y1="22" x2="12" y2="2" gradientUnits="userSpaceOnUse"><stop stop-color="#F58529"/><stop offset=".45" stop-color="#DD2A7B"/><stop offset="1" stop-color="#8134AF"/></linearGradient></defs><rect x="2.7" y="2.7" width="18.6" height="18.6" rx="5.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="12" cy="12" r="4.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="17.5" cy="6.6" r="1.35" fill="url(#profIgG)"/>',
   linkedin: '<rect x="2.5" y="2.5" width="19" height="19" rx="3.6" fill="#0A66C2"/><g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><path d="M8.1 10.5v6.4"/><path d="M8.1 7.4v.1"/><path d="M12.2 16.9v-3.9a2.3 2.3 0 0 1 4.6 0v3.9"/><path d="M12.2 10.5v6.4"/></g>',
   mail: '<rect x="2" y="4.6" width="20" height="14.8" rx="2.6" fill="#1B2A4A"/><path d="M3.5 6.7 12 12.6l8.5-5.9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  // Gmail's five-colour M - the mark the work-email field and the card's
+  // mail links wear, since that is the inbox they open. Inline like the
+  // others: sharp at any size, and no request leaving the page for it.
+  gmail: '<path fill="#EA4335" d="M3 19V5l9 7.5L21 5v14h-3.5v-8.5L12 15.5 6.5 10.5V19H3z"/><path fill="#C5221F" d="M3 5l3.8 3.2L3 10.4V5z"/><path fill="#FBBC04" d="M21 5l-3.8 3.2L21 10.4V5z"/><path fill="#4285F4" d="M3 10.4l3.5 3.2V19H3v-8.6z"/><path fill="#34A853" d="M21 10.4l-3.5 3.2V19H21v-8.6z"/>',
 };
 const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${BRANDS[name] || ''}</svg>`;
 
@@ -15844,7 +15849,7 @@ function personLinks(u) {
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${brandIcon('mail')}</a>`);
+      aria-label="Email ${esc(u.name || '')}">${brandIcon('gmail')}</a>`);
   }
   if (u.custom_url) {
     const href = asLink(u.custom_url, (h) => `https://${h}`);
@@ -16553,11 +16558,12 @@ function editPersonModal(u) {
         <label class="field"><span>LinkedIn</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('linkedin')}</span><input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or profile URL" /></span></label>
         <label class="field"><span>Microsoft Teams</span>
-          <span class="ep-input-wrap"><span class="ep-field-ico">${icon('mail')}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('gmail')}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
         <label class="field"><span>Instagram</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('instagram')}</span><input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or profile URL" /></span></label>
         <div class="field ep-custom"><span>Custom link</span>
           <div class="ep-custom-row">
+            <span class="ep-field-ico">${icon('portfolio')}</span>
             <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio" aria-label="Custom link label" />
             <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" aria-label="Custom link address" />
           </div></div>
@@ -16620,7 +16626,7 @@ function departmentContactModal(p) {
   ];
   const links = [];
   if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${brandIcon('whatsapp')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${brandIcon('mail')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${brandIcon('gmail')}</a>`);
   const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',
