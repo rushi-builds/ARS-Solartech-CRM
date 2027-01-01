@@ -164,7 +164,7 @@ console.log('\nthe drawer is one shape, repeated');
   ok(!!late, 'an order whose production slipped says so in the header');
   ok(late && /Production late/.test(late.textContent), 'in those words');
   ok(late && /11d/.test(late.textContent), 'with the number of days, not just a colour');
-  ok(late && /2026-11-10/.test(late.getAttribute('title')), 'and the date it was due in the tooltip');
+  ok(late && /10 Nov 26/.test(late.getAttribute('title')), 'and the date it was due in the tooltip');
   // A <tr> has to be parsed inside a table or the browser drops the cells.
   const rowBox = window.document.createElement('table');
   rowBox.innerHTML = '<tbody>' + row + '</tbody>';
