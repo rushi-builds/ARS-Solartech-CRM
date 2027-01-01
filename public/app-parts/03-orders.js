@@ -2058,17 +2058,33 @@ function holPromptCandidate() {
   const first = soon[0];
   if (!first) return null;
   const days = daysBetween(today, first.date);
-  return days !== null && days <= 45 ? { date: first.date, name: String(first.name || first.date), days } : null;
+  return days !== null && days <= 1 ? { date: first.date, name: String(first.name || first.date), days } : null;
 }
 function holidayPromptHtml() {
   maybeFetchHolPrompt();
   const h = holPromptCandidate();
   if (!h) return '';
-  return `<div class="card hol-prompt">
-    <span class="hol-prompt-txt"><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)} \u2014 ${h.days === 0 ? 'aaj hai' : `${h.days} din baad hai`} \u2014 holiday add karein?</span>
-    <button class="btn small primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Add holiday</button>
-    <button class="btn small ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Hide</button>
-  </div>`;
+  return `<div class="hol-modal-backdrop"><div class="hol-modal" role="dialog" aria-modal="true">
+    <div class="hol-modal-icon">${icon('calendar')}</div>
+    <h3>${h.days === 0 ? 'Aaj chhutti hai' : 'Kal chhutti hai'}</h3>
+    <p class="hol-modal-date">${esc(fmt(h.date))}</p>
+    <p class="hol-modal-name">${esc(h.name)}</p>
+    <p class="hol-modal-note">Holiday add karein? Add hote hi saare plans is din ko skip kar denge \u2014 planned dates, forecast aur buffer apne aap adjust ho jayenge. Ek baar add hua, to sabke liye ho jayega.</p>
+    <div class="hol-modal-actions">
+      <button class="btn ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Decline</button>
+      <button class="btn primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Approve \u2014 add holiday</button>
+    </div>
+  </div></div>`;
+}
+/** Live tick-count on the sync preview's Add button and its count line. */
+function holSyncRefresh() {
+  const box = $('#holSyncPreview');
+  if (!box) return;
+  const n = box.querySelectorAll('[data-hol-pick]:checked').length;
+  const count = box.querySelector('#holSyncCount');
+  if (count) count.textContent = `${n} selected`;
+  const btn = box.querySelector('[data-act="hol-sync-add"]');
+  if (btn) btn.textContent = `Add selected (${n})`;
 }
 let holFetchBusy = false;
 function maybeFetchHolPrompt() {
@@ -2085,7 +2101,7 @@ function maybeFetchHolPrompt() {
       const byDate = new Map();
       for (const r of results) {
         for (const h of (r && r.holidays) || []) {
-          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date) });
+          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date), scope: h.scope || 'India' });
         }
       }
       const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
