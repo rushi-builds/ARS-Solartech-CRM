@@ -103,6 +103,39 @@ try {
   ok(!/9820011111|9820022222/.test(seen), 'no phone number is handed to the model');
   seen = await told('kitne orders late hai');
   ok(/enquiries \(whole book\): total=3/.test(seen) && !/\nenquiries \(\d+ of/.test(seen), 'the totals ride along on any question, the rows only when asked');
+
+  // ---- the assistant does Sales work through the same routes the Sales page uses
+  const act = async (a, params) => { const r = await fetch(base + '/api/ai/act', { method: 'POST', headers, body: JSON.stringify({ act: a, desc: a, params }) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const said = (r) => String(r.body.message || r.body.error || '');   // the act route answers an error in `error`
+  const rowsNow = async () => { const j = await (await fetch(base + '/api/leads', { headers })).json(); return j.rows || j.leads || []; };
+  let a1 = await act('create_enquiry', { prospect: 'Shree Solar EPC' });
+  ok(a1.status >= 400 && /phone/.test(said(a1)), 'an enquiry with no phone is refused, and the answer says what is missing', said(a1));
+  a1 = await act('create_enquiry', { phone: '9820044444' });
+  ok(a1.status >= 400 && /company or customer name/.test(said(a1)), 'and so is one with no name', said(a1));
+  a1 = await act('create_enquiry', { prospect: 'Shree Solar EPC', no_phone: true, city: 'Pune' });
+  ok(a1.status === 200 && a1.body.ok, 'someone who says there is no phone can add it without one', JSON.stringify(a1.body));
+  a1 = await act('create_enquiry', { prospect: 'Shree Solar Dealers', phone: '+91 98200 44444', city: 'Pune', kwp: 250, structure_type: 'Ground mount' });
+  ok(a1.status === 200 && /^LD-/.test(String(a1.body.id)), 'with a phone it is added through the Sales route', JSON.stringify(a1.body));
+  let row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(row && String(row.phone) === '9820044444' && Number(row.kwp) === 250, 'and the phone is stored as ten digits', JSON.stringify(row || {}).slice(0, 200));
+  a1 = await act('follow_up_enquiry', { ref: 'Shree Solar Dealers', note: 'Called, wants a quote', next_on: '2099-01-05' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && String(row.follow_up_on).slice(0, 10) === '2099-01-05', 'a call is logged with the next call date', JSON.stringify(a1.body));
+  a1 = await act('update_enquiry', { ref: row.no, priority: 'High' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && /high/i.test(String(row.priority)), 'a field is changed by its LD number', JSON.stringify(a1.body));
+  a1 = await act('move_enquiry', { ref: 'Shree Solar Dealers', to: 'contacted' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && row.stage === 'contacted', 'it moves to the next stage', JSON.stringify(a1.body));
+  a1 = await act('move_enquiry', { ref: 'Shree Solar Dealers', to: 'lost' });
+  ok(a1.status >= 400, 'a lost enquiry without a reason is refused by the same rule the screen has', said(a1));
+  a1 = await act('follow_up_enquiry', { ref: 'Shree Solar', note: 'x' });
+  ok(a1.status >= 400 && /More than one enquiry/.test(said(a1)), 'two enquiries with the same name is a question, not a guess', said(a1));
+  a1 = await act('move_enquiry', { ref: 'Nobody Ltd', to: 'contacted' });
+  ok(a1.status >= 400 && /No enquiry matches/.test(said(a1)), 'an unknown company is said to be unknown', said(a1));
+  seen = await told('aaj kisne kitne enquiry add kiye');
+  ok(/added today: [^\n]*enquiries 5 \(/.test(seen), 'who added how many enquiries today is in what the assistant sees', (seen.match(/added today[^\n]*/) || ['none'])[0]);
+  ok(/\nadded \(\d+ of \d+\)/.test(seen), 'with the fortnight as a list when the question is about who added');
 } catch (e) { console.error('  FAIL', e.stack || e); bad++; }
 console.log(bad ? `\n${bad} failed` : '\nall checks passed');
 cleanup(); process.exit(bad ? 1 : 0);

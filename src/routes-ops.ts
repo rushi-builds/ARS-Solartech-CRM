@@ -325,6 +325,7 @@ app.post('/api/ai/chat', async (c) => {
         on: e.entity_id || e.entity,
       })),
       leads: await aiLeadFacts(c, today),
+      added: await aiAddedFacts(c, me, fullTrail),
     };
   } catch (e) {
     console.error('assistant facts failed', e);
@@ -379,6 +380,10 @@ app.post('/api/ai/chat', async (c) => {
     'what and when, searchable by person, day and phrase); Users & roles (accounts, roles, departments, ' +
     'access requests); Settings (mail, AI, the access matrix by department); Sales & CRM (every enquiry, today\'s call list, ' +
     'the pipeline and win rate; an enquiry can become a quotation, and a quotation an order); Quotations (each offer, and the order it became). ' +
+    'ADDING AN ENQUIRY: it needs the company name and a phone number, because the team must be able to call back. If either is missing, ask for BOTH missing things in ONE short message and do not act yet; ' +
+    'if the person says there is no phone, add it with no_phone true. Take everything else from what they said (city, kWp, MT, structure, coating, follow-up) and never invent a number. ' +
+    '"kal" is tomorrow and "parso" the day after, counted from today in the snapshot. If an enquiry is named by company and several match, ask which one. ' +
+    'WHO ADDED WHAT: the line "added today" and the "added" list count what each person created, per day; use them for "who added how many orders / enquiries today". ' +
     'ENQUIRIES: the line "enquiries (whole book)" in the snapshot holds the live totals - use it for how many, how much and what is overdue; ' +
     'the enquiries list shows the rows for the company asked about. Never say the book has no enquiry data unless the snapshot says this account cannot see it. ' +
     'HOW WORK FLOWS: Sales handover (sal) -> Design (des) -> Drawing approval (apr) -> Materials (mat) -> ' +
@@ -407,6 +412,10 @@ app.post('/api/ai/chat', async (c) => {
     'request_stage->{id,stage,subs:[sub],kind:"assign"|"transfer"}; ' +
     'create_customer->{name,contact,phone,email,gstin,city,state,pincode,address,notes}; update_customer->{id plus fields}; ' +
     'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}; ' +
+    'create_enquiry->{prospect,contact,phone,whatsapp,email,city,site,project,kwp,mt,structure_type,coating,segment,priority,source,follow_up_on,notes,no_phone}; ' +
+    'update_enquiry->{ref,prospect,contact,phone,email,city,site,project,kwp,mt,structure_type,coating,segment,priority,notes} (ref is the LD number or the company); ' +
+    'follow_up_enquiry->{ref,note,next_on,next_time} (log a call or visit and set the next call; next_on is YYYY-MM-DD); ' +
+    'move_enquiry->{ref,to,reason,note} (to is new, contacted, measured, quoted, won or lost; lost needs a reason). ' +
     'create_user->{email,password,name,role,dept,phone}; update_user->{sub plus role/dept/active/phone/password}; delete_user->{sub}; ' +
     'add_note->{order_id,body,verdict:"pass"|"fail"|"review"}. ' +
     'STAGES: sal=sales handover, des=design, apr=drawing approval, mat=materials, ps=production start, ' +
@@ -568,6 +577,109 @@ app.post('/api/ai/notices', async (c) => {
 // The assistant proposes an action; this endpoint validates permissions
 // server-side and executes it, so the AI can never do what the signed-in user
 // could not do themselves.
+/** What each person created in the last two weeks, from the event log, on the shop's calendar. Someone without the Activity
+ * view sees only their own creations. */
+async function aiAddedFacts(c: any, me: User, full: boolean): Promise<{ own: boolean; rows: any[] }> {
+  const since = new Date(Date.now() - 15 * 86400000).toISOString();
+  const { results } = await c.env.DB
+    .prepare(`SELECT at, actor_name, entity FROM events
+              WHERE action IN ('create', 'created') AND entity IN ('order', 'lead', 'customer', 'dispatch') AND at >= ?${full ? '' : ' AND actor_sub = ?'}
+              ORDER BY at DESC LIMIT 4000`)
+    .bind(...(full ? [since] : [since, me.sub]))
+    .all();
+  const by = new Map<string, any>();
+  for (const e of (results || []) as any[]) {
+    const day = todayISO(new Date(e.at));
+    const who = String(e.actor_name || 'someone');
+    const key = day + '|' + who;
+    const row = by.get(key) || { day, who, orders: 0, enquiries: 0, customers: 0, dispatches: 0 };
+    if (e.entity === 'order') row.orders++;
+    else if (e.entity === 'lead') row.enquiries++;
+    else if (e.entity === 'customer') row.customers++;
+    else if (e.entity === 'dispatch') row.dispatches++;
+    by.set(key, row);
+  }
+  return { own: !full, rows: [...by.values()].sort((a, b) => b.day.localeCompare(a.day) || a.who.localeCompare(b.who)) };
+}
+
+/** Run one Sales step through the SAME route the Sales page calls, with the person's own session: the same ticks, the same
+ * validation, the same history. The assistant is never a way round what the screen would refuse. */
+async function viaRoute(c: any, method: string, path: string, payload: unknown) {
+  const url = new URL(c.req.url);
+  url.pathname = path;
+  url.search = '';
+  const headers = new Headers(c.req.raw.headers);
+  headers.set('content-type', 'application/json');
+  headers.delete('content-length');
+  let ctx: any;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  const res = await app.fetch(new Request(url.toString(), { method, headers, body: JSON.stringify(payload) }), c.env, ctx);
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(String(data.message || data.error || `Request failed (${res.status})`));
+  return data;
+}
+
+/** An enquiry named by its LD number or its company. Open ones win over closed; two that match is a question, not a guess. */
+async function aiLeadByRef(db: D1Database, ref: unknown): Promise<any> {
+  const t = String(ref ?? '').trim();
+  if (!t) throw new Error('Which enquiry? Give its LD number or the company name.');
+  const rows: any[] = await listLeads(db);
+  const norm = (s: unknown) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\b(pvt|private|ltd|limited|llp|co|company)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const exact = rows.filter((r) => String(r.no).toLowerCase() === t.toLowerCase() || String(r.id) === t);
+  const q = norm(t);
+  const pool = exact.length ? exact : rows.filter((r) => norm(r.prospect) === q || (q.length >= 4 && norm(r.prospect).includes(q)));
+  if (!pool.length) throw new Error(`No enquiry matches "${t.slice(0, 60)}".`);
+  const open = pool.filter((r) => leadIsOpen(r.stage));
+  const use = open.length ? open : pool;
+  if (use.length > 1) {
+    throw new Error(`More than one enquiry matches "${t.slice(0, 60)}": ${use.slice(0, 5).map((r) => `${r.no} ${r.prospect} (${leadStageLabel(r.stage)})`).join('; ')}. Which one?`);
+  }
+  return use[0];
+}
+
+const AI_LEAD_FIELDS = ['prospect', 'contact', 'phone', 'whatsapp', 'email', 'city', 'site', 'project', 'kwp', 'mt', 'structure_type',
+  'coating', 'segment', 'priority', 'source', 'campaign', 'follow_up_on', 'follow_up_time', 'notes'];
+
+async function aiEnquiryAct(c: any, act: string, p: any): Promise<{ ok: boolean; id?: string }> {
+  const pick = (keys: string[]) => {
+    const o: Record<string, unknown> = {};
+    for (const k of keys) if (p[k] !== undefined && p[k] !== null && String(p[k]).trim() !== '') o[k] = p[k];
+    return o;
+  };
+  if (act === 'create_enquiry') {
+    const f = pick(AI_LEAD_FIELDS);
+    const digits = String(f.phone ?? '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+    const missing: string[] = [];
+    if (!String(f.prospect || '').trim()) missing.push('the company or customer name');
+    if (!digits && p.no_phone !== true) missing.push('a phone number (say "no phone" to add it without one)');
+    if (missing.length) {
+      const have = Object.entries(f).map(([k, v]) => `${k} ${String(v).slice(0, 40)}`).join(', ') || 'nothing yet';
+      throw new Error(`To add this enquiry I still need ${missing.join(' and ')}. I have: ${have}.`);
+    }
+    if (digits) f.phone = digits;
+    const out = await viaRoute(c, 'POST', '/api/leads', f);
+    return { ok: true, id: out.no || out.id };
+  }
+  const lead = await aiLeadByRef(c.env.DB, p.ref ?? p.no ?? p.id ?? p.company);
+  if (act === 'update_enquiry') {
+    const f = pick(AI_LEAD_FIELDS.filter((k) => k !== 'follow_up_on' && k !== 'follow_up_time'));
+    if (!Object.keys(f).length) throw new Error(`What should change on ${lead.no}?`);
+    await viaRoute(c, 'POST', '/api/leads', { ...f, id: lead.id });
+    return { ok: true, id: lead.no };
+  }
+  if (act === 'follow_up_enquiry') {
+    const f = pick(['note', 'next_on', 'next_time']);
+    if (!f.note && !f.next_on) throw new Error(`What happened on ${lead.no}, or when is the next call?`);
+    await viaRoute(c, 'POST', `/api/leads/${encodeURIComponent(lead.id)}/follow`, f);
+    return { ok: true, id: lead.no };
+  }
+  const to = String(p.to || p.stage || '').trim().toLowerCase();   // move_enquiry
+  if (!to) throw new Error(`Move ${lead.no} to which stage?`);
+  await viaRoute(c, 'POST', `/api/leads/${encodeURIComponent(lead.id)}/stage`, { stage: to, ...pick(['reason', 'note']), ...(p.lost_note ? { lost_note: p.lost_note } : {}) });
+  return { ok: true, id: lead.no };
+}
+
 app.post('/api/ai/act', async (c) => {
   const me: User = c.get('user');
   const caps: Record<string, boolean> = c.get('caps') || {};
@@ -780,6 +892,11 @@ app.post('/api/ai/act', async (c) => {
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'customer', id, 'update', desc || `AI updated customer ${id}`);
         return { ok: true, id };
       }
+      case 'create_enquiry':
+      case 'update_enquiry':
+      case 'follow_up_enquiry':
+      case 'move_enquiry':
+        return aiEnquiryAct(c, act, p);
       case 'add_note': {
         const id = str(p.order_id, 40) || str(p.id, 40);
         if (!id) throw new Error('Order id required');
