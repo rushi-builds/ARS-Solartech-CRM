@@ -3883,6 +3883,76 @@ function viewKit(orderId, dispatchId) {
  */
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
+/**
+ * The coming-holiday prompt on the dashboard. The India + Maharashtra
+ * list is fetched through the settings route once a day (this browser's
+ * cache, today's date as the stamp) and only ever shown to an account
+ * that may change the calendar - everyone else sees nothing, and a
+ * failed fetch simply means no prompt: the manual add in Settings is
+ * untouched either way. "Hide" remembers the date in this browser, so
+ * a holiday the plant works through is asked about once, not daily.
+ */
+function holCacheItems() {
+  try {
+    const o = JSON.parse(localStorage.getItem('arsHolMH') || '{}');
+    return o && Array.isArray(o.items) ? o.items : [];
+  } catch (e) { return []; }
+}
+function holDismissedDates() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('arsHolHide') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (e) { return []; }
+}
+function holPromptCandidate() {
+  try { if (!cap('settings')) return null; } catch (e) { return null; }
+  const today = S.d.today || todayLocal();
+  const have = new Set((((S.d || {}).settings || {}).holidays) || []);
+  const hide = new Set(holDismissedDates());
+  const soon = holCacheItems()
+    .filter((h) => h && h.date >= today && !have.has(h.date) && !hide.has(h.date))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const first = soon[0];
+  if (!first) return null;
+  const days = daysBetween(today, first.date);
+  return days !== null && days <= 45 ? { date: first.date, name: String(first.name || first.date), days } : null;
+}
+function holidayPromptHtml() {
+  maybeFetchHolPrompt();
+  const h = holPromptCandidate();
+  if (!h) return '';
+  return `<div class="card hol-prompt">
+    <span class="hol-prompt-txt"><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)} \u2014 ${h.days === 0 ? 'aaj hai' : `${h.days} din baad hai`} \u2014 holiday add karein?</span>
+    <button class="btn small primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Add holiday</button>
+    <button class="btn small ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Hide</button>
+  </div>`;
+}
+let holFetchBusy = false;
+function maybeFetchHolPrompt() {
+  if (holFetchBusy) return;
+  try { if (!cap('settings')) return; } catch (e) { return; }
+  const today = S.d.today || todayLocal();
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem('arsHolMH') || '{}'); } catch (e) {}
+  if (cache.day === today && Array.isArray(cache.items)) return;
+  holFetchBusy = true;
+  const yr = Number(String(today).slice(0, 4)) || 2027;
+  Promise.all([yr, yr + 1].map((y) => api(`/api/settings/holidays-mh?year=${y}`).catch(() => null)))
+    .then((results) => {
+      const byDate = new Map();
+      for (const r of results) {
+        for (const h of (r && r.holidays) || []) {
+          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date) });
+        }
+      }
+      const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+      try { localStorage.setItem('arsHolMH', JSON.stringify({ day: today, items })); } catch (e) {}
+      holFetchBusy = false;
+      if (holPromptCandidate()) render();
+    })
+    .catch(() => { holFetchBusy = false; });
+}
+
 function todayBoard() {
   const me = S.d.me || {};
   // Three questions, not one: the whole plant, the steps with my name on them,
@@ -4091,6 +4161,7 @@ function viewDashboard() {
       { view: 'orders', status: 'open', rag: 'GREEN' })}
   </div>
 
+  ${holidayPromptHtml()}
   ${todayBoard()}
 
   <div class="card" style="margin-top:14px">
@@ -17060,6 +17131,11 @@ function planningPane(s, canEdit, canPlumb) {
   const dis = canEdit ? '' : 'disabled';
   const sla = s.stageSla || {};
   const dur = s.dur || {};
+  const holToday = S.d.today || todayLocal();
+  const holList = [...(s.holidays || [])].sort();
+  const holUpcoming = holList.filter((h) => h >= holToday);
+  const holPast = holList.filter((h) => h < holToday);
+  const holChip = (h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`;
   const stages = [...((S.d.meta && S.d.meta.stages) || [])];
   // Sales is step 0 and it is on this table: its date is the confirmation date
   // typed on the order, so it has no lead time of its own - only a chase.
@@ -17119,24 +17195,33 @@ function planningPane(s, canEdit, canPlumb) {
             <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
         </div>
         <div class="ps-hol">
+          <div class="ps-hol-head">
+            <span class="ps-hol-title">Holidays</span>
+            <span class="set-line" style="margin:0">${holUpcoming.length} upcoming</span>
+          </div>
           <div class="ps-hol-row">
             <div class="inline">
               <input type="date" id="holidayDate" ${dis} />
-              <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
+              <button class="btn small primary" data-act="add-holiday" ${dis}>+ Add holiday</button>
+              <button class="btn small ghost" data-act="sync-holidays" ${dis}>Sync India holidays</button>
             </div>
+          </div>
+          <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
+          Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
+          <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
+          ${holUpcoming.length || holPast.length ? `
+          ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
+          ${holPast.length ? `<details class="hol-past"><summary>Past holidays (${holPast.length})</summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
+            : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+          <div class="ps-foot">
             <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
               <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
-          </div>
-          <div class="holiday-tags" id="holidayTags">
-            ${(s.holidays || []).length
-              ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
-              : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+            <span class="set-line" style="margin:0">Buffer alert: amber when planned dispatch sits within this many days of the due date.</span>
           </div>
         </div>
       </div>
-
       ${canEdit ? `<div class="set-savebar">
-        <span class="set-savebar-note">The step timings, the chase answers, the week and the plant.</span>
+        <span class="set-savebar-note">Holidays save the moment they are added. The step timings, chase answers, week and buffer save from here.</span>
         <div class="inline">
           <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
           <button class="btn primary" data-act="save-settings">Save planning</button>
@@ -28530,6 +28615,84 @@ const ACTIONS = {
       render();
       toast(e.message, 'err');
     }
+  },
+  // India + Maharashtra sync: the list arrives through the settings route
+  // (worker-side, so no CORS, no key), shows as a tick-list right here, and
+  // only the ticks are saved - a plant works on some listed days, so the
+  // calendar is never filled blind. The fetched list also feeds the
+  // dashboard prompt's cache.
+  'sync-holidays': async () => {
+    const box = $('#holSyncPreview');
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = '<p class="set-line" style="margin:0">India + Maharashtra holidays la rahe hain\u2026</p>';
+    const yr = Number(String(S.d.today || todayLocal()).slice(0, 4)) || 2027;
+    try {
+      const results = await Promise.all([yr, yr + 1].map((y) => api(`/api/settings/holidays-mh?year=${y}`)));
+      const byDate = new Map();
+      for (const r of results) {
+        for (const h of (r && r.holidays) || []) {
+          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date) });
+        }
+      }
+      const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+      try { localStorage.setItem('arsHolMH', JSON.stringify({ day: S.d.today || todayLocal(), items })); } catch (e) {}
+      const today = S.d.today || todayLocal();
+      const have = new Set(S.d.settings.holidays || []);
+      const soon = items.filter((h) => h.date >= today);
+      if (!soon.length) { box.innerHTML = '<p class="set-line" style="margin:0">Koi aane wali chhutti nahi mili.</p>'; return; }
+      box.innerHTML = '<p class="set-line" style="margin:0">India + Maharashtra \u2014 jinhe add karna hai tick karein:</p>'
+        + soon.map((h) => have.has(h.date)
+          ? `<label class="hol-sync-row is-added"><input type="checkbox" checked disabled /> <span><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)}</span><span class="tag">Added</span></label>`
+          : `<label class="hol-sync-row"><input type="checkbox" data-hol-pick value="${esc(h.date)}" checked /> <span><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)}</span></label>`).join('')
+        + '<div class="inline"><button class="btn small primary" data-act="hol-sync-add">Add selected</button><button class="btn small ghost" data-act="hol-sync-cancel">Cancel</button></div>';
+    } catch (e) {
+      box.innerHTML = `<p class="set-line" style="margin:0">Calendar se list nahi mil payi (${esc(e.message || 'network')}) \u2014 neeche manual add karein.</p>`;
+    }
+  },
+  'hol-sync-add': async () => {
+    const picked = $$('#holSyncPreview [data-hol-pick]:checked').map((i) => i.value).filter(Boolean);
+    if (!picked.length) return toast('Pehle ek chhutti tick karein', 'err');
+    const holidays = [...new Set([...(S.d.settings.holidays || []), ...picked])].sort();
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
+      apply(res); render();
+      toast(`${picked.length} ${picked.length === 1 ? 'holiday' : 'holidays'} added`, 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
+  },
+  'hol-sync-cancel': () => {
+    const box = $('#holSyncPreview');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+  },
+  'hol-prompt-add': async (el) => {
+    const picked = el.dataset.date;
+    if (!picked) return;
+    const holidays = [...new Set([...(S.d.settings.holidays || []), picked])].sort();
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
+      apply(res); render(); toast('Holiday added', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
+  },
+  'hol-prompt-hide': (el) => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('arsHolHide') || '[]');
+      const list = Array.isArray(raw) ? raw : [];
+      if (el.dataset.date && !list.includes(el.dataset.date)) list.push(el.dataset.date);
+      localStorage.setItem('arsHolHide', JSON.stringify(list));
+    } catch (e) {}
+    render();
   },
   'today-scope': (el) => {
     const wanted = el.dataset.scope;

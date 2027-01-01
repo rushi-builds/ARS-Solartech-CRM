@@ -2026,6 +2026,76 @@ function viewKit(orderId, dispatchId) {
  */
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
+/**
+ * The coming-holiday prompt on the dashboard. The India + Maharashtra
+ * list is fetched through the settings route once a day (this browser's
+ * cache, today's date as the stamp) and only ever shown to an account
+ * that may change the calendar - everyone else sees nothing, and a
+ * failed fetch simply means no prompt: the manual add in Settings is
+ * untouched either way. "Hide" remembers the date in this browser, so
+ * a holiday the plant works through is asked about once, not daily.
+ */
+function holCacheItems() {
+  try {
+    const o = JSON.parse(localStorage.getItem('arsHolMH') || '{}');
+    return o && Array.isArray(o.items) ? o.items : [];
+  } catch (e) { return []; }
+}
+function holDismissedDates() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('arsHolHide') || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (e) { return []; }
+}
+function holPromptCandidate() {
+  try { if (!cap('settings')) return null; } catch (e) { return null; }
+  const today = S.d.today || todayLocal();
+  const have = new Set((((S.d || {}).settings || {}).holidays) || []);
+  const hide = new Set(holDismissedDates());
+  const soon = holCacheItems()
+    .filter((h) => h && h.date >= today && !have.has(h.date) && !hide.has(h.date))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const first = soon[0];
+  if (!first) return null;
+  const days = daysBetween(today, first.date);
+  return days !== null && days <= 45 ? { date: first.date, name: String(first.name || first.date), days } : null;
+}
+function holidayPromptHtml() {
+  maybeFetchHolPrompt();
+  const h = holPromptCandidate();
+  if (!h) return '';
+  return `<div class="card hol-prompt">
+    <span class="hol-prompt-txt"><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)} \u2014 ${h.days === 0 ? 'aaj hai' : `${h.days} din baad hai`} \u2014 holiday add karein?</span>
+    <button class="btn small primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Add holiday</button>
+    <button class="btn small ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Hide</button>
+  </div>`;
+}
+let holFetchBusy = false;
+function maybeFetchHolPrompt() {
+  if (holFetchBusy) return;
+  try { if (!cap('settings')) return; } catch (e) { return; }
+  const today = S.d.today || todayLocal();
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem('arsHolMH') || '{}'); } catch (e) {}
+  if (cache.day === today && Array.isArray(cache.items)) return;
+  holFetchBusy = true;
+  const yr = Number(String(today).slice(0, 4)) || 2027;
+  Promise.all([yr, yr + 1].map((y) => api(`/api/settings/holidays-mh?year=${y}`).catch(() => null)))
+    .then((results) => {
+      const byDate = new Map();
+      for (const r of results) {
+        for (const h of (r && r.holidays) || []) {
+          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date) });
+        }
+      }
+      const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+      try { localStorage.setItem('arsHolMH', JSON.stringify({ day: today, items })); } catch (e) {}
+      holFetchBusy = false;
+      if (holPromptCandidate()) render();
+    })
+    .catch(() => { holFetchBusy = false; });
+}
+
 function todayBoard() {
   const me = S.d.me || {};
   // Three questions, not one: the whole plant, the steps with my name on them,
@@ -2234,6 +2304,7 @@ function viewDashboard() {
       { view: 'orders', status: 'open', rag: 'GREEN' })}
   </div>
 
+  ${holidayPromptHtml()}
   ${todayBoard()}
 
   <div class="card" style="margin-top:14px">

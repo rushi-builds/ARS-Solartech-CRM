@@ -1743,6 +1743,11 @@ function planningPane(s, canEdit, canPlumb) {
   const dis = canEdit ? '' : 'disabled';
   const sla = s.stageSla || {};
   const dur = s.dur || {};
+  const holToday = S.d.today || todayLocal();
+  const holList = [...(s.holidays || [])].sort();
+  const holUpcoming = holList.filter((h) => h >= holToday);
+  const holPast = holList.filter((h) => h < holToday);
+  const holChip = (h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`;
   const stages = [...((S.d.meta && S.d.meta.stages) || [])];
   // Sales is step 0 and it is on this table: its date is the confirmation date
   // typed on the order, so it has no lead time of its own - only a chase.
@@ -1802,24 +1807,33 @@ function planningPane(s, canEdit, canPlumb) {
             <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
         </div>
         <div class="ps-hol">
+          <div class="ps-hol-head">
+            <span class="ps-hol-title">Holidays</span>
+            <span class="set-line" style="margin:0">${holUpcoming.length} upcoming</span>
+          </div>
           <div class="ps-hol-row">
             <div class="inline">
               <input type="date" id="holidayDate" ${dis} />
-              <button class="btn small ghost" data-act="add-holiday" ${dis}>+ Add holiday</button>
+              <button class="btn small primary" data-act="add-holiday" ${dis}>+ Add holiday</button>
+              <button class="btn small ghost" data-act="sync-holidays" ${dis}>Sync India holidays</button>
             </div>
+          </div>
+          <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
+          Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
+          <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
+          ${holUpcoming.length || holPast.length ? `
+          ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
+          ${holPast.length ? `<details class="hol-past"><summary>Past holidays (${holPast.length})</summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
+            : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+          <div class="ps-foot">
             <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
               <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
-          </div>
-          <div class="holiday-tags" id="holidayTags">
-            ${(s.holidays || []).length
-              ? s.holidays.map((h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`).join('')
-              : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+            <span class="set-line" style="margin:0">Buffer alert: amber when planned dispatch sits within this many days of the due date.</span>
           </div>
         </div>
       </div>
-
       ${canEdit ? `<div class="set-savebar">
-        <span class="set-savebar-note">The step timings, the chase answers, the week and the plant.</span>
+        <span class="set-savebar-note">Holidays save the moment they are added. The step timings, chase answers, week and buffer save from here.</span>
         <div class="inline">
           <button class="btn ghost" data-act="reset-planning">Reset defaults</button>
           <button class="btn primary" data-act="save-settings">Save planning</button>

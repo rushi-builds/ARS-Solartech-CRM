@@ -36,6 +36,38 @@ import {
 import { expandDelta, snapshot } from './snapshot';
 
 export function registerSettingsRoutes(app: Hono<Ctx>) {
+/**
+ * India + Maharashtra holidays for the year asked, for the Settings
+ * calendar. Read from the keyless holiday2api MH feed (national plus
+ * Maharashtra rows, deduped by date here) through the worker, so the
+ * browser never depends on that service's CORS and the list only ever
+ * reaches accounts that may change the calendar. Any upstream failure
+ * is a plain 502: the manual add in Settings is the fallback and stays
+ * fully usable without this.
+ */
+app.get('/api/settings/holidays-mh', async (c) => {
+  if (!(c.get('caps') as Record<string, boolean>)?.settings) return guard(c, 'settings');
+  const rawYear = Number(c.req.query('year'));
+  const nowYear = Number(todayISO().slice(0, 4)) || 2026;
+  const year = Number.isInteger(rawYear) && rawYear >= 2024 && rawYear <= 2036 ? rawYear : nowYear;
+  try {
+    const res = await fetch(`https://holiday2api.vercel.app/api/holidays/${year}/MH`, { headers: { accept: 'application/json' } });
+    if (!res.ok) return c.json({ error: 'Holiday calendar could not be reached' }, 502);
+    const rows = (await res.json()) as Array<{ date?: unknown; name?: unknown }>;
+    const byDate = new Map<string, { date: string; name: string }>();
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const date = typeof r?.date === 'string' ? r.date : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const name = typeof r?.name === 'string' && r.name.trim() ? r.name.trim() : date;
+      const prev = byDate.get(date);
+      if (!prev) byDate.set(date, { date, name });
+      else if (!prev.name.includes(name)) prev.name = `${prev.name} \u00b7 ${name}`;
+    }
+    return c.json({ year, holidays: [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)) });
+  } catch {
+    return c.json({ error: 'Holiday calendar could not be reached' }, 502);
+  }
+});
 app.put('/api/settings', async (c) => {
   const body = await jsonBody(c);
   let s = sanitizeSettings(body);

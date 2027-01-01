@@ -150,6 +150,8 @@ const plan = d.querySelector('[data-set-panel="planning"]');
     'capacity and the tight buffer too');
   ok(!!plan.querySelector('[data-off="0"]') && !!plan.querySelector('#holidayDate'),
     'the working week and holidays did not move');
+  ok(!!plan.querySelector('[data-act="sync-holidays"]'), 'India + Maharashtra sync sits beside the holiday add');
+  ok(/adjusts each order's buffer on its own/i.test(plan.textContent), 'and the buffer note says a holiday adjusts it by itself');
   ok(plan.querySelectorAll('[data-act="save-settings"]').length === 1, 'one save on the tab');
   ok(!/hrs/i.test(plan.textContent), 'the page never says "hrs"');
 }
