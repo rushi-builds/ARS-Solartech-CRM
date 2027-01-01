@@ -336,17 +336,26 @@ export async function totpVerify(secret: string, code: unknown, window = 1): Pro
   return false;
 }
 
-/** The otpauth:// URI an authenticator app understands, from a scanned QR. */
-export function otpauthUrl(secret: string, account: string, issuer = 'ARS Solartech CRM'): string {
-  const label = encodeURIComponent(`${issuer}:${account}`);
-  const params = new URLSearchParams({ secret, issuer, algorithm: 'SHA1', digits: '6', period: '30' });
+/** The name an authenticator app shows for this entry: just the company. */
+const TWO_STEP_ISSUER = 'ARS Solartech';
+
+/**
+ * The otpauth:// URI an authenticator app understands, from a scanned QR.
+ * Both halves of the label carry the company name on purpose: apps title an
+ * entry by its account half or by the issuer, and either way the person
+ * sees "ARS Solartech" - no CRM suffix and no email in front of it. The
+ * secret is the credential; the label is only the display name.
+ */
+export function otpauthUrl(secret: string): string {
+  const label = encodeURIComponent(`${TWO_STEP_ISSUER}:${TWO_STEP_ISSUER}`);
+  const params = new URLSearchParams({ secret, issuer: TWO_STEP_ISSUER, algorithm: 'SHA1', digits: '6', period: '30' });
   return `otpauth://totp/${label}?${params.toString()}`;
 }
 
 /** The same URI as a scannable picture (SVG data URI), for the setup card. */
-export async function otpauthQr(secret: string, account: string): Promise<string> {
+export async function otpauthQr(secret: string): Promise<string> {
   const qr = QRCode(0, 'M');
-  qr.addData(otpauthUrl(secret, account));
+  qr.addData(otpauthUrl(secret));
   qr.make();
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qr.createSvgTag(8, 16));
 }
