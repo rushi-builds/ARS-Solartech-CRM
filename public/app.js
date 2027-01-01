@@ -4613,17 +4613,19 @@ function salesOwnerCell(o) {
 }
 
 /**
- * Days to the expected dispatch date, counted from that date. The Status
- * pill counts from the stage's planned finish and names the stage; this one
- * sits directly under the forecast date it counts from, so a bare "16d late"
- * here reads against that date - and reads at a glance, which "past
- * expected" never did. "expected" stays on the today/ahead side, where the
- * words carry the meaning on their own.
+ * Days to the expected dispatch date above it, counted from that date:
+ * past it is "Nd late", today is "expected today", ahead is "expected in
+ * Nd". The stage's own lateness is the Status pill's story - it names the
+ * stage and counts from the stage's planned date - so this chip only ever
+ * speaks for the date it sits under. Nothing on a closed or on-hold order:
+ * there is no countdown left to take.
  */
 function daysLeftChip(o) {
-  if (orderIsClosedOrComplete(o)) return '';
-  const d = o.live.daysLeft;
-  if (d === null || d === undefined) return '';
+  if (orderIsClosedOrComplete(o) || !o.live || o.live.held) return '';
+  const forecast = o.live.forecastDispatch;
+  if (!forecast) return '';
+  const d = daysBetween(S.d.today || todayLocal(), forecast);
+  if (d === null || !Number.isFinite(d)) return '';
   if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
   if (d === 0) return '<small class="dleft today">expected today</small>';
   if (d === 1) return '<small class="dleft">expected in 1d</small>';
