@@ -53,15 +53,19 @@ app.get('/api/settings/holidays-mh', async (c) => {
   try {
     const res = await fetch(`https://holiday2api.vercel.app/api/holidays/${year}/MH`, { headers: { accept: 'application/json' } });
     if (!res.ok) return c.json({ error: 'Holiday calendar could not be reached' }, 502);
-    const rows = (await res.json()) as Array<{ date?: unknown; name?: unknown }>;
-    const byDate = new Map<string, { date: string; name: string }>();
+    const rows = (await res.json()) as Array<{ date?: unknown; name?: unknown; type?: unknown }>;
+    const byDate = new Map<string, { date: string; name: string; scope: string }>();
     for (const r of Array.isArray(rows) ? rows : []) {
       const date = typeof r?.date === 'string' ? r.date : '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
       const name = typeof r?.name === 'string' && r.name.trim() ? r.name.trim() : date;
+      const scope = r?.type === 'state' ? 'Maharashtra' : 'India';
       const prev = byDate.get(date);
-      if (!prev) byDate.set(date, { date, name });
-      else if (!prev.name.includes(name)) prev.name = `${prev.name} \u00b7 ${name}`;
+      if (!prev) byDate.set(date, { date, name, scope });
+      else {
+        if (!prev.name.includes(name)) prev.name = `${prev.name} \u00b7 ${name}`;
+        if (scope === 'Maharashtra') prev.scope = 'Maharashtra';
+      }
     }
     return c.json({ year, holidays: [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)) });
   } catch {

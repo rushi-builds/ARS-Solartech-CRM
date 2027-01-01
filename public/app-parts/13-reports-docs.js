@@ -5762,7 +5762,7 @@ const ACTIONS = {
       const byDate = new Map();
       for (const r of results) {
         for (const h of (r && r.holidays) || []) {
-          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date) });
+          if (h && h.date && !byDate.has(h.date)) byDate.set(h.date, { date: h.date, name: String(h.name || h.date), scope: h.scope || 'India' });
         }
       }
       const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -5771,14 +5771,31 @@ const ACTIONS = {
       const have = new Set(S.d.settings.holidays || []);
       const soon = items.filter((h) => h.date >= today);
       if (!soon.length) { box.innerHTML = '<p class="set-line" style="margin:0">Koi aane wali chhutti nahi mili.</p>'; return; }
-      box.innerHTML = '<p class="set-line" style="margin:0">India + Maharashtra \u2014 jinhe add karna hai tick karein:</p>'
+      const addedCount = soon.filter((h) => have.has(h.date)).length;
+      const tickedCount = soon.length - addedCount;
+      box.innerHTML = `<div class="hol-sync-head">
+          <div><div class="hol-sync-title">India + Maharashtra</div><div class="hol-sync-sub">${soon.length} holidays \u00b7 ${addedCount} already added \u00b7 ${yr}-${yr + 1}</div></div>
+          <div class="inline"><button class="btn small ghost" data-act="hol-sync-all">All</button><button class="btn small ghost" data-act="hol-sync-none">None</button></div>
+        </div>
+        <div class="hol-sync-list">`
         + soon.map((h) => have.has(h.date)
-          ? `<label class="hol-sync-row is-added"><input type="checkbox" checked disabled /> <span><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)}</span><span class="tag">Added</span></label>`
-          : `<label class="hol-sync-row"><input type="checkbox" data-hol-pick value="${esc(h.date)}" checked /> <span><strong>${esc(fmt(h.date))}</strong> \u00b7 ${esc(h.name)}</span></label>`).join('')
-        + '<div class="inline"><button class="btn small primary" data-act="hol-sync-add">Add selected</button><button class="btn small ghost" data-act="hol-sync-cancel">Cancel</button></div>';
+          ? `<label class="hol-sync-row is-added"><input type="checkbox" checked disabled /><span class="hol-sync-date">${esc(fmt(h.date))}</span><span class="hol-sync-name">${esc(h.name)}</span><span class="tag">${esc(h.scope || 'India')}</span><span class="tag">Added</span></label>`
+          : `<label class="hol-sync-row"><input type="checkbox" data-hol-pick value="${esc(h.date)}" checked /><span class="hol-sync-date">${esc(fmt(h.date))}</span><span class="hol-sync-name">${esc(h.name)}</span><span class="tag">${esc(h.scope || 'India')}</span></label>`).join('')
+        + `</div>
+        <div class="hol-sync-foot"><span class="hol-sync-count" id="holSyncCount">${tickedCount} selected</span><div class="inline"><button class="btn small ghost" data-act="hol-sync-cancel">Cancel</button><button class="btn small primary" data-act="hol-sync-add">Add selected (${tickedCount})</button></div></div>`;
+      if (!box.dataset.bound) { box.dataset.bound = '1'; box.addEventListener('change', () => holSyncRefresh()); }
+      holSyncRefresh();
     } catch (e) {
       box.innerHTML = `<p class="set-line" style="margin:0">Calendar se list nahi mil payi (${esc(e.message || 'network')}) \u2014 neeche manual add karein.</p>`;
     }
+  },
+  'hol-sync-all': () => {
+    $$('#holSyncPreview [data-hol-pick]').forEach((i) => { i.checked = true; });
+    holSyncRefresh();
+  },
+  'hol-sync-none': () => {
+    $$('#holSyncPreview [data-hol-pick]').forEach((i) => { i.checked = false; });
+    holSyncRefresh();
   },
   'hol-sync-add': async () => {
     const picked = $$('#holSyncPreview [data-hol-pick]:checked').map((i) => i.value).filter(Boolean);
