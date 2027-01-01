@@ -870,4 +870,8 @@ const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusab
 // The Gmail mark itself, as a picture: a hand-drawn M never quite matched
 // the real logo beside it, and at icon size the picture is exact.
 const gmailIcon = () => '<img class="brand-gmail" src="gmail-logo.png" alt="" aria-hidden="true" />';
+// WhatsApp and Teams wear their attached app marks the same way: the real
+// logo as a trimmed picture, exact at icon size.
+const whatsappIcon = () => '<img class="brand-app" src="whatsapp-logo.png" alt="" aria-hidden="true" />';
+const teamsIcon = () => '<img class="brand-app" src="teams-logo.png" alt="" aria-hidden="true" />';
 

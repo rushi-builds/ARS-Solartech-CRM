@@ -1060,6 +1060,10 @@ const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusab
 // The Gmail mark itself, as a picture: a hand-drawn M never quite matched
 // the real logo beside it, and at icon size the picture is exact.
 const gmailIcon = () => '<img class="brand-gmail" src="gmail-logo.png" alt="" aria-hidden="true" />';
+// WhatsApp and Teams wear their attached app marks the same way: the real
+// logo as a trimmed picture, exact at icon size.
+const whatsappIcon = () => '<img class="brand-app" src="whatsapp-logo.png" alt="" aria-hidden="true" />';
+const teamsIcon = () => '<img class="brand-app" src="teams-logo.png" alt="" aria-hidden="true" />';
 
 /* ── state ─────────────────────────────────────────────────── */
 // One in-flight like per profile, in the order they were clicked.
@@ -15876,7 +15880,7 @@ function personLinks(u) {
     const rawDigits = String(u.phone).replace(/[^0-9]/g, '');
     const digits = rawDigits.length === 10 ? '91' + rawDigits : rawDigits;
     out.push(`<a class="prof-link wa" href="https://wa.me/${esc(digits)}" target="_blank" rel="noopener noreferrer"
-      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${brandIcon('whatsapp')}</a>`);
+      title="WhatsApp ${esc(u.phone)}" aria-label="WhatsApp ${esc(u.name || '')}">${whatsappIcon()}</a>`);
   }
   if (u.instagram) {
     // `@handle`, `handle` or a full profile link - all three end up at the same
@@ -15906,7 +15910,7 @@ function personLinks(u) {
     // A full chat link wins; a work email or a handle opens a chat with them.
     const href = asLink(u.teams, (h) => `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(h)}`);
     out.push(`<a class="prof-link teams" href="${esc(href)}" target="_blank" rel="noopener noreferrer"
-      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${icon('teams')}</a>`);
+      title="Microsoft Teams" aria-label="Teams ${esc(u.name || '')}">${teamsIcon()}</a>`);
   }
   return out.length ? `<div class="prof-links">${out.join('')}</div>` : '';
 }
@@ -16605,7 +16609,7 @@ function editPersonModal(u) {
         <label class="field"><span>LinkedIn</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('linkedin')}</span><input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or profile URL" /></span></label>
         <label class="field"><span>Microsoft Teams</span>
-          <span class="ep-input-wrap"><span class="ep-field-ico">${gmailIcon()}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${teamsIcon()}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
         <label class="field"><span>Instagram</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('instagram')}</span><input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or profile URL" /></span></label>
         <div class="field ep-custom"><span>Custom link</span>
@@ -16672,7 +16676,7 @@ function departmentContactModal(p) {
     row('Contact number', p.phone ? esc(p.phone) : 'not set', !p.phone),
   ];
   const links = [];
-  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${brandIcon('whatsapp')}</a>`);
+  if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${whatsappIcon()}</a>`);
   if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${gmailIcon()}</a>`);
   const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
