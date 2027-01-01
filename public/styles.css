@@ -2985,8 +2985,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    room, under it when there is not: the one tap that closes a finished
    order without opening it first, kept a pill-width of distance away. */
 .order-book .ob-approve { display: inline-flex; margin-top: 6px; margin-left: 8px; white-space: nowrap; }
-.order-book .btn.ob-approve { background: #d9f2e0; color: #14532d; border-color: #9fd8ae; box-shadow: none; }
-.order-book .btn.ob-approve:hover { background: #c6ecd2; }
+.order-book .btn.ob-approve { background: #15803d; color: #fff; border-color: #166534; box-shadow: none; }
+.order-book .btn.ob-approve:hover { background: #14532d; }
 .order-book .dots { gap: 4px; }
 .order-book .dots i { width: 6px; height: 6px; }
 .order-book .cust { font-size: 12.5px; font-weight: 550; }

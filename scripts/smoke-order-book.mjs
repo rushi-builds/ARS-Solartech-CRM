@@ -408,7 +408,7 @@ console.log('\namber says where it is stuck and why it is at risk');
   const cell = box.querySelector('td[data-label="Status"]');
   ok(!!cell && /Material late \u00b7 5d/.test(cell.textContent), 'the amber pill names the stage it is stuck on, and since when', cell ? cell.textContent.trim() : '');
   ok(!!cell && !!cell.querySelector('.badge.amber') && !!cell.querySelector('.ob-info'), 'and it stays amber, under the reds, with the detail icon');
-  ok(!!cell && /Material Procurement was planned to finish 2026-12-13/.test(cell.querySelector('.badge').getAttribute('title') || ''), 'and the full name with its planned date rides in the tooltip');
+  ok(!!cell && /Material Procurement was planned to finish 13 Dec 26/.test(cell.querySelector('.badge').getAttribute('title') || ''), 'and the full name with its planned date rides in the tooltip');
   const chip = box.querySelector('[data-label="Expected dispatch"] .dleft');
   ok(!!chip && /expected in 6d/.test(chip.textContent), 'expected dispatch counts down to its own date', chip ? chip.textContent.trim() : '');
   window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-13', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 9, daysOverdue: 0, stageDue: '2026-12-27', bufferDays: 2, forecastDispatch: '2026-12-27', plan: { pf: '2026-12-27' } } })) + "]");

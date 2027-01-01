@@ -3583,7 +3583,7 @@ function statusPill(o) {
   const late = lateProduction(o);
   if (late) {
     const what = late.days === 1 ? '1 day' : `${late.days} days`;
-    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago; production is still pending">Production late \u00b7 ${late.days}d${INFO}</span>`;
+    return `<span class="badge red" title="Production was planned to finish ${esc(fmt(late.due))} - ${what} ago; production is still pending">Production late \u00b7 ${late.days}d${INFO}</span>`;
   }
   if (live.rag === 'CLOSED' || orderIsClosedOrComplete(o)) {
     const closedOn = o.a && o.a.dsp ? fmt(o.a.dsp) : '';
@@ -3597,7 +3597,7 @@ function statusPill(o) {
   if (live.rag === 'AMBER' && live.daysOverdue > 0 && live.stage) {
     const days = live.daysOverdue;
     const what = days === 1 ? '1 day' : `${days} days`;
-    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(live.stageDue)} - ${what} ago; the order is still on this stage"` : '';
+    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(fmt(live.stageDue))} - ${what} ago; the order is still on this stage"` : '';
     return `<span class="badge amber"${title}>${esc(stageShort(live.stage))} late \u00b7 ${days}d${INFO}</span>`;
   }
   if (live.rag === 'AMBER' && Number.isFinite(live.bufferDays)) {
@@ -4732,7 +4732,7 @@ function lateProductionTag(o, size) {
   const late = lateProduction(o);
   if (!late) return '';
   const what = late.days === 1 ? '1 day' : `${late.days} days`;
-  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} - ${what} ago">`
+  return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(fmt(late.due))} - ${what} ago">`
     + `<i></i>Production late<small>${late.days}d</small></span>`;
 }
 
