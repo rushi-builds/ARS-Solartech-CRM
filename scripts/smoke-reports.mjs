@@ -802,7 +802,7 @@ console.log('\nthe order register adds up');
   ok(/60/.test(foot), 'and sums the tonnes (42 \+ 18)', foot);
   ok(/2 open/.test(foot) && /1 past due/.test(foot), 'splitting open from past due', foot);
   ok(/Material procurement/.test(flat(rows[0])), 'each row says who is holding it now');
-  ok(/At risk/.test(flat(rows[0])) && /Misses due date/.test(flat(rows[1])), 'and its status in words, not only colour');
+  ok(/At risk/.test(flat(rows[0])) && /Will miss due date/.test(flat(rows[1])), 'and its status in words, not only colour');
 }
 
 console.log('\nthe dispatch register does not pretend a lorry has gone');
