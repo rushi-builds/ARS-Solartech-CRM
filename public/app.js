@@ -4578,16 +4578,18 @@ function salesOwnerCell(o) {
 }
 
 /**
- * Days to the expected dispatch date, counted from that date and saying so.
- * The Status pill counts from the stage's planned finish; this counts from
- * the forecast. Two honest numbers for two different dates, each named, so
- * neither looks like a mistake sitting beside the other.
+ * Days to the expected dispatch date, counted from that date. The Status
+ * pill counts from the stage's planned finish and names the stage; this one
+ * sits directly under the forecast date it counts from, so a bare "16d late"
+ * here reads against that date - and reads at a glance, which "past
+ * expected" never did. "expected" stays on the today/ahead side, where the
+ * words carry the meaning on their own.
  */
 function daysLeftChip(o) {
   if (orderIsClosedOrComplete(o)) return '';
   const d = o.live.daysLeft;
   if (d === null || d === undefined) return '';
-  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d past expected</small>`;
+  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
   if (d === 0) return '<small class="dleft today">expected today</small>';
   if (d === 1) return '<small class="dleft">expected in 1d</small>';
   return `<small class="dleft">expected in ${d}d</small>`;
