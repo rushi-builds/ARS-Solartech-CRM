@@ -50,6 +50,7 @@ window.eval(`
   S.picked = new Set();
   S.d = {
     me: { sub: 'u1', name: 'Owner', role: 'owner', dept: 'Management' },
+    today: '2026-12-26',
     orders: ${JSON.stringify([order({}), order({ id: 'ARS-2627-004', customer: 'ktm', project: '', mt: 0, created_at: '2026-12-01T10:00:00.000Z', live: { rag: 'CLOSED', stage: 'Closed', dept: 'Dispatched', stageNo: 7, progress: 100, daysLeft: null, bufferDays: null, forecastDispatch: '', plan: {} } })])},
     meta: { stages: [{ no: 0, label: 'Sales handover' }, { no: 1, label: 'Sales order' }, { no: 7, label: 'Dispatch' }] },
     capabilities: { order: true, disp: true, dsp: true, qc: true, settings: true, users: true, delete: true },
