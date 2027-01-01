@@ -400,6 +400,24 @@ console.log('\nthe expected chip carries the colour, the date stays plain');
   ok(!!chip && chip.classList.contains('late') && /expected in 2d/.test(chip.textContent), 'and its chip warns in the same red instead of calm grey', chip ? chip.textContent.trim() : '');
 }
 
+console.log('\na healthy row still warns yellow as dispatch comes near');
+{
+  // Nothing wrong anywhere - but the dispatch is two days out, so the chip
+  // wears amber and asks for the eye. (That red still outranks nearness is
+  // the production-late block above: expected in 2d there stayed red.)
+  window.eval("S.d.today = '2027-01-01'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-19', due_date: '2027-01-20', live: { rag: 'GREEN', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 2, daysOverdue: 0, bufferDays: 14, forecastDispatch: '2027-01-03', plan: { pf: '2027-01-05' } } })) + "]");
+  const box = window.document.createElement('div');
+  box.innerHTML = window.eval('viewOrders()');
+  const near = box.querySelector('[data-label="Expected dispatch"] .dleft');
+  ok(!!near && near.classList.contains('today') && /expected in 2d/.test(near.textContent), 'two days out on a healthy row, the chip is yellow', near ? near.textContent.trim() : '');
+  // The same healthy row five days out stays plain - nearness, not a
+  // permanent tint.
+  window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-19', due_date: '2027-01-20', live: { rag: 'GREEN', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 5, daysOverdue: 0, bufferDays: 14, forecastDispatch: '2027-01-06', plan: { pf: '2027-01-08' } } })) + "]");
+  box.innerHTML = window.eval('viewOrders()');
+  const far = box.querySelector('[data-label="Expected dispatch"] .dleft');
+  ok(!!far && !far.classList.contains('today') && !far.classList.contains('late') && /expected in 5d/.test(far.textContent), 'five days out it stays plain', far ? far.textContent.trim() : '');
+}
+
 console.log('\nproduction late only once production is actually reached');
 {
   // The screenshot row: Material Procurement still pending while the plan's

@@ -2763,9 +2763,11 @@ function salesOwnerCell(o) {
  * The colour the chip under the expected dispatch date wears - the date
  * itself stays plain. Red when the date is past, when production is past
  * its planned finish, or when the forecast crosses the due date; amber
- * when the date is today or the stage it sits on is past plan; calm
- * otherwise. A calm grey chip under a red pill would promise a dispatch
- * the row has not earned yet.
+ * when the date is today or within two days of it, or the stage it sits
+ * on is past plan; calm otherwise. Nearness wears amber even on a healthy
+ * row - a dispatch two days out deserves the eye before it arrives - but
+ * red still outranks it: a calm grey (or merely amber) chip under a red
+ * pill would promise a dispatch the row has not earned yet.
  */
 function expectedState(o) {
   const live = (o && o.live) || {};
@@ -2774,7 +2776,7 @@ function expectedState(o) {
   const d = daysBetween(S.d.today || todayLocal(), live.forecastDispatch);
   if (d === null || !Number.isFinite(d)) return '';
   if (d < 0) return 'late';
-  if (d === 0 || live.daysOverdue > 0) return 'amber';
+  if (d <= 2 || live.daysOverdue > 0) return 'amber';
   return '';
 }
 
