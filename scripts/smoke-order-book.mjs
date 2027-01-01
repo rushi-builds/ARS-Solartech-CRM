@@ -137,7 +137,7 @@ console.log('\na row answers the same questions in the same order');
   const mt = row.querySelector('td[data-label="Weight"]');
   ok(!!mt && /12/.test(mt.textContent) && !!mt.querySelector('.unit') && /MT/.test(mt.querySelector('.unit').textContent),
     'the weight with its unit on the same line');
-  ok(row.querySelector('[data-label="Order"] .ob-added').textContent.trim() === 'Added 02/Dec/2026', 'CRM creation date is labelled below the order number');
+  ok(row.querySelector('[data-label="Order"] .sub-line').textContent.trim() === '02/Dec/2026', 'CRM creation date sits under the order number');
   ok(/23 Nov 26/.test(row.textContent) && /08 Dec 26/.test(row.textContent), 'both dates as day month year, short');
   ok(/Sales handover/.test(row.textContent) && /Sales/.test(row.textContent), 'who holds it, and which desk');
   ok(/17 Dec 26/.test(row.textContent), 'the forecast dispatch');
@@ -251,10 +251,10 @@ console.log('\nCRM dates and dashboard overdue filter');
   const refRow = window.document.createElement('tbody');
   refRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({ref: 'OC/26-27/254', created_at: '2026-12-17T10:00:00Z'}))})`);
   const orderCell = refRow.querySelector('[data-label="Order"]');
-  ok(orderCell.textContent.indexOf('OC/26-27/254') < orderCell.textContent.indexOf('ARS-2627-001') && orderCell.textContent.indexOf('ARS-2627-001') < orderCell.textContent.indexOf('Added 17/Dec/2026'), 'added date follows the reference and CRM order number');
+  ok(orderCell.textContent.indexOf('OC/26-27/254') < orderCell.textContent.indexOf('ARS-2627-001') && orderCell.textContent.indexOf('ARS-2627-001') < orderCell.textContent.indexOf('17/Dec/2026'), 'added date follows the reference and CRM order number');
   const missingRow = window.document.createElement('tbody');
   missingRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({created_at: null}))})`);
-  ok(missingRow.querySelector('.ob-added').textContent.trim() === 'Added date unavailable', 'missing creation dates do not show a made-up date');
+  ok(missingRow.querySelector('[data-label="Order"] .sub-line').textContent.trim() === 'Date unavailable', 'missing creation dates do not show a made-up date');
   window.eval('S.lateStep = true');
   const delayed = window.document.createElement('div');
   delayed.innerHTML = window.eval('viewOrders()');
@@ -339,6 +339,16 @@ console.log('\nthe book fits its card, with three columns centred');
   ok(/\.order-book \.table-wrap table \{ table-layout: fixed/.test(css), 'the table takes the card width in fixed columns');
   ok(/td\[data-label="Held by"\][^{]*\{ text-align: center/.test(css), 'Held by reads centred under its heading');
   ok(/td\[data-label="Expected dispatch"\][^{]*\{ text-align: center/.test(css), 'the expected dates sit centred under their heading');
+}
+
+console.log('\noverdue production is one pill, not two');
+{
+  window.eval("S.d.today = '2026-12-18'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-11', live: { rag: 'RED', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: -17, bufferDays: -2, forecastDispatch: '2027-01-03', plan: { pf: '2026-12-01' } } })) + "]");
+  const stall = window.document.createElement('div');
+  stall.innerHTML = window.eval('viewOrders()');
+  const cell = stall.querySelector('td[data-label="Status"]');
+  ok(!!cell && /Overdue \u00b7 17d/.test(cell.textContent), 'the one pill reads Overdue with its days', cell ? cell.textContent.trim() : '');
+  ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Misses date/.test(cell.textContent), 'and no second strip sits beside it');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');
