@@ -1128,17 +1128,17 @@ function openDrawer(id, silent) {
     ? (o.approval === 'approved'
       ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
            <b>Final approval given</b>
-           <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
+           <p class="sub-line" style="margin-top:4px">All departments finished and final approval was given${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
          </div>`
       : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
            <b>Waiting for final approval</b>
-           <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
+           <p class="sub-line" style="margin-top:4px">Every department has finished. The sales owner signs off to close the order.</p>
            <div class="inline" style="margin-top:10px">
              ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
                ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
-               : cap('approve')
+               : canFinalApprove(o)
                  ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
-                 : '<span class="sub-line">Waiting for an Admin or Manager to approve.</span>'}
+                 : `<span class="sub-line">Waiting for ${esc(finalApprovalOwnerName(o))} to give final approval.</span>`}
            </div>
          </div>`)
     : '';

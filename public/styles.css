@@ -1279,28 +1279,93 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 /* Edit profile, dressed properly. The face and its colour sit together in
    one soft band at the top of the card - what you pick is right there on the
    face - the fields get room to breathe, and the footer is ruled off. */
-.modal.edit-profile { padding: 26px 26px 20px; border-radius: 22px; }
-.edit-profile h3 { font-size: 20px; letter-spacing: -0.02em; }
+.modal.edit-profile { padding: 28px 28px 20px; border-radius: 24px; }
+.edit-profile h3 { font-size: 21px; letter-spacing: -0.02em; }
+.edit-profile .modal-sub { margin-top: 5px; color: var(--text-2); font-size: 13.5px; }
 .ep-face {
-  display: flex; align-items: center; gap: 18px; margin-top: 16px;
-  padding: 16px 18px; border-radius: 18px;
-  border: 1px solid var(--line);
-  background: linear-gradient(135deg, var(--accent-soft), transparent 58%), var(--panel-2);
+  display: flex; align-items: center; gap: 20px; margin-top: 20px;
+  padding: 18px 20px; border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, transparent), transparent 56%), var(--panel-2);
 }
+.ep-ava-wrap { position: relative; flex: none; }
 .edit-profile .ep-ava .avatar, .edit-profile .ep-ava .avatar.lg {
-  width: 66px; height: 66px; border-radius: 20px; font-size: 22px;
-  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .5);
+  width: 64px; height: 64px; border-radius: 50%; font-size: 21px;
+  box-shadow: 0 10px 22px -12px rgba(0, 0, 0, .55);
 }
+.ep-cam {
+  position: absolute; right: -3px; bottom: -3px; width: 23px; height: 23px; border-radius: 50%;
+  background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 3px 8px rgba(0, 0, 0, .18);
+  display: grid; place-items: center; color: var(--text-2);
+}
+.ep-cam svg { width: 12px; height: 12px; }
+.photo-acts { display: grid; gap: 5px; justify-items: start; min-width: 0; }
+.photo-acts .sub-line { font-size: 12px; }
+.ep-upload {
+  border-radius: 10px; padding: 8px 16px; background: var(--panel);
+  border: 1px solid var(--line-2); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); font-weight: 600;
+}
+.ep-upload:hover { background: var(--hover); }
+.ep-remove { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; padding: 2px 0; }
+.ep-remove:hover { text-decoration: underline; }
+.ep-div { display: none; }
+.ep-accent { margin-left: auto; flex: none; padding-left: 22px; border-left: 1px solid var(--line-2); }
+.ep-accent-row { align-items: center; gap: 9px; margin-top: 0; }
+.ep-preset { width: 30px; height: 30px; flex: none; }
+.ep-preset.is-on { box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--text); }
+.edit-profile .ep-accent-row .ava-sw.ava-custom-pick { width: 34px; height: 34px; font-size: 19px; }
 .ep-face-side { display: grid; gap: 12px; min-width: 0; }
 .ep-label { display: block; font-size: 11px; color: var(--text-2); font-weight: 550; letter-spacing: .01em; margin-bottom: 7px; }
 .ava-pick { display: block; }
-.edit-profile .form-grid.ep-fields { gap: 15px 14px; margin-top: 18px; }
+.ep-sec {
+  margin: 24px 0 0; font-size: 11px; font-weight: 650; letter-spacing: .15em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.edit-profile .form-grid.ep-fields { gap: 16px 14px; margin-top: 14px; }
 .edit-profile .field input { min-height: 42px; padding: 9px 12px; border-radius: 12px; }
-.ep-note { margin-top: 16px; }
+.ep-input-wrap { position: relative; display: block; }
+.ep-input-wrap input { width: 100%; }
+.ep-input-wrap input[disabled] { padding-right: 36px; background: var(--panel-2); color: var(--text-2); }
+.ep-field-ico {
+  position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+  width: 17px; height: 17px; display: grid; place-items: center;
+  color: var(--text-3); pointer-events: none;
+}
+.ep-field-ico svg { width: 17px; height: 17px; }
+.ep-social .field input { padding-left: 36px; }
+.ep-lock-ico {
+  position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 16px; display: grid; place-items: center;
+  color: var(--text-3); pointer-events: none;
+}
+.ep-lock-ico svg { width: 16px; height: 16px; }
+.ep-role-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 42px; padding: 9px 12px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
+}
+.ep-role-box b { font-weight: 550; }
+.ep-role-box i {
+  font-style: normal; font-size: 11px; font-weight: 650; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  padding: 3px 9px; border-radius: 999px;
+}
+.ep-custom-row {
+  display: flex; min-height: 42px; border-radius: 12px; overflow: hidden;
+  border: 1px solid var(--line-2); background: var(--panel);
+}
+.ep-custom-row:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.edit-profile .ep-custom-row input { border: 0; border-radius: 0; background: transparent; min-height: 40px; padding-left: 12px; }
+.edit-profile .ep-custom-row input:first-child { flex: 0 0 40%; border-right: 1px solid var(--line); border-radius: 0; }
+.edit-profile .ep-custom-row input:last-child { flex: 1; min-width: 0; }
+.ep-note { margin-top: 14px; }
 .edit-profile .form-actions { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; }
 .edit-profile .form-actions .btn.primary { padding: 9px 18px; border-radius: 12px; }
-@media (max-width: 520px) {
-  .ep-face { flex-direction: column; align-items: flex-start; }
+.edit-profile .form-foot-note { color: var(--text-3); font-size: 12.5px; }
+@media (max-width: 640px) {
+  .ep-face { flex-direction: column; align-items: stretch; }
+  .ep-accent { margin-left: 0; border-left: 0; border-top: 1px solid var(--line-2); padding: 14px 0 0; }
+  .photo-acts { justify-items: start; }
 }
 /* One circle is the whole control: the rainbow + that opens the picker card.
    Beside it, the colour in force - the picked code, or Auto. */

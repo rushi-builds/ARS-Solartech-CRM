@@ -150,7 +150,12 @@ try {
     const wrong = [];
     for (const [action, call] of PROBES) {
       const res = await call(ck);
-      const allowed = caps[action] === true;
+      // Final approval has one extra door the cap alone does not describe:
+      // the sales owner of the order may sign off their own order without the
+      // approve tick (the screen shows that person the button for that order).
+      // The probe order is Sam Sales' own, so for the sales account the server
+      // rightly lets this probe past the guard.
+      const allowed = caps[action] === true || (action === 'approve' && ck === jar.sales);
       const refused = res.status === 403;
       if (allowed === refused) wrong.push(`${action}: screen ${allowed ? 'yes' : 'no'} / server ${res.status}`);
     }

@@ -210,6 +210,22 @@ console.log('\nthe Closed filter holds done work, including what waits for appro
   ok(!!approveBtn && approveBtn.dataset.id === 'ARS-2627-004' && /Approve/.test(approveBtn.textContent),
     'and the account that signs off gets the Approve button right there', approveBtn && approveBtn.dataset.id);
   window.eval(`S.d.capabilities.approve = false`);
+  // Without the approve right, the sales owner of this very order still gets
+  // the button - and only that sales owner: another salesperson sees the
+  // pending line and no button.
+  window.eval(`S.d.orders = ${JSON.stringify([{ ...done, owner_sub: 'u1' }])}; S.status = 'closed';`);
+  const mineBook = window.document.createElement('div');
+  mineBook.innerHTML = window.eval('viewOrders()');
+  const mineBtn = mineBook.querySelector('[data-act="approve-order"]');
+  ok(!!mineBtn && mineBtn.dataset.id === 'ARS-2627-004',
+    'and the sales owner of the order gets the button without the approve right', mineBtn && mineBtn.dataset.id);
+  window.eval(`S.d.me.sub = 'u2'`);
+  const otherBook = window.document.createElement('div');
+  otherBook.innerHTML = window.eval('viewOrders()');
+  ok(!otherBook.querySelector('[data-act="approve-order"]')
+    && /approval pending/.test(otherBook.querySelector('[data-label="Status"]').textContent),
+    'but another salesperson only sees approval pending');
+  window.eval(`S.d.me.sub = 'u1'; S.d.orders = ${JSON.stringify([moving, done])};`);
   window.eval("S.status = 'open'");
   const openBook = window.document.createElement('div');
   openBook.innerHTML = window.eval('viewOrders()');

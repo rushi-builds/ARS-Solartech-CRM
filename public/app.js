@@ -3333,11 +3333,7 @@ function renderNotifs() {
       </button>`;
     }).join(''));
   }
-  const awaiting = cap('approve')
-    ? S.d.orders.filter((o) => o.live.rag === 'CLOSED'
-      && !['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
-      && o.approval !== 'approved')
-    : [];
+  const awaiting = (S.d.orders || []).filter(canFinalApprove);
   if (awaiting.length) {
     parts.push(`<div class="pop-section">Final approval · ${awaiting.length}</div>`);
     parts.push(awaiting.map((o) => `<div class="notif-item green static">
@@ -3580,6 +3576,57 @@ function orderNeedsFinalApproval(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   return !!o && o.live && o.live.rag === 'CLOSED'
     && !['closed', 'cancelled'].includes(status) && o.approval !== 'approved';
+}
+
+function foldPersonName(v) {
+  return String(v || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/* The account that owns this order for final approval: the recorded owner,
+ * else the typed sales-owner name when exactly one active account answers to
+ * it, else the person who entered the order. The Worker resolves the same
+ * chain (with the lead's owner in between) and has the last word. */
+function orderSalesOwnerSub(o) {
+  const users = (S.d && S.d.users) || [];
+  const active = (u) => !!u && u.active !== 0 && u.active !== false;
+  const bySub = (sub) => users.find((u) => active(u) && String(u.sub) === String(sub || '').trim());
+  const recordedSub = String((o && o.owner_sub) || '').trim();
+  if (recordedSub) return recordedSub;
+  const typed = String((o && o.sales_owner) || '').trim();
+  if (typed) {
+    const byEmail = users.find((u) => active(u) && String(u.email || '').trim().toLowerCase() === typed.toLowerCase());
+    if (byEmail) return String(byEmail.sub);
+    const key = foldPersonName(typed);
+    if (key) {
+      const hits = new Set();
+      for (const u of users) {
+        if (!active(u)) continue;
+        const keys = new Set([foldPersonName(u.name)]);
+        const email = String(u.email || '').toLowerCase();
+        if (email.includes('@')) keys.add(foldPersonName(email.split('@')[0].replace(/[._-]+/g, ' ')));
+        if (keys.has(key)) hits.add(String(u.sub));
+      }
+      if (hits.size === 1) return [...hits][0];
+    }
+  }
+  const creator = bySub(o && o.created_by);
+  return creator ? String(creator.sub) : null;
+}
+
+function finalApprovalOwnerName(o) {
+  const sub = orderSalesOwnerSub(o);
+  const who = ((S.d && S.d.users) || []).find((u) => String(u.sub) === String(sub || ''));
+  return (who && who.name) || String((o && o.sales_owner) || '').trim() || 'the sales owner';
+}
+
+/* Who may give final approval on this order: its own sales owner, or an
+ * account holding the approve right (Owner/Admin by default). Every other
+ * salesperson only sees that approval is pending. */
+function canFinalApprove(o) {
+  if (!orderNeedsFinalApproval(o)) return false;
+  if (cap('approve')) return true;
+  const me = (S.d && S.d.me && S.d.me.sub) || '';
+  return !!me && String(orderSalesOwnerSub(o) || '') === String(me);
 }
 
 /* ── the dispatch kit ────────────────────────────────────────────
@@ -4650,8 +4697,9 @@ function orderNo(o) {
 
 function orderRow(o) {
   // Final approval, right where "approval pending" reads: one tap here signs
-  // the order off without opening it. The Worker still enforces the approve
-  // cap and the all-stages-done rule - the button only shows to holders.
+  // the order off without opening it. The Worker still enforces the
+  // sales-owner rule and the all-stages-done rule - the button only shows to
+  // the order's sales owner (or an approve-right holder stepping in).
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
   // Under the customer the book says one thing only: who took the order. The
@@ -4679,7 +4727,7 @@ function orderRow(o) {
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
-      ? (cap('approve')
+      ? (canFinalApprove(o)
         ? `<button type="button" class="btn primary small ob-approve" data-act="approve-order" data-id="${esc(o.id)}" title="Give final approval">Approve</button>`
         : '<small class="sub-line">approval pending</small>')
       : ''}</td>
@@ -5817,17 +5865,17 @@ function openDrawer(id, silent) {
     ? (o.approval === 'approved'
       ? `<div class="card tight" style="margin-bottom:14px;border-color:rgba(74,222,128,.35)">
            <b>Final approval given</b>
-           <p class="sub-line" style="margin-top:4px">All departments finished and an admin signed off${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
+           <p class="sub-line" style="margin-top:4px">All departments finished and final approval was given${o.approved_at ? ' on ' + fmt(String(o.approved_at).slice(0, 10)) : ''}.</p>
          </div>`
       : `<div class="card tight" style="margin-bottom:14px;border-color:rgba(251,191,36,.4)">
            <b>Waiting for final approval</b>
-           <p class="sub-line" style="margin-top:4px">Every department has finished. Admin / Manager signs off to close the order.</p>
+           <p class="sub-line" style="margin-top:4px">Every department has finished. The sales owner signs off to close the order.</p>
            <div class="inline" style="margin-top:10px">
              ${['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
                ? '<span class="sub-line">This order is closed or cancelled; final approval cannot be changed.</span>'
-               : cap('approve')
+               : canFinalApprove(o)
                  ? `<button class="btn primary small" data-act="approve-order" data-id="${esc(o.id)}">Give final approval</button>`
-                 : '<span class="sub-line">Waiting for an Admin or Manager to approve.</span>'}
+                 : `<span class="sub-line">Waiting for ${esc(finalApprovalOwnerName(o))} to give final approval.</span>`}
            </div>
          </div>`)
     : '';
@@ -16156,6 +16204,11 @@ function paintAvaSwatches() {
   const custom = avaColorOf({ ava_color: S.avaColorDraft });
   const hexEl = document.getElementById('avaColorHex');
   if (hexEl) hexEl.textContent = custom ? custom.toUpperCase() : 'Auto';
+  // The quick accent dots carry the ring when one of them is the colour in
+  // force; the rainbow + never does - it stays the way into the picker.
+  document.querySelectorAll('.ep-preset').forEach((b) => {
+    b.classList.toggle('is-on', !!custom && String(b.dataset.color || '').toLowerCase() === custom.toLowerCase());
+  });
 }
 
 /* ── the profile-colour picker card ───────────────────────────────
@@ -16373,64 +16426,74 @@ function editPersonModal(u) {
   // change their picture here), and the colour picker entry beside them.
   const photoActs = isMe
     ? `<div class="photo-acts">
-        <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
-        <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-        <small class="sub-line">You set the crop - drag and zoom it to fit.</small>
+        <button type="button" class="btn small ep-upload" data-act="pick-photo">Upload photo</button>
+        <button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
+        <small class="sub-line">JPG or PNG · Drag to reposition after upload</small>
       </div>
       <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
 
-  // One circle, and it is the way in: the rainbow + opens the picker card,
-  // where any colour can be picked. The circle itself never takes the picked
-  // colour - it stays rainbow, the way in - while the face beside it wears
-  // the choice. Until one is picked the face keeps the colour the name gives
-  // it ("Auto" in the label); the card's Auto button is the way back.
+  // Card accent: a few quick colours, then the rainbow + - the way into the
+  // full picker card, where any colour can be picked. The + itself never
+  // takes the picked colour; it stays rainbow while the face wears the
+  // choice. Until one is picked the face keeps the colour the name gives it
+  // ("Auto" in the label); the picker's Auto button is the way back.
+  const accentPresets = ['#E8912D', '#222222', '#17B978', '#D64550'];
   const faceBand = `<div class="ep-face">
-      <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-      <div class="ep-face-side">
-        ${photoActs}
-        <div class="ava-pick"><span class="ep-label">Profile colour</span>
-          <div class="ava-nowrow">
-            <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
-            <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + to pick any colour.</small></span>
-          </div>
+      <div class="ep-ava-wrap">
+        <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+        ${isMe ? `<span class="ep-cam" aria-hidden="true">${icon('camera')}</span>` : ''}
+      </div>
+      ${photoActs}
+      ${isMe ? '<div class="ep-div" aria-hidden="true"></div>' : ''}
+      <div class="ava-pick ep-accent"><span class="ep-label">Card accent</span>
+        <div class="ava-nowrow ep-accent-row">
+          ${accentPresets.map((c) => `<button type="button" class="ava-sw ep-preset${S.avaColorDraft && S.avaColorDraft.toLowerCase() === c.toLowerCase() ? ' is-on' : ''}" data-act="ava-preset" data-color="${c}" style="background:${c}" aria-label="Card accent ${c}" title="Card accent ${c}"></button>`).join('')}
+          <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
+          <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + for any colour.</small></span>
         </div>
       </div>
     </div>`;
 
   modal({
     title: 'Edit profile',
-    sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
+    sub: isMe ? 'Manage how your profile card appears across your workspace.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
+    closeX: true,
     className: 'edit-profile',
+    footNote: 'Handles automatically convert into clickable links.',
     body: `
       ${faceBand}
+      <div class="ep-sec">Basic details</div>
       <div class="form-grid ep-fields">
         <label class="field"><span>Full name</span>
           <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
         ${canManage && !isMe
-          ? `<label class="field"><span>Email (their login)</span>
+          ? `<label class="field"><span>Login email</span>
               <input name="email" type="email" value="${esc(u.email || '')}" maxlength="120" required /></label>`
-          : `<label class="field"><span>Email (your login)</span>
-              <input name="email" value="${esc(u.email || '')}" readonly disabled /></label>`}
+          : `<label class="field"><span>Login email</span>
+              <span class="ep-input-wrap"><input name="email" type="email" value="${esc(u.email || '')}" readonly disabled /><span class="ep-lock-ico">${icon('lock')}</span></span></label>`}
         <label class="field"><span>Contact number</span>
           <input name="phone" type="tel" value="${esc(u.phone || '')}" maxlength="30" placeholder="+91 98765 43210" /></label>
-        <label class="field"><span>Instagram</span>
-          <input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or a profile link" /></label>
-        <label class="field"><span>LinkedIn</span>
-          <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or a profile link" /></label>
-        <label class="field"><span>Microsoft Teams</span>
-          <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
-        <label class="field"><span>Your own link - label</span>
-          <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio, drawing folder, shop page" /></label>
-        <label class="field"><span>…and where it goes</span>
-          <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
+        <div class="field"><span>Workspace role</span>
+          <div class="ep-role-box"><b>${esc(roleLabel(u.role))}</b><i>Managed</i></div></div>
       </div>
-      <p class="sub-line ep-note">
-        A handle or a full link both work - the card builds the right link itself.
-        ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
-      </p>`,
-    submit: 'Save profile',
+      <div class="ep-sec">Social &amp; work links</div>
+      <div class="form-grid ep-fields ep-social">
+        <label class="field"><span>LinkedIn</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('linkedin')}</span><input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or profile URL" /></span></label>
+        <label class="field"><span>Microsoft Teams</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${icon('mail')}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
+        <label class="field"><span>Instagram</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('instagram')}</span><input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or profile URL" /></span></label>
+        <div class="field ep-custom"><span>Custom link</span>
+          <div class="ep-custom-row">
+            <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio" aria-label="Custom link label" />
+            <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" aria-label="Custom link address" />
+          </div></div>
+      </div>
+      ${canManage && !isMe ? '<p class="sub-line ep-note">Role and department are set in <a href="#/users">Users &amp; roles</a>.</p>' : ''}`,
+    submit: 'Save changes',
     async onSubmit(data) {
       const body = {};
       for (const k of ['name', 'phone', 'instagram', 'linkedin', 'teams', 'custom_label', 'custom_url']) {
@@ -28639,6 +28702,13 @@ const ACTIONS = {
   // The + circle: open the picker card. It manages its own picks and only
   // hands a colour back on OK (or back to Auto), like the photo's Save.
   'ava-custom-open': () => openAvaPicker(),
+  // A quick accent dot: the colour lands on the draft (and the preview face)
+  // at once, exactly like an OK in the picker card - Save profile persists it.
+  'ava-preset': (el) => {
+    S.avaColorDraft = String(el.dataset.color || '').toLowerCase();
+    paintAvaSwatches();
+    tintPhotoPreview();
+  },
   'clear-photo': () => {
     S.photoDraft = null;
     const prev = document.getElementById('photoPreview');
@@ -28649,7 +28719,7 @@ const ACTIONS = {
       rm.hidden = true;
     }
     const pick = document.querySelector('[data-act="pick-photo"]');
-    if (pick) pick.textContent = 'Add a photo';
+    if (pick) pick.textContent = 'Upload photo';
   },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
@@ -28887,7 +28957,7 @@ document.addEventListener('change', async (ev) => {
       const rm = document.querySelector('[data-act="clear-photo"]');
       if (rm) rm.hidden = false;
       const pick = document.querySelector('[data-act="pick-photo"]');
-      if (pick) pick.textContent = 'Change photo';
+      if (pick) pick.textContent = 'Upload photo';
     });
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');

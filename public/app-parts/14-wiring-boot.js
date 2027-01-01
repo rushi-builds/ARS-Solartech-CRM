@@ -135,7 +135,7 @@ document.addEventListener('change', async (ev) => {
       const rm = document.querySelector('[data-act="clear-photo"]');
       if (rm) rm.hidden = false;
       const pick = document.querySelector('[data-act="pick-photo"]');
-      if (pick) pick.textContent = 'Change photo';
+      if (pick) pick.textContent = 'Upload photo';
     });
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');
