@@ -3077,13 +3077,29 @@ const ACTIONS = {
     toast('Making a key for the app…', 'ok');
     try {
       const res = await api('/api/account/2fa/start', 'POST', {});
-      S.twoStep = { on: false, recovery_left: 0, has_secret: true, secret: res.secret, otpauth: res.otpauth, account: res.account };
+      S.twoStep = { on: false, recovery_left: 0, has_secret: true, secret: res.secret, otpauth: res.otpauth, qr: res.qr || '', account: res.account };
       render();
     } catch (e) {
       toast(e.message, 'err');
     } finally {
       el.disabled = false;
     }
+  },
+  '2fa-copy': async () => {
+    const keyEl = $('[data-2fa-secret]');
+    const secret = keyEl ? keyEl.textContent.replace(/\s+/g, '') : '';
+    if (!secret) return;
+    try {
+      await navigator.clipboard.writeText(secret);
+    } catch {
+      const box = document.createElement('textarea');
+      box.value = secret;
+      document.body.appendChild(box);
+      box.select();
+      try { document.execCommand('copy'); } catch { /* the key is on screen either way */ }
+      box.remove();
+    }
+    toast('Setup key copied', 'ok');
   },
   '2fa-cancel': () => {
     // The secret is left in the database switched off; starting again replaces it.
@@ -3093,7 +3109,7 @@ const ACTIONS = {
   },
   '2fa-confirm': (el) => {
     const field = $('[data-2fa-code]');
-    const code = String((field && field.value) || '').trim();
+    const code = String((field && field.value) || '').replace(/\s+/g, '');
     if (!/^\d{6}$/.test(code)) { toast('Six digits, from the app', 'warn'); if (field) field.focus(); return; }
     el.disabled = true;
     return api('/api/account/2fa/confirm', 'POST', { code })

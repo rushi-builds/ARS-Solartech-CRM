@@ -161,6 +161,8 @@ try {
   ok(/^[A-Z2-7]{16,}$/.test(start.json?.secret || ''), 'in the alphabet an app can read', start.json?.secret);
   ok(/^otpauth:\/\/totp\//.test(start.json?.otpauth || ''), 'and a link a phone can scan',
     String(start.json?.otpauth || '').slice(0, 40) + '…');
+  ok(/^data:image\/svg\+xml/.test(start.json?.qr || '') && (start.json?.qr || '').length > 600, 'and a QR picture a phone can scan it from',
+    String(start.json?.qr || '').slice(0, 30) + '…');
   ok((await api('/api/account/2fa', {}, owner)).json?.on === false,
     'but two-step is not on until a code proves the app has it');
 

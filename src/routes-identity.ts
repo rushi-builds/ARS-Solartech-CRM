@@ -12,7 +12,7 @@ import type { Hono } from 'hono';
 import type { Ctx } from './worker';
 import { resolveStageTeam } from './assign';
 import {
-  LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, noteLoginFail, otpauthUrl, passwordProblem, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword,
+  LOGIN_FAILS, LOGIN_MAX_FAILS, LOGIN_OTP_MAX_SENDS, LOGIN_OTP_MAX_TRIES, LOGIN_OTP_TTL_MS, RESET_MAX_SENDS_PER_HOUR, RESET_MAX_TRIES, clearSessionCookie, completeSignIn, confirmPromotion, describeAgent, hashPassword, issueResetCode, loginBlocked, loginFailCount, maySignIn, newRecoveryCode, newTotpSecret, noteLoginFail, otpauthQr, otpauthUrl, passwordProblem, readSessionToken, resetAskAllowed, resetCode, sameOrigin, sameSecret, sendWelcome, sha256, standardPassword, startSession, totpVerify, typedPasswordProblem, validEmail, verifyPassword,
 } from './auth';
 import { mailOrigin, siteOrigin } from './cron';
 import {
@@ -1504,6 +1504,7 @@ app.post('/api/account/2fa/start', async (c) => {
         ok: true,
         secret: row.totp_secret,
         otpauth: otpauthUrl(String(row.totp_secret), me.email || me.sub),
+        qr: await otpauthQr(String(row.totp_secret), me.email || me.sub),
         account: me.email || me.sub,
         reused: true,
       });
@@ -1517,6 +1518,8 @@ app.post('/api/account/2fa/start', async (c) => {
     // What an authenticator app reads. The settings screen shows the secret in
     // groups of four so it can be typed by hand when a camera is not to hand.
     otpauth: otpauthUrl(secret, me.email || me.sub),
+    // The same URI as a QR picture beside the key, for a phone camera.
+    qr: await otpauthQr(secret, me.email || me.sub),
     account: me.email || me.sub,
   });
 });

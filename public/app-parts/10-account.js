@@ -82,6 +82,7 @@ function twoStepCard() {
   const st = S.twoStep || null;
   const on = !!(st && st.on);
   const codes = S.twoStepRecovery || [];
+  const settingUp = !on && !!(st && st.secret);
   const parts = [];
 
   if (codes.length) {
@@ -107,26 +108,39 @@ function twoStepCard() {
     }
   } else if (st && st.secret) {
     const grouped = String(st.secret).replace(/(.{4})/g, '$1 ').trim();
-    parts.push('<p class="sub-line">Add this key to your authenticator app, then type the six digits it shows.</p>');
-    parts.push(`<p class="mono" data-2fa-secret style="letter-spacing:2px;font-size:15px;margin:8px 0">${esc(grouped)}</p>`);
-    parts.push(`<p class="sub-line">Or open <a href="${esc(st.otpauth || '#')}" rel="noopener">this link</a> on the phone that has the app.</p>`);
-    parts.push(`<div class="inline" style="margin-top:10px">
-      <input class="input" data-2fa-code inputmode="numeric" maxlength="6" placeholder="123456" style="max-width:140px" />
-      <button class="btn primary small" data-act="2fa-confirm">Turn it on</button>
-      <button class="btn ghost small" data-act="2fa-cancel">Cancel</button>
-    </div>`);
+    const qr = st.qr
+      ? `<span class="two-step-qr"><img src="${esc(st.qr)}" alt="QR code for your authenticator app" /></span>`
+      : `<span class="two-step-qr two-step-qr-fallback"><a href="${esc(st.otpauth || '#')}" rel="noopener">Open the setup link on your phone</a></span>`;
+    parts.push(`<div class="two-step-grid">
+        <div class="two-step-main">
+          <span class="two-step-label">Setup key</span>
+          <div class="two-step-key"><span class="mono" data-2fa-secret>${esc(grouped)}</span>
+            <button type="button" class="two-step-copy" data-act="2fa-copy">${icon('copy')}Copy</button></div>
+          <span class="two-step-label">Verification code</span>
+          <div class="inline">
+            <input class="input" data-2fa-code inputmode="numeric" maxlength="6" placeholder="000 000" autocomplete="one-time-code" style="max-width:150px" />
+            <button class="btn primary small" data-act="2fa-confirm">Enable 2FA</button>
+            <button class="btn ghost small" data-act="2fa-cancel">Cancel</button>
+          </div>
+        </div>
+        <aside class="two-step-scan">
+          ${qr}
+          <b>Scan with authenticator app</b>
+          <small>Google Authenticator, Microsoft Authenticator, or 1Password</small>
+        </aside>
+      </div>`);
   } else {
     const admin = ['admin', 'owner'].includes(String((S.d.me && S.d.me.role) || ''));
     parts.push(`<p class="sub-line">A code from an app on your phone, after the password.${admin ? ' <b>Recommended for an admin.</b>' : ''}</p>`);
     parts.push('<div class="inline" style="margin-top:10px"><button class="btn small" data-act="2fa-start">Set up two-step sign-in</button></div>');
   }
 
-  return `<div class="card" style="margin-top:14px" data-two-step>
+  return `<div class="card two-step" style="margin-top:14px" data-two-step>
     <div class="card-head">
       <div class="lead">
-        <span class="head-ico grey">${icon('lock')}</span>
+        <span class="head-ico amber">${icon('lock')}</span>
         <div><h3 class="set-h">Two-step sign-in</h3>
-          <p class="set-line">A second code after the password, from an app on your phone.</p></div>
+          <p class="set-line">${settingUp ? 'Protect your account with an authenticator app.' : 'A second code after the password, from an app on your phone.'}</p></div>
       </div>
       <span class="badge ${on ? 'green' : 'grey'}">${on ? 'On for this account' : 'Off'}</span>
     </div>
