@@ -3117,6 +3117,10 @@ const ACTIONS = {
         S.twoStepRecovery = res.recovery || [];
         S.twoStep = { on: true, recovery_left: (res.recovery || []).length, has_secret: true };
         S.twoStepRecoveryShown = true;
+        // The snapshot this page loaded with still says the setup gate is
+        // owed; the server just turned two-step on, so say so here or the
+        // next paint bounces this tab onto the card it just finished.
+        if (S.d && S.d.security) S.d.security.needs_two_step = false;
         render();
         toast('Two-step sign-in is on - save the recovery codes', 'ok');
       })
@@ -3140,6 +3144,10 @@ const ACTIONS = {
         S.twoStep = { on: false, recovery_left: 0, has_secret: false };
         S.twoStepRecovery = [];
         S.twoStepOff = false;
+        // Off in settings is the person's proved choice, and the server now
+        // keeps it that way (ever-enrolled): the next sign-in asks for the
+        // password only, so the snapshot flag goes with it here too.
+        if (S.d && S.d.security) S.d.security.needs_two_step = false;
         render();
         toast('Two-step sign-in is off', 'ok');
       })

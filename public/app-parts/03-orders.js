@@ -433,7 +433,9 @@ const TWO_STEP = { ticket: null, name: '' };
  *
  * Not a 403 on the API - a workspace whose only admin changed phone must still
  * be able to get in and fix it - but the whole screen: no nav, no order book,
- * one card that says what to do, and one way past it for today.
+ * one card that says what to do. There is no way past it today: the first
+ * enrollment is finished here, QR and all, before the workspace opens. After
+ * that, the settings switch governs - off in settings stays off.
  */
 function needsTwoStep() {
   // Only from a snapshot this page load actually fetched. The cached snapshot is
@@ -442,7 +444,7 @@ function needsTwoStep() {
   // account that already had its key, showing the server's "already on" sentence
   // where the key goes.
   if (!S.fresh) return false;
-  return !!(S.d && S.d.security && S.d.security.needs_two_step) && !S.twoStepSkip;
+  return !!(S.d && S.d.security && S.d.security.needs_two_step);
 }
 
 function showTwoStepGate() {
@@ -476,6 +478,21 @@ function showTwoStepGate() {
         return span;
       }));
       if (copy) copy.hidden = false;
+      // The same QR the account page shows: the server mints it beside the
+      // key, and a phone camera is faster than typing sixteen characters.
+      const qrBox = $('#gate2faQrBox');
+      const qrImg = $('#gate2faQr');
+      const qrFallback = $('#gate2faQrFallback');
+      const qrLink = $('#gate2faLink');
+      if (res.qr && qrImg && qrBox) {
+        qrImg.src = res.qr;
+        qrBox.hidden = false;
+        if (qrFallback) qrFallback.hidden = true;
+      } else if (res.otpauth && qrLink && qrFallback) {
+        qrLink.href = res.otpauth;
+        qrFallback.hidden = false;
+        if (qrBox) qrBox.hidden = true;
+      }
     }).catch((e) => {
       // A sentence in place of the key is the wrong place for a diagnosis: say it
       // in the toast and leave the block with something to act on.
@@ -1038,16 +1055,9 @@ function wireAuthForms() {
       }
     });
   }
-  const later = $('#gate2faLater');
-  if (later) {
-    later.addEventListener('click', () => {
-      // Today only, and only in this tab: the next sign-in asks again. Nothing is
-      // written down, so nobody can be locked out by a policy they cannot meet.
-      S.twoStepSkip = true;
-      toast('Asked again next time you sign in', 'warn');
-      loadApp();
-    });
-  }
+  // No "not now" on the setup gate: the first enrollment is finished there,
+  // scan and code alike. Once it is proved, the settings switch governs the
+  // account from then on - on asks for a code, off asks only for the password.
 
   // The eye on the password field: the phone layout keeps the field bare (no
   // label above it), so it has to be able to reveal what was typed.

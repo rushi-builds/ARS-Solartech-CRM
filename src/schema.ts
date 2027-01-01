@@ -375,6 +375,10 @@ export const ALTERS: string[] = [
   `ALTER TABLE users ADD COLUMN totp_secret TEXT`,
   `ALTER TABLE users ADD COLUMN totp_on INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE users ADD COLUMN totp_recovery TEXT`,
+  // Whether two-step was ever switched on for this account. The sign-in gate
+  // holds a never-enrolled admin/owner until the first enrollment is proved;
+  // once this is 1, the settings switch alone decides - off stays off.
+  `ALTER TABLE users ADD COLUMN totp_ever INTEGER NOT NULL DEFAULT 0`,
   // The five minutes between a right password and a right code. A ticket is a
   // row, not a signed string: it can be used once, it can be taken away, and it
   // cannot be replayed from a browser history.
@@ -1284,7 +1288,12 @@ const REVISION_TABLES = [
 // Edit profile. Null keeps the colour picked from their name.
 // 54: `users.ava_color` - a full colour (#rrggbb) picked in the same picker,
 // outranking the hue shortcut when present.
-export const SCHEMA_VERSION = 54;
+// 55: `users.totp_ever` - two-step has been switched on at least once, so a
+// deliberate switch-off in settings is respected at the next sign-in instead
+// of the first-enrollment gate coming back. No backfill pass: an account
+// already on reads as ever-enrolled in the snapshot, and switching off
+// writes the flag - one added statement, inside the repair query budget.
+export const SCHEMA_VERSION = 55;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;

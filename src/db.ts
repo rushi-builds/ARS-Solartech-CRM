@@ -771,7 +771,7 @@ export async function setTotpSecret(db: D1Database, sub: string, secret: string 
 }
 
 export async function enableTotp(db: D1Database, sub: string, recovery: string[]): Promise<void> {
-  await db.prepare('UPDATE users SET totp_on = 1, totp_recovery = ? WHERE sub = ?')
+  await db.prepare('UPDATE users SET totp_on = 1, totp_ever = 1, totp_recovery = ? WHERE sub = ?')
     .bind(JSON.stringify(recovery), sub).run();
 }
 
@@ -781,7 +781,9 @@ export async function spendRecovery(db: D1Database, sub: string, remaining: stri
 }
 
 export async function disableTotp(db: D1Database, sub: string): Promise<void> {
-  await db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL WHERE sub = ?').bind(sub).run();
+  // totp_ever stays 1: this account has enrolled before, so the deliberate
+  // switch-off is the person's choice and the sign-in gate respects it.
+  await db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL, totp_ever = 1 WHERE sub = ?').bind(sub).run();
 }
 
 /**

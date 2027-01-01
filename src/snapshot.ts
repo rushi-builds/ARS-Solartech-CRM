@@ -191,16 +191,19 @@ export async function snapshot(c: any) {
       ...user,
       accessControl: mayEditMatrix,
     },
-    // An admin account that has not switched on two-step sign-in is told so,
-    // once per snapshot. The screen holds that person at the setup card and
-    // nothing else - the account that runs the workspace is the one worth
-    // stealing, and a policy nobody is held to is a paragraph in a README.
+    // An admin/owner account that has never switched on two-step sign-in is
+    // held at the setup card until the first enrollment is proved - the
+    // account that runs the workspace is the one worth stealing. Once a
+    // person has enrolled, their own settings switch decides: switching it
+    // off there (which costs a code) is respected at the next sign-in, so
+    // the toggle a person can see is the behaviour they get - on asks for a
+    // code, off asks only for the password.
     //
     // Deliberately not a 403 on the API: a workspace whose only admin changed
     // phone must still be able to get in and fix it. The app is what holds the
     // person to it; the API is theirs anyway.
     security: {
-      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !twoStepEnabled,
+      needs_two_step: ['admin', 'owner'].includes(String(user.role || '')) && !twoStepEnabled.on && !twoStepEnabled.ever,
     },
     capabilities: caps,
     ...(mayEditMatrix
@@ -355,15 +358,16 @@ export function shipLineOut(line: any) {
   };
 }
 
-/** Cheap read for the snapshot: has this account switched two-step on? */
-async function twoStepOn(db: D1Database, sub: string): Promise<boolean> {
+/** Cheap read for the snapshot: two-step now, and ever switched on? */
+async function twoStepOn(db: D1Database, sub: string): Promise<{ on: boolean; ever: boolean }> {
   try {
-    const row = await db.prepare('SELECT totp_on FROM users WHERE sub = ?').bind(sub).first<{ totp_on: number }>();
-    return Number(row?.totp_on) === 1;
+    const row = await db.prepare('SELECT totp_on, totp_ever FROM users WHERE sub = ?').bind(sub).first<{ totp_on: number; totp_ever: number }>();
+    const on = Number(row?.totp_on) === 1;
+    return { on, ever: on || Number(row?.totp_ever) === 1 };
   } catch {
-    // A workspace from before this column: nobody is enrolled, nothing is
+    // A workspace from before these columns: nobody is enrolled, nothing is
     // blocked on a schema that has not been applied yet.
-    return true;
+    return { on: true, ever: true };
   }
 }
 

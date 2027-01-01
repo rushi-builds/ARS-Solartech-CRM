@@ -141,8 +141,9 @@ try {
 
   /* ── 1. off by default, but the admins are asked ──────────────────────── */
   console.log('\nbefore anybody switches it on');
-  // Mandatory, without a lockout: the snapshot tells the tab to hold this
-  // account at a setup card, and the account is still let in if it says "later".
+  // First enrollment is mandatory for admins: the snapshot tells the tab to
+  // hold this account at the setup card until a code proves the app has it.
+  // The API still answers (never a 403) - the screen is what holds them.
   const boot0 = await api('/api/bootstrap', {}, owner);
   ok(boot0.status === 200 && boot0.json?.security?.needs_two_step === true,
     'an owner without a second step is told to set one up');
@@ -305,6 +306,10 @@ try {
   ok(off.status === 200 && off.json?.ok === true, 'the current code does', String(off.status));
   const back = await login('rita@ars.test', 'AdminPass123!');
   ok(back.status === 200 && !!back.json?.me, 'and the password is enough again');
+  // Ever enrolled now, so the deliberate off sticks: the next snapshot must
+  // not bring the first-enrollment gate back.
+  ok((await api('/api/bootstrap', {}, cookieOf({ headers: back.headers }))).json?.security?.needs_two_step === false,
+    'and switching it off in settings sticks - no setup card at the next sign-in');
 
   /* ── 7. not for everybody, only the people who can lose the workspace ──── */
   console.log('\nand who gets asked');
@@ -353,15 +358,23 @@ try {
     'before it draws a single other thing');
   ok(/\/api\/account\/2fa\/start/.test(appjs) && /\/api\/account\/2fa\/confirm/.test(appjs),
     'the card makes a key and proves it with the same two routes as the account page');
-  ok(/S\.twoStepSkip = true/.test(appjs) && /#gate2faLater/.test(appjs),
-    'and "later" is a session flag, not a setting - the next sign-in asks again');
-  ok(!/needs_two_step\s*=\s*false/.test(appjs), 'nothing on the client can clear the flag on the server');
+  ok(!/gate2faLater/.test(html) && !/twoStepSkip/.test(appjs),
+    'and there is no not-now way past the gate - the first enrollment is finished there');
+  ok(/needs_two_step = false/.test(appjs),
+    'and flipping it in settings syncs the tab, so the gate does not bounce back');
 
   /* The card itself: a key that cannot break inside a group, and a way past it
      that looks like a choice rather than a grey browser button. */
   const css = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
-  ok(/class="gate-key"/.test(html) && /id="gate2faKey"/.test(html),
+  ok(/class="two-step-key"/.test(html) && /id="gate2faKey"/.test(html),
     'the key sits in its own block, not in a sentence');
+  ok(/id="gate2faQr"/.test(html) && /Scan with authenticator app/.test(html)
+    && /Google Authenticator, Microsoft Authenticator, or 1Password/.test(html),
+    'and the gate carries the QR scan panel from the account card');
+  ok(/gate2faQr/.test(appjs) && /res\.qr/.test(appjs),
+    'with the server QR put on screen, not just the key typed out');
+  ok(/head-ico amber/.test(html) && /Protect your account with an authenticator app/.test(html),
+    'under the same cream lock head as the account card');
   ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(css),
     'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
   ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(css),
@@ -370,8 +383,8 @@ try {
     'built one element per group in the script');
   ok(/id="gate2faCopy"/.test(html) && /navigator\.clipboard\.writeText\(secret\)/.test(appjs),
     'with a Copy button that falls back to selecting the key');
-  ok(/class="gate-later"/.test(html) && /\.gate-later \{[\s\S]{0,200}border: 0/.test(css),
-    'and "Not now" is a quiet link, not the browser default button');
+  ok(/class="gate-later inline"/.test(html) && /\.gate-later \{[\s\S]{0,200}border: 0/.test(css),
+    'and the code screen keeps its quiet recovery and back links');
   ok(!/linkish/.test(html), 'the class that did not exist is gone - that is why it rendered as a grey box');
   ok(/\.gate-code \{ letter-spacing/.test(css), 'the six digits are spaced out like a code');
   ok(/\.gate-codes-item \{[\s\S]{0,120}white-space: nowrap/.test(css),
