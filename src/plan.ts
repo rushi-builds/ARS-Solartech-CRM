@@ -888,6 +888,7 @@ export type Settings = {
   tight: number;        // tight-buffer alert (days)
   off: number[];        // 0=Sun .. 6=Sat
   holidays: string[];   // YYYY-MM-DD
+  holidaysDismissed?: string[]; // YYYY-MM-DD the office declined, office-wide
   access: AccessMap;    // role -> allowed actions
   /**
    * Department -> allowed actions.
@@ -979,6 +980,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tight: 3,
   off: [0],
   holidays: [],
+  holidaysDismissed: [],
   access: { ...DEFAULT_ACCESS },
   // Empty means "no department rule yet": every department follows its roles,
   // which is exactly what every existing workspace does today.

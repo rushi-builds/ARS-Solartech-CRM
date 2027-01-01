@@ -40,13 +40,15 @@ export function registerSettingsRoutes(app: Hono<Ctx>) {
  * India + Maharashtra holidays for the year asked, for the Settings
  * calendar. Read from the keyless holiday2api MH feed (national plus
  * Maharashtra rows, deduped by date here) through the worker, so the
- * browser never depends on that service's CORS and the list only ever
- * reaches accounts that may change the calendar. Any upstream failure
+ * browser never depends on that service's CORS. The list itself is
+ * public calendar data, so any signed-in account may read it (the
+ * dashboard strip shows to everyone); saving it into the calendar
+ * still needs the settings power, enforced on the PUT. Any failure
  * is a plain 502: the manual add in Settings is the fallback and stays
  * fully usable without this.
  */
 app.get('/api/settings/holidays-mh', async (c) => {
-  if (!(c.get('caps') as Record<string, boolean>)?.settings) return guard(c, 'settings');
+  if (!c.get('user')) return c.json({ error: 'unauthorized', message: 'Sign in required' }, 401);
   const rawYear = Number(c.req.query('year'));
   const nowYear = Number(todayISO().slice(0, 4)) || 2026;
   const year = Number.isInteger(rawYear) && rawYear >= 2024 && rawYear <= 2036 ? rawYear : nowYear;
