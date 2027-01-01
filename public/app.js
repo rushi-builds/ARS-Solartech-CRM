@@ -16100,8 +16100,8 @@ async function loadProfileChanges(sub) {
     if (!host.isConnected || host.dataset.profileChanges !== String(sub)) return;
     const rows = data.changes || [];
     host.innerHTML = rows.length
-      ? `<details><summary>Change history</summary>${rows.map((r) => `
-          <p><span>${esc(stampLong(r.at))}</span><b>${esc(r.detail || r.action || '')}</b></p>`).join('')}</details>`
+      ? `<details><summary>Change history</summary><div class="profile-changes-list">${rows.map((r) => `
+          <p><span>${esc(stampLong(r.at))}</span><b>${esc(r.detail || r.action || '')}</b></p>`).join('')}</div></details>`
       : '<p class="sub-line">No profile edits recorded yet.</p>';
   } catch {
     if (host.isConnected && host.dataset.profileChanges === String(sub)) {
