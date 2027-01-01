@@ -865,10 +865,9 @@ const BRANDS = {
   instagram: '<defs><linearGradient id="profIgG" x1="12" y1="22" x2="12" y2="2" gradientUnits="userSpaceOnUse"><stop stop-color="#F58529"/><stop offset=".45" stop-color="#DD2A7B"/><stop offset="1" stop-color="#8134AF"/></linearGradient></defs><rect x="2.7" y="2.7" width="18.6" height="18.6" rx="5.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="12" cy="12" r="4.4" fill="none" stroke="url(#profIgG)" stroke-width="2.1"/><circle cx="17.5" cy="6.6" r="1.35" fill="url(#profIgG)"/>',
   linkedin: '<rect x="2.5" y="2.5" width="19" height="19" rx="3.6" fill="#0A66C2"/><g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"><path d="M8.1 10.5v6.4"/><path d="M8.1 7.4v.1"/><path d="M12.2 16.9v-3.9a2.3 2.3 0 0 1 4.6 0v3.9"/><path d="M12.2 10.5v6.4"/></g>',
   mail: '<rect x="2" y="4.6" width="20" height="14.8" rx="2.6" fill="#1B2A4A"/><path d="M3.5 6.7 12 12.6l8.5-5.9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
-  // Gmail's five-colour M - the mark the work-email field and the card's
-  // mail links wear, since that is the inbox they open. Inline like the
-  // others: sharp at any size, and no request leaving the page for it.
-  gmail: '<path fill="#EA4335" d="M3 19V5l9 7.5L21 5v14h-3.5v-8.5L12 15.5 6.5 10.5V19H3z"/><path fill="#C5221F" d="M3 5l3.8 3.2L3 10.4V5z"/><path fill="#FBBC04" d="M21 5l-3.8 3.2L21 10.4V5z"/><path fill="#4285F4" d="M3 10.4l3.5 3.2V19H3v-8.6z"/><path fill="#34A853" d="M21 10.4l-3.5 3.2V19H21v-8.6z"/>',
 };
 const brandIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${BRANDS[name] || ''}</svg>`;
+// The Gmail mark itself, as a picture: a hand-drawn M never quite matched
+// the real logo beside it, and at icon size the picture is exact.
+const gmailIcon = () => '<img class="brand-gmail" src="gmail-logo.png" alt="" aria-hidden="true" />';
 

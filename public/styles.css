@@ -1306,7 +1306,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .ep-remove { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; padding: 2px 0; }
 .ep-remove:hover { text-decoration: underline; }
 .ep-div { display: none; }
-.ep-accent { margin-left: auto; flex: none; padding-left: 22px; border-left: 1px solid var(--line-2); }
+.ep-accent { margin-left: auto; flex: none; padding-left: 16px; border-left: 1px solid var(--line-2); text-align: right; }
 .ep-accent-row { align-items: center; gap: 7px; margin-top: 0; }
 .ep-preset { width: 24px; height: 24px; flex: none; }
 .ep-preset.is-on { box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--text); }
@@ -1329,6 +1329,9 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   color: var(--text-3); pointer-events: none;
 }
 .ep-field-ico svg { width: 17px; height: 17px; }
+.brand-gmail { display: block; object-fit: contain; }
+.ep-field-ico .brand-gmail { width: 19px; height: auto; }
+.prof-link .brand-gmail, .prof2 .prof-link .brand-gmail { width: 22px; height: auto; }
 .ep-social .field input { padding-left: 36px; }
 .ep-lock-ico {
   position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
@@ -1353,7 +1356,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 }
 .ep-custom-row:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .edit-profile .ep-custom-row input { border: 0; border-radius: 0; background: transparent; min-height: 40px; padding-left: 12px; }
-.edit-profile .ep-custom-row .ep-field-ico { position: static; transform: none; flex: none; margin-left: 12px; }
+.edit-profile .ep-custom-row .ep-field-ico { position: static; transform: none; flex: none; align-self: center; margin-left: 12px; }
 .edit-profile .ep-custom-row input:first-of-type { flex: 0 0 40%; border-right: 1px solid var(--line); border-radius: 0; padding-left: 8px; }
 .edit-profile .ep-custom-row input:last-child { flex: 1; min-width: 0; }
 .ep-note { margin-top: 14px; }
@@ -1362,7 +1365,8 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .edit-profile .form-foot-note { color: var(--text-3); font-size: 12.5px; }
 @media (max-width: 640px) {
   .ep-face { flex-direction: column; align-items: stretch; }
-  .ep-accent { margin-left: 0; border-left: 0; border-top: 1px solid var(--line-2); padding: 14px 0 0; }
+  .ep-accent { align-self: flex-end; border-left: 0; border-top: 1px solid var(--line-2); padding: 14px 0 0; text-align: right; }
+  .ep-accent-row { justify-content: flex-end; }
   .photo-acts { justify-items: start; }
 }
 /* One circle is the whole control: the rainbow + that opens the picker card.
