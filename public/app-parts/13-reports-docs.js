@@ -5755,7 +5755,7 @@ const ACTIONS = {
     const box = $('#holSyncPreview');
     if (!box) return;
     box.hidden = false;
-    box.textContent = 'Working at once: India + Maharashtra holidays la rahe hain\u2026';
+    box.textContent = 'Working at once: loading India + Maharashtra holidays\u2026';
     const yr = Number(String(S.d.today || todayLocal()).slice(0, 4)) || 2027;
     try {
       const results = await Promise.all([yr, yr + 1].map((y) => api(`/api/settings/holidays-mh?year=${y}`)));
@@ -5770,7 +5770,7 @@ const ACTIONS = {
       const today = S.d.today || todayLocal();
       const have = new Set(S.d.settings.holidays || []);
       const soon = items.filter((h) => h.date >= today);
-      if (!soon.length) { box.innerHTML = '<p class="set-line" style="margin:0">Koi aane wali chhutti nahi mili.</p>'; return; }
+      if (!soon.length) { box.innerHTML = '<p class="set-line" style="margin:0">No upcoming holidays found.</p>'; return; }
       const addedCount = soon.filter((h) => have.has(h.date)).length;
       const tickedCount = soon.length - addedCount;
       box.innerHTML = `<div class="hol-sync-head">
@@ -5786,7 +5786,7 @@ const ACTIONS = {
       if (!box.dataset.bound) { box.dataset.bound = '1'; box.addEventListener('change', () => holSyncRefresh()); }
       holSyncRefresh();
     } catch (e) {
-      box.innerHTML = `<p class="set-line" style="margin:0">Calendar se list nahi mil payi (${esc(e.message || 'network')}) \u2014 neeche manual add karein.</p>`;
+      box.innerHTML = `<p class="set-line" style="margin:0">Could not reach the holiday calendar (${esc(e.message || 'network')}) \u2014 add manually below.</p>`;
     }
   },
   'hol-sync-all': () => {
@@ -5799,7 +5799,7 @@ const ACTIONS = {
   },
   'hol-sync-add': async () => {
     const picked = $$('#holSyncPreview [data-hol-pick]:checked').map((i) => i.value).filter(Boolean);
-    if (!picked.length) return toast('Pehle ek chhutti tick karein', 'err');
+    if (!picked.length) return toast('Tick at least one holiday first', 'err');
     const holidays = [...new Set([...(S.d.settings.holidays || []), ...picked])].sort();
     const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
     try {
@@ -5835,6 +5835,12 @@ const ACTIONS = {
   // Decline is the office's answer, not this browser's: it is saved into
   // settings so the strip and modal stay gone for every account (and the
   // local copy keeps this browser quiet even if the save is refused).
+  // The cross closes the modal for today only (this browser): the strip
+  // stays up for everyone, and Decline below remains the office's answer.
+  'hol-prompt-close': (el) => {
+    try { localStorage.setItem('arsHolModalHide', `${el.dataset.date}|${S.d.today || todayLocal()}`); } catch (e) {}
+    render();
+  },
   'hol-prompt-hide': async (el) => {
     const picked = el.dataset.date;
     try {
@@ -5849,7 +5855,7 @@ const ACTIONS = {
       const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidaysDismissed: declined });
       preview.commit();
       apply(res); render();
-      toast('Decline ho gaya - sabke liye band', 'ok');
+      toast('Declined - closed for everyone', 'ok');
     } catch (e) {
       preview.rollback();
       render();
