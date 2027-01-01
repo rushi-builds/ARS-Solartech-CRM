@@ -386,6 +386,20 @@ console.log('\nproduction late paints the bar red even when the rag is only ambe
   ok(!!row && !!row.querySelector('.prog .bar.red'), 'and the bar wears the same red, not the rag amber');
 }
 
+console.log('\nexpected dispatch wears the row colour, not a calm grey');
+{
+  // Production 8 days past plan, forecast still in the future: the date and
+  // its chip must warn in red, matching the pill - not promise calmly.
+  window.eval("S.d.today = '2027-01-01'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-16', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: -8, daysOverdue: 8, stageDue: '2026-12-24', bufferDays: 2, forecastDispatch: '2027-01-03', plan: { pf: '2026-12-24', dsp: '2026-12-26' } } })) + "]");
+  const box = window.document.createElement('div');
+  box.innerHTML = window.eval('viewOrders()');
+  const cell = box.querySelector('[data-label="Expected dispatch"]');
+  const dateSpan = cell ? cell.querySelector('.ob-fc.late') : null;
+  ok(!!dateSpan && dateSpan.textContent.trim() === '03 Jan 27', 'the expected date wears red while production is past plan', dateSpan ? dateSpan.textContent.trim() : cell ? cell.textContent.trim() : '');
+  const chip = cell ? cell.querySelector('.dleft') : null;
+  ok(!!chip && chip.classList.contains('late') && /expected in 2d/.test(chip.textContent), 'and its chip warns in the same red instead of calm grey', chip ? chip.textContent.trim() : '');
+}
+
 console.log('\norder cell: our id on its own line, added date under it');
 {
   const refRow = window.document.createElement('tbody');
@@ -413,6 +427,7 @@ console.log('\namber says where it is stuck and why it is at risk');
   ok(!!cell && /Material Procurement was planned to finish 13 Dec 26/.test(cell.querySelector('.badge').getAttribute('title') || ''), 'and the full name with its planned date rides in the tooltip');
   const chip = box.querySelector('[data-label="Expected dispatch"] .dleft');
   ok(!!chip && /expected in 6d/.test(chip.textContent), 'expected dispatch counts down to its own date', chip ? chip.textContent.trim() : '');
+  ok(!!box.querySelector('[data-label="Expected dispatch"] .ob-fc.amber'), 'and its date wears amber while the stage is past plan');
   // As the snapshot actually sends it: stageDue stripped on the wire.
   window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-15', live: { rag: 'AMBER', stage: 'Material Procurement', dept: 'Purchase', stageNo: 3, progress: 38, daysLeft: 6, daysOverdue: 5, bufferDays: 4, forecastDispatch: '2026-12-24', plan: { mat: '2026-12-13', pf: '2027-01-02' } } })) + "]");
   box.innerHTML = window.eval('viewOrders()');

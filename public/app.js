@@ -4613,23 +4613,43 @@ function salesOwnerCell(o) {
 }
 
 /**
+ * The colour the expected dispatch date wears. Red when the date is past,
+ * when production is past its planned finish, or when the forecast crosses
+ * the due date; amber when the date is today or the stage it sits on is
+ * past plan; calm otherwise. A grey future date under a red pill would
+ * promise a dispatch the row has not earned yet.
+ */
+function expectedState(o) {
+  const live = (o && o.live) || {};
+  if (!live.forecastDispatch || live.held || orderIsClosedOrComplete(o)) return '';
+  if (live.rag === 'RED' || lateProduction(o)) return 'late';
+  const d = daysBetween(S.d.today || todayLocal(), live.forecastDispatch);
+  if (d === null || !Number.isFinite(d)) return '';
+  if (d < 0) return 'late';
+  if (d === 0 || live.daysOverdue > 0) return 'amber';
+  return '';
+}
+
+/**
  * Days to the expected dispatch date above it, counted from that date:
  * past it is "Nd late", today is "expected today", ahead is "expected in
- * Nd". The stage's own lateness is the Status pill's story - it names the
- * stage and counts from the stage's planned date - so this chip only ever
- * speaks for the date it sits under. Nothing on a closed or on-hold order:
- * there is no countdown left to take.
+ * Nd" - worn in the colour expectedState gives the date, so a future date
+ * the row has not earned yet reads as a warning, not a promise. The
+ * stage's own lateness is the Status pill's story - it names the stage and
+ * counts from the stage's planned date - so this chip only ever speaks for
+ * the date it sits under. Nothing on a closed or on-hold order.
  */
-function daysLeftChip(o) {
+function daysLeftChip(o, state) {
   if (orderIsClosedOrComplete(o) || !o.live || o.live.held) return '';
   const forecast = o.live.forecastDispatch;
   if (!forecast) return '';
   const d = daysBetween(S.d.today || todayLocal(), forecast);
   if (d === null || !Number.isFinite(d)) return '';
-  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
-  if (d === 0) return '<small class="dleft today">expected today</small>';
-  if (d === 1) return '<small class="dleft">expected in 1d</small>';
-  return `<small class="dleft">expected in ${d}d</small>`;
+  const cls = state === 'late' ? 'dleft late' : state === 'amber' ? 'dleft today' : 'dleft';
+  if (d < 0) return `<small class="${cls}">${Math.abs(d)}d late</small>`;
+  if (d === 0) return `<small class="${cls}">expected today</small>`;
+  if (d === 1) return `<small class="${cls}">expected in 1d</small>`;
+  return `<small class="${cls}">expected in ${d}d</small>`;
 }
 
 /**
@@ -4779,6 +4799,7 @@ function orderRow(o) {
   const barCls = pct >= 100 ? 'green'
     : lateProduction(o) ? 'red'
     : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
+  const fcState = expectedState(o);
   // Under the order number, two quiet lines: our own id (when the world
   // knows the order by the vendor's number) and the day it was added. One
   // line for both truncated into an ellipsis at book width; two read whole.
@@ -4798,7 +4819,7 @@ function orderRow(o) {
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
     <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
-    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
+    <td data-label="Expected dispatch">${fcState ? `<span class="ob-fc ${fcState}">${fmt(o.live.forecastDispatch)}</span>` : fmt(o.live.forecastDispatch)}${daysLeftChip(o, fcState)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
       ? (canFinalApprove(o)
