@@ -2913,13 +2913,19 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* the sheet itself: hairlines, calm caps, no zebra */
 .order-book .table-wrap th {
   font-size: 9.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
-  color: var(--text-3); padding: 11px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
+  color: var(--text-3); padding: 11px 12px; vertical-align: middle; background: var(--surface); border-bottom: 1px solid var(--line);
   white-space: normal;
   /* Headers wrap instead of widening the table: the book fits the screen
      width at every size, no sideways scroll. (The generic th rule says
      nowrap, which clipped long headings at the column edge - hence the
      explicit normal here.) */
 }
+/* The flush card's sticky header can never stick in here - the card clips
+   its overflow - but sticky header cells size to their own content in the
+   separate border model, so a one-line heading's bottom border steps up
+   wherever its neighbour wraps to two. Static cells stretch to the row
+   height like every other column, and the divider runs straight. */
+.card.flush.order-book > .table-wrap th { position: static; }
 .order-book tbody tr { background: none; }
 .order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
 /* The book fits the card at every width: fixed columns take their share of
@@ -2975,9 +2981,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
 .order-book .cell-id { gap: 6px; }
 .order-book .ob-order-info { min-width: 0; }
-/* Final approval on the row itself, under the status: the one tap that
-   closes a finished order, without opening it first. */
-.order-book .ob-approve { display: inline-flex; margin-top: 6px; white-space: nowrap; }
+/* Final approval on the row itself, beside the status pill when there is
+   room, under it when there is not: the one tap that closes a finished
+   order without opening it first, kept a pill-width of distance away. */
+.order-book .ob-approve { display: inline-flex; margin-top: 6px; margin-left: 8px; white-space: nowrap; }
 .order-book .btn.ob-approve { background: #d9f2e0; color: #14532d; border-color: #9fd8ae; box-shadow: none; }
 .order-book .btn.ob-approve:hover { background: #c6ecd2; }
 .order-book .dots { gap: 4px; }
