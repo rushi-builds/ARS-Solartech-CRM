@@ -190,10 +190,15 @@ try {
   // depends on the day it is run - on any weekday the order must have lost at
   // least one, and on a Sunday or a holiday losing none is the correct answer,
   // not a failure of the feature.
-  const releasedOn = (await get('/api/bootstrap')).json?.today || '';
+  const bootNow = (await get('/api/bootstrap')).json || {};
+  const releasedOn = bootNow.today || '';
   const weekday = new Date(`${releasedOn}T00:00:00Z`).getUTCDay();
-  const shopHoliday = Boolean(((await get('/api/bootstrap')).json?.settings?.holidays || []).includes(releasedOn));
-  const lostIsRight = weekday === 0 || weekday === 6 || shopHoliday
+  // The shop's own week decides, not a baked-in weekday: this plant works
+  // Saturdays (only Sunday is off by default), so a same-day hold released
+  // on a Saturday has genuinely lost a working day.
+  const shopOff = (bootNow.settings?.off || []).includes(weekday);
+  const shopHoliday = Boolean((bootNow.settings?.holidays || []).includes(releasedOn));
+  const lostIsRight = shopOff || shopHoliday
     ? (afterRelease.hold_days || 0) === 0
     : (afterRelease.hold_days || 0) >= 1;
   ok(lostIsRight, 'the working days it lost are remembered',
