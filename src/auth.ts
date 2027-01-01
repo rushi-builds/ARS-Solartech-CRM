@@ -337,18 +337,19 @@ export async function totpVerify(secret: string, code: unknown, window = 1): Pro
 }
 
 /** The name an authenticator app shows for this entry: just the company. */
-const TWO_STEP_ISSUER = 'ARS Solartech';
+const TWO_STEP_NAME = 'ARS Solartech';
 
 /**
  * The otpauth:// URI an authenticator app understands, from a scanned QR.
- * Both halves of the label carry the company name on purpose: apps title an
- * entry by its account half or by the issuer, and either way the person
- * sees "ARS Solartech" - no CRM suffix and no email in front of it. The
- * secret is the credential; the label is only the display name.
+ * The label is the company name alone - no "issuer:" prefix and no issuer
+ * parameter. Apps that print an entry as "issuer: account" then have only
+ * the one name to print, so the person sees "ARS Solartech" once, with no
+ * CRM suffix, no email and no repetition. The secret is the credential;
+ * the label is only the display name.
  */
 export function otpauthUrl(secret: string): string {
-  const label = encodeURIComponent(`${TWO_STEP_ISSUER}:${TWO_STEP_ISSUER}`);
-  const params = new URLSearchParams({ secret, issuer: TWO_STEP_ISSUER, algorithm: 'SHA1', digits: '6', period: '30' });
+  const label = encodeURIComponent(TWO_STEP_NAME);
+  const params = new URLSearchParams({ secret, algorithm: 'SHA1', digits: '6', period: '30' });
   return `otpauth://totp/${label}?${params.toString()}`;
 }
 
