@@ -1306,11 +1306,12 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .ep-remove { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; padding: 2px 0; }
 .ep-remove:hover { text-decoration: underline; }
 .ep-div { display: none; }
-.ep-accent { margin-left: auto; flex: none; padding-left: 16px; border-left: 1px solid var(--line-2); text-align: right; }
-.ep-accent-row { align-items: center; gap: 7px; margin-top: 0; }
-.ep-preset { width: 24px; height: 24px; flex: none; }
+.ep-accent { margin-left: auto; flex: none; padding-left: 12px; border-left: 1px solid var(--line-2); text-align: right; }
+.ep-accent-row { align-items: center; justify-content: flex-end; gap: 5px; margin-top: 0; }
+.ep-preset { width: 20px; height: 20px; flex: none; }
 .ep-preset.is-on { box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--text); }
-.edit-profile .ep-accent-row .ava-sw.ava-custom-pick { width: 26px; height: 26px; font-size: 15px; }
+.edit-profile .ep-accent-row .ava-sw.ava-custom-pick { width: 22px; height: 22px; font-size: 13px; }
+.ep-accent-row .ava-hex { font-size: 11px; letter-spacing: .02em; }
 .ep-face-side { display: grid; gap: 12px; min-width: 0; }
 .ep-label { display: block; font-size: 11px; color: var(--text-2); font-weight: 550; letter-spacing: .01em; margin-bottom: 7px; }
 .ava-pick { display: block; }
@@ -1325,14 +1326,14 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .ep-input-wrap input[disabled] { padding-right: 36px; background: var(--panel-2); color: var(--text-2); }
 .ep-field-ico {
   position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
-  width: 17px; height: 17px; display: grid; place-items: center;
+  width: 22px; height: 22px; display: grid; place-items: center;
   color: var(--text-3); pointer-events: none;
 }
-.ep-field-ico svg { width: 17px; height: 17px; }
+.ep-field-ico svg { width: 22px; height: 22px; }
 .brand-gmail { display: block; object-fit: contain; }
 .ep-field-ico .brand-gmail { width: 19px; height: auto; }
 .prof-link .brand-gmail, .prof2 .prof-link .brand-gmail { width: 22px; height: auto; }
-.ep-social .field input { padding-left: 36px; }
+.ep-social .field input { padding-left: 40px; }
 .ep-lock-ico {
   position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
   width: 16px; height: 16px; display: grid; place-items: center;
