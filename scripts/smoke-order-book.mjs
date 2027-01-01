@@ -141,11 +141,11 @@ console.log('\na row answers the same questions in the same order');
   ok(/23 Nov 26/.test(row.textContent) && /08 Dec 26/.test(row.textContent), 'both dates as day month year, short');
   ok(/Sales handover/.test(row.textContent) && /Sales/.test(row.textContent), 'who holds it, and which desk');
   ok(/17 Dec 26/.test(row.textContent), 'the forecast dispatch');
-  ok(!!row.querySelector('.dleft') && /9d late/.test(row.querySelector('.dleft').textContent),
-    'with the days-late chip under it', row.querySelector('.dleft') ? row.querySelector('.dleft').textContent : '');
+  ok(!row.querySelector('.dleft') && !/[0-9]d late/.test(row.querySelector('[data-label="Expected dispatch"]').textContent),
+    'expected dispatch carries its date only - no second days number under it');
   const prog = row.querySelector('.prog');
   ok(!!prog && !!prog.querySelector('.bar i') && /25%/.test(prog.textContent), 'the progress bar and its number');
-  ok(!!row.querySelector('.badge.red') && /Misses date/.test(row.textContent), 'and the status as a chip');
+  ok(!!row.querySelector('.badge.red') && /Misses due date/.test(row.textContent), 'and the status as a chip');
   ok(/\.order-book \.prog \.bar \{ width/.test(css), 'the bar is the width the mock draws');
 }
 
@@ -173,7 +173,7 @@ console.log('\ncancelled work is terminal in the book, not overdue work');
   book.innerHTML = window.eval('viewOrders()');
   const row = book.querySelector('tbody tr');
   ok(!!row && /Cancelled/.test(row.querySelector('[data-label="Status"]').textContent)
-    && !/Misses date/.test(row.querySelector('[data-label="Status"]').textContent),
+    && !/Misses due date/.test(row.querySelector('[data-label="Status"]').textContent),
     'the status says Cancelled, not a live RAG warning');
   ok(!row.querySelector('.dleft') && !row.querySelector('.late-production-tag'),
     'no days-left or Production overdue warnings remain');
@@ -364,7 +364,7 @@ console.log('\noverdue production is one pill, not two');
   stall.innerHTML = window.eval('viewOrders()');
   const cell = stall.querySelector('td[data-label="Status"]');
   ok(!!cell && /Overdue \u00b7 17d/.test(cell.textContent), 'the one pill reads Overdue with its days', cell ? cell.textContent.trim() : '');
-  ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Misses date/.test(cell.textContent), 'and no second strip sits beside it');
+  ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Misses due date/.test(cell.textContent), 'and no second strip sits beside it');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

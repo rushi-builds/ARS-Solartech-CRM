@@ -2947,6 +2947,10 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* Status sits at the right edge, clear of the progress % beside it:
    the slack lives there, not between the bar and the pill. */
 .order-book td[data-label="Status"] { text-align: right; }
+/* A breath between the order number and the customer name, header and
+   rows alike so the columns stay aligned. */
+.order-book .table-wrap th:nth-child(3),
+.order-book td[data-label="Customer"] { padding-left: 24px; }
 .order-book .table-wrap td { overflow-wrap: break-word; }
 .order-book td[data-label="Weight"],
 .order-book td[data-label="Confirmed date"],
@@ -2973,7 +2977,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .prog > b { font-size: 11px; color: var(--text-2); }
 .order-book .badge { padding: 4px 10px; font-size: 11px; }
 .order-book .badge.grey { color: var(--text-2); background: var(--surface-2); border-color: var(--line-2); }
-.order-book .dleft { display: block; margin-top: 3px; }
 .order-book .tag { font-size: 11px; }
 @media (max-width: 760px) {
   .ob-search { max-width: none; }
@@ -3798,12 +3801,6 @@ kbd {
   color: var(--red, #f87171); background: transparent; border-color: transparent;
   text-transform: uppercase; letter-spacing: .4px;
 }
-.dleft {
-  display: block; margin-top: 3px; font-size: 11px; font-weight: 600;
-  color: var(--text-3); letter-spacing: .2px;
-}
-.dleft.today { color: var(--amber, #fbbf24); }
-.dleft.late { color: var(--red, #f87171); }
 
 /* ── notification read state ─────────────────────────────────── */
 .notif-item.unread { background: color-mix(in srgb, var(--accent, #60a5fa) 8%, transparent); }
