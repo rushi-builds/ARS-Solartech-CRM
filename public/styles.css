@@ -3012,6 +3012,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
    the why - the pill itself stays short enough to read at a glance. */
 .order-book .ob-info { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-style: normal; font-weight: 700; line-height: 1; opacity: .7; flex: none; }
 .order-book .dleft { display: block; margin-top: 3px; }
+/* The expected date wears the row's health, chip alongside it. */
+.order-book .ob-fc.late { color: var(--bad-ink); font-weight: 650; }
+.order-book .ob-fc.amber { color: var(--warn-ink); font-weight: 650; }
 .order-book .tag { font-size: 11px; }
 @media (max-width: 760px) {
   .ob-search { max-width: none; }
