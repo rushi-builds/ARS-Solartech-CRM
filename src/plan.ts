@@ -1745,6 +1745,76 @@ const STAGE_NO_FOR_INDEX: number[] = STAGE_KEYS_FOR_INDEX.map(
   (key) => (STAGE_META.find((m) => m.key === key) as { no: number }).no,
 );
 
+/**
+ * The working day a still-running stage finishes, on the shop calendar.
+ *
+ * The stage could start no earlier than `anchorDay` (the previous stage's
+ * real finish - or, for production, the day the shop actually started).
+ * Days worked since then come off the stage's planned span; whatever is
+ * left runs from today. A stage whose planned span is already spent gets
+ * today: it may be stamped any moment, and promising less than today would
+ * invent work nobody has reported. A stage whose anchor is still ahead -
+ * it starts when its predecessor finishes - simply runs its full span
+ * from there. The answer is always a working day, because addWorkDays
+ * only lands on one.
+ */
+function stageFinishDay(anchorDay: number, todayDay: number, spanDays: number, cal: WorkCalendar): number {
+  const span = Math.max(0, Math.trunc(Number(spanDays) || 0));
+  if (anchorDay >= todayDay) return addWorkDays(anchorDay, span, cal);
+  const worked = countWorkDays(anchorDay + 1, todayDay, cal);
+  return addWorkDays(todayDay, Math.max(0, span - worked), cal);
+}
+
+/**
+ * The forecast dispatch, re-planned from what has actually happened.
+ *
+ * The old forecast shifted the planned dispatch by the current stage's
+ * overdue days, which quietly assumed the stuck stage finishes today and
+ * the rest of the chain takes its planned time from there - so a stage
+ * that merely started late (all its remaining work still ahead of it)
+ * was forecast as if it were nearly done, and the date slipped a day for
+ * every day it stayed stuck. This walks the same critical path the plan
+ * draws - design, then approval and material side by side, then
+ * production, QC, dispatch - but anchors every step to reality: a done
+ * step keeps its real finish day, the running step keeps only the
+ * working days it has not yet had, and steps not yet reached run their
+ * full planned span. Production is the one step with a real start stamp
+ * (a.ps), so its worked days are counted from the day work began.
+ *
+ * Two honest limits, both deliberate. There is no in-stage progress
+ * stamp, so a running stage is assumed started when its predecessor
+ * finished (production: when a.ps says) - if the shop started later, the
+ * forecast is keener than the truth until someone stamps something.
+ * And recorded pause days (past holds, TDS rounds) are never given
+ * back: with a pause on the order the forecast is never earlier than
+ * the old pause-shifted arithmetic put it. Orders on hold today and
+ * closed orders keep the old behaviour entirely - while a hold is in
+ * force there is no remaining chain worth re-planning.
+ */
+function replannedDispatchDay(
+  o: PlanOrder,
+  a: Actuals,
+  s: Settings,
+  cal: WorkCalendar,
+  todayDay: number,
+): number | null {
+  const confDay = dayNumber(validDate(o.conf_date) || '');
+  if (confDay === null) return null;
+  const actualDay = (v: string | null | undefined): number | null => {
+    const d = validDate(v || null);
+    return d ? dayNumber(d) : null;
+  };
+  const desAnchor = actualDay(a.sal) ?? confDay;
+  const desDay = actualDay(a.des) ?? stageFinishDay(desAnchor, todayDay, o.o_des ?? s.dur.des, cal);
+  const aprDay = actualDay(a.apr) ?? stageFinishDay(desDay, todayDay, s.dur.apr, cal);
+  const matDay = actualDay(a.mat) ?? stageFinishDay(desDay, todayDay, o.o_pro ?? s.dur.pro, cal);
+  const prodDays = o.o_prd ?? Math.max(1, Math.ceil((o.mt || 0) / (s.cap || 1)));
+  const psAnchor = actualDay(a.ps) ?? addWorkDays(Math.max(aprDay, matDay), 1, cal);
+  const pfDay = actualDay(a.pf) ?? stageFinishDay(psAnchor, todayDay, prodDays - 1, cal);
+  const qcDay = actualDay(a.qc) ?? stageFinishDay(pfDay, todayDay, s.dur.qc, cal);
+  return actualDay(a.dsp) ?? stageFinishDay(qcDay, todayDay, s.dur.dsp, cal);
+}
+
 export function liveStatus(
   o: PlanOrder,
   a: Actuals,
@@ -1779,9 +1849,26 @@ export function liveStatus(
   const overdue = held ? 0 : daysOverdue;
 
   const plannedDispatch = plan ? plan.dsp : null;
-  const forecastDispatch = plan
+  let forecastDispatch = plan
     ? (idx === 7 ? (a.dsp || plan.dsp) : addDays(plan.dsp, daysOverdue + holdDays))
     : null;
+  // Except on hold (and when closed), the forecast is the remaining chain
+  // re-planned from the actual stamps - see replannedDispatchDay. Pauses
+  // already spent stay spent: the re-plan may run later than the old
+  // shift, never earlier than it when hold/TDS days are on the order.
+  if (plan && idx !== 7 && !held) {
+    const replanToday = dayNumber(today);
+    const replanned = replanToday !== null ? replannedDispatchDay(o, a, s, cal, replanToday) : null;
+    if (replanned !== null) {
+      forecastDispatch = dayString(replanned);
+      const pause = Math.max(0, Math.trunc(Number(o.hold_days) || 0))
+        + Math.max(0, Math.trunc(Number(o.tds_days) || 0));
+      if (pause > 0) {
+        const previous = plan.dsp ? addDays(plan.dsp, daysOverdue + holdDays) : null;
+        if (previous && forecastDispatch < previous) forecastDispatch = previous;
+      }
+    }
+  }
   // A due date that is not a calendar day is no due date; without this, a
   // hand-edited row would make bufferDays NaN and the RAG colour meaningless.
   const dueDate = validDate(o.due_date);
