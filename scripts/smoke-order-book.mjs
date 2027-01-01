@@ -359,6 +359,7 @@ console.log('\nthe book fits its card, with three columns centred');
   ok(/td\[data-label="Confirmed date"\][^{]*\{ text-align: center/.test(css), 'and the confirmed dates sit centred too');
   ok(/th:nth-child\(10\)[^{]*\{ text-align: center/.test(css), 'and Status heading centres over its pills like the rest');
   ok(/\.card\.flush\.order-book > \.table-wrap th \{ position: static/.test(css), 'and the header cells sit static, stretched to their row, so the divider runs straight');
+  ok(/td\.pick, th\.pick \{ display: table-cell/.test(css), 'and the checkbox column cells stay table cells instead of lifting out of the row');
   ok(/\.ob-approve \{[^}]*margin-left: 8px/.test(css), 'and final approval keeps its distance from the pill beside it');
 }
 

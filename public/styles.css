@@ -3518,6 +3518,12 @@ tr.picked { background: var(--surface-2); }
 .bulk-bar b { color: var(--text); }
 .bulk-bar select { height: 26px; padding: 0 6px; font-size: 11.5px; }
 th.pick, td.pick { width: 30px; padding-right: 0; }
+/* The picker component is also called .pick, and its inline-flex would lift
+   a checkbox CELL out of the row entirely: the cell then sizes to the
+   checkbox instead of stretching to the row, and its bottom border steps
+   up wherever a neighbouring heading wraps to two lines. A cell that
+   borrows the name is still a cell. */
+td.pick, th.pick { display: table-cell; }
 th.pick input, td.pick input { cursor: pointer; }
 
 /* ── notes ───────────────────────────────────────────────────────
