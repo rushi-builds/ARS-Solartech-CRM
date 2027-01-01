@@ -2867,6 +2867,22 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .head-ico svg { width: 15px; height: 15px; }
 .head-ico.grey { background: var(--surface-3); color: var(--text-2); border-color: var(--line-2); }
 .head-ico.amber { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn-line); }
+/* Two-step setup: key + code on the left, the scan panel on the right. */
+.two-step-grid { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 22px; margin-top: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
+.two-step-main { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.two-step-label { font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); margin-top: 8px; }
+.two-step-key { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 13px 15px; }
+.two-step-key .mono { font-size: 15px; letter-spacing: 2px; overflow-wrap: anywhere; }
+.two-step-copy { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-2); cursor: pointer; }
+.two-step-copy:hover { color: var(--text); }
+.two-step-copy svg { width: 15px; height: 15px; }
+.two-step-scan { display: grid; justify-items: center; align-content: start; gap: 9px; text-align: center; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 14px; padding: 20px 16px 18px; }
+.two-step-qr { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px; line-height: 0; }
+.two-step-qr img { width: 150px; height: 150px; display: block; }
+.two-step-qr-fallback { padding: 16px 14px; line-height: 1.45; font-size: 12.5px; }
+.two-step-scan b { font-size: 13.5px; }
+.two-step-scan small { color: var(--text-3); font-size: 12px; line-height: 1.5; }
+@media (max-width: 640px) { .two-step-grid { grid-template-columns: 1fr; } }
 
 /* ── the order book, drawn like the shop's mock ─────────────────
    The toolbar floats on the page (filters as pills, the two actions on the

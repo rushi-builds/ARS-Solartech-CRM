@@ -14,6 +14,8 @@ import { addr, logMail, secretHint, sendMail, senderFor } from './mail-send';
 import { todayISO } from './plan';
 import type { Settings } from './plan';
 import { snapshot } from './snapshot';
+// @ts-ignore - the package uses export=; the bundler's interop supplies the default.
+import QRCode from 'qrcode-generator';
 
 export const SESSION_COOKIE = 'ars_session';
 /**
@@ -339,6 +341,14 @@ export function otpauthUrl(secret: string, account: string, issuer = 'ARS Solart
   const label = encodeURIComponent(`${issuer}:${account}`);
   const params = new URLSearchParams({ secret, issuer, algorithm: 'SHA1', digits: '6', period: '30' });
   return `otpauth://totp/${label}?${params.toString()}`;
+}
+
+/** The same URI as a scannable picture (SVG data URI), for the setup card. */
+export async function otpauthQr(secret: string, account: string): Promise<string> {
+  const qr = QRCode(0, 'M');
+  qr.addData(otpauthUrl(secret, account));
+  qr.make();
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qr.createSvgTag(8, 16));
 }
 
 /** A recovery code: eight characters, read aloud and typed once. */

@@ -850,6 +850,7 @@ const ICONS = {
   portfolio: '<path d="M3 6.5a2 2 0 0 1 2-2h3.8l2 2.4h8.2a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="8.4" cy="11.4" r="1.9"/><path d="M6 16.2c.5-1.3 1.4-2 2.4-2s1.9.7 2.4 2"/><path d="M15 10.9h3.7M13.8 13.7h4.8M13.8 16.5h4.8"/>',
 };
 ICONS.pencil = '<path d="M16.9 3.1a2.2 2.2 0 0 1 3.1 3.1L8 18.2 4 19.5l1.3-4z"/><path d="M14.6 5.4l3.1 3.1"/>';
+ICONS.copy = '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
 const MISSING_ICON = '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M10 10a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5"/><path d="M12 16.4h.01"/>';
 const icon = (name) => {
   if (!ICONS[name]) console.warn('icon not defined:', name);
