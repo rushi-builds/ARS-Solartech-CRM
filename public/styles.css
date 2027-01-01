@@ -1560,10 +1560,10 @@ tfoot td { color: var(--text-2); font-weight: 600; }
 .bar.amber > i { background: linear-gradient(90deg, rgba(240, 180, 41, .5), var(--warn)); }
 .bar.red > i { background: linear-gradient(90deg, rgba(255, 107, 107, .5), var(--bad)); }
 .bar.blue > i { background: linear-gradient(90deg, rgba(106, 168, 255, .5), var(--info)); }
-.bar.red > i { background: linear-gradient(90deg, rgba(255, 107, 107, .5), var(--bad-ink)); }
-.bar.amber > i { background: linear-gradient(90deg, rgba(255, 176, 102, .5), var(--warn-ink)); }
-.bar.green > i { background: linear-gradient(90deg, rgba(74, 222, 128, .5), var(--ok-ink)); }
-.bar.grey > i { background: var(--text-3); }
+.bar.red > i { background: linear-gradient(90deg, rgba(239, 68, 68, .85), var(--bad-ink)); }
+.bar.amber > i { background: linear-gradient(90deg, rgba(245, 158, 11, .85), var(--warn-ink)); }
+.bar.green > i { background: linear-gradient(90deg, rgba(34, 197, 94, .8), var(--ok-ink)); }
+.bar.grey > i { background: linear-gradient(90deg, rgba(156, 163, 175, .7), #4b5563); }
 
 /* ── filters & forms ─────────────────────────────────────────── */
 .filters { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
@@ -2937,15 +2937,17 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap th:nth-child(10) { width: 18.5%; }
 /* Everything reads down the middle of its column - heading and values
    centred under each other, whatever the column width - except the order
-   number, which stays left where the eye lands first, and Status, which
-   sits at the right edge clear of the progress %. */
+   number, which stays left where the eye lands first. Status's heading
+   centres like the rest; its pills hug the right edge, clear of the
+   progress %. */
 .order-book .table-wrap th:nth-child(3),
 .order-book .table-wrap th:nth-child(4),
 .order-book .table-wrap th:nth-child(5),
 .order-book .table-wrap th:nth-child(6),
 .order-book .table-wrap th:nth-child(7),
 .order-book .table-wrap th:nth-child(8),
-.order-book .table-wrap th:nth-child(9) { text-align: center; }
+.order-book .table-wrap th:nth-child(9),
+.order-book .table-wrap th:nth-child(10) { text-align: center; }
 .order-book td[data-label="Customer"],
 .order-book td[data-label="Weight"],
 .order-book td[data-label="Confirmed date"],
@@ -2980,12 +2982,14 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .dots { gap: 4px; }
 .order-book .dots i { width: 6px; height: 6px; }
 .order-book .cust { font-size: 12.5px; font-weight: 550; }
+.order-book .cust-br { white-space: nowrap; }
 .order-book .num { font-variant-numeric: tabular-nums; }
 .order-book .unit { font-size: 11px; color: var(--text-3); margin-left: 3px; font-weight: 500; }
 .order-book .prog .bar { width: 74px; height: 5px; }
 .order-book .prog > b { font-size: 11px; color: var(--text-2); }
 .order-book .badge { padding: 4px 10px; font-size: 11px; }
 .order-book .badge.grey { color: var(--text-2); background: var(--surface-2); border-color: var(--line-2); }
+.order-book td[data-label="Status"] .badge.closed { background: #d9f2e0; color: #14532d; border-color: #9fd8ae; }
 /* The circled i at a status pill's heel: hover anywhere on the pill for
    the why - the pill itself stays short enough to read at a glance. */
 .order-book .ob-info { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-style: normal; font-weight: 700; line-height: 1; opacity: .7; flex: none; }

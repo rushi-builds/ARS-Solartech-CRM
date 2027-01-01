@@ -155,6 +155,7 @@ console.log('\nthe closed order reads as closed, not as a late one');
   const closed = rows[1];
   ok(!!closed && /ARS-2627-004/.test(closed.textContent), 'the second row');
   ok(/Closed/.test(closed.querySelector('[data-label="Status"]').textContent), 'and the status reads Closed');
+  ok(!!closed.querySelector('[data-label="Status"] .badge.closed'), 'and the closed pill wears light green, not grey');
   ok(!closed.querySelector('.dleft'), 'and no days-left chip on a finished order');
 }
 
@@ -355,7 +356,8 @@ console.log('\nthe book fits its card, with three columns centred');
   ok(/\.order-book \.table-wrap table \{ table-layout: fixed/.test(css), 'the table takes the card width in fixed columns');
   ok(/td\[data-label="Held by"\][^{]*\{ text-align: center/.test(css), 'Held by reads centred under its heading');
   ok(/td\[data-label="Expected dispatch"\][^{]*\{ text-align: center/.test(css), 'the expected dates sit centred under their heading');
-  ok(/td\[data-label="Confirmed date"\][^{]*\{ text-align: center/.test(css), 'and the confirmed dates sit centred too - every column but Order and Status');
+  ok(/td\[data-label="Confirmed date"\][^{]*\{ text-align: center/.test(css), 'and the confirmed dates sit centred too');
+  ok(/th:nth-child\(10\)[^{]*\{ text-align: center/.test(css), 'and Status heading centres over its pills like the rest');
 }
 
 console.log('\noverdue production is one pill, not two');
@@ -375,6 +377,14 @@ console.log('\norder cell: our id on its own line, added date under it');
   refRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({ id: 'ARS-2627-099', ref: 'OC/26-27/099' }))})`);
   const subs = [...refRow.querySelectorAll('[data-label="Order"] .sub-line')].map((s) => s.textContent.trim());
   ok(subs.length === 2 && subs[0] === 'ARS-2627-099' && subs[1] === '02/Dec/2026', 'vendor number on top, our id, then the added date - each on its own line', subs.join(' | '));
+}
+
+console.log('\na bracketed place in a customer name travels together');
+{
+  const refRow = window.document.createElement('tbody');
+  refRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({ customer: 'RS Power Systems Private Limited (Pune)' }))})`);
+  const br = refRow.querySelector('.cust-br');
+  ok(!!br && br.textContent === '(Pune)', 'the bracketed part is wrapped whole so a wrap cannot split it', br ? br.textContent : 'missing');
 }
 
 console.log('\namber says where it is stuck and why it is at risk');

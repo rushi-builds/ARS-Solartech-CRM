@@ -3583,7 +3583,7 @@ function statusPill(o) {
   if (live.rag === 'CLOSED' || orderIsClosedOrComplete(o)) {
     const closedOn = o.a && o.a.dsp ? fmt(o.a.dsp) : '';
     const title = closedOn && closedOn !== '-' ? ` title="Closed on ${esc(closedOn)}"` : '';
-    return `<span class="badge grey"${title}>Closed${INFO}</span>`;
+    return `<span class="badge closed"${title}>Closed${INFO}</span>`;
   }
   // Amber has two causes and only ever said "At risk". When the stage the
   // order sits on has run past its planned date, say where and since when;
@@ -4753,6 +4753,10 @@ function orderRow(o) {
   // project itself lives inside the order, where it belongs - the list stays
   // clean enough to scan at a glance.
   const takenBy = o.sales_owner || (((S.d.users || []).find((u) => u.sub === o.created_by) || {}).name || '');
+  // A bracketed place - "(PUNE)" - travels together or not at all: wrapped
+  // whole so it lands on one line instead of splitting "(" from ")" across
+  // a wrap.
+  const custHtml = esc(o.customer || '-').replace(/\(([^()]*)\)/g, '<span class="cust-br">($1)</span>');
   // A finished order reads finished: the bar is full, so it is full green
   // whatever its last rag was - no grey bars on closed work.
   const barCls = pct >= 100 ? 'green' : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
@@ -4769,7 +4773,7 @@ function orderRow(o) {
       <small class="sub-line mono" title="Date added to CRM (India time)">${esc(orderDateLine)}</small>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
-    <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
+    <td data-label="Customer"><span class="cust">${custHtml}</span>
       ${takenBy ? `<small class="sub-line">taken by ${esc(takenBy)}</small>` : ''}</td>
     <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small></td>
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
