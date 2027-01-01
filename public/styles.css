@@ -1289,6 +1289,7 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, transparent), transparent 56%), var(--panel-2);
 }
 .ep-ava-wrap { position: relative; flex: none; }
+.ep-selfcol { display: grid; justify-items: center; gap: 8px; flex: none; }
 .edit-profile .ep-ava .avatar, .edit-profile .ep-ava .avatar.lg {
   width: 64px; height: 64px; border-radius: 50%; font-size: 21px;
   box-shadow: 0 10px 22px -12px rgba(0, 0, 0, .55);
@@ -1303,8 +1304,9 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .ep-cam svg { width: 12px; height: 12px; }
 .photo-acts { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .photo-acts .sub-line { font-size: 12px; }
-.ep-remove { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; padding: 2px 0; }
-.ep-remove:hover { text-decoration: underline; }
+.ep-remove { border: 0; background: none; color: var(--text-3); font: inherit; font-size: 11.5px; font-weight: 550; cursor: pointer; padding: 0; line-height: 1.2; }
+.ep-remove:hover { color: #D64550; text-decoration: underline; text-underline-offset: 2px; }
+.ep-remove[hidden] { display: none; }
 .ep-div { display: none; }
 .ep-accent { margin-left: auto; flex: none; padding-left: 12px; border-left: 1px solid var(--line-2); text-align: right; }
 .ep-accent-row { align-items: center; justify-content: flex-end; gap: 5px; margin-top: 0; }
