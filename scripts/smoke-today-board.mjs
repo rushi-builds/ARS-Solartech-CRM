@@ -208,5 +208,22 @@ console.log('\nthe rest of a long list is one click away');
   ok(window.eval('S.status') === 'open', 'with the open book in front of you');
 }
 
+console.log('\na coming holiday prompts the settings holder, once hidden stays hidden');
+{
+  window.eval(`cap = () => true; localStorage.setItem('arsHolMH', JSON.stringify({ day: '2026-11-27', items: [{ date: '2026-12-25', name: 'Christmas' }] })); localStorage.removeItem('arsHolHide');`);
+  const holder = window.document.createElement('div');
+  holder.innerHTML = window.eval('viewDashboard()');
+  const prompt = holder.querySelector('.hol-prompt');
+  ok(!!prompt && /25 Dec 26/.test(prompt.textContent) && /Christmas/.test(prompt.textContent), 'a holiday 28 days out asks to be added', prompt ? prompt.textContent.trim().slice(0, 80) : 'missing');
+  ok(!!prompt && !!prompt.querySelector('[data-act="hol-prompt-add"][data-date="2026-12-25"]'), 'with an add button carrying the date');
+  window.document.body.appendChild(holder);
+  const hide = holder.querySelector('[data-act="hol-prompt-hide"]');
+  if (hide) hide.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  const again = window.document.createElement('div');
+  again.innerHTML = window.eval('viewDashboard()');
+  ok(!again.querySelector('.hol-prompt'), 'hidden once, it does not ask again today');
+}
+
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);
