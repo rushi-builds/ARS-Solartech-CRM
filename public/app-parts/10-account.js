@@ -1253,7 +1253,7 @@ function editPersonModal(u) {
           <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
           ${isMe ? `<button type="button" class="ep-cam" data-act="pick-photo" aria-label="Upload photo" title="Upload photo">${icon('camera')}</button>` : ''}
         </div>
-        ${isMe ? `<button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove photo</button>` : ''}
+        ${isMe ? `<button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>` : ''}
       </div>
       ${photoInput}
       ${isMe ? '<div class="ep-div" aria-hidden="true"></div>' : ''}
