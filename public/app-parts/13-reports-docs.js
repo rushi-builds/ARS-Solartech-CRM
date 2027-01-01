@@ -5739,7 +5739,7 @@ const ACTIONS = {
     const box = $('#holSyncPreview');
     if (!box) return;
     box.hidden = false;
-    box.innerHTML = '<p class="set-line" style="margin:0">India + Maharashtra holidays la rahe hain\u2026</p>';
+    box.textContent = 'Working at once: India + Maharashtra holidays la rahe hain\u2026';
     const yr = Number(String(S.d.today || todayLocal()).slice(0, 4)) || 2027;
     try {
       const results = await Promise.all([yr, yr + 1].map((y) => api(`/api/settings/holidays-mh?year=${y}`)));
