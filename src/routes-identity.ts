@@ -1503,8 +1503,8 @@ app.post('/api/account/2fa/start', async (c) => {
       return c.json({
         ok: true,
         secret: row.totp_secret,
-        otpauth: otpauthUrl(String(row.totp_secret), me.email || me.sub),
-        qr: await otpauthQr(String(row.totp_secret), me.email || me.sub),
+        otpauth: otpauthUrl(String(row.totp_secret)),
+        qr: await otpauthQr(String(row.totp_secret)),
         account: me.email || me.sub,
         reused: true,
       });
@@ -1517,9 +1517,9 @@ app.post('/api/account/2fa/start', async (c) => {
     secret,
     // What an authenticator app reads. The settings screen shows the secret in
     // groups of four so it can be typed by hand when a camera is not to hand.
-    otpauth: otpauthUrl(secret, me.email || me.sub),
+    otpauth: otpauthUrl(secret),
     // The same URI as a QR picture beside the key, for a phone camera.
-    qr: await otpauthQr(secret, me.email || me.sub),
+    qr: await otpauthQr(secret),
     account: me.email || me.sub,
   });
 });

@@ -163,6 +163,8 @@ try {
     String(start.json?.otpauth || '').slice(0, 40) + '…');
   ok(/^data:image\/svg\+xml/.test(start.json?.qr || '') && (start.json?.qr || '').length > 600, 'and a QR picture a phone can scan it from',
     String(start.json?.qr || '').slice(0, 30) + '…');
+  ok(/issuer=ARS\+Solartech(&|$)/.test(start.json?.otpauth || '') && !/CRM|%40/.test(start.json?.otpauth || ''), 'and the app names it simply ARS Solartech',
+    String(start.json?.otpauth || '').slice(0, 60) + '…');
   ok((await api('/api/account/2fa', {}, owner)).json?.on === false,
     'but two-step is not on until a code proves the app has it');
 
