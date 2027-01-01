@@ -1484,11 +1484,7 @@ function renderNotifs() {
       </button>`;
     }).join(''));
   }
-  const awaiting = cap('approve')
-    ? S.d.orders.filter((o) => o.live.rag === 'CLOSED'
-      && !['closed', 'cancelled'].includes(String(o.status || '').trim().toLowerCase())
-      && o.approval !== 'approved')
-    : [];
+  const awaiting = (S.d.orders || []).filter(canFinalApprove);
   if (awaiting.length) {
     parts.push(`<div class="pop-section">Final approval · ${awaiting.length}</div>`);
     parts.push(awaiting.map((o) => `<div class="notif-item green static">
@@ -1731,6 +1727,57 @@ function orderNeedsFinalApproval(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   return !!o && o.live && o.live.rag === 'CLOSED'
     && !['closed', 'cancelled'].includes(status) && o.approval !== 'approved';
+}
+
+function foldPersonName(v) {
+  return String(v || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/* The account that owns this order for final approval: the recorded owner,
+ * else the typed sales-owner name when exactly one active account answers to
+ * it, else the person who entered the order. The Worker resolves the same
+ * chain (with the lead's owner in between) and has the last word. */
+function orderSalesOwnerSub(o) {
+  const users = (S.d && S.d.users) || [];
+  const active = (u) => !!u && u.active !== 0 && u.active !== false;
+  const bySub = (sub) => users.find((u) => active(u) && String(u.sub) === String(sub || '').trim());
+  const recordedSub = String((o && o.owner_sub) || '').trim();
+  if (recordedSub) return recordedSub;
+  const typed = String((o && o.sales_owner) || '').trim();
+  if (typed) {
+    const byEmail = users.find((u) => active(u) && String(u.email || '').trim().toLowerCase() === typed.toLowerCase());
+    if (byEmail) return String(byEmail.sub);
+    const key = foldPersonName(typed);
+    if (key) {
+      const hits = new Set();
+      for (const u of users) {
+        if (!active(u)) continue;
+        const keys = new Set([foldPersonName(u.name)]);
+        const email = String(u.email || '').toLowerCase();
+        if (email.includes('@')) keys.add(foldPersonName(email.split('@')[0].replace(/[._-]+/g, ' ')));
+        if (keys.has(key)) hits.add(String(u.sub));
+      }
+      if (hits.size === 1) return [...hits][0];
+    }
+  }
+  const creator = bySub(o && o.created_by);
+  return creator ? String(creator.sub) : null;
+}
+
+function finalApprovalOwnerName(o) {
+  const sub = orderSalesOwnerSub(o);
+  const who = ((S.d && S.d.users) || []).find((u) => String(u.sub) === String(sub || ''));
+  return (who && who.name) || String((o && o.sales_owner) || '').trim() || 'the sales owner';
+}
+
+/* Who may give final approval on this order: its own sales owner, or an
+ * account holding the approve right (Owner/Admin by default). Every other
+ * salesperson only sees that approval is pending. */
+function canFinalApprove(o) {
+  if (!orderNeedsFinalApproval(o)) return false;
+  if (cap('approve')) return true;
+  const me = (S.d && S.d.me && S.d.me.sub) || '';
+  return !!me && String(orderSalesOwnerSub(o) || '') === String(me);
 }
 
 /* ── the dispatch kit ────────────────────────────────────────────
@@ -2801,8 +2848,9 @@ function orderNo(o) {
 
 function orderRow(o) {
   // Final approval, right where "approval pending" reads: one tap here signs
-  // the order off without opening it. The Worker still enforces the approve
-  // cap and the all-stages-done rule - the button only shows to holders.
+  // the order off without opening it. The Worker still enforces the
+  // sales-owner rule and the all-stages-done rule - the button only shows to
+  // the order's sales owner (or an approve-right holder stepping in).
   const pct = clampPct(o.live.progress);
   const added = orderCreatedDate(o);
   // Under the customer the book says one thing only: who took the order. The
@@ -2830,7 +2878,7 @@ function orderRow(o) {
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
-      ? (cap('approve')
+      ? (canFinalApprove(o)
         ? `<button type="button" class="btn primary small ob-approve" data-act="approve-order" data-id="${esc(o.id)}" title="Give final approval">Approve</button>`
         : '<small class="sub-line">approval pending</small>')
       : ''}</td>

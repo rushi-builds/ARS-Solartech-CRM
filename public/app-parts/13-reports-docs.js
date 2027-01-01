@@ -6030,6 +6030,13 @@ const ACTIONS = {
   // The + circle: open the picker card. It manages its own picks and only
   // hands a colour back on OK (or back to Auto), like the photo's Save.
   'ava-custom-open': () => openAvaPicker(),
+  // A quick accent dot: the colour lands on the draft (and the preview face)
+  // at once, exactly like an OK in the picker card - Save profile persists it.
+  'ava-preset': (el) => {
+    S.avaColorDraft = String(el.dataset.color || '').toLowerCase();
+    paintAvaSwatches();
+    tintPhotoPreview();
+  },
   'clear-photo': () => {
     S.photoDraft = null;
     const prev = document.getElementById('photoPreview');
@@ -6040,7 +6047,7 @@ const ACTIONS = {
       rm.hidden = true;
     }
     const pick = document.querySelector('[data-act="pick-photo"]');
-    if (pick) pick.textContent = 'Add a photo';
+    if (pick) pick.textContent = 'Upload photo';
   },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you

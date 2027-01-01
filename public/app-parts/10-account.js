@@ -999,6 +999,11 @@ function paintAvaSwatches() {
   const custom = avaColorOf({ ava_color: S.avaColorDraft });
   const hexEl = document.getElementById('avaColorHex');
   if (hexEl) hexEl.textContent = custom ? custom.toUpperCase() : 'Auto';
+  // The quick accent dots carry the ring when one of them is the colour in
+  // force; the rainbow + never does - it stays the way into the picker.
+  document.querySelectorAll('.ep-preset').forEach((b) => {
+    b.classList.toggle('is-on', !!custom && String(b.dataset.color || '').toLowerCase() === custom.toLowerCase());
+  });
 }
 
 /* ── the profile-colour picker card ───────────────────────────────
@@ -1216,64 +1221,74 @@ function editPersonModal(u) {
   // change their picture here), and the colour picker entry beside them.
   const photoActs = isMe
     ? `<div class="photo-acts">
-        <button type="button" class="btn small" data-act="pick-photo">${u.photo_at ? 'Change photo' : 'Add a photo'}</button>
-        <button type="button" class="btn ghost small" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-        <small class="sub-line">You set the crop - drag and zoom it to fit.</small>
+        <button type="button" class="btn small ep-upload" data-act="pick-photo">Upload photo</button>
+        <button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
+        <small class="sub-line">JPG or PNG · Drag to reposition after upload</small>
       </div>
       <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
 
-  // One circle, and it is the way in: the rainbow + opens the picker card,
-  // where any colour can be picked. The circle itself never takes the picked
-  // colour - it stays rainbow, the way in - while the face beside it wears
-  // the choice. Until one is picked the face keeps the colour the name gives
-  // it ("Auto" in the label); the card's Auto button is the way back.
+  // Card accent: a few quick colours, then the rainbow + - the way into the
+  // full picker card, where any colour can be picked. The + itself never
+  // takes the picked colour; it stays rainbow while the face wears the
+  // choice. Until one is picked the face keeps the colour the name gives it
+  // ("Auto" in the label); the picker's Auto button is the way back.
+  const accentPresets = ['#E8912D', '#222222', '#17B978', '#D64550'];
   const faceBand = `<div class="ep-face">
-      <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-      <div class="ep-face-side">
-        ${photoActs}
-        <div class="ava-pick"><span class="ep-label">Profile colour</span>
-          <div class="ava-nowrow">
-            <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
-            <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + to pick any colour.</small></span>
-          </div>
+      <div class="ep-ava-wrap">
+        <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
+        ${isMe ? `<span class="ep-cam" aria-hidden="true">${icon('camera')}</span>` : ''}
+      </div>
+      ${photoActs}
+      ${isMe ? '<div class="ep-div" aria-hidden="true"></div>' : ''}
+      <div class="ava-pick ep-accent"><span class="ep-label">Card accent</span>
+        <div class="ava-nowrow ep-accent-row">
+          ${accentPresets.map((c) => `<button type="button" class="ava-sw ep-preset${S.avaColorDraft && S.avaColorDraft.toLowerCase() === c.toLowerCase() ? ' is-on' : ''}" data-act="ava-preset" data-color="${c}" style="background:${c}" aria-label="Card accent ${c}" title="Card accent ${c}"></button>`).join('')}
+          <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
+          <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + for any colour.</small></span>
         </div>
       </div>
     </div>`;
 
   modal({
     title: 'Edit profile',
-    sub: isMe ? 'What your colleagues see on your card.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
+    sub: isMe ? 'Manage how your profile card appears across your workspace.' : `What the card for ${u.name || u.email || 'this person'} shows.`,
     wide: true,
+    closeX: true,
     className: 'edit-profile',
+    footNote: 'Handles automatically convert into clickable links.',
     body: `
       ${faceBand}
+      <div class="ep-sec">Basic details</div>
       <div class="form-grid ep-fields">
         <label class="field"><span>Full name</span>
           <input name="name" value="${esc(u.name || '')}" maxlength="80" required autofocus /></label>
         ${canManage && !isMe
-          ? `<label class="field"><span>Email (their login)</span>
+          ? `<label class="field"><span>Login email</span>
               <input name="email" type="email" value="${esc(u.email || '')}" maxlength="120" required /></label>`
-          : `<label class="field"><span>Email (your login)</span>
-              <input name="email" value="${esc(u.email || '')}" readonly disabled /></label>`}
+          : `<label class="field"><span>Login email</span>
+              <span class="ep-input-wrap"><input name="email" type="email" value="${esc(u.email || '')}" readonly disabled /><span class="ep-lock-ico">${icon('lock')}</span></span></label>`}
         <label class="field"><span>Contact number</span>
           <input name="phone" type="tel" value="${esc(u.phone || '')}" maxlength="30" placeholder="+91 98765 43210" /></label>
-        <label class="field"><span>Instagram</span>
-          <input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or a profile link" /></label>
-        <label class="field"><span>LinkedIn</span>
-          <input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or a profile link" /></label>
-        <label class="field"><span>Microsoft Teams</span>
-          <input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email, handle, or chat link" /></label>
-        <label class="field"><span>Your own link - label</span>
-          <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio, drawing folder, shop page" /></label>
-        <label class="field"><span>…and where it goes</span>
-          <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" /></label>
+        <div class="field"><span>Workspace role</span>
+          <div class="ep-role-box"><b>${esc(roleLabel(u.role))}</b><i>Managed</i></div></div>
       </div>
-      <p class="sub-line ep-note">
-        A handle or a full link both work - the card builds the right link itself.
-        ${canManage && !isMe ? 'Role and department are set in <a href="#/users">Users &amp; roles</a>.' : 'Role and department are an admin&rsquo;s call.'}
-      </p>`,
-    submit: 'Save profile',
+      <div class="ep-sec">Social &amp; work links</div>
+      <div class="form-grid ep-fields ep-social">
+        <label class="field"><span>LinkedIn</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('linkedin')}</span><input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or profile URL" /></span></label>
+        <label class="field"><span>Microsoft Teams</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${icon('mail')}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
+        <label class="field"><span>Instagram</span>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('instagram')}</span><input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or profile URL" /></span></label>
+        <div class="field ep-custom"><span>Custom link</span>
+          <div class="ep-custom-row">
+            <input name="custom_label" value="${esc(u.custom_label || '')}" maxlength="40" placeholder="Portfolio" aria-label="Custom link label" />
+            <input name="custom_url" value="${esc(u.custom_url || '')}" maxlength="300" placeholder="arssolartech.in/portfolio" aria-label="Custom link address" />
+          </div></div>
+      </div>
+      ${canManage && !isMe ? '<p class="sub-line ep-note">Role and department are set in <a href="#/users">Users &amp; roles</a>.</p>' : ''}`,
+    submit: 'Save changes',
     async onSubmit(data) {
       const body = {};
       for (const k of ['name', 'phone', 'instagram', 'linkedin', 'teams', 'custom_label', 'custom_url']) {
