@@ -85,7 +85,7 @@ function repStatus(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return repTag('Cancelled', 'grey');
   if (status === 'closed' || orderIsClosedOrComplete(o)) return repTag('Closed', 'grey');
-  if (o.live && o.live.rag === 'RED') return repTag('Misses date', 'red');
+  if (o.live && o.live.rag === 'RED') return repTag('Misses due date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
 }
@@ -237,7 +237,7 @@ function repSummarySec(no) {
     ]);
   const custTable = repTable(
     [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
-      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses date', w: 11 }],
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses due date', w: 16 }],
     custRows,
     ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
     'No customers on the book yet.',

@@ -3546,7 +3546,7 @@ function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
   // RED is an order whose forecast misses its due date, so the badge says that
   // instead of the word "Late", which sat beside "Delayed" and meant neither.
-  const label = ({ RED: 'Misses date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
+  const label = ({ RED: 'Misses due date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -4560,16 +4560,6 @@ function salesOwnerCell(o) {
   return who ? `<span class="cust">${esc(who)}</span><small class="sub-line">took the order</small>` : '<span class="sub-line">not recorded</span>';
 }
 
-function daysLeftChip(o) {
-  if (orderIsClosedOrComplete(o)) return '';
-  const d = o.live.daysLeft;
-  if (d === null || d === undefined) return '';
-  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d late</small>`;
-  if (d === 0) return '<small class="dleft today">due today</small>';
-  if (d === 1) return '<small class="dleft">1 day left</small>';
-  return `<small class="dleft">${d} days left</small>`;
-}
-
 /**
  * "Production late" - the one tag the CRM works out for itself.
  *
@@ -4724,7 +4714,7 @@ function orderRow(o) {
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
     <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
-    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
+    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
       ? (canFinalApprove(o)
@@ -22757,7 +22747,7 @@ function repStatus(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return repTag('Cancelled', 'grey');
   if (status === 'closed' || orderIsClosedOrComplete(o)) return repTag('Closed', 'grey');
-  if (o.live && o.live.rag === 'RED') return repTag('Misses date', 'red');
+  if (o.live && o.live.rag === 'RED') return repTag('Misses due date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
 }
@@ -22909,7 +22899,7 @@ function repSummarySec(no) {
     ]);
   const custTable = repTable(
     [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
-      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses date', w: 11 }],
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses due date', w: 16 }],
     custRows,
     ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
     'No customers on the book yet.',
