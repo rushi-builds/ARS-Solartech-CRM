@@ -60,7 +60,7 @@ eq(live.countdown.des, -5, 'the countdown is -5 days: it is five days late');
 eq(live.daysLeft, -5, 'daysLeft is the same number the row shows');
 eq(live.countdown.sal, null, 'a done step has no countdown left');
 eq(live.countdown.apr, -2, 'approval is two days late by the same count');
-eq(live.forecastDispatch, '2026-11-25', 'the forecast slips by the days it is already late');
+eq(live.forecastDispatch, '2026-11-25', 'a stage past its planned span is left finishing today, so the forecast follows the chain from there');
 eq(live.bufferDays, 10, 'the due date is ten days after the planned dispatch');
 eq(live.rag, 'AMBER', 'late but still inside the due date is AMBER');
 eq(live.progress, 13, 'one of eight steps done is 13%');
@@ -101,6 +101,46 @@ eq(tight.rag, 'AMBER', 'a buffer inside the tight line is AMBER even with nothin
 const roomy = plan.liveStatus({ ...order, due_date: '2026-11-23' }, { sal: '2026-11-02' }, 0, settings, {}, '2026-11-05');
 eq(roomy.bufferDays, 3, 'three days of buffer is exactly the line');
 eq(roomy.rag, 'GREEN', 'and on the line is still green');
+
+/* ── the forecast re-plans the chain that is left ───────────── */
+// A stage that only STARTED late still has its remaining work ahead of it.
+// Design actually finished Wed 11 Nov (planned Sat 07); today is Thu 12.
+// Approval (2d) has one working day left, material (7d) has six; counted
+// from today they finish Fri 13 and Thu 19, production starts Fri 20 and
+// runs two days, and QC + dispatch land Tue 24 - where the old shift by
+// approval's two overdue days put dispatch on Sun 22, a day the shop is shut.
+const lateStart = plan.liveStatus(order, { sal: '2026-11-02', des: '2026-11-11' }, 0, settings, {}, '2026-11-12');
+eq(lateStart.stage, 'Drawing Approval', 'after a late design the order sits on approval');
+eq(lateStart.forecastDispatch, '2026-11-24', 'the forecast carries the remaining days of the stages still running, on working days only');
+
+// Production has a real start stamp: started Thu 19 (planned Tue 17), today
+// Fri 20 is its second and last planned day, so production finishes today,
+// QC runs Saturday and dispatch is Monday - not the Sunday the old
+// calendar-day shift landed on.
+const started = plan.liveStatus(order,
+  { sal: '2026-11-02', des: '2026-11-07', apr: '2026-11-10', mat: '2026-11-16', ps: '2026-11-19' }, 0, settings, {}, '2026-11-20');
+eq(started.forecastDispatch, '2026-11-23', 'production counted from its real start, dispatch on the next working day');
+
+// Steps finished early pull the forecast earlier than the plan: design,
+// approval and material all stamped ahead of plan, production can start
+// today (Tue 10), so dispatch re-plans to Fri 13 instead of the planned 20th.
+const earlySteps = plan.liveStatus(order,
+  { sal: '2026-11-02', des: '2026-11-04', apr: '2026-11-06', mat: '2026-11-09' }, 0, settings, {}, '2026-11-10');
+eq(earlySteps.forecastDispatch, '2026-11-13', 'early finishes are real days gained, and the forecast takes them');
+
+// Material stuck long past its span (Wed 25th, due Mon 16th): its planned
+// days are spent, so it is left finishing today and the chain runs its
+// downstream days on the working calendar - dispatch Mon 30th, never the
+// Sunday a calendar-day shift would name.
+const stuck = plan.liveStatus(order,
+  { sal: '2026-11-02', des: '2026-11-07', apr: '2026-11-10' }, 0, settings, {}, '2026-11-25');
+eq(stuck.forecastDispatch, '2026-11-30', 'a long-stuck stage finishes today in the re-plan and the rest runs on working days');
+
+// Pause days already spent are never given back: the same early steps on an
+// order with two recorded hold days keep the pause-shifted plan's dispatch.
+const paused = plan.liveStatus({ ...order, hold_days: 2 },
+  { sal: '2026-11-02', des: '2026-11-04', apr: '2026-11-06', mat: '2026-11-09' }, 0, settings, {}, '2026-11-10');
+eq(paused.forecastDispatch, '2026-11-23', 'recorded pause days stay in the forecast even when steps ran early');
 
 /* ── the row's own words ─────────────────────────────────────── */
 // The browser only formats what the server worked out: one place for the maths,
