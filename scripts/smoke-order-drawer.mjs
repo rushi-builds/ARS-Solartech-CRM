@@ -162,14 +162,14 @@ console.log('\nthe drawer is one shape, repeated');
   // production row is empty, today is the 21st.
   const late = drawer.querySelector('.late-production-tag');
   ok(!!late, 'an order whose production slipped says so in the header');
-  ok(late && /Production overdue/.test(late.textContent), 'in those words');
+  ok(late && /Production late/.test(late.textContent), 'in those words');
   ok(late && /11d/.test(late.textContent), 'with the number of days, not just a colour');
   ok(late && /2026-11-10/.test(late.getAttribute('title')), 'and the date it was due in the tooltip');
   // A <tr> has to be parsed inside a table or the browser drops the cells.
   const rowBox = window.document.createElement('table');
   rowBox.innerHTML = '<tbody>' + row + '</tbody>';
   ok(!!rowBox.querySelector('[data-label="Status"] .badge.red'), 'the same warning rides on the order row, as the one status pill');
-  ok(/Overdue \u00b7 11d/.test(rowBox.querySelector('[data-label="Status"]').textContent),
+  ok(/Production late \u00b7 11d/.test(rowBox.querySelector('[data-label="Status"]').textContent),
     'inside Status, where the eye already asks "is this ok?"');
 }
 

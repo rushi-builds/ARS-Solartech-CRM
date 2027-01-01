@@ -141,11 +141,11 @@ console.log('\na row answers the same questions in the same order');
   ok(/23 Nov 26/.test(row.textContent) && /08 Dec 26/.test(row.textContent), 'both dates as day month year, short');
   ok(/Sales handover/.test(row.textContent) && /Sales/.test(row.textContent), 'who holds it, and which desk');
   ok(/17 Dec 26/.test(row.textContent), 'the forecast dispatch');
-  ok(!row.querySelector('.dleft') && !/[0-9]d late/.test(row.querySelector('[data-label="Expected dispatch"]').textContent),
-    'expected dispatch carries its date only - no second days number under it');
+  ok(!!row.querySelector('.dleft') && /9d past expected/.test(row.querySelector('.dleft').textContent),
+    'with its days counted from the expected date, and saying so', row.querySelector('.dleft') ? row.querySelector('.dleft').textContent : '');
   const prog = row.querySelector('.prog');
   ok(!!prog && !!prog.querySelector('.bar i') && /25%/.test(prog.textContent), 'the progress bar and its number');
-  ok(!!row.querySelector('.badge.red') && /Misses due date/.test(row.textContent), 'and the status as a chip');
+  ok(!!row.querySelector('.badge.red') && /Will miss due date/.test(row.textContent), 'and the status as a chip');
   ok(/\.order-book \.prog \.bar \{ width/.test(css), 'the bar is the width the mock draws');
 }
 
@@ -173,10 +173,10 @@ console.log('\ncancelled work is terminal in the book, not overdue work');
   book.innerHTML = window.eval('viewOrders()');
   const row = book.querySelector('tbody tr');
   ok(!!row && /Cancelled/.test(row.querySelector('[data-label="Status"]').textContent)
-    && !/Misses due date/.test(row.querySelector('[data-label="Status"]').textContent),
+    && !/Will miss due date/.test(row.querySelector('[data-label="Status"]').textContent),
     'the status says Cancelled, not a live RAG warning');
   ok(!row.querySelector('.dleft') && !row.querySelector('.late-production-tag'),
-    'no days-left or Production overdue warnings remain');
+    'no expected-dispatch chip or Production late warnings remain');
   ok([...book.querySelectorAll('.ob-head .stat')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | ')
     === '0MT to dispatch | 0open | 0past due',
     'book totals exclude cancelled tonnes and lateness', [...book.querySelectorAll('.ob-head .stat')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
@@ -363,8 +363,25 @@ console.log('\noverdue production is one pill, not two');
   const stall = window.document.createElement('div');
   stall.innerHTML = window.eval('viewOrders()');
   const cell = stall.querySelector('td[data-label="Status"]');
-  ok(!!cell && /Overdue \u00b7 17d/.test(cell.textContent), 'the one pill reads Overdue with its days', cell ? cell.textContent.trim() : '');
-  ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Misses due date/.test(cell.textContent), 'and no second strip sits beside it');
+  ok(!!cell && /Production late \u00b7 17d/.test(cell.textContent), 'the one pill names Production, with its days', cell ? cell.textContent.trim() : '');
+  ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Will miss due date/.test(cell.textContent), 'and no second strip sits beside it');
+}
+
+
+console.log('\namber says where it is stuck and why it is at risk');
+{
+  window.eval("S.d.today = '2026-12-18'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-12', live: { rag: 'AMBER', stage: 'Material Procurement', dept: 'Purchase', stageNo: 3, progress: 38, daysLeft: 6, daysOverdue: 5, stageDue: '2026-12-13', bufferDays: 4, forecastDispatch: '2026-12-24', plan: { mat: '2026-12-13', pf: '2027-01-02' } } })) + "]");
+  const box = window.document.createElement('div');
+  box.innerHTML = window.eval('viewOrders()');
+  const cell = box.querySelector('td[data-label="Status"]');
+  ok(!!cell && /Material Procurement late \u00b7 5d/.test(cell.textContent), 'the amber pill names the stage it is stuck on, and since when', cell ? cell.textContent.trim() : '');
+  ok(!!cell && !!cell.querySelector('.badge.amber'), 'and it stays amber, under the reds');
+  const chip = box.querySelector('[data-label="Expected dispatch"] .dleft');
+  ok(!!chip && /expected in 6d/.test(chip.textContent), 'expected dispatch counts down to its own date', chip ? chip.textContent.trim() : '');
+  window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-13', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 9, daysOverdue: 0, stageDue: '2026-12-27', bufferDays: 2, forecastDispatch: '2026-12-27', plan: { pf: '2026-12-27' } } })) + "]");
+  box.innerHTML = window.eval('viewOrders()');
+  const tight = box.querySelector('td[data-label="Status"]');
+  ok(!!tight && /Due date tight/.test(tight.textContent), 'a thin buffer says so instead of a bare At risk', tight ? tight.textContent.trim() : '');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

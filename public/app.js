@@ -3546,7 +3546,7 @@ function ragBadge(rag) {
   const cls = rag === 'RED' ? 'red' : rag === 'AMBER' ? 'amber' : rag === 'GREEN' ? 'green' : 'grey';
   // RED is an order whose forecast misses its due date, so the badge says that
   // instead of the word "Late", which sat beside "Delayed" and meant neither.
-  const label = ({ RED: 'Misses due date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
+  const label = ({ RED: 'Will miss due date', AMBER: 'At risk', GREEN: 'On track', CLOSED: 'Closed', 'NOT PLANNED': 'Not planned' })[rag] || rag;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
@@ -3558,12 +3558,29 @@ function ragBadge(rag) {
 function statusPill(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return '<span class="badge grey">Cancelled</span>';
+  const live = (o && o.live) || {};
+  // The loudest fact on the row, named properly: not a bare "overdue" but
+  // where the order is stuck and for how long. Production's planned finish
+  // is the date the shop works to, so that one still leads.
   const late = lateProduction(o);
   if (late) {
     const what = late.days === 1 ? '1 day' : `${late.days} days`;
-    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago">Overdue \u00b7 ${late.days}d</span>`;
+    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago">Production late \u00b7 ${late.days}d</span>`;
   }
-  return ragBadge((o && o.live && o.live.rag) || 'NOT PLANNED');
+  // Amber has two causes and only ever said "At risk". When the stage the
+  // order sits on has run past its planned date, say where and since when;
+  // when it is only the buffer before the due date that has run thin, say
+  // that instead. The badge in the drawer still reads the plain rag.
+  if (live.rag === 'AMBER' && live.daysOverdue > 0 && live.stage) {
+    const days = live.daysOverdue;
+    const what = days === 1 ? '1 day' : `${days} days`;
+    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(live.stageDue)} - ${what} ago"` : '';
+    return `<span class="badge amber"${title}>${esc(live.stage)} late \u00b7 ${days}d</span>`;
+  }
+  if (live.rag === 'AMBER' && Number.isFinite(live.bufferDays)) {
+    return `<span class="badge amber" title="Only ${live.bufferDays}d of buffer left before the due date">Due date tight</span>`;
+  }
+  return ragBadge(live.rag || 'NOT PLANNED');
 }
 
 function orderStatusBadge(o) {
@@ -4561,6 +4578,22 @@ function salesOwnerCell(o) {
 }
 
 /**
+ * Days to the expected dispatch date, counted from that date and saying so.
+ * The Status pill counts from the stage's planned finish; this counts from
+ * the forecast. Two honest numbers for two different dates, each named, so
+ * neither looks like a mistake sitting beside the other.
+ */
+function daysLeftChip(o) {
+  if (orderIsClosedOrComplete(o)) return '';
+  const d = o.live.daysLeft;
+  if (d === null || d === undefined) return '';
+  if (d < 0) return `<small class="dleft late">${Math.abs(d)}d past expected</small>`;
+  if (d === 0) return '<small class="dleft today">expected today</small>';
+  if (d === 1) return '<small class="dleft">expected in 1d</small>';
+  return `<small class="dleft">expected in ${d}d</small>`;
+}
+
+/**
  * "Production late" - the one tag the CRM works out for itself.
  *
  * A stage that has not happened by the day it was planned to finish is not a
@@ -4671,7 +4704,7 @@ function lateProductionTag(o, size) {
   if (!late) return '';
   const what = late.days === 1 ? '1 day' : `${late.days} days`;
   return `<span class="late-production-tag${size ? ' ' + size : ''}" title="Production was planned to finish ${esc(late.due)} - ${what} ago">`
-    + `<i></i>Production overdue<small>${late.days}d</small></span>`;
+    + `<i></i>Production late<small>${late.days}d</small></span>`;
 }
 
 /* What the office calls this order.
@@ -4714,7 +4747,7 @@ function orderRow(o) {
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
     <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
-    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}</td>
+    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
       ? (canFinalApprove(o)
@@ -22747,7 +22780,7 @@ function repStatus(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return repTag('Cancelled', 'grey');
   if (status === 'closed' || orderIsClosedOrComplete(o)) return repTag('Closed', 'grey');
-  if (o.live && o.live.rag === 'RED') return repTag('Misses due date', 'red');
+  if (o.live && o.live.rag === 'RED') return repTag('Will miss due date', 'red');
   if (o.live && o.live.rag === 'AMBER') return repTag('At risk', 'amber');
   return repTag('On track', 'green');
 }
@@ -22899,7 +22932,7 @@ function repSummarySec(no) {
     ]);
   const custTable = repTable(
     [{ h: 'Customer', w: 38 }, { h: 'Orders', w: 11, num: true }, { h: 'MT booked', w: 14, num: true },
-      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Misses due date', w: 16 }],
+      { h: 'MT sent', w: 13, num: true }, { h: 'Balance', w: 13, num: true }, { h: 'Will miss due date', w: 20 }],
     custRows,
     ['<b>Total</b>', String(orders.length), n1(mt), n1(sent), n1(Math.max(0, mt - sent)), ''],
     'No customers on the book yet.',
