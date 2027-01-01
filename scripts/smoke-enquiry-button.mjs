@@ -113,7 +113,7 @@ const openForm = async () => { click(d.querySelector('[data-act="lead-new"]')); 
 const shut = async (yes = true) => { window.confirm = () => yes; click(d.querySelector('#enquiry-portal .eq-x')); await wait(60); };
 
 await wait(400);
-window.eval("S.twoStepSkip = true; S.view = 'sales'; S.dash = {...S.dash, tab:'desk'}; render(); loadSales(true);");
+window.eval("if (S.d && S.d.security) S.d.security.needs_two_step = false; S.view = 'sales'; S.dash = {...S.dash, tab:'desk'}; render(); loadSales(true);");
 await wait(250);
 
 // ── one button, in one place ──

@@ -381,6 +381,23 @@ small { font-size: 11.5px; }
 .gate-later:hover { color: var(--text-2); text-decoration-color: currentColor; }
 /* Beside a sentence rather than under a button, so it does not centre itself. */
 .gate-later.inline { display: inline; margin: 0; font-size: inherit; }
+/* The two-step screens wear the account card's own head and layout: cream
+   lock box, key and code on the left, scan panel on the right. The card goes
+   one column for the setup gate - the brand panel would squeeze the QR
+   panel - and stacks again on a narrow screen. */
+.gate-setup-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.gate-setup-head .head-ico { width: 38px; height: 38px; border-radius: 12px; }
+.gate-setup-head .head-ico svg { width: 18px; height: 18px; }
+.gate-setup-head .gate-sub { margin: 2px 0 0; }
+.gate-card:has(#gate2faSetup:not([hidden])) { grid-template-columns: 1fr; }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-brand { display: none; }
+.gate-setup-form { width: min(760px, 100%); margin: 0 auto; }
+.gate-setup-form .two-step-grid { grid-template-columns: 1fr; }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-setup-form .two-step-grid { grid-template-columns: minmax(0, 1fr) 232px; }
+.two-step-key .gate-key-val { flex: 1; min-width: 0; }
+@media (max-width: 760px) {
+  .gate-card:has(#gate2faSetup:not([hidden])) .gate-setup-form .two-step-grid { grid-template-columns: 1fr; }
+}
 
 /* Access state: a centred, editorial layout on the same paper as sign-in. */
 .gate-denied {
