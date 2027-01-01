@@ -584,7 +584,7 @@ function personLinks(u) {
   }
   if (u.email) {
     out.push(`<a class="prof-link mail" href="mailto:${esc(u.email)}" title="${esc(u.email)}"
-      aria-label="Email ${esc(u.name || '')}">${brandIcon('gmail')}</a>`);
+      aria-label="Email ${esc(u.name || '')}">${gmailIcon()}</a>`);
   }
   if (u.custom_url) {
     const href = asLink(u.custom_url, (h) => `https://${h}`);
@@ -1293,7 +1293,7 @@ function editPersonModal(u) {
         <label class="field"><span>LinkedIn</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('linkedin')}</span><input name="linkedin" value="${esc(u.linkedin || '')}" maxlength="200" placeholder="in/handle or profile URL" /></span></label>
         <label class="field"><span>Microsoft Teams</span>
-          <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('gmail')}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
+          <span class="ep-input-wrap"><span class="ep-field-ico">${gmailIcon()}</span><input name="teams" value="${esc(u.teams || '')}" maxlength="200" placeholder="Work email or chat link" /></span></label>
         <label class="field"><span>Instagram</span>
           <span class="ep-input-wrap"><span class="ep-field-ico">${brandIcon('instagram')}</span><input name="instagram" value="${esc(u.instagram || '')}" maxlength="120" placeholder="@handle or profile URL" /></span></label>
         <div class="field ep-custom"><span>Custom link</span>
@@ -1361,7 +1361,7 @@ function departmentContactModal(p) {
   ];
   const links = [];
   if (p.phone) links.push(`<a class="prof-link wa" href="https://wa.me/${esc(String(p.phone).replace(/[^0-9]/g, ''))}" target="_blank" rel="noopener noreferrer" title="WhatsApp ${esc(p.phone)}" aria-label="WhatsApp">${brandIcon('whatsapp')}</a>`);
-  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${brandIcon('gmail')}</a>`);
+  if (p.email) links.push(`<a class="prof-link mail" href="mailto:${esc(p.email)}" title="${esc(p.email)}" aria-label="Email">${gmailIcon()}</a>`);
   const who = { name: p.name || 'Contact', email: p.email || '', photo_at: null };
   modal({
     title: p.name || 'Department contact',
