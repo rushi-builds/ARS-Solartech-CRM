@@ -2760,11 +2760,12 @@ function salesOwnerCell(o) {
 }
 
 /**
- * The colour the expected dispatch date wears. Red when the date is past,
- * when production is past its planned finish, or when the forecast crosses
- * the due date; amber when the date is today or the stage it sits on is
- * past plan; calm otherwise. A grey future date under a red pill would
- * promise a dispatch the row has not earned yet.
+ * The colour the chip under the expected dispatch date wears - the date
+ * itself stays plain. Red when the date is past, when production is past
+ * its planned finish, or when the forecast crosses the due date; amber
+ * when the date is today or the stage it sits on is past plan; calm
+ * otherwise. A calm grey chip under a red pill would promise a dispatch
+ * the row has not earned yet.
  */
 function expectedState(o) {
   const live = (o && o.live) || {};
@@ -2899,6 +2900,16 @@ function lateProduction(o) {
   const due = plan.pf;
   if (!due) return null;
   if ((o.a && o.a.pf) || orderIsClosedOrComplete(o)) return null;
+  // Production can only be late once the order has actually reached it. An
+  // order still sitting on Material - or anything upstream - whose paper
+  // production date has slipped past is not "production late": it is late
+  // on the stage it is stuck on, and the pill names that stage instead.
+  // A started production (a.ps stamped) counts as reached even when the
+  // stamps arrived out of order. The snapshot always carries the stage;
+  // the no-stage fallback keeps thinner payloads behaving as they did.
+  const stage = (o.live || {}).stage;
+  const reachedProduction = !stage || stage === 'Production' || stage === 'QC Inspection' || stage === 'Packing & Dispatch' || !!(o.a && o.a.ps);
+  if (!reachedProduction) return null;
   const days = daysBetween(due, S.d.today || todayLocal());
   if (!Number.isFinite(days) || days <= 0) return null;
   return { due, days };
@@ -2966,7 +2977,7 @@ function orderRow(o) {
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
     <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
-    <td data-label="Expected dispatch">${fcState ? `<span class="ob-fc ${fcState}">${fmt(o.live.forecastDispatch)}</span>` : fmt(o.live.forecastDispatch)}${daysLeftChip(o, fcState)}</td>
+    <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o, fcState)}</td>
     <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
     <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
       ? (canFinalApprove(o)
