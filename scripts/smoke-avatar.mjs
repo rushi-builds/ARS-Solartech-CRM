@@ -154,7 +154,7 @@ console.log('\npicking a file previews it, and Save is what sends it');
   ok(!doc.querySelector('[data-act="camera-photo"]'), 'nor a button that opens the shutter');
   ok(!/capture=/.test(doc.querySelector('#modalForm').innerHTML), 'nothing in the dialog asks for the camera');
   ok(doc.querySelectorAll('[data-photo-input]').length === 1, 'so a photo has one way in');
-  ok(/Upload photo/.test((doc.querySelector('[data-act="pick-photo"]') || {}).textContent || ''), 'with a button that says Upload photo');
+  ok(!!doc.querySelector('[data-act="pick-photo"].ep-cam'), 'with the camera badge on the face opening the photo picker');
   ok(doc.querySelector('[data-act="clear-photo"]').hidden, 'and Remove is hidden while there is nothing to remove');
 
   pick(window, doc.querySelector('#photoInput'));
@@ -191,7 +191,7 @@ console.log('\nRemoving one sends an explicit null');
   const doc = window.document;
   doc.querySelector('[data-act="edit-profile"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(120);
-  ok(/Upload photo/.test(doc.querySelector('[data-act="pick-photo"]').textContent), 'the button says Upload photo when there is one to replace');
+  ok(!!doc.querySelector('[data-act="pick-photo"].ep-cam'), 'and the camera badge is there to replace the picture');
   ok(!doc.querySelector('[data-act="clear-photo"]').hidden, 'and Remove is offered');
   doc.querySelector('[data-act="clear-photo"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(60);

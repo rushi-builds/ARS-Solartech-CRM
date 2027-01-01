@@ -6046,8 +6046,6 @@ const ACTIONS = {
     if (rm) {
       rm.hidden = true;
     }
-    const pick = document.querySelector('[data-act="pick-photo"]');
-    if (pick) pick.textContent = 'Upload photo';
   },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you

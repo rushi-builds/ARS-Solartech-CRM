@@ -16451,9 +16451,7 @@ function editPersonModal(u) {
   // change their picture here), and the colour picker entry beside them.
   const photoActs = isMe
     ? `<div class="photo-acts">
-        <button type="button" class="btn small ep-upload" data-act="pick-photo">Upload photo</button>
-        <button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove</button>
-        <small class="sub-line">JPG or PNG · Drag to reposition after upload</small>
+        <button type="button" class="ep-remove" data-act="clear-photo" ${u.photo_at ? '' : 'hidden'}>Remove photo</button>
       </div>
       <input type="file" id="photoInput" data-photo-input accept="image/png,image/jpeg,image/webp" hidden />`
     : '';
@@ -16467,7 +16465,7 @@ function editPersonModal(u) {
   const faceBand = `<div class="ep-face">
       <div class="ep-ava-wrap">
         <span class="photo-preview ep-ava" id="photoPreview">${avatarFor(u, 'avatar lg')}</span>
-        ${isMe ? `<span class="ep-cam" aria-hidden="true">${icon('camera')}</span>` : ''}
+        ${isMe ? `<button type="button" class="ep-cam" data-act="pick-photo" aria-label="Upload photo" title="Upload photo">${icon('camera')}</button>` : ''}
       </div>
       ${photoActs}
       ${isMe ? '<div class="ep-div" aria-hidden="true"></div>' : ''}
@@ -16475,7 +16473,7 @@ function editPersonModal(u) {
         <div class="ava-nowrow ep-accent-row">
           ${accentPresets.map((c) => `<button type="button" class="ava-sw ep-preset${S.avaColorDraft && S.avaColorDraft.toLowerCase() === c.toLowerCase() ? ' is-on' : ''}" data-act="ava-preset" data-color="${c}" style="background:${c}" aria-label="Card accent ${c}" title="Card accent ${c}"></button>`).join('')}
           <button type="button" class="ava-sw ava-custom-pick" data-act="ava-custom-open" title="Pick your own colour" aria-label="Pick your own colour" aria-haspopup="dialog">+</button>
-          <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b><small>Tap + for any colour.</small></span>
+          <span class="ava-nowtxt"><b class="ava-hex" id="avaColorHex">${S.avaColorDraft ? esc(S.avaColorDraft.toUpperCase()) : 'Auto'}</b></span>
         </div>
       </div>
     </div>`;
@@ -28743,8 +28741,6 @@ const ACTIONS = {
     if (rm) {
       rm.hidden = true;
     }
-    const pick = document.querySelector('[data-act="pick-photo"]');
-    if (pick) pick.textContent = 'Upload photo';
   },
   'change-my-password': () => myPasswordModal(),
   // The eye next to a password field. One button, two states: type what you
@@ -28981,8 +28977,6 @@ document.addEventListener('change', async (ev) => {
       if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(dataUrl)}" alt="" />`;
       const rm = document.querySelector('[data-act="clear-photo"]');
       if (rm) rm.hidden = false;
-      const pick = document.querySelector('[data-act="pick-photo"]');
-      if (pick) pick.textContent = 'Upload photo';
     });
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');
