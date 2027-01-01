@@ -168,8 +168,8 @@ console.log('\nthe drawer is one shape, repeated');
   // A <tr> has to be parsed inside a table or the browser drops the cells.
   const rowBox = window.document.createElement('table');
   rowBox.innerHTML = '<tbody>' + row + '</tbody>';
-  ok(!!rowBox.querySelector('.late-production-tag'), 'the same tag rides on the order row');
-  ok(!!rowBox.querySelector('[data-label="Status"] .late-production-tag'),
+  ok(!!rowBox.querySelector('[data-label="Status"] .badge.red'), 'the same warning rides on the order row, as the one status pill');
+  ok(/Overdue \u00b7 11d/.test(rowBox.querySelector('[data-label="Status"]').textContent),
     'inside Status, where the eye already asks "is this ok?"');
 }
 
