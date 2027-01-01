@@ -1308,7 +1308,10 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
 .ep-div { display: none; }
 .ep-accent { margin-left: auto; flex: none; padding-left: 12px; border-left: 1px solid var(--line-2); text-align: right; }
 .ep-accent-row { align-items: center; justify-content: flex-end; gap: 5px; margin-top: 0; }
-.ep-preset { width: 20px; height: 20px; flex: none; }
+/* Scoped, so it beats the later .ava-sw base size on equal specificity -
+   unscoped, the 34px there quietly won and the presets stayed big while
+   only the rainbow + (scoped already) actually shrank. */
+.edit-profile .ep-preset { width: 20px; height: 20px; flex: none; }
 .ep-preset.is-on { box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--text); }
 .edit-profile .ep-accent-row .ava-sw.ava-custom-pick { width: 22px; height: 22px; font-size: 13px; }
 .ep-accent-row .ava-hex { font-size: 11px; letter-spacing: .02em; }
