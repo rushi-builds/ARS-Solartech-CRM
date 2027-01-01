@@ -1297,15 +1297,12 @@ html[data-theme="light"] .h-stat { background: rgba(255, 255, 255, .7); }
   position: absolute; right: -3px; bottom: -3px; width: 23px; height: 23px; border-radius: 50%;
   background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 3px 8px rgba(0, 0, 0, .18);
   display: grid; place-items: center; color: var(--text-2);
+  cursor: pointer; padding: 0; font: inherit;
 }
+.ep-cam:hover { color: var(--text); border-color: var(--accent); }
 .ep-cam svg { width: 12px; height: 12px; }
 .photo-acts { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .photo-acts .sub-line { font-size: 12px; }
-.ep-upload {
-  border-radius: 10px; padding: 8px 16px; background: var(--panel);
-  border: 1px solid var(--line-2); box-shadow: 0 1px 2px rgba(0, 0, 0, .06); font-weight: 600;
-}
-.ep-upload:hover { background: var(--hover); }
 .ep-remove { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; padding: 2px 0; }
 .ep-remove:hover { text-decoration: underline; }
 .ep-div { display: none; }

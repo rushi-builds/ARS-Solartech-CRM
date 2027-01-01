@@ -134,8 +134,6 @@ document.addEventListener('change', async (ev) => {
       if (prev) prev.innerHTML = `<img class="avatar lg ava-img" src="${esc(dataUrl)}" alt="" />`;
       const rm = document.querySelector('[data-act="clear-photo"]');
       if (rm) rm.hidden = false;
-      const pick = document.querySelector('[data-act="pick-photo"]');
-      if (pick) pick.textContent = 'Upload photo';
     });
   } catch (e) {
     toast(e.message || 'That picture could not be read', 'err');
