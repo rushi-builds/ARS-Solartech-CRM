@@ -7793,6 +7793,9 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .hol-modal-note { font-size: 13px; line-height: 1.55; color: var(--muted, #6b7280); margin: 12px 0 18px; }
 .hol-modal-actions { display: flex; gap: 10px; }
 .hol-modal-actions .btn { flex: 1; }
+.hol-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border-color: var(--accent); background: var(--accent-soft); }
+.hol-strip-txt { flex: 1 1 260px; font-size: 13.5px; }
+.hol-strip-note { font-size: 12.5px; color: var(--text-2); }
 
 /* ── Team: a directory, read by department ────────────────── */
 .team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }

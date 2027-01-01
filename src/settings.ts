@@ -141,6 +141,9 @@ export function sanitizeSettings(raw: any): Settings {
   const holidays = Array.isArray(raw?.holidays)
     ? raw.holidays.map((h: any) => date(h)).filter(Boolean).slice(0, 200)
     : [];
+  const holidaysDismissed = Array.isArray(raw?.holidaysDismissed)
+    ? raw.holidaysDismissed.map((h: any) => date(h)).filter(Boolean).slice(0, 200)
+    : [];
   const clamp = (v: any, lo: number, hi: number, dflt: number) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
@@ -169,6 +172,7 @@ export function sanitizeSettings(raw: any): Settings {
     tight: Math.round(clamp(raw?.tight, 0, 60, DEFAULT_SETTINGS.tight)),
     off: [...new Set(off as number[])].sort(),
     holidays: [...new Set(holidays as string[])].sort(),
+    holidaysDismissed: [...new Set(holidaysDismissed as string[])].sort(),
     access: sanitizeAccess(sentAccess, allowed),
     accessVersion: ACCESS_VERSION,
     accessPeople: sanitizePeopleAccess(raw?.accessPeople, allowed),

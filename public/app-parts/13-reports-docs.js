@@ -5832,14 +5832,29 @@ const ACTIONS = {
       toast(e.message, 'err');
     }
   },
-  'hol-prompt-hide': (el) => {
+  // Decline is the office's answer, not this browser's: it is saved into
+  // settings so the strip and modal stay gone for every account (and the
+  // local copy keeps this browser quiet even if the save is refused).
+  'hol-prompt-hide': async (el) => {
+    const picked = el.dataset.date;
     try {
       const raw = JSON.parse(localStorage.getItem('arsHolHide') || '[]');
       const list = Array.isArray(raw) ? raw : [];
-      if (el.dataset.date && !list.includes(el.dataset.date)) list.push(el.dataset.date);
+      if (picked && !list.includes(picked)) list.push(picked);
       localStorage.setItem('arsHolHide', JSON.stringify(list));
     } catch (e) {}
-    render();
+    const declined = [...new Set([...(((S.d.settings || {}).holidaysDismissed) || []), ...(picked ? [picked] : [])])].sort();
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidaysDismissed: declined }; });
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidaysDismissed: declined });
+      preview.commit();
+      apply(res); render();
+      toast('Decline ho gaya - sabke liye band', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
   },
   'today-scope': (el) => {
     const wanted = el.dataset.scope;

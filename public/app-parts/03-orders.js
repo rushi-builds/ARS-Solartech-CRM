@@ -2029,8 +2029,9 @@ const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').
 /**
  * The coming-holiday prompt on the dashboard. The India + Maharashtra
  * list is fetched through the settings route once a day (this browser's
- * cache, today's date as the stamp) and only ever shown to an account
- * that may change the calendar - everyone else sees nothing, and a
+ * cache, today's date as the stamp). The strip shows to every account;
+ * only an account that may change the calendar gets the buttons and
+ * the day-before modal, and a
  * failed fetch simply means no prompt: the manual add in Settings is
  * untouched either way. "Hide" remembers the date in this browser, so
  * a holiday the plant works through is asked about once, not daily.
@@ -2042,13 +2043,15 @@ function holCacheItems() {
   } catch (e) { return []; }
 }
 function holDismissedDates() {
+  const fromSettings = (((S.d || {}).settings || {}).holidaysDismissed) || [];
+  let local = [];
   try {
     const raw = JSON.parse(localStorage.getItem('arsHolHide') || '[]');
-    return Array.isArray(raw) ? raw : [];
-  } catch (e) { return []; }
+    local = Array.isArray(raw) ? raw : [];
+  } catch (e) {}
+  return [...fromSettings, ...local];
 }
-function holPromptCandidate() {
-  try { if (!cap('settings')) return null; } catch (e) { return null; }
+function holDueHoliday() {
   const today = S.d.today || todayLocal();
   const have = new Set((((S.d || {}).settings || {}).holidays) || []);
   const hide = new Set(holDismissedDates());
@@ -2058,12 +2061,32 @@ function holPromptCandidate() {
   const first = soon[0];
   if (!first) return null;
   const days = daysBetween(today, first.date);
-  return days !== null && days <= 1 ? { date: first.date, name: String(first.name || first.date), days } : null;
+  return days !== null && days <= 2 ? { date: first.date, name: String(first.name || first.date), days } : null;
+}
+function holCanDecide() {
+  try { return !!cap('settings'); } catch (e) { return false; }
+}
+/**
+ * The strip everybody sees: two days out it says the holiday is coming,
+ * and if nobody with the power has answered by the day before, it is
+ * still there saying it. Buttons only for an account that may change
+ * the calendar; everyone else reads that the answer is theirs to give.
+ */
+function holidayStripHtml() {
+  maybeFetchHolPrompt();
+  const h = holDueHoliday();
+  if (!h) return '';
+  const when = h.days === 0 ? 'Aaj' : h.days === 1 ? 'Kal' : 'Parso';
+  const actions = holCanDecide()
+    ? `<button class="btn small ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Decline</button><button class="btn small primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Approve</button>`
+    : '<span class="hol-strip-note">Approve/Decline sirf admin/owner karega \u2014 unke karte hi sabke liye ho jayega.</span>';
+  return `<div class="card hol-strip"><span class="hol-strip-txt"><strong>${when} chhutti hai</strong> \u00b7 ${esc(fmt(h.date))} \u00b7 ${esc(h.name)}</span>${actions}</div>`;
 }
 function holidayPromptHtml() {
   maybeFetchHolPrompt();
-  const h = holPromptCandidate();
-  if (!h) return '';
+  if (!holCanDecide()) return '';
+  const h = holDueHoliday();
+  if (!h || h.days > 1) return '';
   return `<div class="hol-modal-backdrop"><div class="hol-modal" role="dialog" aria-modal="true">
     <div class="hol-modal-icon">${icon('calendar')}</div>
     <h3>${h.days === 0 ? 'Aaj chhutti hai' : 'Kal chhutti hai'}</h3>
@@ -2089,7 +2112,6 @@ function holSyncRefresh() {
 let holFetchBusy = false;
 function maybeFetchHolPrompt() {
   if (holFetchBusy) return;
-  try { if (!cap('settings')) return; } catch (e) { return; }
   const today = S.d.today || todayLocal();
   let cache = {};
   try { cache = JSON.parse(localStorage.getItem('arsHolMH') || '{}'); } catch (e) {}
@@ -2107,7 +2129,7 @@ function maybeFetchHolPrompt() {
       const items = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
       try { localStorage.setItem('arsHolMH', JSON.stringify({ day: today, items })); } catch (e) {}
       holFetchBusy = false;
-      if (holPromptCandidate()) render();
+      if (holDueHoliday()) render();
     })
     .catch(() => { holFetchBusy = false; });
 }
@@ -2320,7 +2342,7 @@ function viewDashboard() {
       { view: 'orders', status: 'open', rag: 'GREEN' })}
   </div>
 
-  ${holidayPromptHtml()}
+  ${holidayPromptHtml()}${holidayStripHtml()}
   ${todayBoard()}
 
   <div class="card" style="margin-top:14px">

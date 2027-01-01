@@ -208,27 +208,45 @@ console.log('\nthe rest of a long list is one click away');
   ok(window.eval('S.status') === 'open', 'with the open book in front of you');
 }
 
-console.log('\nkal ki chhutti par dashboard ke beech me modal, door ki chhutti par chup');
+console.log('\nparso strip sabko, kal modal admin ko, decline sabke liye band');
 {
-  window.eval(`cap = () => true; localStorage.setItem('arsHolMH', JSON.stringify({ day: '2026-11-27', items: [{ date: '2026-11-28', name: 'Test Holiday', scope: 'Maharashtra' }] })); localStorage.removeItem('arsHolHide');`);
+  const seed = (items) => window.eval(`localStorage.setItem('arsHolMH', JSON.stringify({ day: '2026-11-27', items: ${JSON.stringify(items)} })); localStorage.removeItem('arsHolHide');`);
+  seed([{ date: '2026-11-28', name: 'Test Holiday', scope: 'Maharashtra' }]);
+  window.eval('cap = () => true;');
   const holder = window.document.createElement('div');
   holder.innerHTML = window.eval('viewDashboard()');
   const prompt = holder.querySelector('.hol-modal');
-  ok(!!prompt && /Kal chhutti hai/.test(prompt.textContent) && /28 Nov 26/.test(prompt.textContent) && /Test Holiday/.test(prompt.textContent), 'tomorrow holiday presents a center modal with its date and name', prompt ? prompt.textContent.trim().slice(0, 90) : 'missing');
+  ok(!!prompt && /Kal chhutti hai/.test(prompt.textContent) && /28 Nov 26/.test(prompt.textContent) && /Test Holiday/.test(prompt.textContent), 'tomorrow holiday presents center modal to settings holder', prompt ? prompt.textContent.trim().slice(0, 90) : 'missing');
   ok(!!prompt && !!prompt.querySelector('[data-act="hol-prompt-add"][data-date="2026-11-28"]') && !!prompt.querySelector('[data-act="hol-prompt-hide"][data-date="2026-11-28"]'), 'approve and decline both carry the date');
+  ok(!!holder.querySelector('.hol-strip'), 'and the strip sits underneath for everyone');
   window.document.body.appendChild(holder);
-  const hide = holder.querySelector('[data-act="hol-prompt-hide"]');
-  if (hide) hide.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const decline = holder.querySelector('.hol-modal [data-act="hol-prompt-hide"]');
+  if (decline) decline.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(200);
   const again = window.document.createElement('div');
   again.innerHTML = window.eval('viewDashboard()');
-  ok(!again.querySelector('.hol-modal'), 'declined once, it does not ask again today');
-  // A holiday weeks away stays silent - the modal is the day-before ask,
-  // and advance adds belong to the sync preview in Settings.
-  window.eval(`localStorage.setItem('arsHolMH', JSON.stringify({ day: '2026-11-27', items: [{ date: '2026-12-25', name: 'Christmas' }] })); localStorage.removeItem('arsHolHide');`);
+  ok(!again.querySelector('.hol-modal') && !again.querySelector('.hol-strip'), 'declined once, strip and modal both gone today');
+  // An account without the settings power still sees the strip (it is the
+  // office's reminder), but no modal and no buttons to press.
+  seed([{ date: '2026-11-28', name: 'Test Holiday', scope: 'Maharashtra' }]);
+  window.eval('S.d.settings.holidaysDismissed = [];');
+  window.eval('cap = () => false;');
+  const plain = window.document.createElement('div');
+  plain.innerHTML = window.eval('viewDashboard()');
+  const strip = plain.querySelector('.hol-strip');
+  ok(!!strip && !plain.querySelector('.hol-modal') && !plain.querySelector('[data-act="hol-prompt-add"]'), 'baaki sabko strip dikhti hai, modal aur buttons nahi');
+  ok(!!strip && /admin\/owner/.test(strip.textContent), 'and the strip says the answer is the admin/owner\'s to give');
+  // Two days out the strip is already there (parso), modal waits for kal.
+  seed([{ date: '2026-11-29', name: 'Parso Holiday' }]);
+  window.eval('cap = () => true;');
+  const early = window.document.createElement('div');
+  early.innerHTML = window.eval('viewDashboard()');
+  ok(!!early.querySelector('.hol-strip') && !early.querySelector('.hol-modal'), 'parso wali chhutti par strip hai, modal kal aayega');
+  // A holiday weeks away stays silent on both.
+  seed([{ date: '2026-12-25', name: 'Christmas' }]);
   const far = window.document.createElement('div');
   far.innerHTML = window.eval('viewDashboard()');
-  ok(!far.querySelector('.hol-modal'), 'door ki chhutti par modal nahi aata');
+  ok(!far.querySelector('.hol-modal') && !far.querySelector('.hol-strip'), 'door ki chhutti par strip bhi modal bhi nahi');
 }
 
 console.log(`\n${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
