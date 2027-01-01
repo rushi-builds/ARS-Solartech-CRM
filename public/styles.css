@@ -1498,6 +1498,10 @@ tfoot td { color: var(--text-2); font-weight: 600; }
 .bar.amber > i { background: linear-gradient(90deg, rgba(240, 180, 41, .5), var(--warn)); }
 .bar.red > i { background: linear-gradient(90deg, rgba(255, 107, 107, .5), var(--bad)); }
 .bar.blue > i { background: linear-gradient(90deg, rgba(106, 168, 255, .5), var(--info)); }
+.bar.red > i { background: linear-gradient(90deg, rgba(255, 107, 107, .5), var(--bad-ink)); }
+.bar.amber > i { background: linear-gradient(90deg, rgba(255, 176, 102, .5), var(--warn-ink)); }
+.bar.green > i { background: linear-gradient(90deg, rgba(74, 222, 128, .5), var(--ok-ink)); }
+.bar.grey > i { background: var(--text-3); }
 
 /* ── filters & forms ─────────────────────────────────────────── */
 .filters { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
@@ -2847,8 +2851,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap th {
   font-size: 9.5px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
   color: var(--text-3); padding: 11px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
+  white-space: normal;
   /* Headers wrap instead of widening the table: the book fits the screen
-     width at every size, no sideways scroll. */
+     width at every size, no sideways scroll. (The generic th rule says
+     nowrap, which clipped long headings at the column edge - hence the
+     explicit normal here.) */
 }
 .order-book tbody tr { background: none; }
 .order-book .table-wrap td { padding: 16px 12px; vertical-align: middle; border-bottom: 1px solid var(--line-3); }
@@ -2881,7 +2888,6 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .oid { font-size: 12.5px; font-weight: 650; color: var(--text); letter-spacing: -.005em; }
 .order-book .cell-id { gap: 6px; }
 .order-book .ob-order-info { min-width: 0; }
-.order-book .ob-added { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; }
 /* Final approval on the row itself, under the status: the one tap that
    closes a finished order, without opening it first. */
 .order-book .ob-approve { display: inline-flex; margin-top: 6px; white-space: nowrap; }

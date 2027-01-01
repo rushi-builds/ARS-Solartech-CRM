@@ -3554,6 +3554,22 @@ function ragBadge(rag) {
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
+// The order book's Status cell carries ONE short pill. Production running
+// overdue is the loudest fact on the row, so it replaces the rag badge there
+// instead of sitting beside it as a second strip nobody can parse at a
+// glance. The drawer still draws badge and tag separately, where there is
+// room to read both.
+function statusPill(o) {
+  const status = String((o && o.status) || '').trim().toLowerCase();
+  if (status === 'cancelled') return '<span class="badge grey">Cancelled</span>';
+  const late = lateProduction(o);
+  if (late) {
+    const what = late.days === 1 ? '1 day' : `${late.days} days`;
+    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago">Overdue \u00b7 ${late.days}d</span>`;
+  }
+  return ragBadge((o && o.live && o.live.rag) || 'NOT PLANNED');
+}
+
 function orderStatusBadge(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return '<span class="badge grey">Cancelled</span>';
@@ -4642,28 +4658,29 @@ function orderRow(o) {
   // project itself lives inside the order, where it belongs - the list stays
   // clean enough to scan at a glance.
   const takenBy = o.sales_owner || (((S.d.users || []).find((u) => u.sub === o.created_by) || {}).name || '');
+  const barCls = ({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey';
+  const orderSub = [o.ref ? o.id : '', added !== 'Not recorded' ? added : ''].filter(Boolean).join(' \u00b7 ') || 'Date unavailable';
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
     <td data-label="Order"><div class="ob-order-info"><div class="cell-id"><span class="oid">${esc(orderNo(o))}</span>${stageDots(o)}</div>
-      ${o.ref ? `<small class="sub-line mono">${esc(o.id)}</small>` : ''}
-      <small class="ob-added" title="Date added to CRM (India time)">${added === 'Not recorded' ? 'Added date unavailable' : `Added ${esc(added)}`}</small>
+      <small class="sub-line mono" title="Date added to CRM (India time)">${esc(orderSub)}</small>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
       ${takenBy ? `<small class="sub-line">taken by ${esc(takenBy)}</small>` : ''}</td>
-    <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small>${orderRate(o) === null ? '' : `<small class="sub-line" style="text-align:right">${inr(orderValue(o).basic)}</small>`}</td>
+    <td class="num" data-label="Weight">${weightValue(o.mt)}<small class="unit">${weightUnit(o.mt)}</small></td>
     <td data-label="Confirmed date">${fmt(o.conf_date)}</td>
     <td data-label="Due date">${fmt(o.due_date)}</td>
     <td data-label="Held by"><span class="cust">${esc(o.live.stage)}</span><small class="sub-line">${esc(o.live.stage === 'Drawing Approval' ? 'Design TL' : (o.live.head || (o.live.dept === '-' ? 'Closed' : o.live.dept)))}</small></td>
     <td data-label="Expected dispatch">${fmt(o.live.forecastDispatch)}${daysLeftChip(o)}</td>
-    <td data-label="Progress"><span class="prog"><span class="bar blue"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
-    <td data-label="Status">${orderStatusBadge(o)}${orderNeedsFinalApproval(o)
+    <td data-label="Progress"><span class="prog"><span class="bar ${barCls}"><i style="width:${pct}%"></i></span><b>${pct}%</b></span></td>
+    <td data-label="Status">${statusPill(o)}${orderNeedsFinalApproval(o)
       ? (cap('approve')
         ? `<button type="button" class="btn primary small ob-approve" data-act="approve-order" data-id="${esc(o.id)}" title="Give final approval">Approve</button>`
         : '<small class="sub-line">approval pending</small>')
-      : ''}${lateProductionTag(o)}</td>
+      : ''}</td>
   </tr>`;
 }
 
