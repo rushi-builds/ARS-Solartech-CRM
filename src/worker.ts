@@ -115,7 +115,10 @@ app.use('*', async (c, next) => {
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "img-src 'self' data:",
+        // blob: is the picked profile picture about to be cropped
+        // (URL.createObjectURL). Without it the browser refuses to decode
+        // the file on sight and every JPG/PNG/WebP upload fails.
+        "img-src 'self' data: blob:",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
         // Cloudflare's Web Analytics beacon is injected by the platform when

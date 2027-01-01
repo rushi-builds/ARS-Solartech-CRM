@@ -55,7 +55,7 @@ const ok = (cond, label, extra = '') => {
 const SHRUNK = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA'+
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
-async function buildPage(bootstrap) {
+async function buildPage(bootstrap, opts = {}) {
   const sent = [];
   const dom = new JSDOM(html, { url: 'https://crm.test/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
@@ -67,7 +67,17 @@ async function buildPage(bootstrap) {
   // does with the crop result, so both are stubbed to behave: an image that
   // loads, and a canvas that answers with a data URL.
   window.Image = class {
-    set src(_v) { this.naturalWidth = 800; this.naturalHeight = 600; this.width = 800; this.height = 600; setTimeout(() => this.onload && this.onload(), 0); }
+    set src(v) {
+      this.naturalWidth = 800; this.naturalHeight = 600; this.width = 800; this.height = 600;
+      // blockBlob stands in for a page policy that refuses blob: images:
+      // the picked file's object URL is dropped on sight, as it was when
+      // every upload failed with "could not be read".
+      if (opts.blockBlob && String(v).startsWith('blob:')) {
+        setTimeout(() => this.onerror && this.onerror(), 0);
+      } else {
+        setTimeout(() => this.onload && this.onload(), 0);
+      }
+    }
   };
   window.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {}, fillRect() {} });
   window.HTMLCanvasElement.prototype.toDataURL = () => SHRUNK;
@@ -181,6 +191,26 @@ console.log('\npicking a file previews it, and Save is what sends it');
   const bar = doc.querySelector('#avatar img');
   ok(!!bar, 'the top bar switches to the picture immediately');
   ok(/photo saved/.test(doc.querySelector('#toasts').textContent || ''), 'and the toast mentions the photo');
+}
+
+console.log('\na policy that refuses blob: pictures still opens the crop');
+{
+  // The site's CSP once allowed data: images but not blob:, so the picked
+  // file's object URL was refused on sight and every JPG/PNG/WebP failed
+  // with "could not be read". blockBlob stands in for that policy: the blob
+  // way in fails, and the file must still land through the data-URL way.
+  const { window } = await buildPage({ ...base, me: VIEWER, capabilities: NOTHING, users: [VIEWER] }, { blockBlob: true });
+  await wait(150);
+  await go(window, '#/settings');
+  const doc = window.document;
+  doc.querySelector('[data-act="edit-profile"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
+  pick(window, doc.querySelector('#photoInput'));
+  await wait(400);
+  ok(!!doc.querySelector('.photo-crop .pc-use'), 'the crop card opens even though the blob: picture was refused');
+  ok(!/could not be read/.test(doc.querySelector('#toasts').textContent || ''), 'and no failure is announced');
+  doc.querySelector('.photo-crop .pc-cancel').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(120);
 }
 
 console.log('\nRemoving one sends an explicit null');
