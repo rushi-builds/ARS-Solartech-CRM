@@ -9778,6 +9778,17 @@ button.quality-row:hover { background: var(--surface); }
 .prof2 .profile-usage details { border-color: var(--accent-line); }
 .prof2 .profile-usage summary { color: var(--text-2); font-size: 12px; }
 .prof2 .profile-usage details p { margin: 5px 0; }
+/* Long histories scroll inside their own box: the face, links and facts
+   above stay put while only the list moves. Thin thumb, no page jump. */
+[data-usage-history], .profile-changes-list, .profile-work-items {
+  max-height: 210px; overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent;
+}
+.profile-work-items { max-height: 260px; }
+[data-usage-history]::-webkit-scrollbar, .profile-changes-list::-webkit-scrollbar, .profile-work-items::-webkit-scrollbar { width: 5px; }
+[data-usage-history]::-webkit-scrollbar-thumb, .profile-changes-list::-webkit-scrollbar-thumb, .profile-work-items::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; }
+[data-usage-history]::-webkit-scrollbar-thumb:hover, .profile-changes-list::-webkit-scrollbar-thumb:hover, .profile-work-items::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+[data-usage-history]::-webkit-scrollbar-track, .profile-changes-list::-webkit-scrollbar-track, .profile-work-items::-webkit-scrollbar-track { background: transparent; }
 .prof2 .profile-work { border: 0; padding: 0; background: transparent; }
 .prof2 .profile-work-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .prof2 .profile-work-head h4 { font-size: 15px; margin: 0; }
