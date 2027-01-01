@@ -301,11 +301,28 @@ function loadPhotoFile(file) {
       reject(new Error('That file is very large. Pick a picture under 12 MB.'));
       return;
     }
+    const fail = () => reject(new Error('That picture could not be read - try a JPG, PNG or WebP photo'));
+    // The blob URL is the quick way in, but a page policy that will not load
+    // blob: images drops it on sight, whatever the picture is - which once
+    // made every JPG, PNG and WebP fail with the message below. Reading the
+    // same file as a data URL needs no such permission, so a refused blob
+    // falls back to that instead of refusing the picture altogether.
+    const fromDataUrl = () => {
+      const reader = new FileReader();
+      reader.onerror = fail;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = fail;
+        img.onload = () => resolve({ img, url: String(reader.result || '') });
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    };
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('That picture could not be read - try a JPG, PNG or WebP photo'));
+      fromDataUrl();
     };
     img.onload = () => resolve({ img, url });
     img.src = url;
