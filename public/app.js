@@ -4658,7 +4658,9 @@ function orderRow(o) {
   // project itself lives inside the order, where it belongs - the list stays
   // clean enough to scan at a glance.
   const takenBy = o.sales_owner || (((S.d.users || []).find((u) => u.sub === o.created_by) || {}).name || '');
-  const barCls = ({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey';
+  // A finished order reads finished: the bar is full, so it is full green
+  // whatever its last rag was - no grey bars on closed work.
+  const barCls = pct >= 100 ? 'green' : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
   const orderSub = [o.ref ? o.id : '', added !== 'Not recorded' ? added : ''].filter(Boolean).join(' \u00b7 ') || 'Date unavailable';
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.

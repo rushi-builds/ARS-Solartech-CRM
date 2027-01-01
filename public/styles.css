@@ -2865,11 +2865,11 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap table { table-layout: fixed; width: 100%; }
 .order-book .table-wrap th:nth-child(1) { width: 2.5%; }
 .order-book .table-wrap th:nth-child(2) { width: 9.5%; }
-.order-book .table-wrap th:nth-child(3) { width: 18%; }
-.order-book .table-wrap th:nth-child(4) { width: 6.5%; }
-.order-book .table-wrap th:nth-child(5) { width: 8%; }
-.order-book .table-wrap th:nth-child(6) { width: 7%; }
-.order-book .table-wrap th:nth-child(7) { width: 11%; }
+.order-book .table-wrap th:nth-child(3) { width: 16%; }
+.order-book .table-wrap th:nth-child(4) { width: 7.5%; }
+.order-book .table-wrap th:nth-child(5) { width: 8.5%; }
+.order-book .table-wrap th:nth-child(6) { width: 8%; }
+.order-book .table-wrap th:nth-child(7) { width: 10.5%; }
 .order-book .table-wrap th:nth-child(8) { width: 10%; }
 .order-book .table-wrap th:nth-child(9) { width: 9%; }
 .order-book .table-wrap th:nth-child(10) { width: 18.5%; }
@@ -2879,7 +2879,13 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap th:nth-child(8) { text-align: center; }
 .order-book td[data-label="Held by"],
 .order-book td[data-label="Expected dispatch"] { text-align: center; }
+/* Status sits at the right edge, clear of the progress % beside it:
+   the slack lives there, not between the bar and the pill. */
+.order-book td[data-label="Status"] { text-align: right; }
 .order-book .table-wrap td { overflow-wrap: break-word; }
+.order-book td[data-label="Weight"],
+.order-book td[data-label="Confirmed date"],
+.order-book td[data-label="Due date"] { white-space: nowrap; overflow-wrap: normal; }
 .order-book td[data-label="Status"] .badge,
 .order-book td[data-label="Status"] .late-production-tag { max-width: 100%; white-space: normal; }
 .order-book tbody tr:last-child td { border-bottom: 0; }
@@ -2891,6 +2897,8 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 /* Final approval on the row itself, under the status: the one tap that
    closes a finished order, without opening it first. */
 .order-book .ob-approve { display: inline-flex; margin-top: 6px; white-space: nowrap; }
+.order-book .btn.ob-approve { background: #d9f2e0; color: #14532d; border-color: #9fd8ae; box-shadow: none; }
+.order-book .btn.ob-approve:hover { background: #c6ecd2; }
 .order-book .dots { gap: 4px; }
 .order-book .dots i { width: 6px; height: 6px; }
 .order-book .cust { font-size: 12.5px; font-weight: 550; }
