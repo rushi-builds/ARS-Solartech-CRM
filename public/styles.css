@@ -2935,19 +2935,31 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .table-wrap th:nth-child(8) { width: 10%; }
 .order-book .table-wrap th:nth-child(9) { width: 9%; }
 .order-book .table-wrap th:nth-child(10) { width: 18.5%; }
-/* Held by and Expected dispatch read down the middle: heading
-   and values centred under each other, whatever the column width. */
+/* Everything reads down the middle of its column - heading and values
+   centred under each other, whatever the column width - except the order
+   number, which stays left where the eye lands first, and Status, which
+   sits at the right edge clear of the progress %. */
+.order-book .table-wrap th:nth-child(3),
+.order-book .table-wrap th:nth-child(4),
+.order-book .table-wrap th:nth-child(5),
+.order-book .table-wrap th:nth-child(6),
 .order-book .table-wrap th:nth-child(7),
-.order-book .table-wrap th:nth-child(8) { text-align: center; }
+.order-book .table-wrap th:nth-child(8),
+.order-book .table-wrap th:nth-child(9) { text-align: center; }
+.order-book td[data-label="Customer"],
+.order-book td[data-label="Weight"],
+.order-book td[data-label="Confirmed date"],
+.order-book td[data-label="Due date"],
 .order-book td[data-label="Held by"],
-.order-book td[data-label="Expected dispatch"] { text-align: center; }
+.order-book td[data-label="Expected dispatch"],
+.order-book td[data-label="Progress"] { text-align: center; }
 /* Status sits at the right edge, clear of the progress % beside it:
    the slack lives there, not between the bar and the pill. */
 .order-book td[data-label="Status"] { text-align: right; }
 /* A breath between the order number and the customer name, header and
    rows alike so the columns stay aligned. */
 .order-book .table-wrap th:nth-child(3),
-.order-book td[data-label="Customer"] { padding-left: 24px; }
+.order-book td[data-label="Customer"] { padding-left: 36px; }
 .order-book .table-wrap td { overflow-wrap: break-word; }
 .order-book td[data-label="Weight"],
 .order-book td[data-label="Confirmed date"],
@@ -2974,6 +2986,9 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .order-book .prog > b { font-size: 11px; color: var(--text-2); }
 .order-book .badge { padding: 4px 10px; font-size: 11px; }
 .order-book .badge.grey { color: var(--text-2); background: var(--surface-2); border-color: var(--line-2); }
+/* The circled i at a status pill's heel: hover anywhere on the pill for
+   the why - the pill itself stays short enough to read at a glance. */
+.order-book .ob-info { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-style: normal; font-weight: 700; line-height: 1; opacity: .7; flex: none; }
 .order-book .dleft { display: block; margin-top: 3px; }
 .order-book .tag { font-size: 11px; }
 @media (max-width: 760px) {

@@ -355,6 +355,7 @@ console.log('\nthe book fits its card, with three columns centred');
   ok(/\.order-book \.table-wrap table \{ table-layout: fixed/.test(css), 'the table takes the card width in fixed columns');
   ok(/td\[data-label="Held by"\][^{]*\{ text-align: center/.test(css), 'Held by reads centred under its heading');
   ok(/td\[data-label="Expected dispatch"\][^{]*\{ text-align: center/.test(css), 'the expected dates sit centred under their heading');
+  ok(/td\[data-label="Confirmed date"\][^{]*\{ text-align: center/.test(css), 'and the confirmed dates sit centred too - every column but Order and Status');
 }
 
 console.log('\noverdue production is one pill, not two');
@@ -368,20 +369,29 @@ console.log('\noverdue production is one pill, not two');
 }
 
 
+console.log('\norder cell: our id on its own line, added date under it');
+{
+  const refRow = window.document.createElement('tbody');
+  refRow.innerHTML = window.eval(`orderRow(${JSON.stringify(order({ id: 'ARS-2627-099', ref: 'OC/26-27/099' }))})`);
+  const subs = [...refRow.querySelectorAll('[data-label="Order"] .sub-line')].map((s) => s.textContent.trim());
+  ok(subs.length === 2 && subs[0] === 'ARS-2627-099' && subs[1] === '02/Dec/2026', 'vendor number on top, our id, then the added date - each on its own line', subs.join(' | '));
+}
+
 console.log('\namber says where it is stuck and why it is at risk');
 {
   window.eval("S.d.today = '2026-12-18'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-12', live: { rag: 'AMBER', stage: 'Material Procurement', dept: 'Purchase', stageNo: 3, progress: 38, daysLeft: 6, daysOverdue: 5, stageDue: '2026-12-13', bufferDays: 4, forecastDispatch: '2026-12-24', plan: { mat: '2026-12-13', pf: '2027-01-02' } } })) + "]");
   const box = window.document.createElement('div');
   box.innerHTML = window.eval('viewOrders()');
   const cell = box.querySelector('td[data-label="Status"]');
-  ok(!!cell && /Material Procurement late \u00b7 5d/.test(cell.textContent), 'the amber pill names the stage it is stuck on, and since when', cell ? cell.textContent.trim() : '');
-  ok(!!cell && !!cell.querySelector('.badge.amber'), 'and it stays amber, under the reds');
+  ok(!!cell && /Material late \u00b7 5d/.test(cell.textContent), 'the amber pill names the stage it is stuck on, and since when', cell ? cell.textContent.trim() : '');
+  ok(!!cell && !!cell.querySelector('.badge.amber') && !!cell.querySelector('.ob-info'), 'and it stays amber, under the reds, with the detail icon');
+  ok(!!cell && /Material Procurement was planned to finish 2026-12-13/.test(cell.querySelector('.badge').getAttribute('title') || ''), 'and the full name with its planned date rides in the tooltip');
   const chip = box.querySelector('[data-label="Expected dispatch"] .dleft');
   ok(!!chip && /expected in 6d/.test(chip.textContent), 'expected dispatch counts down to its own date', chip ? chip.textContent.trim() : '');
   window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-13', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 9, daysOverdue: 0, stageDue: '2026-12-27', bufferDays: 2, forecastDispatch: '2026-12-27', plan: { pf: '2026-12-27' } } })) + "]");
   box.innerHTML = window.eval('viewOrders()');
   const tight = box.querySelector('td[data-label="Status"]');
-  ok(!!tight && /Due date tight/.test(tight.textContent), 'a thin buffer says so instead of a bare At risk', tight ? tight.textContent.trim() : '');
+  ok(!!tight && /Due date tight/.test(tight.textContent) && !!tight.querySelector('.ob-info'), 'a thin buffer says so instead of a bare At risk', tight ? tight.textContent.trim() : '');
 }
 
 console.log(bad ? `\n${bad} check(s) failed` : '\nall checks passed');

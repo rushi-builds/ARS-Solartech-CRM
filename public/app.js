@@ -3555,17 +3555,35 @@ function ragBadge(rag) {
 // instead of sitting beside it as a second strip nobody can parse at a
 // glance. The drawer still draws badge and tag separately, where there is
 // room to read both.
+// Short stage names for the list pill: the Held by column beside it already
+// carries the full name, so the pill only needs to read at a glance and stay
+// on one line. The full name rides in the pill's tooltip instead.
+const STAGE_SHORT = {
+  'Sales handover': 'Sales', 'Design & BOM': 'Design', 'Drawing Approval': 'Drawing',
+  'Material Procurement': 'Material', 'QC Inspection': 'QC', 'Packing & Dispatch': 'Dispatch',
+};
+function stageShort(name) { return STAGE_SHORT[name] || name; }
+
 function statusPill(o) {
   const status = String((o && o.status) || '').trim().toLowerCase();
   if (status === 'cancelled') return '<span class="badge grey">Cancelled</span>';
   const live = (o && o.live) || {};
+  // A circled i at the pill's heel: the pill names the trouble in a few
+  // words, the tooltip carries the why - dates, days, buffer - for whoever
+  // hovers. On a phone the row tap opens the order, where all of it is written.
+  const INFO = '<i class="ob-info" aria-hidden="true">i</i>';
   // The loudest fact on the row, named properly: not a bare "overdue" but
   // where the order is stuck and for how long. Production's planned finish
   // is the date the shop works to, so that one still leads.
   const late = lateProduction(o);
   if (late) {
     const what = late.days === 1 ? '1 day' : `${late.days} days`;
-    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago">Production late \u00b7 ${late.days}d</span>`;
+    return `<span class="badge red" title="Production was planned to finish ${esc(late.due)} - ${what} ago; production is still pending">Production late \u00b7 ${late.days}d${INFO}</span>`;
+  }
+  if (live.rag === 'CLOSED' || orderIsClosedOrComplete(o)) {
+    const closedOn = o.a && o.a.dsp ? fmt(o.a.dsp) : '';
+    const title = closedOn && closedOn !== '-' ? ` title="Closed on ${esc(closedOn)}"` : '';
+    return `<span class="badge grey"${title}>Closed${INFO}</span>`;
   }
   // Amber has two causes and only ever said "At risk". When the stage the
   // order sits on has run past its planned date, say where and since when;
@@ -3574,11 +3592,15 @@ function statusPill(o) {
   if (live.rag === 'AMBER' && live.daysOverdue > 0 && live.stage) {
     const days = live.daysOverdue;
     const what = days === 1 ? '1 day' : `${days} days`;
-    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(live.stageDue)} - ${what} ago"` : '';
-    return `<span class="badge amber"${title}>${esc(live.stage)} late \u00b7 ${days}d</span>`;
+    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(live.stageDue)} - ${what} ago; the order is still on this stage"` : '';
+    return `<span class="badge amber"${title}>${esc(stageShort(live.stage))} late \u00b7 ${days}d${INFO}</span>`;
   }
   if (live.rag === 'AMBER' && Number.isFinite(live.bufferDays)) {
-    return `<span class="badge amber" title="Only ${live.bufferDays}d of buffer left before the due date">Due date tight</span>`;
+    const due = o.due_date ? ` (${esc(fmt(o.due_date))})` : '';
+    return `<span class="badge amber" title="Only ${live.bufferDays}d of buffer left before the due date${due}">Due date tight${INFO}</span>`;
+  }
+  if (live.rag === 'RED') {
+    return `<span class="badge red" title="Forecast dispatch ${esc(fmt(live.forecastDispatch))} is after the due date ${esc(fmt(o.due_date))}">Will miss due date${INFO}</span>`;
   }
   return ragBadge(live.rag || 'NOT PLANNED');
 }
@@ -4734,13 +4756,17 @@ function orderRow(o) {
   // A finished order reads finished: the bar is full, so it is full green
   // whatever its last rag was - no grey bars on closed work.
   const barCls = pct >= 100 ? 'green' : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
-  const orderSub = [o.ref ? o.id : '', added !== 'Not recorded' ? added : ''].filter(Boolean).join(' \u00b7 ') || 'Date unavailable';
+  // Under the order number, two quiet lines: our own id (when the world
+  // knows the order by the vendor's number) and the day it was added. One
+  // line for both truncated into an ellipsis at book width; two read whole.
+  const orderDateLine = added !== 'Not recorded' ? added : 'Date unavailable';
   // `data-label` is what the row calls each cell when the table folds into cards
   // on a phone: the head is gone there, and a number with no name is a riddle.
   return `<tr class="clickable ${S.picked.has(o.id) ? 'picked' : ''}" data-act="open-order" data-id="${esc(o.id)}">
     <td class="pick"><input type="checkbox" data-pick="${esc(o.id)}" ${S.picked.has(o.id) ? 'checked' : ''} /></td>
     <td data-label="Order"><div class="ob-order-info"><div class="cell-id"><span class="oid">${esc(orderNo(o))}</span>${stageDots(o)}</div>
-      <small class="sub-line mono" title="Date added to CRM (India time)">${esc(orderSub)}</small>
+      ${o.ref && o.id ? `<small class="sub-line mono">${esc(o.id)}</small>` : ''}
+      <small class="sub-line mono" title="Date added to CRM (India time)">${esc(orderDateLine)}</small>
       ${(o.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
       ${o.live.sopFlag ? '<small class="sub-line" style="color:#ffb47a">SOP flag</small>' : ''}</div></td>
     <td data-label="Customer"><span class="cust">${esc(o.customer || '-')}</span>
