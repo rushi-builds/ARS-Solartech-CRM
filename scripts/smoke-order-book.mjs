@@ -358,6 +358,8 @@ console.log('\nthe book fits its card, with three columns centred');
   ok(/td\[data-label="Expected dispatch"\][^{]*\{ text-align: center/.test(css), 'the expected dates sit centred under their heading');
   ok(/td\[data-label="Confirmed date"\][^{]*\{ text-align: center/.test(css), 'and the confirmed dates sit centred too');
   ok(/th:nth-child\(10\)[^{]*\{ text-align: center/.test(css), 'and Status heading centres over its pills like the rest');
+  ok(/\.card\.flush\.order-book > \.table-wrap th \{ position: static/.test(css), 'and the header cells sit static, stretched to their row, so the divider runs straight');
+  ok(/\.ob-approve \{[^}]*margin-left: 8px/.test(css), 'and final approval keeps its distance from the pill beside it');
 }
 
 console.log('\noverdue production is one pill, not two');
@@ -370,6 +372,17 @@ console.log('\noverdue production is one pill, not two');
   ok(!!cell && cell.querySelectorAll('.badge').length === 1 && !/Will miss due date/.test(cell.textContent), 'and no second strip sits beside it');
 }
 
+
+console.log('\nproduction late paints the bar red even when the rag is only amber');
+{
+  window.eval("S.d.today = '2026-12-18'; S.status = 'all'; S.rag = 'all'; S.stage = 'all'; S.d.orders = [" + JSON.stringify(order({ id: 'A-14', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: -17, daysOverdue: 17, stageDue: '2026-12-01', bufferDays: 9, forecastDispatch: '2027-01-03', plan: { pf: '2026-12-01' } } })) + "]");
+  const box = window.document.createElement('div');
+  box.innerHTML = window.eval('viewOrders()');
+  const row = box.querySelector('tbody tr');
+  const pill = row ? row.querySelector('[data-label="Status"] .badge') : null;
+  ok(!!pill && pill.classList.contains('red') && /Production late/.test(pill.textContent), 'the pill is red', pill ? pill.textContent.trim() : '');
+  ok(!!row && !!row.querySelector('.prog .bar.red'), 'and the bar wears the same red, not the rag amber');
+}
 
 console.log('\norder cell: our id on its own line, added date under it');
 {

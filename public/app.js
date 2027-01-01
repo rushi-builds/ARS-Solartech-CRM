@@ -4763,8 +4763,12 @@ function orderRow(o) {
   // a wrap.
   const custHtml = esc(o.customer || '-').replace(/\(([^()]*)\)/g, '<span class="cust-br">($1)</span>');
   // A finished order reads finished: the bar is full, so it is full green
-  // whatever its last rag was - no grey bars on closed work.
-  const barCls = pct >= 100 ? 'green' : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
+  // whatever its last rag was - no grey bars on closed work. Otherwise the
+  // bar wears the pill's colour: production past its planned finish paints
+  // both red, even when the rag behind it is only amber.
+  const barCls = pct >= 100 ? 'green'
+    : lateProduction(o) ? 'red'
+    : (({ RED: 'red', AMBER: 'amber', GREEN: 'green' })[o.live.rag] || 'grey');
   // Under the order number, two quiet lines: our own id (when the world
   // knows the order by the vendor's number) and the day it was added. One
   // line for both truncated into an ellipsis at book width; two read whole.
