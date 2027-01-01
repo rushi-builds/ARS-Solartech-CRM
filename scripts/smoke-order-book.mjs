@@ -412,6 +412,11 @@ console.log('\namber says where it is stuck and why it is at risk');
   ok(!!cell && /Material Procurement was planned to finish 13 Dec 26/.test(cell.querySelector('.badge').getAttribute('title') || ''), 'and the full name with its planned date rides in the tooltip');
   const chip = box.querySelector('[data-label="Expected dispatch"] .dleft');
   ok(!!chip && /expected in 6d/.test(chip.textContent), 'expected dispatch counts down to its own date', chip ? chip.textContent.trim() : '');
+  // As the snapshot actually sends it: stageDue stripped on the wire.
+  window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-15', live: { rag: 'AMBER', stage: 'Material Procurement', dept: 'Purchase', stageNo: 3, progress: 38, daysLeft: 6, daysOverdue: 5, bufferDays: 4, forecastDispatch: '2026-12-24', plan: { mat: '2026-12-13', pf: '2027-01-02' } } })) + "]");
+  box.innerHTML = window.eval('viewOrders()');
+  const stripped = box.querySelector('[data-label="Status"] .badge');
+  ok(!!stripped && /Material Procurement was planned to finish 13 Dec 26/.test(stripped.getAttribute('title') || ''), 'with no stageDue on the wire the tooltip rebuilds the date from the plan', stripped ? stripped.getAttribute('title') : 'no pill');
   window.eval("S.d.orders = [" + JSON.stringify(order({ id: 'A-13', live: { rag: 'AMBER', stage: 'Production', dept: 'Production', stageNo: 4, progress: 50, daysLeft: 9, daysOverdue: 0, stageDue: '2026-12-27', bufferDays: 2, forecastDispatch: '2026-12-27', plan: { pf: '2026-12-27' } } })) + "]");
   box.innerHTML = window.eval('viewOrders()');
   const tight = box.querySelector('td[data-label="Status"]');

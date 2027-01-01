@@ -1743,7 +1743,16 @@ function statusPill(o) {
   if (live.rag === 'AMBER' && live.daysOverdue > 0 && live.stage) {
     const days = live.daysOverdue;
     const what = days === 1 ? '1 day' : `${days} days`;
-    const title = live.stageDue ? ` title="${esc(live.stage)} was planned to finish ${esc(fmt(live.stageDue))} - ${what} ago; the order is still on this stage"` : '';
+    // The snapshot strips stageDue before it reaches the browser (payload
+    // diet: no screen used to read it), so rebuild the planned date from
+    // what the payload does carry - the same inputs the server used: the
+    // confirmation date for the handover, the stage's own plan date
+    // otherwise. Without either, the tooltip still says how long and where.
+    const planKey = { 'Design & BOM': 'des', 'Drawing Approval': 'apr', 'Material Procurement': 'mat', Production: 'pf', 'QC Inspection': 'qc', 'Packing & Dispatch': 'dsp' }[live.stage];
+    const planned = live.stageDue || (live.stage === 'Sales handover' ? o.conf_date : planKey ? ((live.plan || {})[planKey] || null) : null);
+    const title = planned && /^\d{4}-\d{2}-\d{2}/.test(String(planned))
+      ? ` title="${esc(live.stage)} was planned to finish ${esc(fmt(planned))} - ${what} ago; the order is still on this stage"`
+      : ` title="${esc(live.stage)} is ${what} past its planned date; the order is still on this stage"`;
     return `<span class="badge amber"${title}>${esc(stageShort(live.stage))} late \u00b7 ${days}d${INFO}</span>`;
   }
   if (live.rag === 'AMBER' && Number.isFinite(live.bufferDays)) {
