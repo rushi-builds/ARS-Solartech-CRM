@@ -141,8 +141,8 @@ console.log('\na row answers the same questions in the same order');
   ok(/23 Nov 26/.test(row.textContent) && /08 Dec 26/.test(row.textContent), 'both dates as day month year, short');
   ok(/Sales handover/.test(row.textContent) && /Sales/.test(row.textContent), 'who holds it, and which desk');
   ok(/17 Dec 26/.test(row.textContent), 'the forecast dispatch');
-  ok(!!row.querySelector('.dleft') && /9d past expected/.test(row.querySelector('.dleft').textContent),
-    'with its days counted from the expected date, and saying so', row.querySelector('.dleft') ? row.querySelector('.dleft').textContent : '');
+  ok(!!row.querySelector('.dleft') && /9d late/.test(row.querySelector('.dleft').textContent),
+    'with its days counted from the date right above it: late, in so many words', row.querySelector('.dleft') ? row.querySelector('.dleft').textContent : '');
   const prog = row.querySelector('.prog');
   ok(!!prog && !!prog.querySelector('.bar i') && /25%/.test(prog.textContent), 'the progress bar and its number');
   ok(!!row.querySelector('.badge.red') && /Will miss due date/.test(row.textContent), 'and the status as a chip');
