@@ -391,7 +391,7 @@ small { font-size: 11.5px; }
 .gate-setup-head .gate-sub { margin: 2px 0 0; }
 .gate-card:has(#gate2faSetup:not([hidden])) { grid-template-columns: 1fr; }
 .gate-card:has(#gate2faSetup:not([hidden])) .gate-brand { display: none; }
-.gate-setup-form { width: min(760px, 100%); margin: 0 auto; }
+.gate-form.gate-setup-form { width: min(760px, 100%); max-width: 760px; margin: 0 auto; }
 .gate-setup-form .two-step-grid { grid-template-columns: 1fr; }
 .gate-card:has(#gate2faSetup:not([hidden])) .gate-setup-form .two-step-grid { grid-template-columns: minmax(0, 1fr) 232px; }
 .two-step-key .gate-key-val { flex: 1; min-width: 0; }
@@ -2888,7 +2888,7 @@ select { cursor: pointer; appearance: none; background-image: none; padding-righ
 .two-step-grid { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 22px; margin-top: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
 .two-step-main { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .two-step-label { font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); margin-top: 8px; }
-.two-step-key { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 13px 15px; }
+.two-step-key { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 13px 15px; }
 .two-step-key .mono { font-size: 15px; letter-spacing: 2px; overflow-wrap: anywhere; }
 .two-step-copy { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-2); cursor: pointer; }
 .two-step-copy:hover { color: var(--text); }
