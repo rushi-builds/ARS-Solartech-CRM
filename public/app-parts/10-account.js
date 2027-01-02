@@ -99,7 +99,7 @@ function twoStepCard() {
       : '<b>No recovery codes left</b> - switch it off and on to get a new set.'}</p>`);
     if (S.twoStepOff) {
       parts.push(`<div class="inline" style="margin-top:10px">
-        <input class="input" data-2fa-off-code inputmode="numeric" maxlength="12" placeholder="123456" style="max-width:160px" />
+        <input class="input gate-code" data-2fa-off-code inputmode="numeric" maxlength="12" placeholder="123 456" style="max-width:170px" />
         <button class="btn small" data-act="2fa-off-confirm">Switch off</button>
         <button class="btn ghost small" data-act="2fa-off-cancel">Keep it on</button>
       </div>`);
@@ -118,7 +118,7 @@ function twoStepCard() {
             <button type="button" class="two-step-copy" data-act="2fa-copy">${icon('copy')}Copy</button></div>
           <span class="two-step-label">Verification code</span>
           <div class="inline">
-            <input class="input" data-2fa-code inputmode="numeric" maxlength="6" placeholder="000 000" autocomplete="one-time-code" style="max-width:150px" />
+            <input class="input gate-code" data-2fa-code inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="one-time-code" style="max-width:160px" />
             <button class="btn primary small" data-act="2fa-confirm">Enable 2FA</button>
             <button class="btn ghost small" data-act="2fa-cancel">Cancel</button>
           </div>
