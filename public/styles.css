@@ -381,22 +381,50 @@ small { font-size: 11.5px; }
 .gate-later:hover { color: var(--text-2); text-decoration-color: currentColor; }
 /* Beside a sentence rather than under a button, so it does not centre itself. */
 .gate-later.inline { display: inline; margin: 0; font-size: inherit; }
-/* The two-step screens wear the account card's own head and layout: cream
-   lock box, key and code on the left, scan panel on the right. The card goes
-   one column for the setup gate - the brand panel would squeeze the QR
-   panel - and stacks again on a narrow screen. */
-.gate-setup-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.gate-setup-head .head-ico { width: 38px; height: 38px; border-radius: 12px; }
-.gate-setup-head .head-ico svg { width: 18px; height: 18px; }
-.gate-setup-head .gate-sub { margin: 2px 0 0; }
-.gate-card:has(#gate2faSetup:not([hidden])) { grid-template-columns: 1fr; }
-.gate-card:has(#gate2faSetup:not([hidden])) .gate-brand { display: none; }
-.gate-form.gate-setup-form { width: min(760px, 100%); max-width: 760px; margin: 0 auto; }
-.gate-setup-form .two-step-grid { grid-template-columns: 1fr; }
-.gate-card:has(#gate2faSetup:not([hidden])) .gate-setup-form .two-step-grid { grid-template-columns: minmax(0, 1fr) 232px; }
-.two-step-key .gate-key-val { flex: 1; min-width: 0; }
-@media (max-width: 760px) {
-  .gate-card:has(#gate2faSetup:not([hidden])) .gate-setup-form .two-step-grid { grid-template-columns: 1fr; }
+/* The enrollment gate, drawn like the sign-in card it follows: the photograph
+   brand panel stays up on the left, and the form column carries the heading,
+   the QR and the key side by side, then the code field and the one orange
+   action full width. First enrollment only; after it, the settings switch
+   alone governs sign-in. The form still outranks the plain sign-in cap
+   (.gate-form, 380px further down) - here it fills its column instead. */
+.gate-card:has(#gate2faSetup:not([hidden])) { width: min(1080px, 100%); }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-brand { justify-content: space-between; }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-brand-top { align-items: flex-start; }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-feet { align-self: flex-start; width: 100%; padding-top: 0; }
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-tagline {
+  color: #fff; font-style: italic; text-align: left; text-shadow: 0 1px 10px rgba(4, 20, 44, .55);
+}
+.gate-card:has(#gate2faSetup:not([hidden])) .gate-tagline::after { display: none; }
+.gate-form.gate-setup-form { width: 100%; max-width: none; margin: 0; }
+.gate-setup-form h1 { font-size: 31px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; margin: 0 0 8px; }
+.gate-setup-sub { font-size: 15px; line-height: 1.55; color: var(--text-2); margin: 0 0 22px; max-width: 44ch; }
+.gate-setup-row { display: flex; gap: 16px; align-items: stretch; margin-bottom: 20px; }
+.gate-setup-qr {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;
+  padding: 14px 14px 11px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface-2);
+}
+.gate-setup-form .two-step-qr img { width: 132px; height: 132px; }
+.gate-setup-qr small { font-size: 12px; color: var(--text-3); }
+.gate-setup-key {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px;
+  padding: 16px 18px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface-2);
+}
+.gate-setup-keytop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gate-setup-keytop > span { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.gate-setup-copy {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); padding: 6px 12px;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-2);
+}
+.gate-setup-copy:hover { color: var(--text); border-color: var(--text-3); }
+.gate-setup-copy svg { width: 14px; height: 14px; }
+.gate-setup-form .gate-key-val { font-size: 17px; letter-spacing: .06em; }
+.gate-setup-codelabel { display: block; font-size: 15px; font-weight: 650; color: var(--text); margin-bottom: 8px; }
+.gate-setup-code { width: 100%; height: 54px; padding: 0 16px; border-radius: 12px; font-size: 16px; margin-bottom: 18px; }
+.gate-setup-btn { width: 100%; height: 56px; border-radius: 999px; font-size: 16px; font-weight: 700; }
+@media (max-width: 560px) {
+  .gate-setup-row { flex-direction: column; }
+  .gate-setup-qr { align-self: stretch; }
 }
 
 /* Access state: a centred, editorial layout on the same paper as sign-in. */

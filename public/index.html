@@ -185,39 +185,31 @@
            proves the app has it. After that first enrollment the settings
            switch alone decides: off there means password-only sign-ins. -->
       <form id="gate2faSetup" class="gate-form gate-setup-form" hidden>
-        <div class="gate-setup-head">
-          <span class="head-ico amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.4" width="15" height="10.1" rx="2.4"/><path d="M8.3 10.4V7.6a3.7 3.7 0 0 1 7.4 0V10.4"/></svg></span>
-          <div>
-            <h1>Two-step sign-in</h1>
-            <p class="gate-sub">Protect your account with an authenticator app.</p>
-          </div>
-        </div>
-        <!-- The key is sixteen base32 characters, and a browser breaks a long
-             string wherever it likes - which is how the last four ended up alone
-             on a second line. Each group is its own box now, so a line can only
-             break between groups, never inside one. The QR beside it is the
-             same key as a picture - the layout the account page already uses,
-             so the two places a person can enroll look like one screen. -->
-        <div class="two-step-grid gate-setup-grid">
-          <div class="two-step-main">
-            <span class="two-step-label">Setup key</span>
-            <div class="two-step-key">
-              <code class="gate-key-val" id="gate2faKey" aria-live="polite">Making a key…</code>
-              <button class="two-step-copy" type="button" id="gate2faCopy" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>
-            </div>
-            <span class="two-step-label">Verification code</span>
-            <div class="inline">
-              <input class="input gate-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000 000" style="max-width:150px" />
-              <button class="btn primary" type="submit">Enable 2FA</button>
-            </div>
-          </div>
-          <aside class="two-step-scan">
+        <h1>Turn on two-step sign-in</h1>
+        <p class="gate-setup-sub">Scan the QR code or enter the setup key in your authenticator app.</p>
+        <!-- QR in its own box on the left, the key beside it: scan it or type it,
+             either way it is the same secret, and the groups can only break
+             between fours. The code field and the one orange action sit full
+             width under them, like the sign-in card's own action. There is no
+             way past this card until the code proves the app has the key; after
+             that first enrollment the settings switch alone decides. -->
+        <div class="gate-setup-row">
+          <div class="gate-setup-qr">
             <span class="two-step-qr" id="gate2faQrBox" hidden><img id="gate2faQr" alt="QR code for your authenticator app" /></span>
             <span class="two-step-qr two-step-qr-fallback" id="gate2faQrFallback" hidden><a id="gate2faLink" href="#" rel="noopener">Open the setup link on your phone</a></span>
-            <b>Scan with authenticator app</b>
-            <small>Google Authenticator, Microsoft Authenticator, or 1Password</small>
-          </aside>
+            <small>Scan QR</small>
+          </div>
+          <div class="gate-setup-key">
+            <div class="gate-setup-keytop">
+              <span>Setup key</span>
+              <button class="gate-setup-copy" type="button" id="gate2faCopy" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>
+            </div>
+            <code class="gate-key-val" id="gate2faKey" aria-live="polite">Making a key…</code>
+          </div>
         </div>
+        <label class="gate-setup-codelabel" for="gate2faCode">6-digit code</label>
+        <input class="input gate-code gate-setup-code" id="gate2faCode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="123 456" />
+        <button class="btn primary gate-setup-btn" type="submit">Turn it on</button>
       </form>
 
       <div id="gateDenied" class="gate-denied" role="status" aria-live="polite" hidden>

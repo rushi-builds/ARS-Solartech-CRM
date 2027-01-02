@@ -585,6 +585,7 @@ function endSession(denied) {
   S.accessRevoked = true;
   S.d = null;
   S.fresh = false;
+  S.justSignedIn = false;
   clearCache();
   stopSync();
   if (denied) showAccessDenied(); else showGate();
@@ -858,6 +859,7 @@ function wireAuthForms() {
       const btn = loginForm.querySelector('button[type=submit]');
       const data = Object.fromEntries(new FormData(loginForm).entries());
       btn.disabled = true;
+      S.justSignedIn = false;
       try {
         const res = await api('/api/auth/login', 'POST', { email: data.email, password: data.password });
         loginForm.reset();
@@ -873,6 +875,7 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        S.justSignedIn = true;   // this load just proved the password: a first enrollment may follow now
         const wasRevoked = !!S.accessRevoked;
         S.accessRevoked = false;
         apply(res);
@@ -911,6 +914,7 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        S.justSignedIn = true;
         const wasRevoked = !!S.accessRevoked;
         S.accessRevoked = false;
         apply(res);
@@ -1121,6 +1125,7 @@ function wireAuthForms() {
           toast(COOKIE_BLOCKED, 'err', 'Cookies blocked');
           return;
         }
+        S.justSignedIn = true;   // setting the password is proving it: the enrollment follows at once
         apply(res);
         render();
         toast('Account created', 'ok');
@@ -1147,8 +1152,14 @@ function wireAuthForms() {
 function render() {
   if (S.accessRevoked) return;
   if (!S.d) { document.getElementById('enquiry-portal')?.remove(); return; }
-  // An admin account without a second step gets the setup card and nothing else.
-  if (needsTwoStep()) { showTwoStepGate(); return; }
+  // An admin account without a second step gets the setup card and nothing else -
+  // but only after this load's own password. A session that simply survived from
+  // yesterday lands on the sign-in card first, signs in, and only then meets the
+  // enrollment: the second step follows the password, it never replaces it.
+  if (needsTwoStep()) {
+    if (S.justSignedIn) showTwoStepGate(); else showGate('login');
+    return;
+  }
   // A mail's link asked for one order. It is opened here, not in routeFromHash,
   // because at boot the hash is read before the snapshot exists - and it stays
   // put if the person was signed out, so signing in lands on the same record.
