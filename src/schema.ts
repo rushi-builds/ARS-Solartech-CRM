@@ -1621,28 +1621,27 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     } catch (e) {
       console.error('revision counter could not be created', e);
     }
-    // One statement at a time, each on its own leash. These batches used to
-    // run as a single db.batch, so one statement the live database rejects
-    // (a name left over from an older shape, a statement the remote runtime
-    // will not take) rolled the whole batch back, the version never bumped,
-    // and every request retried the repair and failed with it: the
-    // workspace answered 500 to everyone. Every statement here is
-    // idempotent, so a failure is logged and skipped, the rest still land,
-    // and the bump still happens. ~200 round trips, paid once per version.
-    const runEach = async (sqls: string[]) => {
-      for (const sql of sqls) {
-        try {
-          await db.prepare(sql).run();
-        } catch (e) {
-          console.error('repair statement skipped', sql.slice(0, 90), e);
-        }
+    // Batches, each guarded. They must stay batches: one db.batch is one
+    // round trip, and the free plan allows 50 subrequests per request.
+    // Running these statement by statement takes the repair past that
+    // ceiling (the schema smoke counts 300+), the tail of the repair is
+    // refused, the version never bumps, and every poll re-runs the whole
+    // repair, scanning the audit table each time until the daily
+    // rows-read allowance is gone. A rejected batch is logged and skipped
+    // so it cannot wedge the boot either; the rest still land.
+    const runBatch = async (name: string, sqls: string[]) => {
+      if (!sqls.length) return;
+      try {
+        await db.batch(sqls.map((sql) => db.prepare(sql)));
+      } catch (e) {
+        console.error('repair batch skipped', name, e);
       }
     };
-    await runEach(DDL);
+    await runBatch('ddl', DDL);
     // Tables and indexes added after the first release: idempotent, so one batch
     // instead of one round trip each. They must land before the columns below,
     // because some of those columns belong to these tables.
-    if (ALTERS_CREATE.length) await runEach(ALTERS_CREATE);
+    await runBatch('creates', ALTERS_CREATE);
     // One query for the shape, then only the columns that are actually missing.
     // The pragma runs after the DDL so tables this repair just created are
     // listed with their full column set.
@@ -1661,44 +1660,43 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     }
     // Indexes on columns the loop above just added. Own batch, after the
     // columns, because an index cannot be built on a column that is not there.
-    await runEach(ALTERS_SALES_INDEXES);
+    await runBatch('sales-indexes', ALTERS_SALES_INDEXES);
     // After ALTERS: every table the triggers reference now exists. Kept in
     // batches so it costs two round trips rather than ninety.
-    await runEach(POST_DDL_DROP);
-    await runEach(POST_DDL);
+    await runBatch('trigger-drops', POST_DDL_DROP);
+    await runBatch('triggers', POST_DDL);
     // Rebuild the append-maintained event summaries once per schema version.
     // This is intentionally outside the everyday request path: the first deploy
     // pays the one-time scan, then new audit rows maintain these tables in their
     // insert triggers.
-    // Each statement on its own leash, like the backfills below: these read
-    // the whole audit table, and on the live database that scan is the one
+    // Guarded like the backfills below, and one batch: these read the
+    // whole audit table, and on the live database that scan is the one
     // part of the repair that can fail for size reasons alone (a statement
     // limit, a slow full-text rebuild over a long history). A derived
     // summary that stays a version behind is stale facets and a stale
     // search index; a repair that throws here leaves the schema version
-    // un-bumped, so every request retries the whole repair and the
-    // workspace answers 500 to everyone. Survivable beats wedged: log it,
-    // keep the bump, and the next version gets another try.
-    for (const sql of [
-      `INSERT INTO event_facets (kind, value, name)
-        SELECT 'entity', entity, NULL FROM events GROUP BY entity
-        ON CONFLICT(kind, value) DO NOTHING`,
-      `INSERT INTO event_facets (kind, value, name)
-        SELECT 'actor', actor_sub, MAX(actor_name) FROM events
-        WHERE actor_sub IS NOT NULL GROUP BY actor_sub
-        ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name`,
-      `INSERT INTO order_activity (order_id, at)
-        SELECT entity_id, MAX(at) FROM events
-        WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
-        GROUP BY entity_id
-        ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at)`,
-      `INSERT INTO events_fts (events_fts) VALUES ('rebuild')`,
-    ]) {
-      try {
-        await db.prepare(sql).run();
-      } catch (e) {
-        console.error('event summary rebuild skipped', e);
-      }
+    // un-bumped, so every request retries the whole repair, re-scanning
+    // the audit table every poll until the daily rows-read allowance is
+    // gone. Survivable beats wedged: log it, keep the bump, and the next
+    // version gets another try.
+    try {
+      await db.batch([
+        db.prepare(`INSERT INTO event_facets (kind, value, name)
+          SELECT 'entity', entity, NULL FROM events GROUP BY entity
+          ON CONFLICT(kind, value) DO NOTHING`),
+        db.prepare(`INSERT INTO event_facets (kind, value, name)
+          SELECT 'actor', actor_sub, MAX(actor_name) FROM events
+          WHERE actor_sub IS NOT NULL GROUP BY actor_sub
+          ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name`),
+        db.prepare(`INSERT INTO order_activity (order_id, at)
+          SELECT entity_id, MAX(at) FROM events
+          WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
+          GROUP BY entity_id
+          ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at)`),
+        db.prepare(`INSERT INTO events_fts (events_fts) VALUES ('rebuild')`),
+      ]);
+    } catch (e) {
+      console.error('event summary rebuild skipped', e);
     }
     // Only once the shape is really there. A write that failed above leaves the
     // version behind, so the next request tries again instead of pretending.
@@ -1719,14 +1717,22 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
         .bind(SCHEMA_VERSION)
         .run();
     } catch (e) {
-      // The bump is the one write that must not wedge the boot either. If
-      // this UPDATE is rejected on the live database (a counter column an
-      // older shape never grew, a statement the remote runtime will not
-      // take), throwing here leaves the version behind forever: every
-      // request re-runs the whole repair and the workspace answers 500 to
-      // everyone, even though every table the repair created is in place.
-      // Log it and let the app open; the next version tries the bump again.
-      console.error('revision bump skipped', e);
+      // The bump is the one write that must not wedge the boot. If this
+      // UPDATE is rejected on the live database, throwing here leaves the
+      // version behind forever: every request re-runs the whole repair
+      // (audit-table scans included) on every poll until the daily
+      // rows-read allowance is gone. Fall back to moving the version on
+      // its own: the audit head stays stale for one version, which costs
+      // clients a full snapshot, not a wedged workspace.
+      console.error('revision bump skipped, retrying version only', e);
+      try {
+        await db
+          .prepare('UPDATE revision SET schema_version = ? WHERE id = 1')
+          .bind(SCHEMA_VERSION)
+          .run();
+      } catch (e2) {
+        console.error('revision version bump skipped', e2);
+      }
     }
     // Work that depends on rows rather than on shape, run once, after the columns
     // exist. Guarded by its own column so a repair in the middle does not do it
