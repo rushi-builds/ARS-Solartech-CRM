@@ -7886,6 +7886,32 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .hol-cal-detail { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--line); }
 .hol-cal-when { font-size: 13px; color: var(--text-2); }
 .hol-panchang { padding: 9px 12px 11px; border-top: 1px dashed var(--line); font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+/* Compact premium calendar pass: SS2-style small cells, holiday chips,
+   adjacent-month days muted, today ringed, off-days shaded. */
+.hol-cal-day { min-height: 42px; padding: 5px 3px 5px; }
+.hol-cal-num { font-size: 13.5px; font-weight: 650; }
+.hol-cal-day.is-adj .hol-cal-num { color: var(--text-3); font-weight: 500; }
+.hol-cal-day.is-hol { background: #fff7e6; }
+.hol-cal-day.is-hol .hol-cal-num { color: #92400e; }
+.hol-cal-day.is-today .hol-cal-num { background: transparent; color: #ea580c; border: 2px solid #f97316; border-radius: 9px; padding: 0 7px; }
+.hol-cal-chip { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 7px; border-radius: 999px; background: #fff; border: 1px solid #fde68a; box-shadow: 0 1px 3px rgba(146,64,14,.14); font-size: 9.5px; font-weight: 700; line-height: 1.5; color: #92400e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.holiday-tags { flex-direction: column; flex-wrap: nowrap; gap: 6px; margin-top: 8px; }
+.hol-up-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.hol-up-badge { display: flex; flex-direction: column; align-items: center; flex: none; min-width: 40px; padding: 4px 6px; border-radius: 9px; background: #fee2e2; color: #991b1b; }
+.hol-up-badge b { font-size: 15px; line-height: 1.1; }
+.hol-up-badge small { font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.hol-up-txt { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; }
+.hol-up-txt small { color: var(--text-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hol-up-del { flex: none; }
+.hol-buffer { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 11px 14px; border: 1px solid #fde68a; border-radius: 13px; background: #fffbeb; }
+.hol-buffer-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: #fef3c7; color: #b45309; }
+.hol-buffer-ico svg { width: 18px; height: 18px; }
+.hol-buffer-txt { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; font-size: 12.5px; }
+.conn-ico { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.conn-ico svg { width: 22px; height: 22px; }
+.conn-top-txt { flex: 1; min-width: 0; }
+.conn-service { box-shadow: 0 1px 2px rgba(16,24,40,.05), 0 10px 26px -18px rgba(16,24,40,.28); }
+.conn-field input:focus, .conn-url input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* ── Team: a directory, read by department ────────────────── */
 .team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }
