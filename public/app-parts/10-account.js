@@ -160,6 +160,9 @@ function loadConnections(force) {
   if (S.conn && !force) return;
   api('/api/sales/connections').then((res) => {
     S.conn = res;
+    return api('/api/settings/panchang-status').catch(() => null);
+  }).then((st) => {
+    S.panchangConn = st;
     if (S.view === 'settings') render();
   }).catch((e) => {
     S.conn = { error: e.message, channels: [] };
