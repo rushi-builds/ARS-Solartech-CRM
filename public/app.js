@@ -17402,20 +17402,33 @@ function holCalHtml(s, dis) {
   const selAdded = added.has(holCalSel);
   const selName = cache.get(holCalSel) || '';
   const selDeclined = !selAdded && dismissed.has(holCalSel);
+  const [sy, sm, sd] = holCalSel.split('-').map(Number);
+  const selDow = new Date(sy, sm - 1, sd).getDay();
+  const wdName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][selDow];
   const selState = selAdded
     ? (selName ? `Holiday - ${selName}` : 'Holiday')
     : selDeclined ? 'Declined by the office'
     : selName ? 'On the calendar list, not added yet'
-    : 'No holiday on this date';
-  const [sy, sm, sd] = holCalSel.split('-').map(Number);
-  const wdName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
-    new Date(sy, sm - 1, sd).getDay()];
+    : offDays.has(selDow) ? 'Weekly off day'
+    : 'Regular working day';
   const toggle = selAdded
     ? `<button class="btn small ghost" data-act="hol-cal-del" data-date="${esc(holCalSel)}" ${dis}>Remove holiday</button>`
-    : `<button class="btn small primary hol-dark-btn" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add holiday</button>`;
+    : `<button class="btn small ghost" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add</button>`;
   const dows = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((x) => `<span>${x}</span>`).join('');
   const inMonthCount = [...added].filter((ds) => ds.slice(0, 7) === holCalMonth).length;
-  const upcomingCount = [...added].filter((ds) => ds >= today).length;
+  const dowShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const monthAdded = [...added].filter((ds) => ds.slice(0, 7) === holCalMonth).sort();
+  const upcomingHtml = monthAdded.length ? `<div class="hol-cal-up">
+      <p class="hol-cal-up-h">Upcoming Holidays</p>
+      ${monthAdded.map((ds) => {
+        const [uy, um, ud] = ds.split('-').map(Number);
+        const side = ds < today ? 'Past' : dowShort[new Date(uy, um - 1, ud).getDay()];
+        return `<div class="hol-cal-up-row"><span class="hol-cal-up-dot" aria-hidden="true"></span>`
+          + `<span class="hol-cal-up-txt">${ds.slice(8)} ${MON[um - 1] || ''} \u00b7 ${esc(cache.get(ds) || 'Holiday')}</span>`
+          + `<span class="hol-cal-up-side">${side}</span>`
+          + `<button type="button" class="hol-cal-up-del" data-act="del-holiday" data-date="${ds}" ${dis} aria-label="Remove holiday">&times;</button></div>`;
+      }).join('')}
+    </div>` : '';
   return `<div class="hol-cal">
     <div class="hol-cal-head">
       <span class="hol-cal-title">${months[mm - 1]} ${yy} <span class="hol-cal-pill">${inMonthCount} ${inMonthCount === 1 ? 'holiday' : 'holidays'}</span></span>
@@ -17423,7 +17436,6 @@ function holCalHtml(s, dis) {
         <button class="btn small ghost" data-act="hol-cal-prev" aria-label="Previous month">&#8249;</button>
         <button class="btn small ghost" data-act="hol-cal-today">Today</button>
         <button class="btn small ghost" data-act="hol-cal-next" aria-label="Next month">&#8250;</button>
-        <span class="hol-cal-pill is-grey">${upcomingCount} upcoming</span>
       </span>
     </div>
     <div class="hol-cal-dowrow">${dows}</div>
@@ -17435,6 +17447,7 @@ function holCalHtml(s, dis) {
       </div>
       ${toggle}
     </div>
+    ${upcomingHtml}
   </div>`;
 }
 
@@ -17476,9 +17489,8 @@ function planningPane(s, canEdit, canPlumb) {
   const off = s.off || [];
   return `
   <div class="hol-pagehead">
-    <p class="hol-crumb">Settings <span>/</span> Operations</p>
     <h2 class="hol-h1">Working Schedule &amp; Holidays</h2>
-    <p class="hol-sub">Configure operational days, holiday schedules, and dispatch buffer thresholds.</p>
+    <p class="hol-sub">Manage weekly off-days, regional holidays, and dispatch lead-time buffers.</p>
   </div>
   <div class="hol-flow">
     ${holCalHtml(s, dis)}
@@ -17487,7 +17499,7 @@ function planningPane(s, canEdit, canPlumb) {
         <div class="set-card-top">
           <div>
             <h3 class="set-h">The working week</h3>
-            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
+            <p class="set-line">Unticked days are weekly off and skipped automatically in dispatch schedules.</p>
           </div>
           <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
         </div>
@@ -17501,29 +17513,28 @@ function planningPane(s, canEdit, canPlumb) {
         <div class="set-card-top">
           <div>
             <h3 class="set-h">Holidays</h3>
-            <p class="set-line">Add individual dates or sync regional lists.</p>
+            <p class="set-line">Add individual dates or sync regional holiday calendars.</p>
           </div>
           <button class="btn small ghost hol-sync-btn" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
         </div>
         <div class="ps-hol-row">
           <div class="inline">
-            <span class="hol-datewrap">${icon('calendar')}<input type="date" id="holidayDate" ${dis} /></span>
+            <span class="hol-datewrap"><input type="date" id="holidayDate" ${dis} /></span>
             <button class="btn small primary hol-dark-btn" data-act="add-holiday" ${dis}>+ Add holiday</button>
           </div>
         </div>
         <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
         Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
         <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
-        ${holUpcoming.length || holPast.length ? `
-        ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
-        ${holPast.length ? `<details class="hol-past"><summary>Past holidays <span class="hol-past-count">${holPast.length}</span></summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
+        ${holPast.length ? `<details class="hol-past"><summary>Past holidays <span class="hol-past-count">${holPast.length}</span></summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>`
+          : holUpcoming.length ? ''
           : '<span class="set-line" style="margin:0">No holidays added.</span>'}
       </div>
       <div class="hol-buffer">
         <span class="hol-buffer-ico" aria-hidden="true">${icon('bell')}</span>
         <div class="hol-buffer-txt">
           <strong>Buffer alert</strong>
-          <span class="set-line" style="margin:0">Highlight dispatch risk when planned dispatch sits within this many days of the due date.</span>
+          <span class="set-line" style="margin:0">Flag dispatch risk when planned dispatch falls within the buffer window.</span>
         </div>
         <span class="hol-stepper">
           <button type="button" class="hol-step-btn" data-act="tight-step" data-step="-1" ${dis} aria-label="One day less">&#8722;</button>

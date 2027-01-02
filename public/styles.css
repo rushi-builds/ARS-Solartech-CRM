@@ -10405,3 +10405,28 @@ button.quality-row:hover { background: var(--surface); }
 .hol-buffer-ico { width: 40px; height: 40px; border-radius: 11px; background: #fef3c7; color: #b45309; }
 .hol-buffer-ico svg { width: 20px; height: 20px; }
 .set-plan2 { margin-top: 16px; }
+
+/* Compact calendar pass (23): small structured cells like the latest
+   reference, selected day tinted, panchang in its own outlined box, and
+   the month's holidays listed inside the calendar card. */
+.hol-pagehead { padding-bottom: 0; border-bottom: 0; margin-bottom: 14px; }
+.hol-h1 { font-size: 24px; }
+.hol-cal-head { padding: 12px 16px; }
+.hol-cal-title { font-size: 17px; }
+.hol-cal-dowrow span { padding: 7px 0; font-size: 10.5px; }
+.hol-cal-day { min-height: 44px; padding: 6px 4px 5px; }
+.hol-cal-num { font-size: 13.5px; }
+.hol-cal-chip { font-size: 9px; padding: 1px 6px; }
+.hol-cal-day.is-today .hol-cal-num { width: 26px; height: 26px; box-shadow: none; font-size: 13px; }
+.hol-cal-day.is-sel { background: #e9ebff; box-shadow: inset 0 0 0 1px #c7cdf5; }
+.hol-cal-day.is-hol.is-sel { background: #ffedd5; box-shadow: inset 0 0 0 1px #f0a35e; }
+.hol-cal .hol-panchang { display: inline-flex; align-self: flex-start; max-width: 100%; margin-top: 6px; border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 10px; font-size: 12px; }
+.hol-cal-foot { padding: 12px 16px; }
+.hol-cal-up { border-top: 1px solid var(--line); padding: 12px 16px 14px; }
+.hol-cal-up-h { margin: 0 0 8px; font-size: 12px; font-weight: 650; color: var(--text-2); }
+.hol-cal-up-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; }
+.hol-cal-up-dot { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex: none; }
+.hol-cal-up-txt { color: var(--text); }
+.hol-cal-up-side { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+.hol-cal-up-del { border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px; flex: none; }
+.hol-cal-up-del:hover { color: #dc2626; }
