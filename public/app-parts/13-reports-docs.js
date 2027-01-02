@@ -5849,6 +5849,12 @@ const ACTIONS = {
     try { localStorage.setItem('arsHolModalHide', `${el.dataset.date}|${S.d.today || todayLocal()}`); } catch (e) {}
     render();
   },
+  // The confirmed strip's cross hides it in this browser only, for
+  // that holiday; everyone else keeps seeing the news until the day.
+  'hol-strip-hide': (el) => {
+    try { localStorage.setItem('arsHolStripHide', el.dataset.date || ''); } catch (e) {}
+    render();
+  },
   'hol-prompt-hide': async (el) => {
     const picked = el.dataset.date;
     try {

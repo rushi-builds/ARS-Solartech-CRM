@@ -7802,18 +7802,37 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .hol-sync-count { font-size: 12.5px; color: var(--muted, #6b7280); }
 .hol-modal-backdrop { position: fixed; inset: 0; z-index: 85; background: var(--scrim); display: grid; place-items: center; padding: 20px; }
 .hol-modal { position: relative; width: min(440px, 100%); background: var(--panel); border: 1px solid var(--line-2); border-radius: 20px; padding: 26px 26px 20px; box-shadow: var(--shadow-lg); text-align: center; animation: rise .24s cubic-bezier(.22, .8, .25, 1) both; }
-.hol-modal-icon { display: grid; place-items: center; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
-.hol-modal-icon svg { width: 26px; height: 26px; }
+.hol-modal-head { margin: -26px -26px 18px; padding: 30px 26px 22px; border-radius: 20px 20px 0 0; background:
+  radial-gradient(circle at 18% 30%, rgba(236,72,153,.4) 2.5px, transparent 3.2px),
+  radial-gradient(circle at 82% 24%, rgba(245,158,11,.45) 2.5px, transparent 3.2px),
+  radial-gradient(circle at 30% 72%, rgba(139,92,246,.35) 2px, transparent 2.8px),
+  radial-gradient(circle at 70% 76%, rgba(34,197,94,.35) 2px, transparent 2.8px),
+  radial-gradient(circle at 12% 62%, rgba(59,130,246,.3) 2px, transparent 2.8px),
+  radial-gradient(circle at 90% 58%, rgba(236,72,153,.3) 2px, transparent 2.8px),
+  linear-gradient(180deg, #fdf4ff 0%, #f5f3ff 55%, #ffffff 100%); }
+.hol-modal-icon { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto; border-radius: 18px; background: #fff; box-shadow: 0 8px 20px rgba(76,29,149,.14); font-size: 32px; line-height: 1; }
 .hol-modal h3 { font-family: var(--display); font-size: 21px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; color: var(--text); }
-.hol-modal-date { font-size: 15px; font-weight: 700; color: var(--text); margin: 0; }
-.hol-modal-name { font-size: 13.5px; color: var(--text-2); margin: 2px 0 0; }
+.hol-modal-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 6px 16px; border-radius: 999px; border: 1px solid #e9d5ff; background: linear-gradient(90deg, #f3e8ff, #fff7ed); font-size: 13.5px; font-weight: 600; color: var(--text); }
 .hol-modal-note { font-size: 13px; line-height: 1.55; color: var(--muted, #6b7280); margin: 12px 0 18px; }
 .hol-modal-actions { display: flex; gap: 10px; }
 .hol-modal-actions .btn { flex: 1; }
+.hol-modal-actions .hol-modal-approve { background: #171717; border-color: #171717; color: #fff; }
+.hol-modal-actions .hol-modal-approve:hover { background: #000; border-color: #000; }
 .hol-modal-x { position: absolute; top: 10px; right: 10px; padding: 2px 9px; font-size: 16px; line-height: 1.2; }
 .hol-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border-color: var(--accent); background: var(--accent-soft); }
 .hol-strip-txt { flex: 1 1 260px; font-size: 13.5px; }
 .hol-strip-note { font-size: 12.5px; color: var(--text-2); }
+.hol-strip-done { border-color: #eadcff; background:
+  radial-gradient(circle at 86% 24%, rgba(236,72,153,.35) 2px, transparent 2.8px),
+  radial-gradient(circle at 79% 68%, rgba(245,158,11,.4) 2px, transparent 2.8px),
+  radial-gradient(circle at 93% 52%, rgba(139,92,246,.35) 2px, transparent 2.8px),
+  radial-gradient(circle at 72% 40%, rgba(34,197,94,.3) 2px, transparent 2.8px),
+  linear-gradient(90deg, #fdf4ff 0%, #eef2ff 48%, #fff7ed 100%); }
+.hol-strip-done .hol-strip-txt { flex: none; font-size: 15px; }
+.hol-strip-ico { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgba(76,29,149,.12); font-size: 20px; line-height: 1; }
+.hol-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 13px; border-radius: 999px; border: 1px solid rgba(76,29,149,.1); background: rgba(255,255,255,.88); box-shadow: 0 1px 4px rgba(76,29,149,.08); font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.hol-chip-dot { width: 8px; height: 8px; border-radius: 50%; background: #f472b6; flex: none; }
+.hol-strip-x { margin-left: auto; padding: 2px 9px; font-size: 16px; line-height: 1.2; flex: none; }
 
 /* ── Team: a directory, read by department ────────────────── */
 .team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }
