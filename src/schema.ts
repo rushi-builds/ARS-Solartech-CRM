@@ -1621,11 +1621,28 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     } catch (e) {
       console.error('revision counter could not be created', e);
     }
-    await db.batch(DDL.map((sql) => db.prepare(sql)));
+    // One statement at a time, each on its own leash. These batches used to
+    // run as a single db.batch, so one statement the live database rejects
+    // (a name left over from an older shape, a statement the remote runtime
+    // will not take) rolled the whole batch back, the version never bumped,
+    // and every request retried the repair and failed with it: the
+    // workspace answered 500 to everyone. Every statement here is
+    // idempotent, so a failure is logged and skipped, the rest still land,
+    // and the bump still happens. ~200 round trips, paid once per version.
+    const runEach = async (sqls: string[]) => {
+      for (const sql of sqls) {
+        try {
+          await db.prepare(sql).run();
+        } catch (e) {
+          console.error('repair statement skipped', sql.slice(0, 90), e);
+        }
+      }
+    };
+    await runEach(DDL);
     // Tables and indexes added after the first release: idempotent, so one batch
     // instead of one round trip each. They must land before the columns below,
     // because some of those columns belong to these tables.
-    if (ALTERS_CREATE.length) await db.batch(ALTERS_CREATE.map((sql) => db.prepare(sql)));
+    if (ALTERS_CREATE.length) await runEach(ALTERS_CREATE);
     // One query for the shape, then only the columns that are actually missing.
     // The pragma runs after the DDL so tables this repair just created are
     // listed with their full column set.
@@ -1644,11 +1661,11 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     }
     // Indexes on columns the loop above just added. Own batch, after the
     // columns, because an index cannot be built on a column that is not there.
-    await db.batch(ALTERS_SALES_INDEXES.map((sql) => db.prepare(sql)));
+    await runEach(ALTERS_SALES_INDEXES);
     // After ALTERS: every table the triggers reference now exists. Kept in
     // batches so it costs two round trips rather than ninety.
-    await db.batch(POST_DDL_DROP.map((sql) => db.prepare(sql)));
-    await db.batch(POST_DDL.map((sql) => db.prepare(sql)));
+    await runEach(POST_DDL_DROP);
+    await runEach(POST_DDL);
     // Rebuild the append-maintained event summaries once per schema version.
     // This is intentionally outside the everyday request path: the first deploy
     // pays the one-time scan, then new audit rows maintain these tables in their
