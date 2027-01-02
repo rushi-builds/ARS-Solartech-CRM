@@ -243,13 +243,24 @@ console.log('\nparso strip sabko, kal modal admin ko, decline sabke liye band');
   plain.innerHTML = window.eval('viewDashboard()');
   const strip = plain.querySelector('.hol-strip');
   ok(!!strip && !plain.querySelector('.hol-modal') && !plain.querySelector('[data-act="hol-prompt-add"]'), 'baaki sabko strip dikhti hai, modal aur buttons nahi');
-  ok(!!strip && /Only an owner or admin/.test(strip.textContent), 'and the strip says the answer is the owner/admin\'s to give');
+  ok(!!strip && /Only an owner can approve or decline/.test(strip.textContent), 'and the strip says the answer is the owner\'s to give');
   // Two days out the strip is already there (parso), modal waits for kal.
   seed([{ date: '2026-11-29', name: 'Parso Holiday' }]);
   window.eval('cap = () => true;');
   const early = window.document.createElement('div');
   early.innerHTML = window.eval('viewDashboard()');
   ok(!!early.querySelector('.hol-strip') && !early.querySelector('.hol-modal'), 'parso wali chhutti par strip hai, modal kal aayega');
+  // Once approved (the date is in settings), the strip remains for
+  // everyone as plain news - tomorrow is a holiday, office closed -
+  // with no buttons and no modal.
+  seed([{ date: '2026-11-28', name: 'Test Holiday', scope: 'Maharashtra' }]);
+  window.eval(`S.d.settings.holidays = ['2026-11-28']; cap = () => false;`);
+  const confirmed = window.document.createElement('div');
+  confirmed.innerHTML = window.eval('viewDashboard()');
+  const doneStrip = confirmed.querySelector('.hol-strip');
+  ok(!!doneStrip && /Tomorrow is a holiday/.test(doneStrip.textContent) && /Office closed/.test(doneStrip.textContent), 'approved holiday shows as confirmed strip to everyone', doneStrip ? doneStrip.textContent.trim().slice(0, 90) : 'missing');
+  ok(!!doneStrip && !doneStrip.querySelector('[data-act="hol-prompt-add"]') && !confirmed.querySelector('.hol-modal'), 'with no buttons and no modal');
+  window.eval(`S.d.settings.holidays = [];`);
   // A holiday weeks away stays silent on both.
   seed([{ date: '2026-12-25', name: 'Christmas' }]);
   const far = window.document.createElement('div');
