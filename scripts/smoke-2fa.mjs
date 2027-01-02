@@ -402,8 +402,8 @@ try {
     'the code card stays compact, sized for the form it carries');
   ok(/#gate2fa \.gate-setup-head \{ display: flex/.test(gateCss) && /#gate2fa \.head-ico\.amber \{[^}]*width: 44px/.test(gateCss),
     'the lock sits beside the heading in its cream chip, as drawn');
-  ok(/#gate2fa \.gate-code-btn \{[^}]*#7c3aed/.test(gateCss),
-    'and the verify pill is violet glass - a light sheen over violet');
+  ok(/#gate2fa \.gate-code-btn \{[^}]*height: 46px[^}]*#a78bfa/.test(gateCss),
+    'and the verify pill is light violet glass, low and unhurried');
   ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(gateCss),
     'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
   ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(gateCss),
