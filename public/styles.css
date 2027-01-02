@@ -7833,6 +7833,31 @@ button.dsg-files:focus-visible { outline: 2px solid var(--accent-line); outline-
 .hol-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 13px; border-radius: 999px; border: 1px solid rgba(76,29,149,.1); background: rgba(255,255,255,.88); box-shadow: 0 1px 4px rgba(76,29,149,.08); font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .hol-chip-dot { width: 8px; height: 8px; border-radius: 50%; background: #f472b6; flex: none; }
 .hol-strip-x { margin-left: auto; padding: 2px 9px; font-size: 16px; line-height: 1.2; flex: none; }
+.hol-cal { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); }
+.hol-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: linear-gradient(90deg, #fdf4ff, #fff7ed); }
+.hol-cal-title { font-size: 14px; font-weight: 700; color: var(--text); }
+.hol-cal-nav { display: flex; gap: 6px; }
+.hol-cal-dowrow { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); }
+.hol-cal-dowrow span { padding: 6px 0; text-align: center; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.hol-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); }
+.hol-cal-blank { min-height: 48px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--hover); }
+.hol-cal-blank:nth-child(7n) { border-right: 0; }
+.hol-cal-day { display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 48px; padding: 6px 2px 4px; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); cursor: pointer; font: inherit; color: var(--text); }
+.hol-cal-day:nth-child(7n) { border-right: 0; }
+.hol-cal-day:hover { background: var(--hover); }
+.hol-cal-num { font-size: 15px; font-weight: 700; line-height: 1.2; }
+.hol-cal-name { display: block; width: 100%; font-size: 9.5px; line-height: 1.15; color: var(--text-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hol-cal-day.is-off { background: var(--hover); }
+.hol-cal-day.is-off .hol-cal-num { color: var(--text-3); }
+.hol-cal-day.is-hol { background: linear-gradient(160deg, #fdf4ff, #fff7ed); }
+.hol-cal-day.is-hol .hol-cal-num { color: #6d28d9; }
+.hol-cal-day.is-today .hol-cal-num { background: #171717; color: #fff; border-radius: 999px; padding: 1px 9px; }
+.hol-cal-day.is-sel { box-shadow: inset 0 0 0 2px #171717; }
+.hol-cal-day.is-hol.is-sel { box-shadow: inset 0 0 0 2px #6d28d9; }
+.hol-cal-day.is-declined .hol-cal-name { color: var(--text-3); text-decoration: line-through; }
+.hol-cal-detail { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--line); }
+.hol-cal-when { font-size: 13px; color: var(--text-2); }
+.hol-panchang { padding: 9px 12px 11px; border-top: 1px dashed var(--line); font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 
 /* ── Team: a directory, read by department ────────────────── */
 .team-block { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--line); }

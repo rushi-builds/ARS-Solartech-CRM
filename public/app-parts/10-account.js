@@ -1753,6 +1753,138 @@ const PLAN_DUR = {
   dsp: ['dur_dsp', 'Packing & dispatch', 'Dispatch'],
 };
 
+let holCalMonth = '';
+let holCalSel = '';
+function holCalPad(n) { return String(n).padStart(2, '0'); }
+function holCalShift(n) {
+  const today = S.d.today || todayLocal();
+  const [y, m] = (holCalMonth || today.slice(0, 7)).split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  holCalMonth = `${d.getFullYear()}-${holCalPad(d.getMonth() + 1)}`;
+}
+function holPanchangHtml(res) {
+  const day = (res && (res.day || res.data || res)) || {};
+  const limb = (v) => {
+    if (!v) return '';
+    if (typeof v === 'string') return v;
+    const base = String(v.name || '');
+    const extra = v.paksha ? ` (${v.paksha})` : v.pada ? ` pada ${v.pada}` : '';
+    return base ? `${base}${extra}` : '';
+  };
+  const lists = [res && res.periods, day.periods, res && res.dayPeriods, res && res.data && res.data.periods];
+  let items = [];
+  for (const l of lists) {
+    if (Array.isArray(l)) items = items.concat(l);
+    else if (l && typeof l === 'object') {
+      for (const k of Object.keys(l)) {
+        const v = l[k];
+        if (v && typeof v === 'object') items.push({ name: k, ...v });
+      }
+    }
+  }
+  const find = (re) => items.find((x) => re.test(String(x.name || x.kind || x.label || '')));
+  const tm = (v) => {
+    if (!v) return '';
+    const d = new Date(v);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    }
+    const m = String(v).match(/(\d{1,2}:\d{2})/);
+    return m ? m[1] : String(v);
+  };
+  const range = (it) => (it ? `${tm(it.start || it.from || it.begin)} - ${tm(it.end || it.to || it.until)}` : '');
+  const parts = [];
+  const tithi = limb(day.tithi);
+  const nak = limb(day.nakshatra);
+  if (tithi) parts.push(`Tithi: ${tithi}`);
+  if (nak) parts.push(`Nakshatra: ${nak}`);
+  const rahu = range(find(/rahu/i));
+  if (rahu) parts.push(`Rahu Kaal: ${rahu}`);
+  const abhi = range(find(/abhijit/i));
+  if (abhi) parts.push(`Abhijit: ${abhi}`);
+  if (!parts.length) return 'Panchang details are not in this response yet.';
+  return `<strong>Panchang:</strong> ${esc(parts.join(' \u00b7 '))}`;
+}
+async function holLoadPanchang(dateStr) {
+  const box = $('#holPanchang');
+  if (!box || !dateStr) return;
+  box.textContent = 'Loading panchang...';
+  try {
+    const res = await api(`/api/settings/panchang?date=${encodeURIComponent(dateStr)}`);
+    box.innerHTML = holPanchangHtml(res);
+  } catch (e) {
+    box.textContent = 'Panchang is not connected yet. Add the free Shubh key on the server and it will appear here.';
+  }
+}
+function holCalHtml(s, dis) {
+  const today = S.d.today || todayLocal();
+  maybeFetchHolPrompt();
+  if (!holCalMonth) holCalMonth = today.slice(0, 7);
+  if (!holCalSel) holCalSel = today;
+  const [yy, mm] = holCalMonth.split('-').map(Number);
+  const months = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+  const firstDow = new Date(yy, mm - 1, 1).getDay();
+  const daysIn = new Date(yy, mm, 0).getDate();
+  const added = new Set(s.holidays || []);
+  const dismissed = new Set(holDismissedDates());
+  const cache = new Map();
+  for (const h of holCacheItems()) {
+    if (h && h.date) cache.set(h.date, String(h.name || ''));
+  }
+  const offDays = new Set(s.off || []);
+  let cells = '';
+  for (let i = 0; i < firstDow; i++) cells += '<span class="hol-cal-blank"></span>';
+  for (let d = 1; d <= daysIn; d++) {
+    const ds = `${yy}-${holCalPad(mm)}-${holCalPad(d)}`;
+    const dow = new Date(yy, mm - 1, d).getDay();
+    const isAdded = added.has(ds);
+    const nm = cache.get(ds) || '';
+    const cls = ['hol-cal-day'];
+    if (offDays.has(dow)) cls.push('is-off');
+    if (isAdded) cls.push('is-hol');
+    if (ds === today) cls.push('is-today');
+    if (ds === holCalSel) cls.push('is-sel');
+    if (!isAdded && dismissed.has(ds)) cls.push('is-declined');
+    const label = nm || (isAdded ? 'Holiday' : '');
+    cells += `<button type="button" class="${cls.join(' ')}" data-act="hol-cal-pick" data-date="${ds}"`
+      + ` aria-label="${esc(fmtDay(ds))}"><span class="hol-cal-num">${d}</span>`
+      + `${label ? `<span class="hol-cal-name">${esc(label)}</span>` : ''}</button>`;
+  }
+  const selAdded = added.has(holCalSel);
+  const selName = cache.get(holCalSel) || '';
+  const selDeclined = !selAdded && dismissed.has(holCalSel);
+  const selState = selAdded
+    ? (selName ? `Holiday - ${selName}` : 'Holiday')
+    : selDeclined ? 'Declined by the office'
+    : selName ? 'On the calendar list, not added yet'
+    : 'No holiday on this date';
+  const [sy, sm, sd] = holCalSel.split('-').map(Number);
+  const wdName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+    new Date(sy, sm - 1, sd).getDay()];
+  const toggle = selAdded
+    ? `<button class="btn small ghost" data-act="hol-cal-del" data-date="${esc(holCalSel)}" ${dis}>Remove holiday</button>`
+    : `<button class="btn small primary" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>Add holiday</button>`;
+  const dows = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((x) => `<span>${x}</span>`).join('');
+  return `<div class="hol-cal">
+    <div class="hol-cal-head">
+      <span class="hol-cal-title">${months[mm - 1]} ${yy}</span>
+      <span class="hol-cal-nav">
+        <button class="btn small ghost" data-act="hol-cal-today">Today</button>
+        <button class="btn small ghost" data-act="hol-cal-prev" aria-label="Previous month">&#8249;</button>
+        <button class="btn small ghost" data-act="hol-cal-next" aria-label="Next month">&#8250;</button>
+      </span>
+    </div>
+    <div class="hol-cal-dowrow">${dows}</div>
+    <div class="hol-cal-grid">${cells}</div>
+    <div class="hol-cal-detail">
+      <span class="hol-cal-when"><strong>${wdName}, ${esc(fmtDay(holCalSel))} ${holCalSel.slice(0, 4)}</strong> - ${esc(selState)}</span>
+      ${toggle}
+    </div>
+    <div id="holPanchang" class="hol-panchang">Pick a date to see its panchang - tithi, nakshatra, Rahu Kaal.</div>
+  </div>`;
+}
+
 function planningPane(s, canEdit, canPlumb) {
   const dis = canEdit ? '' : 'disabled';
   const sla = s.stageSla || {};
@@ -1834,6 +1966,7 @@ function planningPane(s, canEdit, canPlumb) {
           </div>
           <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
           Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
+          ${holCalHtml(s, dis)}
           <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
           ${holUpcoming.length || holPast.length ? `
           ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}

@@ -259,7 +259,7 @@ console.log('\nparso strip sabko, kal modal admin ko, decline sabke liye band');
   const confirmed = window.document.createElement('div');
   confirmed.innerHTML = window.eval('viewDashboard()');
   const doneStrip = confirmed.querySelector('.hol-strip');
-  ok(!!doneStrip && /Tomorrow is a holiday/.test(doneStrip.textContent) && /Office closed/.test(doneStrip.textContent), 'approved holiday shows as confirmed strip to everyone', doneStrip ? doneStrip.textContent.trim().slice(0, 90) : 'missing');
+  ok(!!doneStrip && /Tomorrow/.test(doneStrip.textContent) && !/is a holiday/.test(doneStrip.textContent) && /Test Holiday/.test(doneStrip.textContent) && /Office closed/.test(doneStrip.textContent), 'approved holiday shows short with its name to everyone', doneStrip ? doneStrip.textContent.trim().slice(0, 90) : 'missing');
   ok(!!doneStrip && !doneStrip.querySelector('[data-act="hol-prompt-add"]') && !confirmed.querySelector('.hol-modal'), 'with no buttons and no modal');
   ok(!!doneStrip && !!doneStrip.querySelector('[data-act="hol-strip-hide"][data-date="2026-11-28"]') && /28 Nov/.test(doneStrip.textContent), 'with date chip and its own cross to hide it here', doneStrip ? doneStrip.textContent.trim().slice(0, 90) : 'missing');
   window.document.body.appendChild(confirmed);

@@ -259,6 +259,25 @@ console.log('\nthe default on screen is the default in the Worker');
     'and the page agrees with that answer, answer by answer', modes.trim());
 }
 
+
+console.log('\nPlanning calendar: the month at a glance');
+{
+  window.eval(`localStorage.setItem('arsHolMH', JSON.stringify({ day: '2026-11-25', items: [{ date: '2026-11-28', name: 'Test Holiday' }, { date: '2026-11-26', name: 'Second Holiday' }] })); S.d.settings.holidays = ['2026-11-28'];`);
+  const calPane = await open('planning');
+  const cal = calPane && calPane.querySelector('.hol-cal');
+  ok(!!cal, 'the month grid sits in the holidays block');
+  const addedCell = cal && cal.querySelector('[data-date="2026-11-28"]');
+  ok(!!addedCell && /Test Holiday/.test(addedCell.textContent), 'an added holiday shows its name on its date',
+    addedCell ? addedCell.textContent.trim().slice(0, 60) : 'missing');
+  ok(!!addedCell && addedCell.classList.contains('is-hol'), 'and wears the holiday tint');
+  const listedCell = cal && cal.querySelector('[data-date="2026-11-26"]');
+  ok(!!listedCell && /Second Holiday/.test(listedCell.textContent) && !listedCell.classList.contains('is-hol'),
+    'a listed holiday not yet added shows its name plain');
+  ok(!!cal && !!cal.querySelector('.hol-cal-day.is-today[data-date="2026-11-25"]'), 'today wears the mark');
+  ok(!!cal && !!cal.querySelector('#holPanchang'), 'and the panchang line waits under the grid');
+  window.eval(`S.d.settings.holidays = []; localStorage.removeItem('arsHolMH');`);
+}
+
 if (fail.length) {
   console.error(`\nFAIL - settings shape: ${fail.join('; ')}`);
   process.exit(1);

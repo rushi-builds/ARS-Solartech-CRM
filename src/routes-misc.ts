@@ -74,6 +74,34 @@ app.get('/api/settings/holidays-mh', async (c) => {
     return c.json({ error: 'Holiday calendar could not be reached' }, 502);
   }
 });
+/**
+ * Daily panchang (tithi, nakshatra, Rahu Kaal) from the ShubhAI feed,
+ * through the worker with the server-side key, for the Settings
+ * calendar. The computation is place-based astronomy (Lahiri ayanamsa,
+ * sunrise rule); this shop's own coordinates are fixed here so the
+ * pane always reads this sky. Without the key the route answers 503
+ * and the calendar simply shows holidays without the panchang line.
+ */
+app.get('/api/settings/panchang', async (c) => {
+  if (!c.get('user')) return c.json({ error: 'unauthorized', message: 'Sign in required' }, 401);
+  const key = c.env.SHUBH_API_KEY;
+  if (!key) return c.json({ error: 'Panchang is not configured yet' }, 503);
+  const want = String(c.req.query('date') || todayISO());
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(want) ? want : todayISO();
+  const q = `lat=18.5204&lon=73.8567&date=${day}`;
+  const headers = { 'x-api-key': key, accept: 'application/json' };
+  const get = async (path: string) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(`https://shubh.live/api/v1${path}?${q}`, { headers, signal: ctl.signal });
+      return r.ok ? await r.json() : null;
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  const [panchang, periods] = await Promise.all([get('/panchang'), get('/day-periods')]);
+  if (!panchang && !periods) return c.json({ error: 'Panchang could not be reached' }, 502);
+  return c.json({ date: day, day: panchang, periods });
+});
 app.put('/api/settings', async (c) => {
   const body = await jsonBody(c);
   let s = sanitizeSettings(body);
