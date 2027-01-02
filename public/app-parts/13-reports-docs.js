@@ -6343,12 +6343,15 @@ const ACTIONS = {
     const panel = $('#aiPanel');
     if (!panel) return;
     panel.hidden = !panel.hidden;
+    const fab = $('.ai-fab');
+    if (fab) fab.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) {
       renderAi();
       const input = $('#aiInput');
       if (input) input.focus();
     }
   },
+  'ai-ask': (el) => sendAi(el.dataset.q),
   'ai-confirm': async () => {
     if (!AI.pending) return;
     const step = AI.pending;

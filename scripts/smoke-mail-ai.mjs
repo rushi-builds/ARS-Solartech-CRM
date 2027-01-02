@@ -121,7 +121,7 @@ const ai = createServer((req, res) => {
       answer(JSON.stringify({
         act: 'create_order',
         desc: 'Creating the order for Action Solar',
-        params: { customer: 'Action Solar', project: 'AI action', mt: 4, conf_date: day(1), due_date: day(30) },
+        params: { customer: 'Action Solar', project: 'AI action', structure_type: 'Ground mount', mt: 4, conf_date: day(1), due_date: day(30) },
       }));
       return;
     }
