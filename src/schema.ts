@@ -1707,16 +1707,27 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     // that keeps it current only fires on new events: without this, every client
     // holding a seq would look like it came from the future and be sent a full
     // snapshot on the next poll.
-    await db
-      .prepare(
-        `UPDATE revision
-            SET schema_version = ?,
-                events_seq = (SELECT COALESCE(MAX(id), 0) FROM events),
-                updated_at = COALESCE(updated_at, datetime('now'))
-          WHERE id = 1`,
-      )
-      .bind(SCHEMA_VERSION)
-      .run();
+    try {
+      await db
+        .prepare(
+          `UPDATE revision
+              SET schema_version = ?,
+                  events_seq = (SELECT COALESCE(MAX(id), 0) FROM events),
+                  updated_at = COALESCE(updated_at, datetime('now'))
+            WHERE id = 1`,
+        )
+        .bind(SCHEMA_VERSION)
+        .run();
+    } catch (e) {
+      // The bump is the one write that must not wedge the boot either. If
+      // this UPDATE is rejected on the live database (a counter column an
+      // older shape never grew, a statement the remote runtime will not
+      // take), throwing here leaves the version behind forever: every
+      // request re-runs the whole repair and the workspace answers 500 to
+      // everyone, even though every table the repair created is in place.
+      // Log it and let the app open; the next version tries the bump again.
+      console.error('revision bump skipped', e);
+    }
     // Work that depends on rows rather than on shape, run once, after the columns
     // exist. Guarded by its own column so a repair in the middle does not do it
     // twice: an owner is written once and then belongs to the person.
@@ -1738,10 +1749,14 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
       console.error('sales stamp backfill skipped', e);
     }
     // The row as it now stands, so the caller's poll does not read it again.
-    const fresh = await db
-      .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')
-      .first<RevisionRow>();
-    return fresh || null;
+    try {
+      const fresh = await db
+        .prepare('SELECT n, schema_version, events_seq FROM revision WHERE id = 1')
+        .first<RevisionRow>();
+      return fresh || null;
+    } catch {
+      return null;
+    }
   }
 }
 
