@@ -354,7 +354,7 @@ try {
     'the gate has a card with the key on it');
   ok(/function needsTwoStep\(\)/.test(appjs) && /function showTwoStepGate\(\)/.test(appjs),
     'and the tab holds an admin there');
-  ok(/if \(needsTwoStep\(\)\) \{ showTwoStepGate\(\); return; \}/.test(appjs),
+  ok(/if \(needsTwoStep\(\)\) \{\s+if \(S\.justSignedIn\) showTwoStepGate/.test(appjs),
     'before it draws a single other thing');
   ok(/\/api\/account\/2fa\/start/.test(appjs) && /\/api\/account\/2fa\/confirm/.test(appjs),
     'the card makes a key and proves it with the same two routes as the account page');
@@ -366,22 +366,28 @@ try {
   // plain sign-in column) caps every gate form at 380px unless outranked - which
   // squeezed the key and the scan panel into each other. The setup form must win.
   const gateCss = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
-  ok(/\.gate-form\.gate-setup-form \{[^}]*max-width: 760px/.test(gateCss),
-    'and the setup gate form outranks the 380px sign-in cap, so key and QR sit side by side');
+  ok(/\.gate-form\.gate-setup-form \{[^}]*max-width: none/.test(gateCss),
+    'and the setup gate form outranks the 380px sign-in cap, filling its column beside the brand panel');
   ok(/\.two-step-key \{[^}]*min-width: 0/.test(gateCss),
     'and the key box can shrink inside its column instead of painting over the gap');
 
   /* The card itself: a key that cannot break inside a group, and a way past it
      that looks like a choice rather than a grey browser button. */
-  ok(/class="two-step-key"/.test(html) && /id="gate2faKey"/.test(html),
+  ok(/class="gate-setup-key"/.test(html) && /id="gate2faKey"/.test(html),
     'the key sits in its own block, not in a sentence');
-  ok(/id="gate2faQr"/.test(html) && /Scan with authenticator app/.test(html)
-    && /Google Authenticator, Microsoft Authenticator, or 1Password/.test(html),
-    'and the gate carries the QR scan panel from the account card');
+  ok(/id="gate2faQr"/.test(html) && /id="gate2faQrFallback"/.test(html)
+    && /Open the setup link on your phone/.test(html),
+    'and the gate carries the QR box, with the phone link when no picture can be drawn');
   ok(/gate2faQr/.test(appjs) && /res\.qr/.test(appjs),
     'with the server QR put on screen, not just the key typed out');
-  ok(/head-ico amber/.test(html) && /Protect your account with an authenticator app/.test(html),
-    'under the same cream lock head as the account card');
+  ok(/Turn on two-step sign-in/.test(html) && /Scan the QR code or enter the setup key/.test(html),
+    'under the sign-in heading, saying to scan the QR or type the key');
+  ok(/gate-setup-row/.test(html) && />Scan QR</.test(html) && />Turn it on</.test(html),
+    'with the QR box and the key side by side, then the code and the one orange action');
+  ok(!/gate2faSetup:not\(\[hidden\]\)\) \.gate-brand \{ display: none/.test(gateCss),
+    'and the photograph brand panel stays up beside the form, like the sign-in card');
+  ok(/S\.justSignedIn/.test(appjs) && /if \(S\.justSignedIn\) showTwoStepGate\(\); else showGate\('login'\)/.test(appjs),
+    'and the gate follows the password: a surviving session lands on the sign-in card first');
   ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(gateCss),
     'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
   ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(gateCss),
