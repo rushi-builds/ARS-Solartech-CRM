@@ -544,7 +544,7 @@ async function snapshotMeta(c: any, users: User[], settings: Settings) {
     roles: ROLES,
     accessRoles: Object.keys(settings.access),
     customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
-    aiConfigured: await aiConfiguredAny(db, env.OPENAI_API_KEY),
+    aiConfigured: await aiConfiguredAny(env.DB, env.OPENAI_API_KEY),
     channels: {
       email: !!env.RESEND_API_KEY,
       whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),
