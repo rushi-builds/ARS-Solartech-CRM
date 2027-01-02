@@ -832,6 +832,8 @@ export const ALTERS: string[] = [
     updated_by TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, created_at)`,
+  // The enquiry a quotation was made for, so the paper can move the pipeline (schema 56).
+  `ALTER TABLE quotes ADD COLUMN lead_id TEXT`,
 
   // A job that leaves the gate.
   //
@@ -1293,7 +1295,9 @@ const REVISION_TABLES = [
 // of the first-enrollment gate coming back. No backfill pass: an account
 // already on reads as ever-enrolled in the snapshot, and switching off
 // writes the flag - one added statement, inside the repair query budget.
-export const SCHEMA_VERSION = 55;
+// 56: `quotes.lead_id` - the enquiry a quotation was made from, so making and
+// converting the paper can move (and link) that enquiry.
+export const SCHEMA_VERSION = 56;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;

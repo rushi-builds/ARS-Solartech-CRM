@@ -1245,3 +1245,23 @@ export async function followLead(c: any, id: string, body: any, kind: FollowKind
     : `${before.no}: follow-up recorded${nextOn ? `, next ${nextOn}` : ''}`);
   return c.json({ ok: true, stage: to, note: moving ? move.why || null : null, ...await receipt(c) });
 }
+
+/**
+ * The paper moves the enquiry, so the pipeline is never behind it.
+ *  - A quotation made for a lead still in New / Under discussion moves it to Quoted.
+ *  - A quotation that becomes an order wins the lead and links it to that order.
+ * Only ever forwards, and never out of an end: a lost or closed lead is a decision
+ * somebody already made and a side effect does not reverse it; a lead already
+ * linked to an order keeps that order. `measured` is retired - `leadStageOf`
+ * reads it as `contacted`, so old rows still move.
+ */
+export function leadAfterQuote(stage: string, event: 'made' | 'ordered', hasOrder: boolean): { stage: string | null; link: boolean } {
+  const s = leadStageOf(stage);
+  if (event === 'made') return { stage: ['new', 'contacted'].includes(s) ? 'quoted' : null, link: false };
+  if (s === 'lost' || s === 'closed' || hasOrder) return { stage: null, link: false };
+  return { stage: s === 'won' ? null : 'won', link: true };
+}
+
+/** Moving an enquiry has its own ticks (Access control, under Sales & CRM): Follow-up for Quoted,
+ * Close deals for Won. The paper moves an enquiry only for someone who holds the tick the same move needs by hand. */
+export const quoteMoveTick = (event: 'made' | 'ordered'): 'lfup' | 'lwon' => (event === 'made' ? 'lfup' : 'lwon');

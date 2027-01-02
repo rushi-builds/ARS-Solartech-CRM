@@ -4122,6 +4122,13 @@ const ACTIONS = {
   'sales-target': () => salesTargetModal(),
   'quote-reload': () => loadQuotes(true),
   'quote-new': () => openQuoteEditor(null),
+  'lead-quote': () => {
+    const l = S.lead && S.lead.row;
+    if (!l) return;
+    openQuoteEditor(null, leadToQuote(l));
+    const note = recentRateNote(structureType(l.structure_type || ''));
+    if (note) toast(note, 'ok', 'Quotation');
+  },
   'quote-open': (el) => openQuoteEditor(el.dataset.id),
   'quote-back': () => {
     S.qedit = { id: null, quote: null, lines: [], totals: null, today: '', po: null, state: 'draft', next: null };
@@ -4154,7 +4161,7 @@ const ACTIONS = {
       return;
     }
     el.disabled = true;
-    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines })
+    return apiWithDelta('/api/quotes', 'POST', { ...form, id: id || undefined, lines, lead_id: (S.qedit.quote && S.qedit.quote.lead_id) || undefined })
       .then((res) => {
         toast(`${res.no} saved - ${inr(res.total)}`, 'ok', 'Quotation');
         S.quotes = { ...S.quotes, fresh: false };
@@ -4162,8 +4169,9 @@ const ACTIONS = {
         if (!id) {
           // A first save turns the editor into an edit of the saved sheet, so the
           // PO block and the actions appear without leaving the page.
-          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft' } };
+          S.qedit = { ...S.qedit, id: res.id, quote: { ...form, id: res.id, no: res.no, total: res.total, status: 'draft', lead_id: S.qedit.quote && S.qedit.quote.lead_id } };
           loadQuoteSheet(res.id);
+          leadSyncToast(res, 'made');
         } else {
           S.qedit = { ...S.qedit, quote: { ...S.qedit.quote, ...form, total: res.total } };
           loadQuoteSheet(res.id);

@@ -111,7 +111,6 @@ export async function openSalesHandover(db: D1Database, id: string, u: User) {
     .prepare("SELECT actual_date FROM order_stages WHERE order_id = ? AND stage = 'sal'")
     .bind(id)
     .first<{ actual_date: string | null }>();
-  if (already && already.actual_date) return;
   // Whose order it is, as a person: the resolved owner first, else the typed
   // sales-owner name matched the same refusing way resolveOrderOwner matches
   // it. The hand-over is credited to them whoever typed the order in - an
@@ -128,12 +127,16 @@ export async function openSalesHandover(db: D1Database, id: string, u: User) {
   }
   const credited = ownerPerson && ownerPerson.sub !== u.sub ? ownerPerson : null;
   // The hand-over is planned for the confirmation date, exactly as the drawer
-  // shows it; measured from today it would read as late on a fresh order.
-  await setStage(
-    db, id, 'sal', todayISO(), order?.conf_date || null, u.sub,
-    credited ? (credited.name || credited.email || null) : (u.name || u.email || null),
-    credited ? credited.sub : null,
-  );
+  // shows it; measured from today it would read as late on a fresh order. A
+  // retry after a partial failure lands here again: the Sales stamp is only
+  // written once, but the Design row below is still ensured.
+  if (!(already && already.actual_date)) {
+    await setStage(
+      db, id, 'sal', todayISO(), order?.conf_date || null, u.sub,
+      credited ? (credited.name || credited.email || null) : (u.name || u.email || null),
+      credited ? credited.sub : null,
+    );
+  }
   // A row in order_stages is per stage, so this one does not create the Design
   // row. It is written here anyway: every caller wants the drawing to be real
   // work the moment the order is - the form relies on it for "not done yet",

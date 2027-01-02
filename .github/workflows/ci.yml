@@ -81,6 +81,10 @@ jobs:
         run: npm run smoke:stage-workflow
       - name: Smoke-test the enquiry form
         run: npm run smoke:enquiry-button
+      - name: Enquiry to order rules
+        run: npm run smoke:lead-chain
+      - name: Enquiry to order in isolated D1
+        run: npm run smoke:lead-chain-api
       - name: Auto-fill reads English, Hindi and Marathi, and hides contacts from the assistant
         run: npm run smoke:enquiry-reader
       - name: Enquiries are saved once, never overwritten, and closed with a reason
