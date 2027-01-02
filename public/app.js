@@ -3940,14 +3940,30 @@ function holCanDecide() {
  * still there saying it. Buttons only for an account that may change
  * the calendar; everyone else reads that the answer is theirs to give.
  */
+function holConfirmedHoliday() {
+  const today = S.d.today || todayLocal();
+  const list = [...((((S.d || {}).settings || {}).holidays) || [])].filter((d) => d >= today).sort();
+  const first = list[0];
+  if (!first) return null;
+  const days = daysBetween(today, first);
+  if (days === null || days > 2) return null;
+  const named = holCacheItems().find((x) => x && x.date === first);
+  return { date: first, days, name: named ? String(named.name || '') : '' };
+}
 function holidayStripHtml() {
   maybeFetchHolPrompt();
   const h = holDueHoliday();
-  if (!h) return '';
+  if (!h) {
+    const done = holConfirmedHoliday();
+    if (!done) return '';
+    const whenDone = done.days === 0 ? 'Today is a holiday' : done.days === 1 ? 'Tomorrow is a holiday' : 'Holiday in 2 days';
+    const namePart = done.name ? ` \u00b7 ${esc(done.name)}` : '';
+    return `<div class="card hol-strip"><span class="hol-strip-txt"><strong>${whenDone}</strong> \u00b7 ${esc(fmt(done.date))}${namePart} \u00b7 Office closed</span></div>`;
+  }
   const when = h.days === 0 ? 'Today is a holiday' : h.days === 1 ? 'Tomorrow is a holiday' : 'Holiday in 2 days';
   const actions = holCanDecide()
     ? `<button class="btn small ghost" data-act="hol-prompt-hide" data-date="${esc(h.date)}">Decline</button><button class="btn small primary" data-act="hol-prompt-add" data-date="${esc(h.date)}">Approve</button>`
-    : '<span class="hol-strip-note">Only an owner or admin can approve or decline. Once they do, this reminder closes for everyone.</span>';
+    : '<span class="hol-strip-note">Only an owner can approve or decline. Once they do, this reminder closes for everyone.</span>';
   return `<div class="card hol-strip"><span class="hol-strip-txt"><strong>${when}</strong> \u00b7 ${esc(fmt(h.date))} \u00b7 ${esc(h.name)}</span>${actions}</div>`;
 }
 function holidayPromptHtml() {
