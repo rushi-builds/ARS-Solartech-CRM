@@ -1007,6 +1007,7 @@ const ICONS = {
   pause: '<rect x="7.2" y="5" width="3.2" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.2" height="14" rx="1.2"/>',
   pen: '<path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0-3-3L5.2 17z"/><path d="M14.6 7.6l2.9 2.9"/>',
   warn: '<path d="M12 4.5l8.5 15H3.5z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
+  bell: '<path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>',
   calendar: '<rect x="3" y="4.8" width="18" height="15.7" rx="2.4"/><path d="M3 9.6h18"/><path d="M8 2.8v3.4"/><path d="M16 2.8v3.4"/>',
   user: '<circle cx="12" cy="8.2" r="3.5"/><path d="M4.8 20a7.4 7.4 0 0 1 14.4 0"/>',
   // The chevron on every picker, so a closed control reads as a list.
@@ -17479,6 +17480,59 @@ function planningPane(s, canEdit, canPlumb) {
     <h2 class="hol-h1">Working Schedule &amp; Holidays</h2>
     <p class="hol-sub">Configure operational days, holiday schedules, and dispatch buffer thresholds.</p>
   </div>
+  <div class="hol-flow">
+    ${holCalHtml(s, dis)}
+    <div class="hol-side">
+      <div class="card set-card hol-week">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">The working week</h3>
+            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
+          </div>
+          <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
+        </div>
+        <div class="set-days">
+          ${DAYS.map((d, i) => `<label class="set-day${off.includes(i) ? '' : ' on'}">
+            <input type="checkbox" data-off="${i}" ${off.includes(i) ? 'checked' : ''} ${dis} />
+            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
+        </div>
+      </div>
+      <div class="card set-card">
+        <div class="set-card-top">
+          <div>
+            <h3 class="set-h">Holidays</h3>
+            <p class="set-line">Add individual dates or sync regional lists.</p>
+          </div>
+          <button class="btn small ghost hol-sync-btn" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
+        </div>
+        <div class="ps-hol-row">
+          <div class="inline">
+            <span class="hol-datewrap">${icon('calendar')}<input type="date" id="holidayDate" ${dis} /></span>
+            <button class="btn small primary hol-dark-btn" data-act="add-holiday" ${dis}>+ Add holiday</button>
+          </div>
+        </div>
+        <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
+        Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
+        <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
+        ${holUpcoming.length || holPast.length ? `
+        ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
+        ${holPast.length ? `<details class="hol-past"><summary>Past holidays <span class="hol-past-count">${holPast.length}</span></summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
+          : '<span class="set-line" style="margin:0">No holidays added.</span>'}
+      </div>
+      <div class="hol-buffer">
+        <span class="hol-buffer-ico" aria-hidden="true">${icon('bell')}</span>
+        <div class="hol-buffer-txt">
+          <strong>Buffer alert</strong>
+          <span class="set-line" style="margin:0">Highlight dispatch risk when planned dispatch sits within this many days of the due date.</span>
+        </div>
+        <span class="hol-stepper">
+          <button type="button" class="hol-step-btn" data-act="tight-step" data-step="-1" ${dis} aria-label="One day less">&#8722;</button>
+          <span class="hol-step-val"><input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /> days</span>
+          <button type="button" class="hol-step-btn" data-act="tight-step" data-step="1" ${dis} aria-label="One day more">+</button>
+        </span>
+      </div>
+    </div>
+  </div>
   <div class="set-plan2">
     <div class="set-col">
       <div class="card set-card">
@@ -17503,64 +17557,12 @@ function planningPane(s, canEdit, canPlumb) {
         </div>
       </div>
 
-      <div class="card set-card">
-        <div class="set-card-top">
-          <div>
-            <h3 class="set-h">The working week</h3>
-            <p class="set-line">Unticked days are a weekly off. Every date in the app skips them, and the holidays.</p>
-          </div>
-          <span class="set-pill" data-workweek>${DAYS.length - off.length} working days / week</span>
-        </div>
-        <div class="set-days">
-          ${DAYS.map((d, i) => `<label class="set-day${off.includes(i) ? '' : ' on'}">
-            <input type="checkbox" data-off="${i}" ${off.includes(i) ? 'checked' : ''} ${dis} />
-            <i aria-hidden="true">&#10003;</i><span>${d}</span></label>`).join('')}
-        </div>
-      </div>
+
     </div>
 
     <div class="set-col sop-col" data-sop-ref>${sopCard()}</div>
   </div>
 
-  <div class="hol-flow">
-    ${holCalHtml(s, dis)}
-    <div class="hol-side">
-      <div class="card set-card">
-        <div class="set-card-top">
-          <div>
-            <h3 class="set-h">Holidays</h3>
-            <p class="set-line">Add individual dates or sync regional lists.</p>
-          </div>
-          <button class="btn small ghost hol-sync-btn" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
-        </div>
-        <div class="ps-hol-row">
-          <div class="inline">
-            <span class="hol-datewrap">${icon('calendar')}<input type="date" id="holidayDate" ${dis} /></span>
-            <button class="btn small primary hol-dark-btn" data-act="add-holiday" ${dis}>+ Add holiday</button>
-          </div>
-        </div>
-        <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
-        Adding a holiday adjusts each order's buffer on its own as its planned dispatch moves.</p>
-        <div id="holSyncPreview" class="hol-sync-preview" hidden></div>
-        ${holUpcoming.length || holPast.length ? `
-        ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
-        ${holPast.length ? `<details class="hol-past"><summary>Past holidays (${holPast.length})</summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
-          : '<span class="set-line" style="margin:0">No holidays added.</span>'}
-      </div>
-      <div class="hol-buffer">
-        <span class="hol-buffer-ico" aria-hidden="true">${icon('warn')}</span>
-        <div class="hol-buffer-txt">
-          <strong>Buffer alert</strong>
-          <span class="set-line" style="margin:0">Highlight dispatch risk when planned dispatch sits within this many days of the due date.</span>
-        </div>
-        <span class="hol-stepper">
-          <button type="button" class="hol-step-btn" data-act="tight-step" data-step="-1" ${dis} aria-label="One day less">&#8722;</button>
-          <span class="hol-step-val"><input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /> days</span>
-          <button type="button" class="hol-step-btn" data-act="tight-step" data-step="1" ${dis} aria-label="One day more">+</button>
-        </span>
-      </div>
-    </div>
-  </div>
   ${canEdit ? `<div class="set-savebar">
     <span class="set-savebar-note">Holidays save the moment they are added. The step timings, chase answers, week and buffer save from here.</span>
     <div class="inline">
@@ -18057,12 +18059,6 @@ function connectionsPane() {
       </div>
       <p class="conn-note">${esc(ch.note)}</p>
 
-      <label class="conn-url">
-        <span>Posts to</span>
-        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
-        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
-      </label>
-
       ${ch.fields && ch.fields.length ? `<div class="conn-fields">
         ${ch.fields.map((f) => `<label class="conn-field">
           <span>${esc(f.label)}${f.secret && f.set ? ' · set' : ''}</span>
@@ -18077,7 +18073,13 @@ function connectionsPane() {
         <span class="conn-pass"><input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
           ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
-      </label><p class="conn-help-line">${ch.hasSecret ? 'One key is set. Leave it blank to keep it.' : 'Paste the key from the channel dashboard.'}</p>` : ''}
+      </label><p class="conn-help-line">${ch.hasSecret ? 'One key is set. Leave it blank to keep it.' : 'Paste the key from the channel dashboard, or switch on and one is generated for you.'} <button type="button" class="conn-text-link" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button></p>` : ''}
+
+      <label class="conn-url">
+        <span>Posts to</span>
+        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
+        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
+      </label>
 
       <label class="conn-owner">
         <span>Own what arrives</span>
@@ -18092,11 +18094,12 @@ function connectionsPane() {
         Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
       </p>
       <div class="conn-actions">
-        <button class="sc-btn conn-save${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
-          data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
-          ${ch.enabled ? 'Switch off' : '&#10003; Switch on'}
+        <button class="sc-btn conn-save" data-act="conn-toggle"
+          data-key="${esc(ch.key)}" data-on="1" ${canEdit ? '' : 'disabled'}>
+          &#10003; Save connection
         </button>
-        <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
+        ${ch.enabled ? `<button class="sc-btn ghost conn-off" data-act="conn-toggle" data-key="${esc(ch.key)}" data-on="0" ${canEdit ? '' : 'disabled'}>Switch off</button>` : ''}
+        ${ch.needsSecret ? '' : `<button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>`}
       </div>
       ${S.connHelp === ch.key ? `<p class="conn-setup">${esc(ch.setup)}</p>` : ''}
       ${S.conn && S.conn.secretOnce && S.conn.secretOnce.key === ch.key ? `<div class="conn-once">
@@ -18131,9 +18134,7 @@ function connectionsPane() {
       </span>
     </div>
 
-    <div class="conn-grid">${C.channels.map(card).join('')}</div>
-
-    ${panchangCard}
+    <div class="conn-grid">${C.channels.map(card).join('')}${panchangCard}</div>
 
     <div class="card conn-log">
       <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>
@@ -28514,6 +28515,17 @@ const ACTIONS = {
     const secret = keyField ? keyField.value.trim() : undefined;
     const body = { enabled: on };
     if (secret) body.secret = secret;
+    // The card's own fields ride along on the same save: a phone number ID
+    // typed beside the key is part of the connection, and leaving it behind
+    // would save a card that looks complete and does nothing. A blank secret
+    // field is left out, so saving never wipes a token already set.
+    const cardEl = el ? el.closest('[data-conn]') : null;
+    if (cardEl) {
+      cardEl.querySelectorAll('[data-conn-field]').forEach((inp) => {
+        const v = inp.value.trim();
+        if (inp.type !== 'password' || v) body[inp.dataset.connField] = v;
+      });
+    }
     try {
       const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', body);
       S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
@@ -28523,7 +28535,8 @@ const ACTIONS = {
         S.conn.secretOnce = { key, value: res.secret };
       }
       render();
-      toast(on ? 'Channel switched on' : 'Channel switched off');
+      const wasOn = !!(before || []).find((x) => x.key === key && x.enabled);
+      toast(on ? (wasOn ? 'Connection saved' : 'Channel switched on') : 'Channel switched off');
     } catch (e) {
       // The switch goes back where it was: a channel that reads "on" while the
       // server refused it is a channel the shop thinks is delivering.

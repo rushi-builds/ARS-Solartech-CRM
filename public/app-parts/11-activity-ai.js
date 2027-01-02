@@ -53,12 +53,6 @@ function connectionsPane() {
       </div>
       <p class="conn-note">${esc(ch.note)}</p>
 
-      <label class="conn-url">
-        <span>Posts to</span>
-        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
-        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
-      </label>
-
       ${ch.fields && ch.fields.length ? `<div class="conn-fields">
         ${ch.fields.map((f) => `<label class="conn-field">
           <span>${esc(f.label)}${f.secret && f.set ? ' · set' : ''}</span>
@@ -73,7 +67,13 @@ function connectionsPane() {
         <span class="conn-pass"><input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
           ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
-      </label><p class="conn-help-line">${ch.hasSecret ? 'One key is set. Leave it blank to keep it.' : 'Paste the key from the channel dashboard.'}</p>` : ''}
+      </label><p class="conn-help-line">${ch.hasSecret ? 'One key is set. Leave it blank to keep it.' : 'Paste the key from the channel dashboard, or switch on and one is generated for you.'} <button type="button" class="conn-text-link" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button></p>` : ''}
+
+      <label class="conn-url">
+        <span>Posts to</span>
+        <input type="text" readonly value="${esc(ch.url)}" data-conn-url="${esc(ch.key)}" />
+        <button type="button" class="sc-btn ghost" data-act="conn-copy" data-key="${esc(ch.key)}">Copy</button>
+      </label>
 
       <label class="conn-owner">
         <span>Own what arrives</span>
@@ -88,11 +88,12 @@ function connectionsPane() {
         Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
       </p>
       <div class="conn-actions">
-        <button class="sc-btn conn-save${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
-          data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
-          ${ch.enabled ? 'Switch off' : '&#10003; Switch on'}
+        <button class="sc-btn conn-save" data-act="conn-toggle"
+          data-key="${esc(ch.key)}" data-on="1" ${canEdit ? '' : 'disabled'}>
+          &#10003; Save connection
         </button>
-        <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
+        ${ch.enabled ? `<button class="sc-btn ghost conn-off" data-act="conn-toggle" data-key="${esc(ch.key)}" data-on="0" ${canEdit ? '' : 'disabled'}>Switch off</button>` : ''}
+        ${ch.needsSecret ? '' : `<button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>`}
       </div>
       ${S.connHelp === ch.key ? `<p class="conn-setup">${esc(ch.setup)}</p>` : ''}
       ${S.conn && S.conn.secretOnce && S.conn.secretOnce.key === ch.key ? `<div class="conn-once">
@@ -127,9 +128,7 @@ function connectionsPane() {
       </span>
     </div>
 
-    <div class="conn-grid">${C.channels.map(card).join('')}</div>
-
-    ${panchangCard}
+    <div class="conn-grid">${C.channels.map(card).join('')}${panchangCard}</div>
 
     <div class="card conn-log">
       <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>
