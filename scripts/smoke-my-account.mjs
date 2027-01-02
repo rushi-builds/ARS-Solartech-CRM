@@ -217,7 +217,7 @@ console.log('\nforgotten: the code is mailed to the account, and the six boxes t
   const forgot = sent.find((r) => r.url.includes('/api/auth/forgot'));
   ok(!!forgot, 'the reset mail is asked for');
   ok(forgot && forgot.body.email === 'ravi@ars.test', 'for the address on this account', forgot && forgot.body.email);
-  const otp = doc.querySelectorAll('[data-otp] input');
+  const otp = doc.querySelectorAll('#modalForm [data-otp] input');   // the gate has boxes of its own now; these are the card's
   ok(otp.length === 6, 'and the six-box code card opens on top of it', String(otp.length));
   ok(!doc.querySelector('#modalForm [name="current"]'), 'the old password is not asked for again');
 }
