@@ -17383,7 +17383,7 @@ function holCalHtml(s, dis) {
     if (!isAdded && dismissed.has(ds)) cls.push('is-declined');
     const label = nm || (isAdded ? 'Holiday' : '');
     const chip = label
-      ? `<span class="hol-cal-chip">${isAdded ? '\U0001F973 ' : ''}${esc(label)}</span>`
+      ? `<span class="hol-cal-chip${isAdded ? ' is-added' : ''}">${isAdded ? '🥳 ' : ''}${esc(label)}</span>`
       : '';
     return `<button type="button" class="${cls.join(' ')}" data-act="hol-cal-pick" data-date="${ds}"`
       + ` aria-label="${esc(fmtDay(ds))}"><span class="hol-cal-num">${cd}</span>${chip}</button>`;
@@ -17411,7 +17411,7 @@ function holCalHtml(s, dis) {
     new Date(sy, sm - 1, sd).getDay()];
   const toggle = selAdded
     ? `<button class="btn small ghost" data-act="hol-cal-del" data-date="${esc(holCalSel)}" ${dis}>Remove holiday</button>`
-    : `<button class="btn small primary" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add holiday</button>`;
+    : `<button class="btn small primary hol-dark-btn" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add holiday</button>`;
   const dows = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((x) => `<span>${x}</span>`).join('');
   const inMonthCount = [...added].filter((ds) => ds.slice(0, 7) === holCalMonth).length;
   const upcomingCount = [...added].filter((ds) => ds >= today).length;
@@ -17474,6 +17474,11 @@ function planningPane(s, canEdit, canPlumb) {
   }).join('');
   const off = s.off || [];
   return `
+  <div class="hol-pagehead">
+    <p class="hol-crumb">Settings <span>/</span> Operations</p>
+    <h2 class="hol-h1">Working Schedule &amp; Holidays</h2>
+    <p class="hol-sub">Configure operational days, holiday schedules, and dispatch buffer thresholds.</p>
+  </div>
   <div class="set-plan2">
     <div class="set-col">
       <div class="card set-card">
@@ -17526,12 +17531,12 @@ function planningPane(s, canEdit, canPlumb) {
             <h3 class="set-h">Holidays</h3>
             <p class="set-line">Add individual dates or sync regional lists.</p>
           </div>
-          <button class="btn small ghost" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
+          <button class="btn small ghost hol-sync-btn" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
         </div>
         <div class="ps-hol-row">
           <div class="inline">
-            <input type="date" id="holidayDate" ${dis} />
-            <button class="btn small primary" data-act="add-holiday" ${dis}>+ Add holiday</button>
+            <span class="hol-datewrap">${icon('calendar')}<input type="date" id="holidayDate" ${dis} /></span>
+            <button class="btn small primary hol-dark-btn" data-act="add-holiday" ${dis}>+ Add holiday</button>
           </div>
         </div>
         <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
@@ -18040,13 +18045,15 @@ function connectionsPane() {
     if (days < 30) return `${days} days ago`;
     return fmt(String(iso).slice(0, 10));
   };
+  const CONN_ICONS = { indiamart: 'building', website: 'monitor', email: 'mail', whatsapp: 'whatsapp', phone: 'phone', instagram: 'instagram' };
   const card = (ch) => {
     const level = !ch.enabled ? 'off' : (ch.needsSecret && !ch.hasSecret ? 'warn' : 'on');
-    const word = level === 'on' ? 'On' : (level === 'warn' ? 'Needs a key' : 'Off');
+    const word = level === 'on' ? 'Connected' : (level === 'warn' ? 'Needs a key' : 'Not connected');
     return `<div class="conn-service${ch.enabled ? ' is-on' : ''}" data-conn="${esc(ch.key)}">
       <div class="conn-top">
+        <span class="conn-ico" aria-hidden="true">${icon(CONN_ICONS[ch.key] || 'grid')}</span>
         <h3>${esc(ch.label)}</h3>
-        <span class="conn-state ${level}">${word}</span>
+        <span class="conn-state ${level}"><span class="conn-dot" aria-hidden="true"></span>${word}</span>
       </div>
       <p class="conn-note">${esc(ch.note)}</p>
 
@@ -18070,7 +18077,7 @@ function connectionsPane() {
         <span class="conn-pass"><input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
           ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
-      </label>` : ''}
+      </label><p class="conn-help-line">${ch.hasSecret ? 'One key is set. Leave it blank to keep it.' : 'Paste the key from the channel dashboard.'}</p>` : ''}
 
       <label class="conn-owner">
         <span>Own what arrives</span>
@@ -18102,8 +18109,9 @@ function connectionsPane() {
   const panchangOn = !!(S.panchangConn && S.panchangConn.connected);
   const panchangCard = `<div class="conn-service${panchangOn ? ' is-on' : ''}" data-conn="panchang">
       <div class="conn-top">
+        <span class="conn-ico" aria-hidden="true">${icon('calendar')}</span>
         <h3>Panchang calendar</h3>
-        <span class="conn-state ${S.panchangConn ? (panchangOn ? 'on' : 'warn') : 'off'}">${S.panchangConn ? (panchangOn ? 'Connected' : 'Needs a key') : 'Checking'}</span>
+        <span class="conn-state ${S.panchangConn ? (panchangOn ? 'on' : 'warn') : 'off'}"><span class="conn-dot" aria-hidden="true"></span>${S.panchangConn ? (panchangOn ? 'Connected' : 'Needs a key') : 'Checking'}</span>
       </div>
       <p class="conn-note">Tithi, nakshatra and Rahu Kaal under the calendar in Planning. The key lives in the server secret (SHUBH_API_KEY), never in the browser.</p>
       <p class="conn-setup">${panchangOn
@@ -18117,7 +18125,10 @@ function connectionsPane() {
         <h2>Connections</h2>
         <p>${live ? `${live} of ${C.channels.length} switched on.` : 'Nothing is switched on yet.'} Leads from these land in Enquiries, with the phone number as the key so the same person does not arrive twice.</p>
       </div>
-      <button class="sc-btn ghost" data-act="conn-reload">Refresh</button>
+      <span class="conn-head-side">
+        <span class="conn-count-pill"><i aria-hidden="true"></i>${C.channels.length} available</span>
+        <button class="sc-btn ghost" data-act="conn-reload">Refresh</button>
+      </span>
     </div>
 
     <div class="conn-grid">${C.channels.map(card).join('')}</div>
