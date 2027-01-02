@@ -5855,6 +5855,50 @@ const ACTIONS = {
     try { localStorage.setItem('arsHolStripHide', el.dataset.date || ''); } catch (e) {}
     render();
   },
+  'hol-cal-prev': () => { holCalShift(-1); render(); },
+  'hol-cal-next': () => { holCalShift(1); render(); },
+  'hol-cal-today': () => {
+    const today = S.d.today || todayLocal();
+    holCalMonth = today.slice(0, 7);
+    holCalSel = today;
+    render();
+    holLoadPanchang(today);
+  },
+  'hol-cal-pick': (el) => {
+    holCalSel = el.dataset.date || holCalSel;
+    holCalMonth = String(holCalSel).slice(0, 7);
+    render();
+    holLoadPanchang(holCalSel);
+  },
+  'hol-cal-add': async (el) => {
+    const picked = el.dataset.date;
+    if (!picked) return;
+    const holidays = [...new Set([...S.d.settings.holidays, picked])].sort();
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
+      apply(res); render(); holLoadPanchang(picked); toast('Holiday added', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
+  },
+  'hol-cal-del': async (el) => {
+    const picked = el.dataset.date;
+    const holidays = S.d.settings.holidays.filter((h) => h !== picked);
+    const preview = optimistic(() => { S.d.settings = { ...S.d.settings, holidays }; });
+    try {
+      const res = await apiWithDelta('/api/settings', 'PUT', { ...S.d.settings, holidays });
+      preview.commit();
+      apply(res); render(); holLoadPanchang(picked); toast('Holiday removed', 'ok');
+    } catch (e) {
+      preview.rollback();
+      render();
+      toast(e.message, 'err');
+    }
+  },
   'hol-prompt-hide': async (el) => {
     const picked = el.dataset.date;
     try {

@@ -2101,8 +2101,9 @@ function holidayStripHtml() {
     let stripHidden = '';
     try { stripHidden = localStorage.getItem('arsHolStripHide') || ''; } catch (e) {}
     if (stripHidden === done.date) return '';
-    const whenDone = done.days === 0 ? 'Today is a holiday' : done.days === 1 ? 'Tomorrow is a holiday' : 'Holiday in 2 days';
-    return `<div class="card hol-strip hol-strip-done"><span class="hol-strip-ico" aria-hidden="true">🥳</span><span class="hol-strip-txt"><strong>${esc(whenDone)}</strong></span><span class="hol-chip">📅 ${esc(fmtDay(done.date))}</span><span class="hol-chip"><span class="hol-chip-dot"></span>Office closed</span><button class="btn ghost hol-strip-x" data-act="hol-strip-hide" data-date="${esc(done.date)}" aria-label="Hide this holiday strip">&times;</button></div>`;
+    const whenDone = done.days === 0 ? 'Today' : done.days === 1 ? 'Tomorrow' : 'In 2 days';
+    const nameTxt = done.name ? ` \u00b7 ${esc(done.name)}` : '';
+    return `<div class="card hol-strip hol-strip-done"><span class="hol-strip-ico" aria-hidden="true">🥳</span><span class="hol-strip-txt"><strong>${esc(whenDone)}</strong>${nameTxt}</span><span class="hol-chip">📅 ${esc(fmtDay(done.date))}</span><span class="hol-chip"><span class="hol-chip-dot"></span>Office closed</span><button class="btn ghost hol-strip-x" data-act="hol-strip-hide" data-date="${esc(done.date)}" aria-label="Hide this holiday strip">&times;</button></div>`;
   }
   const when = h.days === 0 ? 'Today is a holiday' : h.days === 1 ? 'Tomorrow is a holiday' : 'Holiday in 2 days';
   const actions = holCanDecide()

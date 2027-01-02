@@ -18,6 +18,9 @@ export interface Env {
   // Optional delivery channels. Without these the outbox still records every
   // alert and the in-app bell keeps working.
   RESEND_API_KEY?: string;
+  // ShubhAI panchang key for the Settings calendar (wrangler secret put
+  // SHUBH_API_KEY). Absent means the calendar shows holidays only.
+  SHUBH_API_KEY?: string;
   NOTIFY_FROM?: string;
   // The private file archive: an Apps Script Web App in front of a Drive account
   // this shop owns. Both halves are set with `wrangler secret put`; with either
