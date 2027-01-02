@@ -362,10 +362,17 @@ try {
     'and there is no not-now way past the gate - the first enrollment is finished there');
   ok(/needs_two_step = false/.test(appjs),
     'and flipping it in settings syncs the tab, so the gate does not bounce back');
+  // The gate form is also a .gate-form, and that rule (later in the file, for the
+  // plain sign-in column) caps every gate form at 380px unless outranked - which
+  // squeezed the key and the scan panel into each other. The setup form must win.
+  const gateCss = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
+  ok(/\.gate-form\.gate-setup-form \{[^}]*max-width: 760px/.test(gateCss),
+    'and the setup gate form outranks the 380px sign-in cap, so key and QR sit side by side');
+  ok(/\.two-step-key \{[^}]*min-width: 0/.test(gateCss),
+    'and the key box can shrink inside its column instead of painting over the gap');
 
   /* The card itself: a key that cannot break inside a group, and a way past it
      that looks like a choice rather than a grey browser button. */
-  const css = readFileSync(join(ROOT, 'public', 'styles.css'), 'utf8');
   ok(/class="two-step-key"/.test(html) && /id="gate2faKey"/.test(html),
     'the key sits in its own block, not in a sentence');
   ok(/id="gate2faQr"/.test(html) && /Scan with authenticator app/.test(html)
@@ -375,19 +382,19 @@ try {
     'with the server QR put on screen, not just the key typed out');
   ok(/head-ico amber/.test(html) && /Protect your account with an authenticator app/.test(html),
     'under the same cream lock head as the account card');
-  ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(css),
+  ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(gateCss),
     'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
-  ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(css),
+  ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(gateCss),
     'the groups flow onto the next line as whole boxes');
   ok(/\.match\(\/\.\{1,4\}\/g\)/.test(appjs) && /span\.className = 'grp'/.test(appjs),
     'built one element per group in the script');
   ok(/id="gate2faCopy"/.test(html) && /navigator\.clipboard\.writeText\(secret\)/.test(appjs),
     'with a Copy button that falls back to selecting the key');
-  ok(/class="gate-later inline"/.test(html) && /\.gate-later \{[\s\S]{0,200}border: 0/.test(css),
+  ok(/class="gate-later inline"/.test(html) && /\.gate-later \{[\s\S]{0,200}border: 0/.test(gateCss),
     'and the code screen keeps its quiet recovery and back links');
   ok(!/linkish/.test(html), 'the class that did not exist is gone - that is why it rendered as a grey box');
-  ok(/\.gate-code \{ letter-spacing/.test(css), 'the six digits are spaced out like a code');
-  ok(/\.gate-codes-item \{[\s\S]{0,120}white-space: nowrap/.test(css),
+  ok(/\.gate-code \{ letter-spacing/.test(gateCss), 'the six digits are spaced out like a code');
+  ok(/\.gate-codes-item \{[\s\S]{0,120}white-space: nowrap/.test(gateCss),
     'and each recovery code is a box of its own, so it cannot split at the hyphen');
   ok(/className = 'gate-codes-item'/.test(appjs) && /codes\.join\('\\n'\)/.test(appjs),
     'built one element per code, with Copy all');
@@ -408,7 +415,7 @@ try {
     'the cache paints with it false, and a server answer sets it true');
   ok(/if \(res && res\.already_on\) \{ loadApp\(\); return; \}/.test(appjs),
     'and "already on" refreshes the tab instead of printing an error where the key goes');
-  ok(/\.gate-form \.btn\.gate-alt/.test(css), 'the email option is a real button, styled as the second choice');
+  ok(/\.gate-form \.btn\.gate-alt/.test(gateCss), 'the email option is a real button, styled as the second choice');
   ok(/=\{\{|if \(S\.d && S\.d\.security && S\.d\.security\.needs_two_step\) \{/.test(appjs),
     'and a cached "owes a second step" gets one full snapshot before the gate decides');
 } catch (e) {
