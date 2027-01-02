@@ -1653,21 +1653,36 @@ export async function ensureSchema(db: D1Database): Promise<RevisionRow | null> 
     // This is intentionally outside the everyday request path: the first deploy
     // pays the one-time scan, then new audit rows maintain these tables in their
     // insert triggers.
-    await db.batch([
-      db.prepare(`INSERT INTO event_facets (kind, value, name)
+    // Each statement on its own leash, like the backfills below: these read
+    // the whole audit table, and on the live database that scan is the one
+    // part of the repair that can fail for size reasons alone (a statement
+    // limit, a slow full-text rebuild over a long history). A derived
+    // summary that stays a version behind is stale facets and a stale
+    // search index; a repair that throws here leaves the schema version
+    // un-bumped, so every request retries the whole repair and the
+    // workspace answers 500 to everyone. Survivable beats wedged: log it,
+    // keep the bump, and the next version gets another try.
+    for (const sql of [
+      `INSERT INTO event_facets (kind, value, name)
         SELECT 'entity', entity, NULL FROM events GROUP BY entity
-        ON CONFLICT(kind, value) DO NOTHING`),
-      db.prepare(`INSERT INTO event_facets (kind, value, name)
+        ON CONFLICT(kind, value) DO NOTHING`,
+      `INSERT INTO event_facets (kind, value, name)
         SELECT 'actor', actor_sub, MAX(actor_name) FROM events
         WHERE actor_sub IS NOT NULL GROUP BY actor_sub
-        ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name`),
-      db.prepare(`INSERT INTO order_activity (order_id, at)
+        ON CONFLICT(kind, value) DO UPDATE SET name = excluded.name`,
+      `INSERT INTO order_activity (order_id, at)
         SELECT entity_id, MAX(at) FROM events
         WHERE entity = 'order' AND entity_id IS NOT NULL AND at IS NOT NULL
         GROUP BY entity_id
-        ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at)`),
-      db.prepare(`INSERT INTO events_fts (events_fts) VALUES ('rebuild')`),
-    ]);
+        ON CONFLICT(order_id) DO UPDATE SET at = MAX(order_activity.at, excluded.at)`,
+      `INSERT INTO events_fts (events_fts) VALUES ('rebuild')`,
+    ]) {
+      try {
+        await db.prepare(sql).run();
+      } catch (e) {
+        console.error('event summary rebuild skipped', e);
+      }
+    }
     // Only once the shape is really there. A write that failed above leaves the
     // version behind, so the next request tries again instead of pretending.
     //
