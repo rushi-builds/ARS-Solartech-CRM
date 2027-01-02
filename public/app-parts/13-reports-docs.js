@@ -5275,6 +5275,17 @@ const ACTIONS = {
     const secret = keyField ? keyField.value.trim() : undefined;
     const body = { enabled: on };
     if (secret) body.secret = secret;
+    // The card's own fields ride along on the same save: a phone number ID
+    // typed beside the key is part of the connection, and leaving it behind
+    // would save a card that looks complete and does nothing. A blank secret
+    // field is left out, so saving never wipes a token already set.
+    const cardEl = el ? el.closest('[data-conn]') : null;
+    if (cardEl) {
+      cardEl.querySelectorAll('[data-conn-field]').forEach((inp) => {
+        const v = inp.value.trim();
+        if (inp.type !== 'password' || v) body[inp.dataset.connField] = v;
+      });
+    }
     try {
       const res = await api(`/api/sales/connections/${encodeURIComponent(key)}`, 'POST', body);
       S.conn = { ...(S.conn || {}), channels: res.channels, canEdit: true };
@@ -5284,7 +5295,8 @@ const ACTIONS = {
         S.conn.secretOnce = { key, value: res.secret };
       }
       render();
-      toast(on ? 'Channel switched on' : 'Channel switched off');
+      const wasOn = !!(before || []).find((x) => x.key === key && x.enabled);
+      toast(on ? (wasOn ? 'Connection saved' : 'Channel switched on') : 'Channel switched off');
     } catch (e) {
       // The switch goes back where it was: a channel that reads "on" while the
       // server refused it is a channel the shop thinks is delivering.
