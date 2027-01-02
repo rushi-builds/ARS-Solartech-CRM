@@ -398,6 +398,12 @@ try {
     'and every typed code reads as two threes - 123 456 - in settings too');
   ok(/\.gate-login-footer \{ margin-top: auto/.test(gateCss) && /#loginForm, #gate2fa \{ flex: 1 1 auto/.test(gateCss),
     'and the sign-in foot sits at the card bottom instead of huddling under the button');
+  ok(/\.gate-card:has\(#gate2fa:not\(\[hidden\]\)\) \{ width: min\(880px/.test(gateCss),
+    'the code card stays compact, sized for the form it carries');
+  ok(/#gate2fa \.gate-setup-head \{ display: flex/.test(gateCss) && /#gate2fa \.head-ico\.amber \{[^}]*width: 44px/.test(gateCss),
+    'the lock sits beside the heading in its cream chip, as drawn');
+  ok(/#gate2fa \.gate-code-btn \{[^}]*#7c3aed/.test(gateCss),
+    'and the verify pill is violet glass - a light sheen over violet');
   ok(/\.gate-key-val \.grp \{ white-space: nowrap; \}/.test(gateCss),
     'and each group of four refuses to wrap, which is what split the last four onto a line of their own');
   ok(secret => true && /\.gate-key-val \{ display: flex; flex-wrap: wrap/.test(gateCss),
