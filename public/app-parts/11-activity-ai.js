@@ -41,19 +41,15 @@ function connectionsPane() {
     if (days < 30) return `${days} days ago`;
     return fmt(String(iso).slice(0, 10));
   };
-  const CONN_ICONS = { indiamart: 'building', website: 'monitor', email: 'mail', whatsapp: 'whatsapp', phone: 'phone', instagram: 'instagram' };
   const card = (ch) => {
     const level = !ch.enabled ? 'off' : (ch.needsSecret && !ch.hasSecret ? 'warn' : 'on');
     const word = level === 'on' ? 'On' : (level === 'warn' ? 'Needs a key' : 'Off');
     return `<div class="conn-service${ch.enabled ? ' is-on' : ''}" data-conn="${esc(ch.key)}">
       <div class="conn-top">
-        <span class="conn-ico" aria-hidden="true">${icon(CONN_ICONS[ch.key] || 'grid')}</span>
-        <div class="conn-top-txt">
-          <h3>${esc(ch.label)}</h3>
-          <p>${esc(ch.note)}</p>
-        </div>
+        <h3>${esc(ch.label)}</h3>
         <span class="conn-state ${level}">${word}</span>
       </div>
+      <p class="conn-note">${esc(ch.note)}</p>
 
       <label class="conn-url">
         <span>Posts to</span>
@@ -64,17 +60,17 @@ function connectionsPane() {
       ${ch.fields && ch.fields.length ? `<div class="conn-fields">
         ${ch.fields.map((f) => `<label class="conn-field">
           <span>${esc(f.label)}${f.secret && f.set ? ' · set' : ''}</span>
-          <input type="${f.secret ? 'password' : 'text'}" data-conn-field="${esc(f.key)}"
+          <span class="conn-pass"><input type="${f.secret ? 'password' : 'text'}" data-conn-field="${esc(f.key)}"
             data-channel="${esc(ch.key)}" placeholder="${esc(f.hint || '')}"
-            value="${f.secret ? '' : esc(f.value || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} />
+            value="${f.secret ? '' : esc(f.value || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} />${f.secret ? `<button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button>` : ''}</span>
         </label>`).join('')}
       </div>` : ''}
 
       ${ch.needsSecret ? `<label class="conn-field conn-key">
         <span>Key${ch.hasSecret ? ' · one is set' : ''}</span>
-        <input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
+        <span class="conn-pass"><input type="password" data-conn-key="${esc(ch.key)}" autocomplete="off"
           placeholder="${ch.hasSecret ? 'Leave blank to keep the one you have' : 'Generate or paste the sender\'s key'}"
-          ${canEdit ? '' : 'disabled'} />
+          ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
       </label>` : ''}
 
       <label class="conn-owner">
@@ -86,17 +82,15 @@ function connectionsPane() {
         <small>${ch.ownerSub ? 'Every enquiry from this feed lands on them.' : 'An enquiry with no owner is the one nobody rings.'}</small>
       </label>
 
-      <div class="conn-foot">
-        <span class="conn-last${ch.lastOk === false ? ' bad' : ''}">
-          Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
-        </span>
-        <div class="conn-actions">
-          <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
-          <button class="sc-btn${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
-            data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
-            ${ch.enabled ? 'Switch off' : 'Switch on'}
-          </button>
-        </div>
+      <p class="conn-last${ch.lastOk === false ? ' bad' : ''}">
+        Last enquiry: ${esc(when(ch.lastAt))}${ch.lastNote ? ` · ${esc(ch.lastNote)}` : ''}
+      </p>
+      <div class="conn-actions">
+        <button class="sc-btn conn-save${ch.enabled ? ' ghost' : ''}" data-act="conn-toggle"
+          data-key="${esc(ch.key)}" data-on="${ch.enabled ? '0' : '1'}" ${canEdit ? '' : 'disabled'}>
+          ${ch.enabled ? 'Switch off' : '&#10003; Switch on'}
+        </button>
+        <button class="sc-btn ghost" data-act="conn-help" data-key="${esc(ch.key)}">How it works</button>
       </div>
       ${S.connHelp === ch.key ? `<p class="conn-setup">${esc(ch.setup)}</p>` : ''}
       ${S.conn && S.conn.secretOnce && S.conn.secretOnce.key === ch.key ? `<div class="conn-once">
@@ -109,16 +103,13 @@ function connectionsPane() {
   const panchangOn = !!(S.panchangConn && S.panchangConn.connected);
   const panchangCard = `<div class="conn-service${panchangOn ? ' is-on' : ''}" data-conn="panchang">
       <div class="conn-top">
-        <span class="conn-ico" aria-hidden="true">${icon('calendar')}</span>
-        <div class="conn-top-txt">
-          <h3>Panchang calendar</h3>
-          <p>Tithi, nakshatra and Rahu Kaal under the calendar in Planning. The key lives in the server secret (SHUBH_API_KEY), never in the browser.</p>
-        </div>
+        <h3>Panchang calendar</h3>
         <span class="conn-state ${S.panchangConn ? (panchangOn ? 'on' : 'warn') : 'off'}">${S.panchangConn ? (panchangOn ? 'Connected' : 'Needs a key') : 'Checking'}</span>
       </div>
+      <p class="conn-note">Tithi, nakshatra and Rahu Kaal under the calendar in Planning. The key lives in the server secret (SHUBH_API_KEY), never in the browser.</p>
       <p class="conn-setup">${panchangOn
         ? 'Connected. Pick any date in the Planning calendar and its panchang appears under the grid.'
-        : 'Not connected yet. Add the free Shubh key as the server secret SHUBH_API_KEY (Cloudflare worker settings), then press Refresh.'}</p>
+        : 'Not connected yet. Add the free Shubh key as the server secret SHUBH_API_KEY (Cloudflare worker settings), then press Refresh. <a href="https://shubh.live/developers" target="_blank" rel="noopener">Get a free key</a>'}</p>
     </div>`;
 
   return `<div class="conn-page">

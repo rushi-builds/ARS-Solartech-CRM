@@ -5194,6 +5194,21 @@ const ACTIONS = {
   // ------------------------------------------------------------- connections
   'conn-reload': () => { S.conn = null; loadConnections(true); },
   'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
+  'conn-eye': (el) => {
+    const wrap = el.closest('.conn-pass');
+    const inp = wrap && wrap.querySelector('input');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    el.innerHTML = icon(show ? 'eyeOff' : 'eye');
+    el.setAttribute('aria-label', show ? 'Hide key' : 'Show key');
+  },
+  'tight-step': (el) => {
+    const inp = document.querySelector('[data-set="tight"]');
+    if (!inp) return;
+    const v = Math.max(0, Math.min(30, (Number(inp.value) || 0) + Number(el.dataset.step || 0)));
+    inp.value = String(v);
+  },
   'conn-copy': async (el) => {
     const input = document.querySelector(`[data-conn-url="${el.dataset.key}"]`);
     const text = input ? input.value : '';
