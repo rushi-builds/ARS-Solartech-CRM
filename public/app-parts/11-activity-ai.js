@@ -41,12 +41,14 @@ function connectionsPane() {
     if (days < 30) return `${days} days ago`;
     return fmt(String(iso).slice(0, 10));
   };
+  const CONN_ICONS = { indiamart: 'building', website: 'monitor', email: 'mail', whatsapp: 'whatsapp', phone: 'phone', instagram: 'instagram' };
   const card = (ch) => {
     const level = !ch.enabled ? 'off' : (ch.needsSecret && !ch.hasSecret ? 'warn' : 'on');
     const word = level === 'on' ? 'On' : (level === 'warn' ? 'Needs a key' : 'Off');
     return `<div class="conn-service${ch.enabled ? ' is-on' : ''}" data-conn="${esc(ch.key)}">
       <div class="conn-top">
-        <div>
+        <span class="conn-ico" aria-hidden="true">${icon(CONN_ICONS[ch.key] || 'grid')}</span>
+        <div class="conn-top-txt">
           <h3>${esc(ch.label)}</h3>
           <p>${esc(ch.note)}</p>
         </div>
@@ -107,7 +109,8 @@ function connectionsPane() {
   const panchangOn = !!(S.panchangConn && S.panchangConn.connected);
   const panchangCard = `<div class="conn-service${panchangOn ? ' is-on' : ''}" data-conn="panchang">
       <div class="conn-top">
-        <div>
+        <span class="conn-ico" aria-hidden="true">${icon('calendar')}</span>
+        <div class="conn-top-txt">
           <h3>Panchang calendar</h3>
           <p>Tithi, nakshatra and Rahu Kaal under the calendar in Planning. The key lives in the server secret (SHUBH_API_KEY), never in the browser.</p>
         </div>

@@ -1836,23 +1836,40 @@ function holCalHtml(s, dis) {
     if (h && h.date) cache.set(h.date, String(h.name || ''));
   }
   const offDays = new Set(s.off || []);
-  let cells = '';
-  for (let i = 0; i < firstDow; i++) cells += '<span class="hol-cal-blank"></span>';
-  for (let d = 1; d <= daysIn; d++) {
-    const ds = `${yy}-${holCalPad(mm)}-${holCalPad(d)}`;
-    const dow = new Date(yy, mm - 1, d).getDay();
+  const prevY = mm === 1 ? yy - 1 : yy;
+  const prevM = mm === 1 ? 12 : mm - 1;
+  const prevDays = new Date(yy, mm - 1, 0).getDate();
+  const nextY = mm === 12 ? yy + 1 : yy;
+  const nextM = mm === 12 ? 1 : mm + 1;
+  const total = Math.ceil((firstDow + daysIn) / 7) * 7;
+  const cellFor = (ds, inMonth) => {
+    const [cy, cm, cd] = ds.split('-').map(Number);
+    const dow = new Date(cy, cm - 1, cd).getDay();
     const isAdded = added.has(ds);
     const nm = cache.get(ds) || '';
     const cls = ['hol-cal-day'];
+    if (!inMonth) cls.push('is-adj');
     if (offDays.has(dow)) cls.push('is-off');
     if (isAdded) cls.push('is-hol');
     if (ds === today) cls.push('is-today');
     if (ds === holCalSel) cls.push('is-sel');
     if (!isAdded && dismissed.has(ds)) cls.push('is-declined');
     const label = nm || (isAdded ? 'Holiday' : '');
-    cells += `<button type="button" class="${cls.join(' ')}" data-act="hol-cal-pick" data-date="${ds}"`
-      + ` aria-label="${esc(fmtDay(ds))}"><span class="hol-cal-num">${d}</span>`
-      + `${label ? `<span class="hol-cal-name">${esc(label)}</span>` : ''}</button>`;
+    const chip = label
+      ? `<span class="hol-cal-chip">${isAdded ? '\U0001F973 ' : ''}${esc(label)}</span>`
+      : '';
+    return `<button type="button" class="${cls.join(' ')}" data-act="hol-cal-pick" data-date="${ds}"`
+      + ` aria-label="${esc(fmtDay(ds))}"><span class="hol-cal-num">${cd}</span>${chip}</button>`;
+  };
+  let cells = '';
+  for (let i = firstDow - 1; i >= 0; i--) {
+    cells += cellFor(`${prevY}-${holCalPad(prevM)}-${holCalPad(prevDays - i)}`, false);
+  }
+  for (let d = 1; d <= daysIn; d++) {
+    cells += cellFor(`${yy}-${holCalPad(mm)}-${holCalPad(d)}`, true);
+  }
+  for (let d = 1; d <= total - firstDow - daysIn; d++) {
+    cells += cellFor(`${nextY}-${holCalPad(nextM)}-${holCalPad(d)}`, false);
   }
   const selAdded = added.has(holCalSel);
   const selName = cache.get(holCalSel) || '';
@@ -1896,7 +1913,14 @@ function planningPane(s, canEdit, canPlumb) {
   const holList = [...(s.holidays || [])].sort();
   const holUpcoming = holList.filter((h) => h >= holToday);
   const holPast = holList.filter((h) => h < holToday);
-  const holChip = (h) => `<span class="tag">${fmt(h)}<button data-act="del-holiday" data-date="${esc(h)}" ${dis}>&times;</button></span>`;
+  const holChip = (h) => {
+    const [, hm, hd] = h.split('-');
+    const cached = holCacheItems().find((x) => x && x.date === h);
+    const nm = (cached && cached.name) || '';
+    return `<div class="hol-up-row"><span class="hol-up-badge"><b>${Number(hd)}</b><small>${MON[Number(hm) - 1] || ''}</small></span>`
+      + `<span class="hol-up-txt"><strong>${esc(fmt(h))}</strong><small>${nm ? `${esc(nm)} \u00b7 Holiday` : 'Holiday'}</small></span>`
+      + `<button class="btn small ghost hol-up-del" data-act="del-holiday" data-date="${esc(h)}" ${dis} aria-label="Remove holiday">&times;</button></div>`;
+  };
   const stages = [...((S.d.meta && S.d.meta.stages) || [])];
   // Sales is step 0 and it is on this table: its date is the confirmation date
   // typed on the order, so it has no lead time of its own - only a chase.
@@ -1975,10 +1999,14 @@ function planningPane(s, canEdit, canPlumb) {
           ${holUpcoming.length ? `<div class="holiday-tags" id="holidayTags">${holUpcoming.map(holChip).join('')}</div>` : ''}
           ${holPast.length ? `<details class="hol-past"><summary>Past holidays (${holPast.length})</summary><div class="holiday-tags">${holPast.map(holChip).join('')}</div></details>` : ''}`
             : '<span class="set-line" style="margin:0">No holidays added.</span>'}
-          <div class="ps-foot">
+          <div class="hol-buffer">
+            <span class="hol-buffer-ico" aria-hidden="true">${icon('warn')}</span>
+            <div class="hol-buffer-txt">
+              <strong>Buffer alert</strong>
+              <span class="set-line" style="margin:0">Amber when planned dispatch sits within this many days of the due date.</span>
+            </div>
             <label class="ps-num" title="Alert when the forecast sits inside the customer's date by this many days">
               <input type="number" min="0" max="30" step="1" data-set="tight" value="${esc(Number(s.tight) || 0)}" ${dis} /><i>days buffer</i></label>
-            <span class="set-line" style="margin:0">Buffer alert: amber when planned dispatch sits within this many days of the due date.</span>
           </div>
         </div>
       </div>
