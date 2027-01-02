@@ -1856,7 +1856,7 @@ function holCalHtml(s, dis) {
     if (!isAdded && dismissed.has(ds)) cls.push('is-declined');
     const label = nm || (isAdded ? 'Holiday' : '');
     const chip = label
-      ? `<span class="hol-cal-chip">${isAdded ? '\U0001F973 ' : ''}${esc(label)}</span>`
+      ? `<span class="hol-cal-chip${isAdded ? ' is-added' : ''}">${isAdded ? '🥳 ' : ''}${esc(label)}</span>`
       : '';
     return `<button type="button" class="${cls.join(' ')}" data-act="hol-cal-pick" data-date="${ds}"`
       + ` aria-label="${esc(fmtDay(ds))}"><span class="hol-cal-num">${cd}</span>${chip}</button>`;
@@ -1884,7 +1884,7 @@ function holCalHtml(s, dis) {
     new Date(sy, sm - 1, sd).getDay()];
   const toggle = selAdded
     ? `<button class="btn small ghost" data-act="hol-cal-del" data-date="${esc(holCalSel)}" ${dis}>Remove holiday</button>`
-    : `<button class="btn small primary" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add holiday</button>`;
+    : `<button class="btn small primary hol-dark-btn" data-act="hol-cal-add" data-date="${esc(holCalSel)}" ${dis}>+ Add holiday</button>`;
   const dows = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((x) => `<span>${x}</span>`).join('');
   const inMonthCount = [...added].filter((ds) => ds.slice(0, 7) === holCalMonth).length;
   const upcomingCount = [...added].filter((ds) => ds >= today).length;
@@ -1947,6 +1947,11 @@ function planningPane(s, canEdit, canPlumb) {
   }).join('');
   const off = s.off || [];
   return `
+  <div class="hol-pagehead">
+    <p class="hol-crumb">Settings <span>/</span> Operations</p>
+    <h2 class="hol-h1">Working Schedule &amp; Holidays</h2>
+    <p class="hol-sub">Configure operational days, holiday schedules, and dispatch buffer thresholds.</p>
+  </div>
   <div class="set-plan2">
     <div class="set-col">
       <div class="card set-card">
@@ -1999,12 +2004,12 @@ function planningPane(s, canEdit, canPlumb) {
             <h3 class="set-h">Holidays</h3>
             <p class="set-line">Add individual dates or sync regional lists.</p>
           </div>
-          <button class="btn small ghost" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
+          <button class="btn small ghost hol-sync-btn" data-act="sync-holidays" ${dis}>&#10022; Sync India \u00b7 MH</button>
         </div>
         <div class="ps-hol-row">
           <div class="inline">
-            <input type="date" id="holidayDate" ${dis} />
-            <button class="btn small primary" data-act="add-holiday" ${dis}>+ Add holiday</button>
+            <span class="hol-datewrap">${icon('calendar')}<input type="date" id="holidayDate" ${dis} /></span>
+            <button class="btn small primary hol-dark-btn" data-act="add-holiday" ${dis}>+ Add holiday</button>
           </div>
         </div>
         <p class="set-line" style="margin:0">Sync brings the India + Maharashtra list - tick and add.
