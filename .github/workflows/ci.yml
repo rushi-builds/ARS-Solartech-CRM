@@ -87,6 +87,7 @@ jobs:
         run: npm run smoke:enquiry-safety
       - name: The assistant's questions fit the provider's limit and still carry the answer
         run: npm run smoke:ai-size
+      - name: A failed answer becomes a sentence, and a hiccup is retried once
         run: npm run smoke:ai-errors
       # The gate and the shell both start hidden, so a boot that never finished
       # was a white page with no words on it. This checks the first-paint card
