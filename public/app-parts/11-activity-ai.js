@@ -104,6 +104,20 @@ function connectionsPane() {
     </div>`;
   };
 
+  const panchangOn = !!(S.panchangConn && S.panchangConn.connected);
+  const panchangCard = `<div class="conn-service${panchangOn ? ' is-on' : ''}" data-conn="panchang">
+      <div class="conn-top">
+        <div>
+          <h3>Panchang calendar</h3>
+          <p>Tithi, nakshatra and Rahu Kaal under the calendar in Planning. The key lives in the server secret (SHUBH_API_KEY), never in the browser.</p>
+        </div>
+        <span class="conn-state ${S.panchangConn ? (panchangOn ? 'on' : 'warn') : 'off'}">${S.panchangConn ? (panchangOn ? 'Connected' : 'Needs a key') : 'Checking'}</span>
+      </div>
+      <p class="conn-setup">${panchangOn
+        ? 'Connected. Pick any date in the Planning calendar and its panchang appears under the grid.'
+        : 'Not connected yet. Add the free Shubh key as the server secret SHUBH_API_KEY (Cloudflare worker settings), then press Refresh.'}</p>
+    </div>`;
+
   return `<div class="conn-page">
     <div class="conn-head">
       <div>
@@ -114,6 +128,8 @@ function connectionsPane() {
     </div>
 
     <div class="conn-grid">${C.channels.map(card).join('')}</div>
+
+    ${panchangCard}
 
     <div class="card conn-log">
       <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>

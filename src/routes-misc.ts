@@ -102,6 +102,10 @@ app.get('/api/settings/panchang', async (c) => {
   if (!panchang && !periods) return c.json({ error: 'Panchang could not be reached' }, 502);
   return c.json({ date: day, day: panchang, periods });
 });
+app.get('/api/settings/panchang-status', async (c) => {
+  if (!c.get('user')) return c.json({ error: 'unauthorized', message: 'Sign in required' }, 401);
+  return c.json({ connected: !!c.env.SHUBH_API_KEY });
+});
 app.put('/api/settings', async (c) => {
   const body = await jsonBody(c);
   let s = sanitizeSettings(body);
