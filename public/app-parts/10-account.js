@@ -157,12 +157,19 @@ function twoStepCard() {
  * has no business guessing what a channel now looks like.
  */
 function loadConnections(force) {
-  if (S.conn && !force) return;
+  if (S.conn && S.plugins && !force) return;
+  // The Plugins keys ride along: one masked list, its own failure line,
+  // so a feed outage never hides which services are connected.
+  const plugGot = api('/api/ai/keys')
+    .then((res) => { S.plugins = res; })
+    .catch((e) => { S.plugins = { error: e.message, keys: [] }; });
   api('/api/sales/connections').then((res) => {
     S.conn = res;
     return api('/api/settings/panchang-status').catch(() => null);
   }).then((st) => {
     S.panchangConn = st;
+    return plugGot;
+  }).then(() => {
     if (S.view === 'settings') render();
   }).catch((e) => {
     S.conn = { error: e.message, channels: [] };

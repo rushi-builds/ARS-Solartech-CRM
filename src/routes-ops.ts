@@ -17,7 +17,7 @@ import {
 } from './assign';
 import { hashPassword, passwordProblem, validEmail } from './auth';
 import {
-  addDeptPerson, addOrderNote, assignStage, can, canSeeActivity, cleanDeptList, createStageRequests, createUser, dashboard, deleteDeptPerson, deleteOrder, deleteUserAccount, departmentsOf, enrich, findUserByEmail, fyPrefix, getSettings, getUser, isRootAdmin, listEvents, logEvent, nextId, readAssignees, saveCustomer, saveDispatch, saveOrder, setPassword, setStage, updateUser, workload,
+  addDeptPerson, addOrderNote, assignStage, can, canSeeActivity, cleanDeptList, createStageRequests, createUser, dashboard, deleteDeptPerson, deleteOrder, deleteUserAccount, departmentsOf, enrich, findUserByEmail, fyPrefix, getLead, getSettings, getUser, isRootAdmin, listEvents, listLeads, listQuotes, logEvent, nextId, readAssignees, saveCustomer, saveDispatch, saveOrder, setPassword, setStage, updateUser, workload, AI_PROVIDERS, aiKeyRows, deleteAiKey, saveAiKey, setPhoto,
 } from './db';
 import type { Action, Role, StageAssignee, StageRequestKind, User } from './db';
 import { date, deptName, num, str } from './helpers';
@@ -29,6 +29,9 @@ import type { Settings, StageKey } from './plan';
 import { resolveUserRef } from './profile';
 import { receipt } from './receipt';
 import { derivedData, escalations } from './roster';
+import {
+  LEAD_STAGES, leadFunnel, leadIsOpen, leadOverdue, leadStageLabel, leadStageOf, leadValue, salesDenied, shopRatePerKwp,
+} from './sales';
 import { ROLES, forClient, roleValue, snapshot } from './snapshot';
 import { aiNoticeIdeas, aiReady } from './wording';
 import type { AiEnv } from './wording';
@@ -185,15 +188,309 @@ app.patch('/api/dispatches/:id', async (c) => {
 });
 }
 
+type AiLeadRow = any;
+
+/**
+ * The enquiry book the way the Sales page reads it - whole-book totals from its
+ * own funnel, plus compact rows with no phone and no email. The assistant must
+ * never be handed a phone number: it does not need one to answer, and a number
+ * the model has seen it can hand back to anybody. `null` means this account may
+ * not see Sales & CRM at all, and the assistant says so instead of guessing.
+ */
+async function aiLeadFacts(c: any, today: string) {
+  if (salesDenied(c)) return null;
+  const settings = await getSettings(c.env.DB);
+  const ratePerKwp = shopRatePerKwp(settings);
+  const rows = (await listLeads(c.env.DB)) as AiLeadRow[];
+  const quotes = await listQuotes(c.env.DB);
+  const quotedById = new Map(quotes.map((q: any) => [String(q.id), Number(q.total) || 0]));
+  const mk = (r: AiLeadRow) => ({ ...r, quoted: r.quote_id ? quotedById.get(String(r.quote_id)) || 0 : 0 });
+  const book = rows.map(mk);
+  const funnel = leadFunnel(book as any, today, ratePerKwp);
+  const byKey = funnel.by || {};
+  const month = today.slice(0, 7);
+  const open = book.filter((r) => leadIsOpen(leadStageOf(r.stage)));
+  let hot = 0; let newThisMonth = 0; let wonThisMonth = 0; let lostThisMonth = 0; let wonValue = 0;
+  for (const r of book) {
+    if (leadIsOpen(leadStageOf(r.stage)) && /^(high|hot)$/i.test(String(r.priority || ''))) hot++;
+    if (String(r.enquiry_on || '').slice(0, 7) === month) newThisMonth++;
+    if (leadStageOf(r.stage) === 'won') {
+      if (String(r.won_on || r.enquiry_on || '').slice(0, 7) === month) wonThisMonth++;
+      wonValue += Number(leadValue(r as any, ratePerKwp).amount) || 0;
+    }
+    if (leadStageOf(r.stage) === 'lost' && String(r.lost_on || r.enquiry_on || '').slice(0, 7) === month) lostThisMonth++;
+  }
+  const compact = (r: AiLeadRow) => {
+    const stage = leadStageOf(r.stage);
+    const ownerName = String(r.owner_name || '').trim();
+    const owner = /^\d/.test(ownerName) ? null : ownerName || null;   // a sub that got stored by mistake reads as one
+    return {
+      no: String(r.no || r.id || ''), prospect: String(r.prospect || ''), stage: leadStageLabel(stage),
+      open: leadIsOpen(stage),
+      priority: r.priority != null ? String(r.priority) : null,
+      kwp: r.kwp != null && Number(r.kwp) > 0 ? Number(r.kwp) : null,
+      mt: r.mt != null && Number(r.mt) > 0 ? Number(r.mt) : null,
+      value: Number(leadValue(r as any, ratePerKwp).amount) || null,
+      next: r.follow_up_on ? String(r.follow_up_on).slice(0, 10) : null,
+      overdue: leadOverdue(r as any, today) !== null,
+      owner, city: r.city != null ? String(r.city) : null, structure: r.structure_type != null ? String(r.structure_type) : null,
+    };
+  };
+  const ordered = [...open.map(compact), ...book.filter((r) => !leadIsOpen(leadStageOf(r.stage))).map(compact)].slice(0, 400);
+  return {
+    total: book.length, open: funnel.inPlay, won: funnel.won, lost: funnel.lost, winRate: funnel.winRate,
+    stages: LEAD_STAGES.map((s) => ({ label: s.label, n: Number(byKey[s.key]?.count) || 0 })).filter((s) => s.n > 0),
+    overdue: funnel.overdue, dueToday: funnel.dueToday, noDate: funnel.undated, hot,
+    newThisMonth, wonThisMonth, lostThisMonth,
+    pipeline: { value: funnel.inPlayAmount, mt: open.reduce((t, r) => t + (Number(r.mt) || 0), 0), kwp: open.reduce((t, r) => t + (Number(r.kwp) || 0), 0) },
+    wonValue, rows: ordered,
+  };
+}
+
+/**
+ * What each person has created, per day, for the last two weeks - orders, enquiries,
+ * customers, dispatches. Anyone who can see anyone's activity gets the whole square;
+ * without that view, just their own creations, which are their business.
+ */
+async function aiAddedFacts(c: any, today: string) {
+  const me: User = c.get('user');
+  const ownOnly = !canSeeActivity(me);
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 14);
+  const since = from.toISOString().slice(0, 10);
+  // listEvents caps one page at 500; page through the fortnight until a short page says the end.
+  const events: any[] = [];
+  for (let before: number | undefined; ; ) {
+    const page = (await listEvents(c.env.DB, { from: since, limit: 500, before })) as any[];
+    events.push(...page);
+    if (page.length < 500) break;
+    const lastId = Number(page[page.length - 1]?.id) || 0;
+    if (!lastId) break;
+    before = lastId;
+    if (events.length >= 4000) break;
+  }
+  const by = new Map<string, { day: string; who: string; orders: number; enquiries: number; customers: number; dispatches: number }>();
+  for (const e of events as any[]) {
+    const action = String(e.action || '');
+    if (!/^(create|created)$/.test(action)) continue;
+    const day = String(e.at || e.day || '').slice(0, 10);   // first ten chars are the day, whichever format the row carries
+    if (!day || day < since) continue;
+    const entity = String(e.entity || '').toLowerCase();
+    const key = entity === 'order' ? 'orders' : entity === 'lead' ? 'enquiries' : entity === 'customer' ? 'customers' : entity === 'dispatch' ? 'dispatches' : null;
+    if (!key) continue;
+    if (ownOnly && String(e.sub || '') !== me.sub) continue;
+    const tag = `${day}|${String(e.sub || '')}`;
+    const row = by.get(tag) || { day, who: String(e.name || '').trim() || 'someone', orders: 0, enquiries: 0, customers: 0, dispatches: 0 };
+    row[key] += 1;
+    by.set(tag, row);
+  }
+  return { own: ownOnly, rows: [...by.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(0, 400) };
+}
+
+/**
+ * The app itself, held from registration so a helper can run one of our own
+ * routes in-process. Set once at startup; the handler closure it points at is
+ * the same one every request arrives through.
+ */
+let AI_APP: any = null;
+
+/**
+ * Run one of our own routes as this user, exactly as the page would: same
+ * session, same permission checks, same validation, same notices and handovers.
+ * The sub-request keeps this request's own origin and cookie, so the auth and
+ * origin guards see the very same caller - the assistant cannot do anything
+ * the person's own clicks cannot, and nothing the clicks refuse.
+ */
+async function viaRoute(c: any, method: string, path: string, payload?: any) {
+  if (!AI_APP) throw new Error('The assistant could not reach the app routes. Nothing was done.');
+  const origin = new URL(c.req.url).origin;
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const cookie = c.req.header('cookie');
+  if (cookie) headers.cookie = cookie;
+  const referer = c.req.header('origin') || origin;
+  headers.origin = referer;
+  const forwardedFor = c.req.header('x-forwarded-for');
+  if (forwardedFor) headers['x-forwarded-for'] = forwardedFor;
+  const init: any = { method, headers };
+  if (payload !== undefined) init.body = JSON.stringify(payload);
+  let ctx: any;
+  try { ctx = c.executionCtx; } catch { ctx = undefined; }
+  const res = await AI_APP.fetch(new Request(origin + path, init), c.env, ctx);
+  const text = await res.text();
+  let body: any = null;
+  try { body = JSON.parse(text); } catch { body = { message: text }; }
+  return { res, body, message: String((body && body.message) || '') };
+}
+
+const AI_LEAD_FIELDS = ['prospect', 'phone', 'whatsapp', 'email', 'city', 'state', 'kwp', 'mt', 'structure_type', 'source', 'priority', 'enquiry_on', 'follow_up_on', 'note', 'contact', 'designation', 'company', 'requirement', 'expected_on'];
+
+/** The enquiry a person means: by its LD number, or by company name. Two matches are a question, not a guess. */
+async function aiLeadByRef(c: any, ref: unknown) {
+  const want = String(ref ?? '').trim();
+  if (!want) throw new Error('Which enquiry? Give the LD number or the company name.');
+  const rows = (await listLeads(c.env.DB)) as AiLeadRow[];
+  const exact = rows.find((r) => String(r.no || '').toLowerCase() === want.toLowerCase() || String(r.id || '') === want);
+  if (exact) return exact;
+  const norm = (s: unknown) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ' ')
+    .replace(/\b(pvt|private|limited|ltd|llp|inc|and|sons|brothers|enterprises|enterprise|company|co|industries|industry|pune|india|maharashtra)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const plain = (s: unknown) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ' ');
+  const matches = (name: unknown) => {
+    const n = norm(name);
+    const p = plain(name);
+    const q = norm(want);
+    const qp = plain(want);
+    return !!n && ((q.length >= 3 && n.includes(q)) || (p.length >= 3 && p.includes(qp)) || (n.length >= 3 && q.includes(n)));
+  };
+  const found = rows.filter((r) => matches(r.prospect) || matches(r.contact));
+  if (!found.length) throw new Error(`No enquiry matches “${want}”. Nothing was done.`);
+  if (found.length > 1) {
+    const list = found.slice(0, 6).map((r) => `${r.no || r.id} (${leadStageLabel(leadStageOf(r.stage))}: ${r.prospect})`).join(', ');
+    throw new Error(`More than one enquiry matches “${want}” (${list}). Ask which one, by its LD number - nothing was done.`);
+  }
+  return found[0];
+}
+
+const AI_ORDER_FIELDS = ['id', 'customer', 'project', 'customer_id', 'structure_type', 'kwp', 'mt', 'po_number', 'po_date', 'due_date', 'priority', 'site_location', 'contact_person', 'contact_phone', 'rate_kw', 'rate_kg', 'quantity', 'design_ready', 'designers', 'reference', 'assigned_to', 'notes', 'source', 'value'];
+
+/** What an order needs before the plant can work on it. One list, so there is one place to change it. */
+function aiOrderMissing(p: any) {
+  const missing: string[] = [];
+  if (!String(p.customer || '').trim()) missing.push('the customer');
+  if (!String(p.structure_type || '').trim()) missing.push('the structure type');
+  const kwp = Number(p.kwp); const mt = Number(p.mt);
+  if (!((isFinite(kwp) && kwp > 0) || (isFinite(mt) && mt > 0))) missing.push('the size (kWp or MT)');
+  if (!p.due_date || !validDate(p.due_date)) missing.push('a due date (a real date, like 2099-03-01)');
+  return missing;
+}
+
+async function aiEnquiryAct(c: any, act: string, p: any) {
+  if (act === 'create_enquiry') {
+    const prospect = str(p.prospect || p.company || p.customer, 120);
+    const fields = Object.fromEntries(AI_LEAD_FIELDS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
+    if (prospect) fields.prospect = prospect;
+    else delete fields.prospect;
+    if (p.contact) fields.contact = p.contact;
+    if (p.city) fields.city = p.city;
+    const rawPhone = String(p.phone ?? '').trim();
+    if (rawPhone) {
+      const phone = rawPhone.replace(/[^0-9]/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+      const missing: string[] = [];
+      if (!prospect) missing.push('the company or customer name');
+      if (phone.length !== 10) missing.push('a phone number with ten digits (this one reads as ' + phone.length + ')');
+      if (missing.length) {
+        throw new Error('An enquiry needs ' + missing.join(', ') + '. Nothing was added. What it has so far: ' + (prospect ? `company “${prospect}”` : 'no company') + (phone ? `, phone …${phone.slice(-4)}` : ', no phone') + '.');
+      }
+      fields.phone = phone;
+    } else if (p.no_phone === true) {
+      delete fields.phone;
+    } else {
+      const missing: string[] = [];
+      if (!prospect) missing.push('the company or customer name');
+      if (fields.prospect) missing.push('the phone number, or say there is no phone');
+      throw new Error('An enquiry needs ' + (missing.length ? missing.join(', ') : 'the company or customer name') + '. Nothing was added. What it has so far: ' + (prospect ? `company “${prospect}”` : 'no company') + ', no phone.');
+    }
+    const r = await viaRoute(c, 'POST', '/api/leads', fields);
+    if (!r.res.ok) throw new Error(r.message || `The Sales route refused it (${r.res.status}). Nothing was added.`);
+    const id = String((r.body && (r.body.id || (r.body.lead && r.body.lead.id) || (r.body.saved && r.body.saved.id))) || '');
+    const row = id ? await getLead(c.env.DB, id) : null;
+    return { ok: true, id: String((row && (row.no || row.id)) || id || '') || undefined };
+  }
+  if (act === 'update_enquiry' || act === 'follow_up_enquiry' || act === 'move_enquiry') {
+    const lead = await aiLeadByRef(c, p.ref || p.id);
+    const no = String(lead.no || lead.id);
+    if (act === 'update_enquiry') {
+      const fields = Object.fromEntries(AI_LEAD_FIELDS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
+      delete fields.stage;
+      // The Sales route is one upsert: the id says which enquiry, the fields say what changes.
+      const r = await viaRoute(c, 'POST', '/api/leads', { ...fields, id: lead.id });
+      if (!r.res.ok) throw new Error(r.message || 'The Sales route refused the change. Nothing was changed.');
+      return { ok: true, id: no };
+    }
+    if (act === 'follow_up_enquiry') {
+      const r = await viaRoute(c, 'POST', `/api/leads/${lead.id}/follow`, { note: p.note, next_on: p.next_on || p.next || p.follow_up_on });
+      if (!r.res.ok) throw new Error(r.message || 'The Sales route refused the call note. Nothing was logged.');
+      return { ok: true, id: no };
+    }
+    const r = await viaRoute(c, 'POST', `/api/leads/${lead.id}/stage`, { stage: p.to || p.stage, next_on: p.next_on || p.next || p.follow_up_on || '', reason: p.reason || p.lost_reason || '' });
+    if (!r.res.ok) throw new Error(r.message || 'The Sales route refused the stage change. Nothing was moved.');
+    return { ok: true, id: no };
+  }
+  throw new Error('Unknown enquiry action');
+}
+
 export function registerAiRoutes(app: Hono<Ctx>) {
+  AI_APP = app;
+  // ---- Plugin keys (Settings, Connections, Plugins) ----------------------
+  // A key pasted into the Plugins page lands in ai_keys and is never read
+  // back: every answer carries the last four characters and nothing else.
+  // Providers saved here drive the chat below when no Worker secret is set;
+  // every other service simply keeps its key ready to be read.
+  const PLUG_SLUGS = new Set([
+    ...Object.keys(AI_PROVIDERS),
+    'github', 'gitlab', 'bitbucket', 'cloudflare', 'vercel', 'netlify', 'railway', 'render',
+    'flydotio', 'sentry', 'linear', 'slack', 'discord', 'telegram', 'whatsapp', 'gmail',
+    'microsoftteams', 'microsoftoutlook', 'notion', 'airtable', 'stripe', 'figma', 'dropbox',
+    'hubspot', 'zendesk', 'atlassian', 'shopify', 'supabase', 'zoom', 'heroku', 'digitalocean',
+    'docker', 'googledrive',
+  ]);
+  const plugView = async (c: any) => {
+    const rows = await aiKeyRows(c.env.DB).catch(() => ({} as Record<string, any>));
+    return {
+      canEdit: true,
+      keys: Object.values(rows).map((r: any) => ({
+        slug: r.slug,
+        label: r.label || '',
+        model: r.model || '',
+        connected: true,
+        last4: String(r.secret || '').slice(-4),
+        at: r.updated_at,
+      })),
+    };
+  };
+  app.get('/api/ai/keys', async (c) => {
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (!caps.conn) return c.json({ error: 'forbidden', message: 'Only an admin can manage connection keys.' }, 403);
+    return c.json(await plugView(c));
+  });
+  app.post('/api/ai/keys', async (c) => {
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (!caps.conn) return c.json({ error: 'forbidden', message: 'Only an admin can save connection keys.' }, 403);
+    const me: User = c.get('user');
+    const body = await jsonBody(c);
+    const slug = str(body.slug, 40).toLowerCase();
+    const secret = String(body.key || '').trim();
+    if (!PLUG_SLUGS.has(slug)) return c.json({ error: 'bad_service', message: 'That service is not in the catalog.' }, 400);
+    if (secret.length < 8 || secret.length > 600) return c.json({ error: 'bad_key', message: 'Paste the whole key (at least 8 characters).' }, 400);
+    await saveAiKey(c.env.DB, slug, secret, str(body.label, 80) || null, str(body.model, 80) || null, me.sub);
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'ai_keys', 'saved', `Saved the ${slug} connection key`);
+    return c.json(await plugView(c));
+  });
+  app.delete('/api/ai/keys/:slug', async (c) => {
+    const caps: Record<string, boolean> = c.get('caps') || {};
+    if (!caps.conn) return c.json({ error: 'forbidden', message: 'Only an admin can remove connection keys.' }, 403);
+    const me: User = c.get('user');
+    const slug = String(c.req.param('slug') || '').toLowerCase();
+    await deleteAiKey(c.env.DB, slug);
+    await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'settings', 'ai_keys', 'removed', `Removed the ${slug} connection key`);
+    return c.json(await plugView(c));
+  });   // viaRoute runs the app's own routes in-process, as this user
 // ---------------------------------------------------------------- AI assistant
 // Floating assistant. Data goes to an OpenAI-compatible endpoint with the
 // owner's own key (server-side only); the browser never sees the key.
 app.post('/api/ai/chat', async (c) => {
-  const key = c.env.OPENAI_API_KEY;
+  // A Worker secret wins; a provider key saved in Settings, Connections,
+  // Plugins is the same switch, so the office can point the assistant at
+  // another provider without a deploy.
+  const envKey = String(c.env.OPENAI_API_KEY || '').trim();
+  const savedProviders = await aiKeyRows(c.env.DB).catch(() => ({} as Record<string, any>));
+  const savedAiSlug = !envKey
+    ? ['openai', 'anthropic', 'gemini'].find((s) => String(savedProviders[s]?.secret || '').trim())
+    : null;
+  const savedAi = savedAiSlug ? { slug: savedAiSlug, ...AI_PROVIDERS[savedAiSlug], row: savedProviders[savedAiSlug] } : null;
+  const key = envKey || (savedAi ? String(savedAi.row.secret) : '');
   if (!key) {
     return c.json(
-      { error: 'ai_not_configured', message: 'The assistant is not switched on. Add OPENAI_API_KEY to the Worker secrets, then reload.' },
+      { error: 'ai_not_configured', message: 'The assistant is not switched on. Add OPENAI_API_KEY to the Worker secrets, or save a provider key in Settings, Connections, Plugins.' },
       400,
     );
   }
@@ -251,6 +548,7 @@ app.post('/api/ai/chat', async (c) => {
   const clock = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(11, 16);
   const myCaps = (c.get('caps') || {}) as Record<string, boolean>;
   let facts: ChatFacts | null = null;
+  try {
   if (snap) {
     // Who did what, and on which day, is the answer to "kis bande ne kya kiya".
     // Without the Activity screen a person gets their own actions and no more.
@@ -271,14 +569,24 @@ app.post('/api/ai/chat', async (c) => {
         what: e.detail,
         on: e.entity_id || e.entity,
       })),
+      leads: await aiLeadFacts(c, today),
+      added: await aiAddedFacts(c, today),
     };
+  }
+  } catch {
+    return c.json(
+      { error: 'ai_unavailable', message: 'The assistant data could not be read just now. Send the question again.' },
+      503,
+    );
   }
 
   // Any OpenAI-compatible endpoint works; the default is OpenAI itself, so no
   // third-party host is baked into the deployment.
-  const base = String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const primary = String(c.env.AI_MODEL || 'openai/gpt-oss-120b');
-  const fallback = String(c.env.AI_FALLBACK_MODEL || (c.env as any).AI_MODEL1 || 'openai/gpt-oss-20b');
+  const base = savedAi && !envKey ? savedAi.base : String(c.env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+  const primary = savedAi && !envKey
+    ? String(savedAi.row.model || savedAi.model)
+    : String(c.env.AI_MODEL || 'openai/gpt-oss-120b');
+  const fallback = savedAi && !envKey ? primary : String(c.env.AI_FALLBACK_MODEL || (c.env as any).AI_MODEL1 || 'openai/gpt-oss-20b');
   /**
    * The model a greeting goes to.
    *
@@ -288,7 +596,7 @@ app.post('/api/ai/chat', async (c) => {
    * a deployment on a provider that does not know it simply fails over to the
    * primary below instead of being stuck with this one.
    */
-  const instant = String((c.env as any).AI_MODEL_FAST || 'openai/gpt-oss-20b');
+  const instant = savedAi && !envKey ? primary : String((c.env as any).AI_MODEL_FAST || 'openai/gpt-oss-20b');
 
   /**
    * The system prompt, short and long.
@@ -319,6 +627,16 @@ app.post('/api/ai/chat', async (c) => {
     'Orders (search, filters, New order, Import Excel, the order drawer with all stages); Customers (master ' +
     'with GSTIN); Dispatch (batches, lorry, invoice); Planning (working days, capacity, holidays, ' +
     'overrides); Reports (A4 registers, per-order sheet and PDF); Activity (the audit trail: who changed ' +
+'SALES & CRM: the data carries an enquiry (leads) book - whole-book totals (total, open, won, lost, win rate, ' +
+    'overdue follow-ups, due today, no date, high priority open, this month, open pipeline, won value, open by stage) ' +
+    'and, when the question is about enquiries, compact enquiry rows (LD number, company, stage, priority, size, steel, ' +
+    'value, next call, owner, city, structure). The totals ride along on every question, so answer from them even when ' +
+    'no rows are shown. An enquiry row never carries a phone number or an email - never invent one. If the data line says ' +
+    'enquiries: not visible to this account, tell the person plainly in one line and do not guess the numbers. ' +
+    'A won enquiry became an order; lose rate comes only from decided deals (won + lost). ' +
+    'Addition: the data also carries an "added today" line and, when the question is about who added, fortnight rows ' +
+    'of creations per person per day (orders, enquiries, customers, dispatches). Answer who-added questions from that line ' +
+    'only; never name a person who is not in it, and if it says (this account only), say so. ' +
     'what and when, searchable by person, day and phrase); Users & roles (accounts, roles, departments, ' +
     'access requests); Settings (mail, AI, the access matrix by department). ' +
     'HOW WORK FLOWS: Sales handover (sal) -> Design (des) -> Drawing approval (apr) -> Materials (mat) -> ' +
@@ -342,6 +660,10 @@ app.post('/api/ai/chat', async (c) => {
     'or {"actions":[{...},{...}]} when it genuinely takes more than one step. ' +
     'ACTIONS: open->{order_id}; goto->{page} (dashboard|orders|customers|dispatch|reports|users|settings|activity|planning|mail); ' +
     'create_order->{customer,project,structure_type,kwp,mt,po_date,conf_date,due_date,priority,sales_owner,remarks,design_ready,designers:[sub]}; ' +
+    'import_orders->{orders:[create_order objects], incomplete_ok?} creates many orders in one go (max 20) when the user pastes a list; each is checked like create_order and failures come back per item. ' +
+    'clear_photo->{sub?,email?,name?} removes a profile picture (the caller own when nobody is named). ' +
+    'delete_enquiry->{id,confirm?} deletes an enquiry. ' +
+    'DESTRUCTIVE acts - delete_order, delete_user, delete_enquiry - need confirm:true. Without it the server does not run them and returns needs_confirm with a preview: tell the user the preview in plain words, ask if you should go ahead, and resend with confirm:true only after they say yes. Never send confirm:true on your own. ' +
     'update_order->{id plus the fields to change}; delete_order->{id}; ' +
     'set_stage->{id,stage,date} (date null reopens the stage); assign_stage->{id,stage,subs:[sub]}; ' +
     'request_stage->{id,stage,subs:[sub],kind:"assign"|"transfer"}; ' +
@@ -349,6 +671,19 @@ app.post('/api/ai/chat', async (c) => {
     'create_dispatch->{order_id,batch,qty,pdate,adate,vehicle,transporter,invoice,eway,lr,qc_ref,remarks}; ' +
     'create_user->{email,password,name,role,dept,phone}; update_user->{sub plus role/dept/active/phone/password}; delete_user->{sub}; ' +
     'add_note->{order_id,body,verdict:"pass"|"fail"|"review"}. ' +
+    'create_enquiry->{prospect,phone,city,kwp,mt,structure_type,source,priority,enquiry_on,follow_up_on,note,contact}; ' +
+    'update_enquiry->{ref (the LD number or the company) plus the fields to change}; ' +
+    'follow_up_enquiry->{ref,note,next_on}; ' +
+    'move_enquiry->{ref,to (new|contacted|quoted|negotiating|won|lost|closed),reason when lost,next_on}. ' +
+    'ADDING AN ENQUIRY: an enquiry needs a company or customer name (prospect) and a phone number. If either is missing, ' +
+    'ask ONE short question naming everything missing at once and stop - do NOT send create_enquiry yet. If the person says ' +
+    'there is no phone, send create_enquiry with no_phone:true. When the phone is given, strip it to ten digits (91/0 prefix ' +
+    'removed) before sending, and pass city/kwp/mt/priority/structure_type/source in the same step. ' +
+    'An update_enquiry changes what is already typed, so the person confirms it once before it runs - the client asks. ' +
+    'ADDING AN ORDER: an order needs a customer, a structure type, a size (kWp or MT) and a due date. If any is missing, ' +
+    'ask ONE short question naming all the missing things at once and stop: do NOT send create_order yet. If the person ' +
+    'says to add it anyway, send create_order with incomplete_ok:true. Turn a due date given in words (kal, parso, tomorrow, ' +
+    'next Friday) into a real YYYY-MM-DD date from today in the data. ' +
     'STAGES: sal=sales handover, des=design, apr=drawing approval, mat=materials, ps=production start, ' +
     'pf=production done, qc=QC, dsp=dispatch ready, disp=dispatch log. ' +
     'Every date is YYYY-MM-DD. People are in the "people" list with their sub and the stages they may ' +
@@ -428,7 +763,7 @@ app.post('/api/ai/chat', async (c) => {
       if (res.status === 401 || res.status === 403) {
         return c.json({
           error: 'ai_key_rejected',
-          message: 'The assistant provider refused the key on the Worker. Check OPENAI_API_KEY (and AI_BASE_URL if you use another provider).',
+          message: 'The assistant provider refused the key. Check the key saved in Settings, Connections, Plugins (or OPENAI_API_KEY and AI_BASE_URL on the Worker).',
         }, 502);
       }
       // The provider's own words name its account and its limits. They belong in the
@@ -518,7 +853,7 @@ app.post('/api/ai/act', async (c) => {
 
   if (!act) return c.json({ error: 'bad_request', message: 'No action specified' }, 400);
 
-  const run = async (): Promise<{ ok: boolean; id?: string; snapshot?: any }> => {
+  const run = async (): Promise<any> => {
     const openWorkflowOrder = async (id: string) => {
       const state = await workflowOrderForAction(c, id);
       if (!state.order) return null;
@@ -528,25 +863,81 @@ app.post('/api/ai/act', async (c) => {
       return state.order;
     };
     switch (act) {
+      case 'delete_enquiry': {
+        const id = str(p.id, 40);
+        if (!id) throw new Error('Enquiry id required');
+        const lead: any = await getLead(c.env.DB, id).catch(() => null);
+        if (!lead) return { ok: false, id };
+        if (p.confirm !== true) return { ok: false, needs_confirm: true, id, preview: `Delete enquiry ${id} (${String(lead.name || 'no name').slice(0, 60)}${lead.phone ? ', ' + String(lead.phone).slice(0, 20) : ''})? This cannot be undone.` };
+        const r = await viaRoute(c, 'DELETE', `/api/leads/${id}`, undefined);
+        if (!r.res.ok) throw new Error(r.message || `The enquiries route refused it (${r.res.status}). Nothing was deleted.`);
+        return { ok: true, id };
+      }
+      case 'create_enquiry':
+      case 'update_enquiry':
+      case 'follow_up_enquiry':
+      case 'move_enquiry': {
+        return await aiEnquiryAct(c, act, p);
+      }
       case 'create_order': {
         if (!caps.order) throw new Error('You cannot create orders');
-        const id = str(p.id, 40) || (await nextId(c.env.DB, fyPrefix(), 'orders'));
-        const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(id).first();
-        if (exists) return { ok: false, id };
-        await saveOrder(c.env.DB, id, { ...p, status: str(p.status) || 'open' }, me.sub, true);
-        // Designers named at intake are put on the Design step, exactly like the
-        // form's chips - a name or a sub, resolved to the account.
-        const named = Array.isArray(p.designers)
-          ? p.designers
-          : (typeof p.designers === 'string' ? String(p.designers).split(/[,;]/) : []);
-        const seeded: StageAssignee[] = [];
-        for (const ref of [...new Set(named.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 8) as string[]) {
-          const target = await resolveUserRef(c.env.DB, ref);
-          if (isEligibleStageAssignee(target, 'des')) seeded.push({ sub: target!.sub, name: target!.name || target!.email || null });
+        if (p.incomplete_ok !== true) {
+          const missing = aiOrderMissing(p);
+          if (missing.length) {
+            throw new Error('An order needs ' + missing.join(', ') + '. Nothing was added. What it has so far: ' + [
+              p.customer ? `customer "${String(p.customer).slice(0, 40)}"` : 'no customer',
+              p.structure_type ? `structure "${String(p.structure_type).slice(0, 40)}"` : 'no structure type',
+              (Number(p.kwp) > 0 || Number(p.mt) > 0) ? `size ${p.kwp || ''}${p.kwp && p.mt ? '/' : ''}${p.mt || ''}` : 'no size',
+              p.due_date && validDate(p.due_date) ? `due ${String(p.due_date).slice(0, 10)}` : 'no due date',
+            ].join(', ') + '.');
+          }
         }
-        if (seeded.length) await assignStage(c.env.DB, id, 'des', seeded, me.sub);
-        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'create', desc || `AI created order ${id}`);
-        return { ok: true, id };
+        const orderFields = Object.fromEntries(AI_ORDER_FIELDS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
+        const payload: any = { ...orderFields };
+        if (!payload.id) {
+          payload.id = await nextId(c.env.DB, fyPrefix(), 'orders');
+        } else {
+          const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(payload.id).first();
+          if (exists) throw new Error(`Order ${payload.id} already exists. Nothing was added.`);
+        }
+        if (Array.isArray(payload.designers)) {
+          payload.designers = payload.designers.slice(0, 8);
+        }
+        const r = await viaRoute(c, 'POST', '/api/orders', payload);
+        if (!r.res.ok) throw new Error(r.message || `The Orders route refused it (${r.res.status}). Nothing was added.`);
+        return { ok: true, id: String((r.body && (r.body.id || (r.body.order && r.body.order.id))) || payload.id || '') || undefined };
+      }
+      case 'import_orders': {
+        if (!caps.order) throw new Error('You cannot create orders');
+        const items = Array.isArray(p.orders) ? p.orders.slice(0, 20) : [];
+        if (!items.length) throw new Error('No orders to import. Send the list as orders:[...].');
+        const created: string[] = [];
+        const failed: any[] = [];
+        for (let i = 0; i < items.length; i += 1) {
+          const one: any = items[i] && typeof items[i] === 'object' ? items[i] : {};
+          const who = String(one.customer || '').slice(0, 40) || undefined;
+          try {
+            if (p.incomplete_ok !== true) {
+              const missing = aiOrderMissing(one);
+              if (missing.length) { failed.push({ at: i + 1, customer: who, error: 'Needs ' + missing.join(', ') }); continue; }
+            }
+            const fields = Object.fromEntries(AI_ORDER_FIELDS.filter((k) => one[k] !== undefined).map((k) => [k, one[k]]));
+            const payload: any = { ...fields };
+            if (!payload.id) {
+              payload.id = await nextId(c.env.DB, fyPrefix(), 'orders');
+            } else {
+              const exists = await c.env.DB.prepare('SELECT 1 AS x FROM orders WHERE id = ?').bind(payload.id).first();
+              if (exists) { failed.push({ at: i + 1, customer: who, error: `Order ${payload.id} already exists` }); continue; }
+            }
+            if (Array.isArray(payload.designers)) payload.designers = payload.designers.slice(0, 8);
+            const r = await viaRoute(c, 'POST', '/api/orders', payload);
+            if (!r.res.ok) { failed.push({ at: i + 1, customer: who, error: r.message || `The Orders route refused it (${r.res.status})` }); continue; }
+            created.push(String((r.body && (r.body.id || (r.body.order && r.body.order.id))) || payload.id));
+          } catch (e: any) {
+            failed.push({ at: i + 1, customer: who, error: e?.message || 'Could not add' });
+          }
+        }
+        return { ok: true, created, failed, count: created.length };
       }
       case 'update_order': {
         if (!caps.order) throw new Error('You cannot update orders');
@@ -694,8 +1085,9 @@ app.post('/api/ai/act', async (c) => {
         if (!caps.delete) throw new Error('You cannot delete orders');
         const id = str(p.id, 40) || str(p.order_id, 40);
         if (!id) throw new Error('Order id required');
-        const order = await c.env.DB.prepare('SELECT id FROM orders WHERE id = ?').bind(id).first();
+        const order = await c.env.DB.prepare('SELECT id, customer, due_date FROM orders WHERE id = ?').bind(id).first<{ id: string; customer: string | null; due_date: string | null }>();
         if (!order) return { ok: false, id };
+        if (p.confirm !== true) return { ok: false, needs_confirm: true, id, preview: `Delete order ${id} (${order.customer || 'no customer named'}${order.due_date ? ', due ' + order.due_date : ''})? This cannot be undone.` };
         await deleteOrder(c.env.DB, id);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'order', id, 'delete', desc || `AI deleted order ${id}`);
         return { ok: true, id };
@@ -750,6 +1142,7 @@ app.post('/api/ai/act', async (c) => {
             .first<{ n: number }>();
           if ((owners?.n || 0) <= 1) throw new Error('There must always be one active Owner account');
         }
+        if (p.confirm !== true) return { ok: false, needs_confirm: true, id: sub, preview: `Remove the account of ${target.name || target.email} (${target.email})? This cannot be undone.` };
         await deleteUserAccount(c.env.DB, sub);
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'delete', desc || `AI removed an account`);
         return { ok: true, id: sub };
@@ -791,6 +1184,23 @@ app.post('/api/ai/act', async (c) => {
         await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', user.sub, 'create', desc || `AI created user ${email}`);
         return { ok: true, id: user.sub };
       }
+      case 'clear_photo': {
+        const ref = p.sub || p.email || p.name || p.id;
+        let sub = me.sub;
+        let targetName = me.name || me.email || 'Someone';
+        if (ref) {
+          const target = await resolveUserRef(c.env.DB, ref);
+          if (!target) throw new Error('User not found');
+          if (target.sub !== me.sub && !caps.users) throw new Error('You cannot change other people profiles');
+          sub = target.sub;
+          targetName = target.name || target.email || 'Someone';
+        }
+        await setPhoto(c.env.DB, sub, null);
+        await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'user', sub, 'photo', sub === me.sub
+          ? `${targetName} removed their profile photo`
+          : `${targetName} had their profile photo removed`);
+        return { ok: true, id: sub, was: sub === me.sub ? 'your' : 'their' };
+      }
       case 'update_user': {
         if (!caps.users) throw new Error('You cannot update users');
         const target = await resolveUserRef(c.env.DB, p.sub || p.email || p.name || p.id);
@@ -826,7 +1236,7 @@ app.post('/api/ai/act', async (c) => {
     }
   };
 
-  let result: { ok: boolean; id?: string };
+  let result: any;
   try {
     result = await run();
   } catch (err) {
@@ -843,7 +1253,13 @@ app.post('/api/ai/act', async (c) => {
   }
 
   await logEvent(c.env.DB, { sub: me.sub, name: me.name }, 'ai', null, 'act', `${act} ${desc ? '- ' + desc : ''}`);
-  return c.json({ ok: true, ...(result.id ? { id: result.id } : {}), ...await receipt(c) });
+  return c.json({
+    ok: result.ok !== false,
+    ...(result.id ? { id: result.id } : {}),
+    ...await receipt(c),
+    ...((result as any).needs_confirm ? { needs_confirm: true, preview: (result as any).preview || '' } : {}),
+    ...(((result as any).created) ? { created: (result as any).created, failed: (result as any).failed, count: (result as any).count } : {}),
+  });
 });
 }
 

@@ -42,6 +42,12 @@ ok((ctx('assign to Person5', 20000).match(/\[8f14e45f/g) || []).length === 2, 'a
 const twins = { ...facts, people: [...people, { ...people[3], sub: 'second-id' }] };
 ok(/Person3 Kale \[second-id\]/.test(chatContext(twins, 'assign to Person3', 7000)), 'two people of one name are told apart by id');
 
+const lf = { total: 2, open: 2, won: 0, lost: 0, winRate: null, stages: [{ label: 'New', n: 2 }], overdue: 1, dueToday: 0, noDate: 0, hot: 1, newThisMonth: 2, wonThisMonth: 0, lostThisMonth: 0, pipeline: { value: 12500000, mt: 20, kwp: 500 }, wonValue: 0, rows: [{ no: 'LD-1', prospect: 'Sunrise EPC', stage: 'New', open: true, priority: 'High', kwp: 500, mt: 20, value: 12500000, next: '2020-01-01', overdue: true }] };
+ok(/enquiries: not visible to this account/.test(chatContext({ ...facts, leads: null }, 'how many enquiries', 7000)), 'an account without Sales access is told so, not left to guess');
+ok(!/enquiries/.test(chatContext(facts, 'how many enquiries', 7000)), 'and a caller that sends no enquiry data adds no enquiry text');
+ok(/open pipeline=Rs 1\.25 Cr \(20 MT, 500 kWp\)/.test(chatContext({ ...facts, leads: lf }, 'pipeline', 7000)), 'the pipeline is stated in lakh and crore, in plain letters');
+ok(/Person3 Kale \[second-id\]/.test(chatContext(twins, 'assign to Person3', 7000)), 'two people of one name are told apart by id');
+
 // ---- the route, with a provider that enforces the limit
 let sent = []; let force = [];
 const provider = createServer((req, res) => { let b = ''; req.on('data', (x) => b += x); req.on('end', () => {
@@ -82,6 +88,73 @@ try {
   ok(r.status === 502 && !/org_|413|500|\{/.test(r.body.message), 'the provider\'s raw error never reaches the chat box', r.body.message);
   force = [{ status: 200, text: '' }]; r = await chat('kitne orders late hai');
   ok(r.status === 502 && /Ask once more/.test(r.body.message), 'an empty answer is not shown as silence');
+
+  // ---- enquiries: the assistant is told about them, counted the way the Sales page counts them
+  const lead = async (b) => (await fetch(base + '/api/leads', { method: 'POST', headers, body: JSON.stringify(b) })).json();
+  await lead({ prospect: 'Sunrise EPC Pvt Ltd', phone: '9820011111', kwp: 500, mt: 20, priority: 'High', structure_type: 'Ground mount', follow_up_on: '2020-01-01' });
+  await lead({ prospect: 'Meera Dealers', phone: '9820022222', kwp: 50, follow_up_on: '2099-01-01' });
+  await lead({ prospect: 'Quiet Co' });
+  const told = async (q) => { await chat(q); return sent[0].messages.map((m) => m.content).join('\n'); };
+  let seen = await told('how many enquiries are there?');
+  ok(/enquiries \(whole book\): total=3, open=3, won=0, lost=0/.test(seen), 'the assistant is told how many enquiries there are', (seen.match(/enquiries \(whole book\): total[^\n]*/) || ['none'])[0]);
+  ok(/follow-ups overdue=1/.test(seen) && /no date=1/.test(seen) && /high priority open=1/.test(seen), 'with the overdue, the undated and the high-priority ones counted', (seen.match(/enquiries \(whole book\): total[^\n]*/) || ['none'])[0]);
+  ok(/\nenquiries \(3 of 3\)/.test(seen), 'and the rows, because the question is about them');
+  seen = await told('sunrise ka enquiry kya hai');
+  ok(/\nenquiries \(\d+ of 3\)[^\n]*\n[^\n]*Sunrise EPC/.test(seen), 'an enquiry asked for by its company comes first');
+  ok(!/9820011111|9820022222/.test(seen), 'no phone number is handed to the model');
+  seen = await told('kitne orders late hai');
+  ok(/enquiries \(whole book\): total=3/.test(seen) && !/\nenquiries \(\d+ of/.test(seen), 'the totals ride along on any question, the rows only when asked');
+
+  // ---- the assistant does Sales work through the same routes the Sales page uses
+  const act = async (a, params) => { const r = await fetch(base + '/api/ai/act', { method: 'POST', headers, body: JSON.stringify({ act: a, desc: a, params }) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const said = (r) => String(r.body.message || r.body.error || '');   // the act route answers an error in `error`
+  const rowsNow = async () => { const j = await (await fetch(base + '/api/leads', { headers })).json(); return j.leads || j.rows || []; };
+  let a1 = await act('create_enquiry', { prospect: 'Shree Solar EPC' });
+  ok(a1.status >= 400 && /phone/.test(said(a1)), 'an enquiry with no phone is refused, and the answer says what is missing', said(a1));
+  a1 = await act('create_enquiry', { phone: '9820044444' });
+  ok(a1.status >= 400 && /company or customer name/.test(said(a1)), 'and so is one with no name', said(a1));
+  a1 = await act('create_enquiry', { prospect: 'Shree Solar EPC', no_phone: true, city: 'Pune' });
+  ok(a1.status === 200 && a1.body.ok, 'someone who says there is no phone can add it without one', JSON.stringify(a1.body));
+  a1 = await act('create_enquiry', { prospect: 'Shree Solar Dealers', phone: '+91 98200 44444', city: 'Pune', kwp: 250, structure_type: 'Ground mount' });
+  ok(a1.status === 200 && /^LD-/.test(String(a1.body.id)), 'with a phone it is added through the Sales route', JSON.stringify(a1.body));
+  let row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(row && String(row.phone) === '9820044444' && Number(row.kwp) === 250, 'and the phone is stored as ten digits', JSON.stringify(row || {}).slice(0, 200));
+  a1 = await act('follow_up_enquiry', { ref: 'Shree Solar Dealers', note: 'Called, wants a quote', next_on: '2099-01-05' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && String(row.follow_up_on).slice(0, 10) === '2099-01-05', 'a call is logged with the next call date', JSON.stringify(a1.body));
+  a1 = await act('update_enquiry', { ref: row.no, priority: 'High' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && /high/i.test(String(row.priority)), 'a field is changed by its LD number', JSON.stringify(a1.body));
+  a1 = await act('move_enquiry', { ref: 'Shree Solar Dealers', to: 'contacted' });
+  row = (await rowsNow()).find((x) => x.prospect === 'Shree Solar Dealers');
+  ok(a1.status === 200 && row.stage === 'contacted', 'it moves to the next stage', JSON.stringify(a1.body));
+  a1 = await act('move_enquiry', { ref: 'Shree Solar Dealers', to: 'lost' });
+  ok(a1.status >= 400, 'a lost enquiry without a reason is refused by the same rule the screen has', said(a1));
+  a1 = await act('follow_up_enquiry', { ref: 'Shree Solar', note: 'x' });
+  ok(a1.status >= 400 && /More than one enquiry/.test(said(a1)), 'two enquiries with the same name is a question, not a guess', said(a1));
+  a1 = await act('move_enquiry', { ref: 'Nobody Ltd', to: 'contacted' });
+  ok(a1.status >= 400 && /No enquiry matches/.test(said(a1)), 'an unknown company is said to be unknown', said(a1));
+  seen = await told('aaj kisne kitne enquiry add kiye');
+  ok(/added today: [^\n]*enquiries 5 \(/.test(seen), 'who added how many enquiries today is in what the assistant sees', (seen.match(/added today[^\n]*/) || ['none'])[0]);
+  ok(/\nadded \(\d+ of \d+\)/.test(seen), 'with the fortnight as a list when the question is about who added');
+
+  // ---- the assistant enters an order through the Orders route, and asks for what is missing
+  const orderIds = async () => (((await (await fetch(base + '/api/bootstrap', { headers })).json()).orders) || []).map((x) => x.id);
+  let o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd' });
+  ok(o1.status >= 400 && /structure type/.test(said(o1)) && /size/.test(said(o1)) && /due date/.test(said(o1)), 'an order with only a customer is refused, and the answer lists everything missing at once', said(o1));
+  o1 = await act('create_order', { structure_type: 'Ground mount', kwp: 500, due_date: '2099-03-01' });
+  ok(o1.status >= 400 && /the customer/.test(said(o1)), 'and so is one with no customer', said(o1));
+  o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd', project: 'Solapur park', structure_type: 'Ground mount', kwp: 500, mt: 20, due_date: 'tomorrow' });
+  ok(o1.status >= 400 && /due date/.test(said(o1)), 'a due date that is not a date is not accepted', said(o1));
+  o1 = await act('create_order', { customer: 'Test Structures Pvt Ltd', project: 'Solapur park', structure_type: 'Ground mount', kwp: 500, mt: 20, due_date: '2099-03-01' });
+  const idOx = o1.body.id;
+  ok(o1.status === 200 && o1.body.ok && idOx && (await orderIds()).includes(idOx), 'with everything it is entered through the Orders route', JSON.stringify(o1.body));
+  o1 = await act('create_order', { customer: 'Quick Co', incomplete_ok: true });
+  ok(o1.status === 200 && o1.body.ok, 'someone who says add it anyway can enter it with what there is', JSON.stringify(o1.body));
+  o1 = await act('create_order', { id: idOx, customer: 'Test Structures Pvt Ltd', structure_type: 'RCC', mt: 4, due_date: '2099-03-01' });
+  ok(o1.status >= 400 && /already exists/.test(said(o1)), 'an order number that is taken is refused', said(o1));
+  o1 = await act('create_order', { customer: 'Ghost Co', structure_type: 'RCC', mt: 4, due_date: '2099-03-01', design_ready: 'yes' });
+  ok(o1.status >= 400 && /designer/i.test(said(o1)), 'the Orders route own rule applies: design marked done needs a designer named', said(o1));
 } catch (e) { console.error('  FAIL', e.stack || e); bad++; }
 console.log(bad ? `\n${bad} failed` : '\nall checks passed');
 cleanup(); process.exit(bad ? 1 : 0);

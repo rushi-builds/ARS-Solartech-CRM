@@ -167,6 +167,9 @@ export const BACKUP_TABLES = [
   'bom_configs', 'bom_config_lines', 'order_bom',
   // What each lorry carried. A dispatch restores as a number without this.
   'dispatch_lines',
+  // Plugin keys saved from Settings: without it a restore loses every
+  // connection the office set up, and the assistant with them.
+  'ai_keys',
   // Money received, and the terms it was promised on.
   'payments',
   // The quotations and the paper they became.

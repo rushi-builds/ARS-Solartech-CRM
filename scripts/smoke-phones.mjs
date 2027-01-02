@@ -209,7 +209,7 @@ console.log('the phone measures itself in what is on the glass, not what could b
     'a tall dialog is capped by dvh, so the browser bars do not eat its buttons');
   ok(/\.modal \{ width: 100%; padding: 18px 16px; border-radius: 18px; max-height: 92vh; max-height: 92dvh; \}/.test(css),
     'and the phone sheet is too');
-  ok(/\.ai-panel \{[^}]*height: min\(520px, calc\(100dvh - 130px\)\)/.test(css),
+  ok(/\.ai-panel \{[^}]*height: min\(580px, calc\(100dvh - 120px\)\)/.test(css),
     'the assistant panel fits the visible screen');
   ok(/\.gate \{[^}]*min-height: 100dvh/.test(css), 'and the sign-in card fills it');
   ok(!/width: min\(420px, 100vw\)/.test(css) && !/\.doc-drawer \{ width: 100vw; \}/.test(css),

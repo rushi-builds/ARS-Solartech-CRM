@@ -23,6 +23,28 @@ export type ChatFacts = {
   escalations: any[];
   activity: { day: string; time: string; who: string; action: string; what?: string | null; on?: string | null }[];
   fullTrail: boolean;
+  /** The Sales & CRM book. `null`: this account may not see it (the assistant says so instead of guessing);
+   * `undefined`: the caller did not provide it. */
+  leads?: LeadFacts | null;
+  /** What each person created, per day, for the last two weeks (from the event log). `own` = this person's actions only. */
+  added?: AddedFacts;
+};
+
+/** Whole-book enquiry numbers, worked out by the same helpers the Sales page uses, plus compact rows. */
+export type LeadFacts = {
+  total: number; open: number; won: number; lost: number; winRate: number | null;
+  stages: { label: string; n: number }[];
+  overdue: number; dueToday: number; noDate: number; hot: number;
+  newThisMonth: number; wonThisMonth: number; lostThisMonth: number;
+  pipeline: { value: number; mt: number; kwp: number };
+  wonValue: number;
+  rows: { no: string; prospect: string; stage: string; open: boolean; priority?: string | null; kwp?: number | null; mt?: number | null;
+    value?: number | null; next?: string | null; overdue?: boolean; owner?: string | null; city?: string | null; structure?: string | null }[];
+};
+
+export type AddedFacts = {
+  own: boolean;
+  rows: { day: string; who: string; orders: number; enquiries: number; customers: number; dispatches: number }[];
 };
 
 /** Close enough, and on the high side: Devanagari costs about a token a letter. */
@@ -37,9 +59,14 @@ const ASKS = {
   people: /assign|request|\bdedo\b|\bde\s?do\b|\bteam\b|people|person|member|designer|account|\buser|\bkaun\b|\bkon\b|\bwho\b|\bkise\b|department|किसे|कौन|कोण|टीम/i,
   workload: /workload|\bload\b|busy|\bfree\b|khali|kitna\s+kaam|kiti\s+kaam|काम/i,
   escalations: /escalat|\blate\b|delay|overdue|stuck|atka|\bder\b|deri|ushir|उशीर|देर|लेट|अटक/i,
+  leads: /enquir|inquir|\blead|prospect|pipeline|\bcrm\b|\bsales\b|quotat|follow.?up|\bcalls?\b|\bhot\b|\bwon\b|\blost\b|conversion|win\s?rate|chaukashi|puchtach|\u092a\u0942\u091b\u0924\u093e\u091b|\u091a\u094c\u0915\u0936\u0940|\u0932\u0940\u0921/i,
+  added: /\bwho\b|kisne|kaun|\badded?\b|\bcreated?\b|\bentered\b|banaye|banaya|daale|daala|jode|joda|kitne\b|how many|kitna|\bcount\b/i,
 };
 
 const flat = (v: unknown, n = 60) => String(v ?? '').replace(/[\s|]+/g, ' ').trim().slice(0, n);
+
+/** Rupees the way the office says them, in plain letters: the model reads Rs, not a symbol it may mangle. */
+const rs = (n: number) => (n >= 1e7 ? `Rs ${(n / 1e7).toFixed(2)} Cr` : n >= 1e5 ? `Rs ${(n / 1e5).toFixed(2)} L` : `Rs ${Math.round(n)}`);
 
 export function chatContext(f: ChatFacts, question: string, maxChars: number): string {
   const q = question.toLowerCase();
@@ -91,12 +118,49 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
   const acts = [...f.activity].sort((a, b) => Number(named(b.who) || named(b.on)) - Number(named(a.who) || named(a.on)))
     .map((a) => `${a.day} ${a.time} | ${flat(a.who, 30)} | ${a.action} | ${flat(a.what, 90)} | ${flat(a.on, 24)}`);
 
+  // ---- enquiries: the whole book counted, and the rows the question is about
+  const L = f.leads || null;
+  const leadRows = L ? L.rows.map((r, i) => {
+    let score = r.open ? 5 : 0;
+    if (idAsked(String(r.no))) score += 1000;
+    if (named(r.prospect)) score += 300;
+    if (r.open && r.overdue) score += 40;
+    if (r.open && /^(high|hot)$/i.test(String(r.priority || ''))) score += 10;   // High; old rows say Hot
+    return { r, i, score };
+  }).sort((a, b) => b.score - a.score || String(a.r.next || '9').localeCompare(String(b.r.next || '9')) || a.i - b.i) : [];
+  const leadLines = leadRows.map(({ r }) => [
+    r.no, flat(r.prospect, 40), r.stage, r.priority || '-', r.kwp ? `${r.kwp} kWp` : '-', r.mt ? `${r.mt} MT` : '-',
+    r.value ? rs(r.value) : '-', r.next ? `${r.next}${r.overdue ? ' (overdue)' : ''}` : (r.open ? 'no date' : '-'),
+    flat(r.owner, 24) || '-', flat(r.city, 24) || '-', flat(r.structure, 20) || '-',
+  ].join(' | '));
+  const leadNamed = leadRows.length > 0 && leadRows[0].score >= 300;
+  const enquiryTotals = f.leads === null
+    ? 'enquiries: not visible to this account (Sales & CRM needs its own access) - say so, do not guess'
+    : L ? `enquiries (whole book): total=${L.total}, open=${L.open}, won=${L.won}, lost=${L.lost}${L.winRate === null ? '' : `, win rate=${L.winRate}%`}; follow-ups overdue=${L.overdue}, due today=${L.dueToday}, no date=${L.noDate}; high priority open=${L.hot}; new this month=${L.newThisMonth}, won this month=${L.wonThisMonth}, lost this month=${L.lostThisMonth}; open pipeline=${rs(L.pipeline.value)} (${L.pipeline.mt} MT, ${L.pipeline.kwp} kWp); won value=${rs(L.wonValue)}; open by stage: ${L.stages.map((x) => `${x.label} ${x.n}`).join(', ') || 'none'}`
+    : '';
+
+  // ---- who created what: today in one line, the fortnight as a list
+  const addedRows = (f.added && f.added.rows) || [];
+  const dayCounts = (day: string) => {
+    const mine = addedRows.filter((r) => r.day === day);
+    const part = (key: 'orders' | 'enquiries' | 'customers' | 'dispatches') => {
+      const n = mine.reduce((t, r) => t + r[key], 0);
+      const who = mine.filter((r) => r[key] > 0).map((r) => `${flat(r.who, 24)} ${r[key]}`).join(', ');
+      return `${key} ${n}${who ? ` (${who})` : ''}`;
+    };
+    return (['orders', 'enquiries', 'customers', 'dispatches'] as const).map((k) => part(k)).join('; ');
+  };
+  const addedToday = f.added ? `added today${f.added.own ? ' (this account only)' : ''}: ${dayCounts(f.today)}` : '';
+  const addedLines = addedRows.map((r) => [r.day, flat(r.who, 24), r.orders, r.enquiries, r.customers, r.dispatches].join(' | '));
+
   let out = [
     `NOW: ${f.day}, ${f.today}, ${f.clock} IST`,
     `signedInAs: ${flat(f.me.name)} | ${f.me.role || ''} | ${(f.me.depts || []).join(', ')} | can: ${(f.me.can || []).join(',').slice(0, 500)}`,
     `canSeeActivity: ${f.fullTrail}`,
     `totals (whole book): ${Object.entries(f.kpis || {}).map(([k, v]) => `${k}=${v}`).join(', ')}`,
     `open orders by stage (whole book): ${[...stages].map(([k, v]) => `${k} ${v.n}${v.late ? ` (${v.late} late)` : ''}`).join(', ') || 'none'}`,
+    ...(enquiryTotals ? [enquiryTotals] : []),
+    ...(addedToday ? [addedToday] : []),
   ].join('\n').slice(0, Math.max(600, maxChars));
 
   type Part = { key: string; head: string; lines: string[]; share: number };
@@ -107,6 +171,8 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
     { key: 'people', head: 'name | department | stages they may work', lines: people, share: 0.4, on: wants('people') || personAsked },
     { key: 'workload', head: 'name | open | late | done', lines: load, share: 0.3, on: wants('workload') || personAsked },
     { key: 'escalations', head: 'order | customer | stage | with | overdue | level', lines: esc, share: 0.3, on: wants('escalations') },
+    { key: 'added', head: 'day | person | orders | enquiries | customers | dispatches (each person\'s own creations)', lines: addedLines, share: 0.4, on: wants('added') },
+    { key: 'enquiries', head: 'no | company | stage | priority | size | steel | value | next call | owner | city | structure', lines: leadLines, share: 0.5, on: wants('leads') || leadNamed },
   ];
   const exact = ranked[0] && ranked[0].score >= 300;
   const asked = rest.filter((p) => p.on);
@@ -133,10 +199,15 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
  */
 const AI_ACTS = new Set([
   'open', 'goto',
-  'create_order', 'update_order', 'delete_order',
+  'create_order', 'update_order', 'delete_order', 'import_orders',
+  'clear_photo', 'delete_enquiry',
   'set_stage', 'assign_stage', 'request_stage',
   'create_customer', 'update_customer',
   'create_dispatch',
+  'create_enquiry',
+  'update_enquiry',
+  'follow_up_enquiry',
+  'move_enquiry',
   'create_user', 'update_user', 'delete_user',
   'add_note',
 ]);

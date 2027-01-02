@@ -5192,7 +5192,71 @@ const ACTIONS = {
     }
   },
   // ------------------------------------------------------------- connections
-  'conn-reload': () => { S.conn = null; loadConnections(true); },
+  'conn-reload': () => { S.conn = null; S.plugins = null; loadConnections(true); },
+  'plug-save': async (el) => {
+    const cardEl = el.closest('[data-plug]');
+    if (!cardEl) return;
+    const slug = cardEl.dataset.plug;
+    const val = (sel) => { const i = cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    const label = val('[data-plug-field="label"]');
+    const model = val('[data-plug-field="model"]');
+    // Painted first, reconciled when the server answers: a card that waits
+    // on the round trip reads as broken (the conn-toggle rule).
+    const before = S.plugins;
+    const optimistic = { slug, label, model, connected: true, last4: key.slice(-4), at: '' };
+    S.plugins = { ...(S.plugins || {}), keys: [...((S.plugins && S.plugins.keys) || []).filter((k) => k.slug !== slug), optimistic] };
+    render();
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label, model });
+      render();
+      toast('Connection saved');
+    } catch (e) {
+      S.plugins = before;
+      render();
+      toast(e.message);
+    }
+  },
+  'plug-remove': async (el) => {
+    const slug = el.dataset.slug;
+    const before = S.plugins;
+    S.plugins = { ...(S.plugins || {}), keys: ((S.plugins && S.plugins.keys) || []).filter((k) => k.slug !== slug) };
+    render();
+    try {
+      S.plugins = await api(`/api/ai/keys/${encodeURIComponent(slug)}`, 'DELETE');
+      render();
+      toast('Connection removed');
+    } catch (e) {
+      S.plugins = before;
+      render();
+      toast(e.message);
+    }
+  },
+  'plug-pick': (el) => { S.plugPick = el.dataset.slug; render(); },
+  'plug-connect': async (el) => {
+    const slug = S.plugPick;
+    if (!slug) return;
+    const cardEl = el.closest('.plug-add');
+    const val = (sel) => { const i = cardEl && cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-add-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    const label = val('[data-plug-add-label]');
+    const before = S.plugins;
+    S.plugins = { ...(S.plugins || {}), keys: [...((S.plugins && S.plugins.keys) || []).filter((k) => k.slug !== slug), { slug, label, model: '', connected: true, last4: key.slice(-4), at: '' }] };
+    S.plugPick = null;
+    S.plugQuery = '';
+    render();
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label });
+      render();
+      toast('Connected');
+    } catch (e) {
+      S.plugins = before;
+      render();
+      toast(e.message);
+    }
+  },
   'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
   'conn-eye': (el) => {
     const wrap = el.closest('.conn-pass');
@@ -6343,15 +6407,20 @@ const ACTIONS = {
     const panel = $('#aiPanel');
     if (!panel) return;
     panel.hidden = !panel.hidden;
+    const fab = $('.ai-fab');
+    if (fab) fab.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) {
       renderAi();
       const input = $('#aiInput');
       if (input) input.focus();
     }
   },
+  'ai-ask': (el) => sendAi(el.dataset.q),
   'ai-confirm': async () => {
     if (!AI.pending) return;
     const step = AI.pending;
+    step.params = step.params || {};
+    step.params.confirm = true;   // the button is the confirmation the server asks for
     AI.pending = null;
     renderAi();
     await aiRunStep(step);

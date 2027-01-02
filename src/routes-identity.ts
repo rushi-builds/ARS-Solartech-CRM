@@ -16,7 +16,7 @@ import {
 } from './auth';
 import { mailOrigin, siteOrigin } from './cron';
 import {
-  assignStage, bumpLoginEmailCode, can, canEditAccess, capabilities, cleanDeptList, consumeLoginTicket, createAccessRequest, createLoginTicket, createUser, dashboard, decideAccessRequest, deleteSession, deleteUserAccount, departmentsOf, disableTotp, enableTotp, findUserByEmail, getAccessRequest, getLoginEmailCode, getSettings, getTwoStep, getUser, isDeptSuperAdmin, isRootAdmin, listAccessRequests, listAllSessions, listUserSessions, listUsers, logEvent, loginEmailCodesSince, noUsersYet, peekLoginTicket, purgeSessions, putLoginEmailCode, revokeOtherSessions, revokeSession, saveSettings, sessionUser, setMailPref, setPassword, setPhoto, setTotpSecret, setWelcomePending, spendLoginEmailCode, spendRecovery, takeLoginTicket, touchSession, touchSignIn, updateUser, workload,
+  assignStage, bumpLoginEmailCode, can, canEditAccess, capabilities, cleanDeptList, consumeLoginTicket, createAccessRequest, createLoginTicket, createUser, dashboard, decideAccessRequest, deleteSession, deleteUserAccount, departmentsOf, disableTotp, enableTotp, findUserByEmail, getAccessRequest, getLoginEmailCode, getSettings, getTwoStep, getUser, isDeptSuperAdmin, isRootAdmin, listAccessRequests, listAllSessions, listUserSessions, listUsers, logEvent, loginEmailCodesSince, noUsersYet, peekLoginTicket, purgeSessions, putLoginEmailCode, revokeOtherSessions, revokeSession, saveSettings, sessionUser, setMailPref, setPassword, setPhoto, setTotpSecret, setWelcomePending, spendLoginEmailCode, spendRecovery, takeLoginTicket, touchSession, touchSignIn, updateUser, workload, aiConfiguredAny,
 } from './db';
 import type { Role, User } from './db';
 import { deliverMail } from './docs';
@@ -704,7 +704,7 @@ app.get('/api/me', async (c) => {
       accessRoles: Object.keys(settings.access),
       customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
       pendingRequests: accessRequests.filter((r) => r.status === 'pending').length,
-      aiConfigured: !!env.OPENAI_API_KEY,
+      aiConfigured: await aiConfiguredAny(db, env.OPENAI_API_KEY),
       channels: {
         email: !!env.RESEND_API_KEY,
         whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),

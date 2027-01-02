@@ -390,6 +390,19 @@ CREATE TABLE IF NOT EXISTS ai_cache (
   at    TEXT NOT NULL
 );
 
+-- Provider and service keys saved from Settings, Connections, Plugins.
+-- One row per service. The secret never leaves the server: API responses
+-- carry only the last four characters, nothing shows it again, and the AI
+-- chat reads its providers from here when no Worker secret is set.
+CREATE TABLE IF NOT EXISTS ai_keys (
+  slug       TEXT PRIMARY KEY,
+  secret     TEXT NOT NULL,
+  label      TEXT,
+  model      TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
 -- ---------------------------------------------------------------- bill of material
 -- A configuration is the sheet the design floor already keeps: one named
 -- structure (2PX4_15°, 2PX3_10° Without Walkway) with its parts, its finish, its

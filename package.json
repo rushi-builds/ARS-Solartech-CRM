@@ -13,6 +13,8 @@
     "smoke:enquiry-button": "node scripts/smoke-enquiry-button.mjs",
     "smoke:enquiry-reader": "node scripts/smoke-enquiry-reader.mjs",
     "smoke:enquiry-safety": "node scripts/smoke-enquiry-safety.mjs",
+    "smoke:ai-errors": "node scripts/smoke-ai-errors.mjs",
+    "smoke:plugin-keys": "node scripts/smoke-plugin-keys.mjs",
     "smoke:ai-size": "node scripts/smoke-ai-size.mjs",
     "smoke:boot-card": "node scripts/smoke-boot-card.mjs",
     "smoke:order-book": "node scripts/smoke-order-book.mjs",
