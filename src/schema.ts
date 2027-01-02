@@ -607,6 +607,17 @@ export const ALTERS: string[] = [
     model TEXT,
     at TEXT NOT NULL
   )`,
+  // Keys pasted into Settings, Connections, Plugins: one row per service,
+  // read by the assistant when no Worker secret covers it. Never selected
+  // into a snapshot; the keys API answers with the last four characters only.
+  `CREATE TABLE IF NOT EXISTS ai_keys (
+    slug TEXT PRIMARY KEY,
+    secret TEXT NOT NULL,
+    label TEXT,
+    model TEXT,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+  )`,
   // A heart on a profile card: one row per (viewer, profile) pair, so the count
   // is honest without a counter column that could drift, and taking the like
   // back is a delete rather than a second number to keep in step. Deliberately
@@ -1293,7 +1304,9 @@ const REVISION_TABLES = [
 // of the first-enrollment gate coming back. No backfill pass: an account
 // already on reads as ever-enrolled in the snapshot, and switching off
 // writes the flag - one added statement, inside the repair query budget.
-export const SCHEMA_VERSION = 55;
+// 56: ai_keys, for the keys saved from Settings, Connections, Plugins.
+// One CREATE, inside the repair query budget.
+export const SCHEMA_VERSION = 56;
 /** The one row the live-sync path reads. */
 export interface RevisionRow {
   n?: number | null;

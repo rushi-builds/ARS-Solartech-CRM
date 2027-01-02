@@ -5192,7 +5192,43 @@ const ACTIONS = {
     }
   },
   // ------------------------------------------------------------- connections
-  'conn-reload': () => { S.conn = null; loadConnections(true); },
+  'conn-reload': () => { S.conn = null; S.plugins = null; loadConnections(true); },
+  'plug-save': async (el) => {
+    const cardEl = el.closest('[data-plug]');
+    if (!cardEl) return;
+    const slug = cardEl.dataset.plug;
+    const val = (sel) => { const i = cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label: val('[data-plug-field="label"]'), model: val('[data-plug-field="model"]') });
+      render();
+      toast('Connection saved');
+    } catch (e) { toast(e.message); }
+  },
+  'plug-remove': async (el) => {
+    try {
+      S.plugins = await api(`/api/ai/keys/${encodeURIComponent(el.dataset.slug)}`, 'DELETE');
+      render();
+      toast('Connection removed');
+    } catch (e) { toast(e.message); }
+  },
+  'plug-pick': (el) => { S.plugPick = el.dataset.slug; render(); },
+  'plug-connect': async (el) => {
+    const slug = S.plugPick;
+    if (!slug) return;
+    const cardEl = el.closest('.plug-add');
+    const val = (sel) => { const i = cardEl && cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-add-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label: val('[data-plug-add-label]') });
+      S.plugPick = null;
+      S.plugQuery = '';
+      render();
+      toast('Connected');
+    } catch (e) { toast(e.message); }
+  },
   'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
   'conn-eye': (el) => {
     const wrap = el.closest('.conn-pass');
@@ -6355,6 +6391,8 @@ const ACTIONS = {
   'ai-confirm': async () => {
     if (!AI.pending) return;
     const step = AI.pending;
+    step.params = step.params || {};
+    step.params.confirm = true;   // the button is the confirmation the server asks for
     AI.pending = null;
     renderAi();
     await aiRunStep(step);

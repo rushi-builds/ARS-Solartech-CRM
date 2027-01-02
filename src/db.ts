@@ -588,6 +588,50 @@ const nowISO = () => new Date().toISOString();
 let settingsCache: { key: string; json: string; at: number } | null = null;
 const SETTINGS_CACHE_MS = 60_000;
 
+/** AI providers Ask AI can be pointed at from Settings, Connections, Plugins. */
+export const AI_PROVIDERS: Record<string, { label: string; base: string; model: string }> = {
+  openai: { label: 'OpenAI / ChatGPT', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  anthropic: { label: 'Anthropic Claude', base: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
+  gemini: { label: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
+};
+
+export interface AiKeyRow {
+  slug: string;
+  secret: string;
+  label: string | null;
+  model: string | null;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+/** Every saved plugin key, by service slug. Server-only: answers are masked. */
+export async function aiKeyRows(db: D1Database): Promise<Record<string, AiKeyRow>> {
+  const { results } = await db.prepare('SELECT slug, secret, label, model, updated_at, updated_by FROM ai_keys').all<AiKeyRow>();
+  const out: Record<string, AiKeyRow> = {};
+  for (const r of results || []) out[r.slug] = r;
+  return out;
+}
+
+export async function saveAiKey(db: D1Database, slug: string, secret: string, label: string | null, model: string | null, bySub: string): Promise<void> {
+  await db.prepare(
+    `INSERT INTO ai_keys (slug, secret, label, model, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(slug) DO UPDATE SET secret = excluded.secret, label = excluded.label, model = excluded.model, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+  ).bind(slug, secret, label, model, new Date().toISOString(), bySub).run();
+}
+
+export async function deleteAiKey(db: D1Database, slug: string): Promise<void> {
+  await db.prepare('DELETE FROM ai_keys WHERE slug = ?').bind(slug).run();
+}
+
+/** The assistant is on by a Worker secret OR a provider key saved in Plugins. */
+export async function aiConfiguredAny(db: D1Database, envKey?: string | null): Promise<boolean> {
+  if (String(envKey || '').trim()) return true;
+  try {
+    const rows = await aiKeyRows(db);
+    return Object.keys(AI_PROVIDERS).some((s) => !!String(rows[s]?.secret || '').trim());
+  } catch { return false; }
+}
+
 export async function getSettings(
   db: D1Database,
   revN?: number | null,

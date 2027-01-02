@@ -15685,12 +15685,19 @@ function twoStepCard() {
  * has no business guessing what a channel now looks like.
  */
 function loadConnections(force) {
-  if (S.conn && !force) return;
+  if (S.conn && S.plugins && !force) return;
+  // The Plugins keys ride along: one masked list, its own failure line,
+  // so a feed outage never hides which services are connected.
+  const plugGot = api('/api/ai/keys')
+    .then((res) => { S.plugins = res; })
+    .catch((e) => { S.plugins = { error: e.message, keys: [] }; });
   api('/api/sales/connections').then((res) => {
     S.conn = res;
     return api('/api/settings/panchang-status').catch(() => null);
   }).then((st) => {
     S.panchangConn = st;
+    return plugGot;
+  }).then(() => {
     if (S.view === 'settings') render();
   }).catch((e) => {
     S.conn = { error: e.message, channels: [] };
@@ -18017,6 +18024,125 @@ function assignPane(s, canEdit) {
  * card and it copies with one click. Everything needed to finish the job beside
  * it is a second line, not a paragraph.
  */
+const PLUG_ICONS = {"airtable": ["18BFFF", "M11.992 1.966c-.434 0-.87.086-1.28.257L1.779 5.917c-.503.208-.49.908.012 1.116l8.982 3.558a3.266 3.266 0 0 0 2.454 0l8.982-3.558c.503-.196.503-.908.012-1.116l-8.957-3.694a3.255 3.255 0 0 0-1.272-.257zM23.4 8.056a.589.589 0 0 0-.222.045l-10.012 3.877a.612.612 0 0 0-.38.564v8.896a.6.6 0 0 0 .821.552L23.62 18.1a.583.583 0 0 0 .38-.551V8.653a.6.6 0 0 0-.6-.596zM.676 8.095a.644.644 0 0 0-.48.19C.086 8.396 0 8.53 0 8.69v8.355c0 .442.515.737.908.54l6.27-3.006.307-.147 2.969-1.436c.466-.22.43-.908-.061-1.092L.883 8.138a.57.57 0 0 0-.207-.044z"], "anthropic": ["191919", "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"], "atlassian": ["0052CC", "M7.12 11.084a.683.683 0 00-1.16.126L.075 22.974a.703.703 0 00.63 1.018h8.19a.678.678 0 00.63-.39c1.767-3.65.696-9.203-2.406-12.52zM11.434.386a15.515 15.515 0 00-.906 15.317l3.95 7.9a.703.703 0 00.628.388h8.19a.703.703 0 00.63-1.017L12.63.38a.664.664 0 00-1.196.006z"], "bitbucket": ["0052CC", "M.778 1.213a.768.768 0 00-.768.892l3.263 19.81c.084.5.515.868 1.022.873H19.95a.772.772 0 00.77-.646l3.27-20.03a.768.768 0 00-.768-.891zM14.52 15.53H9.522L8.17 8.466h7.561z"], "cloudflare": ["F38020", "M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727"], "digitalocean": ["0080FF", "M12.04 0C5.408-.02.005 5.37.005 11.992h4.638c0-4.923 4.882-8.731 10.064-6.855a6.95 6.95 0 014.147 4.148c1.889 5.177-1.924 10.055-6.84 10.064v-4.61H7.391v4.623h4.61V24c7.86 0 13.967-7.588 11.397-15.83-1.115-3.59-3.985-6.446-7.575-7.575A12.8 12.8 0 0012.039 0zM7.39 19.362H3.828v3.564H7.39zm-3.563 0v-2.978H.85v2.978z"], "discord": ["5865F2", "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"], "docker": ["6172FF", "M20.5 5A2.5 2.5 0 0 0 18 7.5 2.5 2.5 0 0 0 15.5 5H12v2a3 3 0 0 0 3 3h1.5v1.5H15A4.5 4.5 0 0 1 10.5 7V5H4a4 4 0 0 0-4 4v6a4 4 0 0 0 4 4h11a4 4 0 0 0 4-4v-5h2a3 3 0 0 0 3-3V5Z"], "dropbox": ["0061FF", "M6 1.807L0 5.629l6 3.822 6.001-3.822L6 1.807zM18 1.807l-6 3.822 6 3.822 6-3.822-6-3.822zM0 13.274l6 3.822 6.001-3.822L6 9.452l-6 3.822zM18 9.452l-6 3.822 6 3.822 6-3.822-6-3.822zM6 18.371l6.001 3.822 6-3.822-6-3.822L6 18.371z"], "figma": ["F24E1E", "M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z"], "flydotio": ["24175B", "M11.987 0c-2.45-.01-5.002.925-6.541 2.897-1.17 1.502-1.664 3.474-1.49 5.356.29 2.112 1.476 3.96 2.676 5.672a41.5 41.5 0 0 0 4.216 4.831c-1.063.832-1.943 2.286-1.357 3.644.821 2.32 4.665 2.05 5.122-.372.39-1.288-.694-2.533-1.428-3.309 2.388-2.431 4.706-5.036 6.17-8.145.595-1.32.902-2.802.614-4.24-.28-2.341-1.823-4.473-3.967-5.46C14.76.266 13.364.016 11.987 0m-.236 1.577v15.534C9.881 13.483 7.724 9.266 8.73 5.069c.35-1.539 1.253-3.309 3.02-3.492m1.996.04c1.534.357 3.031 1.096 3.906 2.48 1.3 1.93 1.318 4.55.1 6.521-1.268 2.395-3.06 4.463-4.916 6.415 1.472-2.974 3.074-6.106 3.182-9.5-.043-2.08-.438-4.612-2.272-5.916M11.97 20.103c.848.342 1.597 1.983.153 2.173-.664.15-1.367-.599-.995-1.222.213-.355.488-.73.842-.95"], "gemini": ["8E75B2", "M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"], "github": ["181717", "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"], "gitlab": ["FC6D26", "m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z"], "gmail": ["EA4335", "M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z"], "googledrive": ["4285F4", "M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z"], "heroku": ["430098", "M20.61 0H3.39C2.189 0 1.23.96 1.23 2.16v19.681c0 1.198.959 2.159 2.16 2.159h17.22c1.2 0 2.159-.961 2.159-2.159V2.16C22.77.96 21.811 0 20.61 0zm.96 21.841c0 .539-.421.96-.96.96H3.39c-.54 0-.96-.421-.96-.96V2.16c0-.54.42-.961.96-.961h17.22c.539 0 .96.421.96.961v19.681zM6.63 20.399L9.33 18l-2.7-2.4v4.799zm9.72-9.719c-.479-.48-1.379-1.08-2.879-1.08-1.621 0-3.301.421-4.5.84V3.6h-2.4v10.38l1.68-.78s2.76-1.26 5.16-1.26c1.2 0 1.5.66 1.5 1.26v7.2h2.4v-7.2c.059-.179.059-1.501-.961-2.52zM13.17 7.5h2.4c1.08-1.26 1.62-2.521 1.8-3.9h-2.399c-.241 1.379-.841 2.64-1.801 3.9z"], "hubspot": ["FF7A59", "M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"], "linear": ["5E6AD2", "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z"], "microsoftoutlook": ["0078D4", "M7.88 12.04q0 .45-.11.87-.1.41-.33.74-.22.33-.58.52-.37.2-.87.2t-.85-.2q-.35-.21-.57-.55-.22-.33-.33-.75-.1-.42-.1-.86t.1-.87q.1-.43.34-.76.22-.34.59-.54.36-.2.87-.2t.86.2q.35.21.57.55.22.34.31.77.1.43.1.88zM24 12v9.38q0 .46-.33.8-.33.32-.8.32H7.13q-.46 0-.8-.33-.32-.33-.32-.8V18H1q-.41 0-.7-.3-.3-.29-.3-.7V7q0-.41.3-.7Q.58 6 1 6h6.5V2.55q0-.44.3-.75.3-.3.75-.3h12.9q.44 0 .75.3.3.3.3.75V10.85l1.24.72h.01q.1.07.18.18.07.12.07.25zm-6-8.25v3h3v-3zm0 4.5v3h3v-3zm0 4.5v1.83l3.05-1.83zm-5.25-9v3h3.75v-3zm0 4.5v3h3.75v-3zm0 4.5v2.03l2.41 1.5 1.34-.8v-2.73zM9 3.75V6h2l.13.01.12.04v-2.3zM5.98 15.98q.9 0 1.6-.3.7-.32 1.19-.86.48-.55.73-1.28.25-.74.25-1.61 0-.83-.25-1.55-.24-.71-.71-1.24t-1.15-.83q-.68-.3-1.55-.3-.92 0-1.64.3-.71.3-1.2.85-.5.54-.75 1.3-.25.74-.25 1.63 0 .85.26 1.56.26.72.74 1.23.48.52 1.17.81.69.3 1.56.3zM7.5 21h12.39L12 16.08V17q0 .41-.3.7-.29.3-.7.3H7.5zm15-.13v-7.24l-5.9 3.54Z"], "microsoftteams": ["6264A7", "M20.625 8.127q-.55 0-1.025-.205-.475-.205-.832-.563-.358-.357-.563-.832Q18 6.053 18 5.502q0-.54.205-1.02t.563-.837q.357-.358.832-.563.474-.205 1.025-.205.54 0 1.02.205t.837.563q.358.357.563.837.205.48.205 1.02 0 .55-.205 1.025-.205.475-.563.832-.357.358-.837.563-.48.205-1.02.205zm0-3.75q-.469 0-.797.328-.328.328-.328.797 0 .469.328.797.328.328.797.328.469 0 .797-.328.328-.328.328-.797 0-.469-.328-.797-.328-.328-.797-.328zM24 10.002v5.578q0 .774-.293 1.46-.293.685-.803 1.194-.51.51-1.195.803-.686.293-1.459.293-.445 0-.908-.105-.463-.106-.85-.329-.293.95-.855 1.729-.563.78-1.319 1.336-.756.557-1.67.861-.914.305-1.898.305-1.148 0-2.162-.398-1.014-.399-1.805-1.102-.79-.703-1.312-1.664t-.674-2.086h-5.8q-.411 0-.704-.293T0 16.881V6.873q0-.41.293-.703t.703-.293h8.59q-.34-.715-.34-1.5 0-.727.275-1.365.276-.639.75-1.114.475-.474 1.114-.75.638-.275 1.365-.275t1.365.275q.639.276 1.114.75.474.475.75 1.114.275.638.275 1.365t-.275 1.365q-.276.639-.75 1.113-.475.475-1.114.75-.638.276-1.365.276-.188 0-.375-.024-.188-.023-.375-.058v1.078h10.875q.469 0 .797.328.328.328.328.797zM12.75 2.373q-.41 0-.78.158-.368.158-.638.434-.27.275-.428.639-.158.363-.158.773 0 .41.158.78.159.368.428.638.27.27.639.428.369.158.779.158.41 0 .773-.158.364-.159.64-.428.274-.27.433-.639.158-.369.158-.779 0-.41-.158-.773-.159-.364-.434-.64-.275-.275-.639-.433-.363-.158-.773-.158zM6.937 9.814h2.25V7.94H2.814v1.875h2.25v6h1.875zm10.313 7.313v-6.75H12v6.504q0 .41-.293.703t-.703.293H8.309q.152.809.556 1.5.405.691.985 1.19.58.497 1.318.779.738.281 1.582.281.926 0 1.746-.352.82-.351 1.436-.966.615-.616.966-1.43.352-.815.352-1.752zm5.25-1.547v-5.203h-3.75v6.855q.305.305.691.452.387.146.809.146.469 0 .879-.176.41-.175.715-.48.304-.305.48-.715t.176-.879Z"], "netlify": ["000000", "m9.793 12.405 10.299 3.13c.347.106.561.053.775-.161l2.943-2.916a.616.616 0 0 0 0-.91l-2.943-2.915c-.214-.214-.428-.268-.776-.161l-10.298 3.13c-.428.133-.428.668 0 .802m-1.846 1.391L7.92 19.36c0 .562.107.855.374 1.123l3.29 3.316c.268.268.589.268.83 0l2.835-2.835c.268-.267.268-.562 0-.83l-6.607-6.606c-.294-.295-.695-.134-.695.267m0-3.585c-.027.402.401.562.696.268l6.607-6.607c.267-.268.267-.589 0-.83L12.415.18c-.24-.24-.562-.24-.83 0l-3.29 3.317c-.267.267-.374.481-.374.83zm-4.092 5.03c-.268.268-.562.268-.83 0L.19 12.405c-.267-.24-.267-.562 0-.83L3.025 8.74c.268-.267.562-.267.83 0l2.835 2.835c.267.268.267.589 0 .83z"], "notion": ["000000", "M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z"], "openai": ["412991", "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"], "railway": ["0B0D0E", "M.113 10.27A13.026 13.026 0 000 11.48h18.23c-.064-.125-.15-.237-.235-.347-3.117-4.027-4.793-3.677-7.19-3.78-.8-.034-1.34-.048-4.524-.048-1.704 0-3.555.005-5.358.01-.234.63-.459 1.24-.567 1.737h9.342v1.216H.113v.002zm18.26 2.426H.009c.02.326.05.645.094.961h16.955c.754 0 1.179-.429 1.315-.96zm-17.318 4.28s2.81 6.902 10.93 7.024c4.855 0 9.027-2.883 10.92-7.024H1.056zM11.988 0C7.5 0 3.593 2.466 1.531 6.108l4.75-.005v-.002c3.71 0 3.849.016 4.573.047l.448.016c1.563.052 3.485.22 4.996 1.364.82.621 2.007 1.99 2.712 2.965.654.902.842 1.94.396 2.934-.408.914-1.289 1.458-2.353 1.458H.391s.099.42.249.886h22.748A12.026 12.026 0 0024 12.005C24 5.377 18.621 0 11.988 0z"], "render": ["000000", "M18.263.007c-3.121-.147-5.744 2.109-6.192 5.082-.018.138-.045.272-.067.405-.696 3.703-3.936 6.507-7.827 6.507-1.388 0-2.691-.356-3.825-.979a.2024.2024 0 0 0-.302.178V24H12v-8.999c0-1.656 1.338-3 2.987-3h2.988c3.382 0 6.103-2.817 5.97-6.244-.12-3.084-2.61-5.603-5.682-5.75"], "sentry": ["362D59", "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"], "shopify": ["7AB55C", "M15.337 23.979l7.216-1.561s-2.604-17.613-2.625-17.73c-.018-.116-.114-.192-.211-.192s-1.929-.136-1.929-.136-1.275-1.274-1.439-1.411c-.045-.037-.075-.057-.121-.074l-.914 21.104h.023zM11.71 11.305s-.81-.424-1.774-.424c-1.447 0-1.504.906-1.504 1.141 0 1.232 3.24 1.715 3.24 4.629 0 2.295-1.44 3.76-3.406 3.76-2.354 0-3.54-1.465-3.54-1.465l.646-2.086s1.245 1.066 2.28 1.066c.675 0 .975-.545.975-.932 0-1.619-2.654-1.694-2.654-4.359-.034-2.237 1.571-4.416 4.827-4.416 1.257 0 1.875.361 1.875.361l-.945 2.715-.02.01zM11.17.83c.136 0 .271.038.405.135-.984.465-2.064 1.639-2.508 3.992-.656.213-1.293.405-1.889.578C7.697 3.75 8.951.84 11.17.84V.83zm1.235 2.949v.135c-.754.232-1.583.484-2.394.736.466-1.777 1.333-2.645 2.085-2.971.193.501.309 1.176.309 2.1zm.539-2.234c.694.074 1.141.867 1.429 1.755-.349.114-.735.231-1.158.366v-.252c0-.752-.096-1.371-.271-1.871v.002zm2.992 1.289c-.02 0-.06.021-.078.021s-.289.075-.714.21c-.423-1.233-1.176-2.37-2.508-2.37h-.115C12.135.209 11.669 0 11.265 0 8.159 0 6.675 3.877 6.21 5.846c-1.194.365-2.063.636-2.16.674-.675.213-.694.232-.772.87-.075.462-1.83 14.063-1.83 14.063L15.009 24l.927-21.166z"], "slack": ["4A154B", "M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"], "stripe": ["635BFF", "M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.683-1.305 1.901-1.305 2.227 0 4.515.858 6.09 1.631l.89-5.494C18.252.975 15.697 0 12.165 0 9.667 0 7.589.654 6.104 1.872 4.56 3.147 3.757 4.992 3.757 7.218c0 4.039 2.467 5.76 6.476 7.219 2.585.92 3.445 1.574 3.445 2.583 0 .98-.84 1.545-2.354 1.545-1.875 0-4.965-.921-6.99-2.109l-.9 5.555C5.175 22.99 8.385 24 11.714 24c2.641 0 4.843-.624 6.328-1.813 1.664-1.305 2.525-3.236 2.525-5.732 0-4.128-2.524-5.851-6.594-7.305h.003z"], "supabase": ["3FCF8E", "M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z"], "telegram": ["26A5E4", "M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"], "vercel": ["000000", "m12 1.608 12 20.784H0Z"], "whatsapp": ["25D366", "M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"], "zendesk": ["03363D", "M12.914 2.904V16.29L24 2.905H12.914zM0 2.906C0 5.966 2.483 8.45 5.543 8.45s5.542-2.484 5.543-5.544H0zm11.086 4.807L0 21.096h11.086V7.713zm7.37 7.84c-3.063 0-5.542 2.48-5.542 5.543H24c0-3.06-2.48-5.543-5.543-5.543z"], "zoom": ["0B5CFF", "M5.033 14.649H.743a.74.74 0 0 1-.686-.458.74.74 0 0 1 .16-.808L3.19 10.41H1.06A1.06 1.06 0 0 1 0 9.35h3.957c.301 0 .57.18.686.458a.74.74 0 0 1-.161.808L1.51 13.59h2.464c.585 0 1.06.475 1.06 1.06zM24 11.338c0-1.14-.927-2.066-2.066-2.066-.61 0-1.158.265-1.537.686a2.061 2.061 0 0 0-1.536-.686c-1.14 0-2.066.926-2.066 2.066v3.311a1.06 1.06 0 0 0 1.06-1.06v-2.251a1.004 1.004 0 0 1 2.013 0v2.251c0 .586.474 1.06 1.06 1.06v-3.311a1.004 1.004 0 0 1 2.012 0v2.251c0 .586.475 1.06 1.06 1.06zM16.265 12a2.728 2.728 0 1 1-5.457 0 2.728 2.728 0 0 1 5.457 0zm-1.06 0a1.669 1.669 0 1 0-3.338 0 1.669 1.669 0 0 0 3.338 0zm-4.82 0a2.728 2.728 0 1 1-5.458 0 2.728 2.728 0 0 1 5.457 0zm-1.06 0a1.669 1.669 0 1 0-3.338 0 1.669 1.669 0 0 0 3.338 0z"]};
+
+/* Plugins: AI providers and read-only service keys, Atlas-style cards.
+   A saved key is never read back - the server answers with the last four
+   characters only, and the card flips to its Connected face. Providers
+   saved here drive Ask AI without a deploy; other services keep their
+   key on the server, ready to be read. */
+const PLUG_FEATURED = [
+  { slug: 'openai', label: 'OpenAI / ChatGPT', desc: 'Powers Ask AI in this app - the chat, the answers and every action it takes for you.', fields: [{ k: 'model', label: 'Model (optional)', hint: 'gpt-4o-mini' }], keyLabel: 'API key', help: 'Your own key, used only by Ask AI on the server. It is never shown again.', create: 'https://platform.openai.com/api-keys' },
+  { slug: 'anthropic', label: 'Anthropic Claude', desc: 'A second brain for Ask AI. Save a Claude key and the assistant can run on it instead.', fields: [{ k: 'model', label: 'Model (optional)', hint: 'claude-sonnet-4-5' }], keyLabel: 'API key', help: 'Anthropic API key. Stored on the server, never shown again.', create: 'https://console.anthropic.com/settings/keys' },
+  { slug: 'gemini', label: 'Google Gemini', desc: 'Another provider Ask AI can run on, straight from a Google AI Studio key.', fields: [{ k: 'model', label: 'Model (optional)', hint: 'gemini-2.0-flash' }], keyLabel: 'API key', help: 'Google AI Studio key. Stored on the server, never shown again.', create: 'https://aistudio.google.com/apikey' },
+  { slug: 'github', label: 'GitHub', desc: 'Reads commits, open issues and pull requests so the briefing can show what changed since yesterday.', fields: [{ k: 'label', label: 'Repository', hint: 'owner/repo' }], keyLabel: 'Personal access token', help: 'Fine-grained, read-only token. Contents, Issues and Metadata only.', create: 'https://github.com/settings/tokens' },
+  { slug: 'cloudflare', label: 'Cloudflare', desc: 'Reads zones, DNS records and deployments for the account you name.', fields: [{ k: 'label', label: 'Account ID', hint: '32-character account ID' }], keyLabel: 'API token', help: 'Read-only template - nothing on your account can be changed.', create: 'https://dash.cloudflare.com/profile/api-tokens' },
+  { slug: 'vercel', label: 'Vercel', desc: 'Reads deployments and build status so the briefing knows what shipped and what broke.', fields: [{ k: 'label', label: 'Project', hint: 'team/project' }], keyLabel: 'Access token', help: 'Read-only access token. Deployments and project settings only.', create: 'https://vercel.com/account/tokens' },
+  { slug: 'linear', label: 'Linear', desc: 'Reads issues and project updates so the briefing can see what is in flight.', fields: [{ k: 'label', label: 'Team key', hint: 'e.g. ENG' }], keyLabel: 'API key', help: 'Personal API key with read access only.', create: 'https://linear.app/settings/account/security' },
+  { slug: 'sentry', label: 'Sentry', desc: 'Reads unresolved errors so the briefing can flag what is actually breaking in production.', fields: [{ k: 'label', label: 'Organisation slug', hint: 'your-org' }], keyLabel: 'Auth token', help: 'Read-only token. Nothing can be changed or resolved with it.', create: 'https://sentry.io/settings/account/api/auth-tokens/' },
+];
+const PLUG_LIST = [
+  { slug: 'gitlab', label: 'GitLab' }, { slug: 'bitbucket', label: 'Bitbucket' },
+  { slug: 'netlify', label: 'Netlify' }, { slug: 'railway', label: 'Railway' },
+  { slug: 'render', label: 'Render' }, { slug: 'flydotio', label: 'Fly.io' },
+  { slug: 'slack', label: 'Slack' }, { slug: 'discord', label: 'Discord' },
+  { slug: 'telegram', label: 'Telegram' }, { slug: 'whatsapp', label: 'WhatsApp' },
+  { slug: 'gmail', label: 'Gmail' }, { slug: 'microsoftteams', label: 'Microsoft Teams' },
+  { slug: 'microsoftoutlook', label: 'Outlook' }, { slug: 'notion', label: 'Notion' },
+  { slug: 'airtable', label: 'Airtable' }, { slug: 'stripe', label: 'Stripe' },
+  { slug: 'figma', label: 'Figma' }, { slug: 'dropbox', label: 'Dropbox' },
+  { slug: 'hubspot', label: 'HubSpot' }, { slug: 'zendesk', label: 'Zendesk' },
+  { slug: 'atlassian', label: 'Atlassian' }, { slug: 'shopify', label: 'Shopify' },
+  { slug: 'supabase', label: 'Supabase' }, { slug: 'zoom', label: 'Zoom' },
+  { slug: 'heroku', label: 'Heroku' }, { slug: 'digitalocean', label: 'DigitalOcean' },
+  { slug: 'docker', label: 'Docker' }, { slug: 'googledrive', label: 'Google Drive' },
+];
+
+function plugIcon(slug, size) {
+  const ic = PLUG_ICONS[slug];
+  if (!ic) return icon('grid');
+  return `<svg viewBox="0 0 24 24" width="${size || 22}" height="${size || 22}" fill="#${ic[0]}" aria-hidden="true"><path d="${ic[1]}"/></svg>`;
+}
+function plugTile(slug) {
+  const ic = PLUG_ICONS[slug];
+  const bg = ic ? ` style="background:#${ic[0]}1f"` : '';
+  return `<span class="plug-ico"${bg} aria-hidden="true">${plugIcon(slug, 20)}</span>`;
+}
+const PLUG_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+
+function plugCard(p, canEdit) {
+  const saved = ((S.plugins && S.plugins.keys) || []).find((k) => k.slug === p.slug);
+  const head = `<div class="plug-top">${plugTile(p.slug)}<h3>${esc(p.label)}</h3><span class="plug-state ${saved ? 'on' : 'off'}"><i aria-hidden="true"></i>${saved ? 'Connected' : 'Not connected'}</span></div><p class="plug-note">${esc(p.desc)}</p>`;
+  if (saved) {
+    const named = saved.model || saved.label;
+    return `<div class="plug-card" data-plug="${p.slug}">${head}
+      <p class="plug-named">${esc(named || 'No project or account named')}</p>
+      <p class="plug-saved">${icon('shield')} Key saved. ${esc(p.label)} can read with it, but it is never shown again.</p>
+      <div class="plug-remove-row"><span>Remove to stop ${esc(p.label)} reading it.</span>
+      ${canEdit ? `<button type="button" class="plug-trash" data-act="plug-remove" data-slug="${p.slug}" aria-label="Remove ${esc(p.label)} connection">${PLUG_TRASH}</button>` : ''}</div>
+    </div>`;
+  }
+  const fields = p.fields.map((f) => `<label class="plug-field"><span>${esc(f.label)}</span>
+    <input type="text" data-plug-field="${esc(f.k)}" data-plug="${p.slug}" placeholder="${esc(f.hint || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} /></label>`).join('');
+  return `<div class="plug-card" data-plug="${p.slug}">${head}
+    ${fields}
+    <label class="plug-field"><span>${esc(p.keyLabel)}</span>
+      <span class="conn-pass"><input type="password" data-plug-key="${p.slug}" placeholder="Paste the key" autocomplete="off" ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
+    </label>
+    <p class="plug-help">${esc(p.help)} <a class="plug-create" href="${esc(p.create)}" target="_blank" rel="noopener">Create one &#8599;</a></p>
+    <button type="button" class="plug-save" data-act="plug-save" data-slug="${p.slug}" ${canEdit ? '' : 'disabled'}>&#10003; Save connection</button>
+  </div>`;
+}
+
+function plugAddCard(canEdit) {
+  const keys = (S.plugins && S.plugins.keys) || [];
+  const isOn = (slug) => keys.some((k) => k.slug === slug);
+  const picked = PLUG_LIST.find((x) => x.slug === S.plugPick);
+  const rows = PLUG_LIST.map((s) => `<button type="button" class="plug-row${S.plugPick === s.slug ? ' picked' : ''}" data-act="plug-pick" data-slug="${s.slug}" data-label="${esc(s.label.toLowerCase())}">${plugIcon(s.slug, 16)}<span>${esc(s.label)}</span>${isOn(s.slug) ? '<span class="plug-row-on">Connected</span>' : ''}</button>`).join('');
+  return `<div class="plug-card plug-add">
+    <div class="plug-add-head"><h3>Add a plugin</h3><span class="plug-more">${PLUG_LIST.length} MORE SERVICES</span></div>
+    <p class="plug-note">Anything else Ask AI should be allowed to read. Pick the service and paste a read-only key - that is all that is needed. The project or account name is optional; fill it only if the service needs one. Google, Gmail and Outlook connect by signing in rather than with a key - that comes next.</p>
+    <label class="plug-field"><span>Service</span>
+      <span class="plug-search"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" data-plug-search placeholder="Search ${PLUG_LIST.length} services - try Stripe, Gmail, Vercel" value="${esc(S.plugQuery || '')}" autocomplete="off" ${canEdit ? '' : 'disabled'} /></span>
+    </label>
+    <div class="plug-list" role="listbox" aria-label="Services">${rows}</div>
+    <p class="plug-picked-line">${picked ? `&#10003; <strong>${esc(picked.label)}</strong> picked - now paste its read-only key below.` : '&#10003; Nothing picked yet - search above and tap a service.'}</p>
+    <label class="plug-field"><span>Project, team or account (optional)</span>
+      <input type="text" data-plug-add-label placeholder="Optional - e.g. owner/repo, ENG, or an account ID" ${canEdit ? '' : 'disabled'} /></label>
+    <label class="plug-field"><span>Read-only key</span>
+      <span class="conn-pass"><input type="password" data-plug-add-key placeholder="Paste the key" autocomplete="off" ${canEdit ? '' : 'disabled'} /><button type="button" class="conn-eye" data-act="conn-eye" aria-label="Show key">${icon('eye')}</button></span>
+    </label>
+    <p class="plug-help">Only the key is needed. Use a read-only key so Ask AI can read this service but never change anything there.${picked && isOn(picked.slug) ? ' This one is connected already - saving a new key replaces it.' : ''}</p>
+    <button type="button" class="plug-connect" data-act="plug-connect" ${canEdit && picked ? '' : 'disabled'}>+ Connect</button>
+  </div>`;
+}
+
+function pluginsSection(canEdit) {
+  const P = S.plugins;
+  const avail = PLUG_FEATURED.length + PLUG_LIST.length;
+  let body;
+  if (!P) body = `<div class="plug-card"><p class="plug-note">Reading the saved connections...</p></div>`;
+  else if (P.error) body = `<div class="plug-card"><p class="plug-note">Saved connections could not be read. ${esc(P.error)}</p></div>`;
+  else body = `<div class="plug-grid">${PLUG_FEATURED.map((p) => plugCard(p, canEdit)).join('')}</div>` + plugAddCard(canEdit);
+  return `<section class="plug-zone" aria-label="Plugins">
+    <div class="plug-head"><div><h2>Plugins</h2><p>Connect your developer tools and workspaces for daily operational briefings.</p></div>
+    <span class="plug-avail"><i aria-hidden="true"></i>${avail} available</span></div>
+    ${body}
+  </section>`;
+}
+
+/* The service search filters the list in place: a re-render on every
+   keystroke would drop the caret, and the list is all that moves. */
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (!el || !el.dataset || el.dataset.plugSearch === undefined) return;
+  const q = String(el.value || '').toLowerCase();
+  S.plugQuery = el.value;
+  document.querySelectorAll('.plug-row').forEach((r) => {
+    r.style.display = !q || String(r.dataset.label || '').includes(q) ? '' : 'none';
+  });
+});
+
 function connectionsPane() {
   const C = S.conn || {};
   // The people a feed can be handed to. A machine that delivers every day must
@@ -18136,6 +18262,7 @@ function connectionsPane() {
 
     <div class="conn-grid">${C.channels.map(card).join('')}${panchangCard}</div>
 
+    ${pluginsSection(canEdit)}
     <div class="card conn-log">
       <div class="sc-card-head"><div><h2>What arrived</h2><p>The last ${recent.length} messages from every channel.</p></div></div>
       ${recent.length ? `<table class="sc-table">
@@ -19620,7 +19747,16 @@ async function aiRunStep(step) {
     apply(res);
     if (/_enquiry$/.test(String(step.act))) loadSales(true);   // the Sales screen reads its own list
     render();
-    AI.log.push({ role: 'assistant', content: `✅ ${step.desc || step.act}${res && res.id ? ' · ' + res.id : ''}` });
+    if (res && res.needs_confirm) {
+      AI.log.push({ role: 'assistant', content: '⚠️ ' + (res.preview || 'That needs a confirmation first.'), error: true });
+    } else if (res && res.ok === false) {
+      AI.log.push({ role: 'assistant', content: '❌ ' + (step.desc || step.act) + ' - nothing was done' + (res.id ? ' (' + res.id + ' not found)' : ''), error: true });
+    } else if (step.act === 'import_orders' && res && Array.isArray(res.created)) {
+      const bad = Array.isArray(res.failed) ? res.failed : [];
+      AI.log.push({ role: 'assistant', content: `✅ ${res.created.length} order(s) added` + (bad.length ? ` · ${bad.length} not added: ` + bad.slice(0, 3).map((f) => `#${f.at}${f.customer ? ' ' + f.customer : ''} (${f.error})`).join('; ') : ''), error: !res.created.length && bad.length > 0 });
+    } else {
+      AI.log.push({ role: 'assistant', content: `✅ ${step.desc || step.act}${res && res.id ? ' · ' + res.id : ''}` });
+    }
   } catch (e) {
     AI.log.push({ role: 'assistant', content: '❌ ' + (e.message || 'That did not work'), error: true });
   } finally {
@@ -28469,7 +28605,43 @@ const ACTIONS = {
     }
   },
   // ------------------------------------------------------------- connections
-  'conn-reload': () => { S.conn = null; loadConnections(true); },
+  'conn-reload': () => { S.conn = null; S.plugins = null; loadConnections(true); },
+  'plug-save': async (el) => {
+    const cardEl = el.closest('[data-plug]');
+    if (!cardEl) return;
+    const slug = cardEl.dataset.plug;
+    const val = (sel) => { const i = cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label: val('[data-plug-field="label"]'), model: val('[data-plug-field="model"]') });
+      render();
+      toast('Connection saved');
+    } catch (e) { toast(e.message); }
+  },
+  'plug-remove': async (el) => {
+    try {
+      S.plugins = await api(`/api/ai/keys/${encodeURIComponent(el.dataset.slug)}`, 'DELETE');
+      render();
+      toast('Connection removed');
+    } catch (e) { toast(e.message); }
+  },
+  'plug-pick': (el) => { S.plugPick = el.dataset.slug; render(); },
+  'plug-connect': async (el) => {
+    const slug = S.plugPick;
+    if (!slug) return;
+    const cardEl = el.closest('.plug-add');
+    const val = (sel) => { const i = cardEl && cardEl.querySelector(sel); return i ? i.value.trim() : ''; };
+    const key = val('[data-plug-add-key]');
+    if (!key) { toast('Paste the key first'); return; }
+    try {
+      S.plugins = await api('/api/ai/keys', 'POST', { slug, key, label: val('[data-plug-add-label]') });
+      S.plugPick = null;
+      S.plugQuery = '';
+      render();
+      toast('Connected');
+    } catch (e) { toast(e.message); }
+  },
   'conn-help': (el) => { S.connHelp = S.connHelp === el.dataset.key ? '' : el.dataset.key; render(); },
   'conn-eye': (el) => {
     const wrap = el.closest('.conn-pass');
@@ -29632,6 +29804,8 @@ const ACTIONS = {
   'ai-confirm': async () => {
     if (!AI.pending) return;
     const step = AI.pending;
+    step.params = step.params || {};
+    step.params.confirm = true;   // the button is the confirmation the server asks for
     AI.pending = null;
     renderAi();
     await aiRunStep(step);

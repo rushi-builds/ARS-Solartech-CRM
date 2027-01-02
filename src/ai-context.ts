@@ -199,7 +199,8 @@ export function chatContext(f: ChatFacts, question: string, maxChars: number): s
  */
 const AI_ACTS = new Set([
   'open', 'goto',
-  'create_order', 'update_order', 'delete_order',
+  'create_order', 'update_order', 'delete_order', 'import_orders',
+  'clear_photo', 'delete_enquiry',
   'set_stage', 'assign_stage', 'request_stage',
   'create_customer', 'update_customer',
   'create_dispatch',

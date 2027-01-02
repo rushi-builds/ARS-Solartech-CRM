@@ -10,7 +10,7 @@
  */
 import type { Env } from './env';
 import {
-  QC_SUMMARY_CHUNK_SIZE, analytics, attachmentCounts, can, canEditAccess, canSeeActivity, capabilities, dashboard, departmentsOf, enrich, getSettings, getUser, lastActivityByOrder, listAccessRequests, listActivityDays, listAlerts, listAllTags, listBomConfigs, listBomLines, listDeptPeople, listDispatchLines, listDispatchRows, listDispatchesByIds, listDispatchesForOrders, listNotifications, listOrderBom, listOrderRows, listOrderTags, listPayments, listStageRequests, listStageRows, listStagesForOrders, listStakeholders, listTagsForOrders, listUsers, onSalesTeam, qcSummary, readNotificationIds, scrubOrderDates, workload,
+  QC_SUMMARY_CHUNK_SIZE, analytics, attachmentCounts, can, canEditAccess, canSeeActivity, capabilities, dashboard, departmentsOf, enrich, getSettings, getUser, lastActivityByOrder, listAccessRequests, listActivityDays, listAlerts, listAllTags, listBomConfigs, listBomLines, listDeptPeople, listDispatchLines, listDispatchRows, listDispatchesByIds, listDispatchesForOrders, listNotifications, listOrderBom, listOrderRows, listOrderTags, listPayments, listStageRequests, listStageRows, listStagesForOrders, listStakeholders, listTagsForOrders, listUsers, onSalesTeam, qcSummary, readNotificationIds, scrubOrderDates, workload, aiConfiguredAny,
 } from './db';
 import type { Role, User } from './db';
 import { newestSeq } from './delta';
@@ -314,7 +314,7 @@ export async function snapshot(c: any) {
       customRoles: [...new Set(users.map((u) => u.role))]
         .filter((r) => r && !ROLES.includes(r)),
       pendingRequests: accessRequests.filter((r) => r.status === 'pending').length,
-      aiConfigured: !!c.env.OPENAI_API_KEY,
+      aiConfigured: await aiConfiguredAny(c.env.DB, c.env.OPENAI_API_KEY),
       channels: {
         email: !!c.env.RESEND_API_KEY,
         whatsapp: !!(c.env.WHATSAPP_TOKEN && c.env.WHATSAPP_PHONE_ID),
@@ -544,7 +544,7 @@ async function snapshotMeta(c: any, users: User[], settings: Settings) {
     roles: ROLES,
     accessRoles: Object.keys(settings.access),
     customRoles: [...new Set(users.map((u) => u.role))].filter((r) => r && !ROLES.includes(r)),
-    aiConfigured: !!env.OPENAI_API_KEY,
+    aiConfigured: await aiConfiguredAny(db, env.OPENAI_API_KEY),
     channels: {
       email: !!env.RESEND_API_KEY,
       whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID),
